@@ -196,7 +196,7 @@ flowchart TD
 
 Type: `sequenceDiagram`
 
-The diagram shows the shared GraphQL path. `ghGraphql` spawns `gh api graphql` and maps failures to `GH_API_ERROR` (non-zero exit) or `GRAPHQL_ERROR` (an `errors` array). A secondary rate limit or a pre-send transport failure (dial or TLS handshake timeout) makes `ghGraphql` back off 30 seconds and retry once, and a second secondary limit throws `RATE_LIMITED` while a second transport failure surfaces as `GH_API_ERROR`. `withGraphqlRateLimitWait` acts only when the error message matches `isRateLimitError`; every other error is rethrown unchanged. It reads the GraphQL reset from `gh api rate_limit`, which spends no GraphQL points, sleeps once and retries once. It fails closed with `RATE_LIMITED` when budget remains (a REST or secondary limit) or when the reset is unknown, past, beyond `maxWaitMs` or more than 24 hours ahead. Derived from `packages/gh-wire/src/gh.ts`.
+The diagram shows the shared GraphQL path. `ghGraphql` spawns `gh api graphql` and maps failures to `GH_API_ERROR` (non-zero exit) or `GRAPHQL_ERROR` (an `errors` array). A secondary rate limit or a pre-send transport failure (dial or TLS handshake timeout) makes `ghGraphql` back off 30 seconds and retry once, and a second secondary limit throws `RATE_LIMITED` while a second transport failure surfaces as `GH_API_ERROR`. `withGraphqlRateLimitWait` acts only when the error message matches `isRateLimitError`; every other error is rethrown unchanged. It reads the GraphQL reset with a `GET /rate_limit` request, which spends no GraphQL points, sleeps once and retries once. It fails closed with `RATE_LIMITED` when budget remains (a REST or secondary limit) or when the reset is unknown, past, beyond `maxWaitMs` or more than 24 hours ahead. Derived from `packages/gh-wire/src/gh.ts` and `packages/gh-wire/src/rate-limit-wait.ts`.
 
 ```mermaid
 sequenceDiagram
@@ -212,7 +212,7 @@ sequenceDiagram
   alt message is not a rate limit
     W-->>C: rethrow unchanged
   else rate limit exceeded
-    W->>GH: gh api rate_limit
+    W->>GH: GET /rate_limit
     GH-->>W: resources.graphql remaining, reset
     alt remaining is 0 and reset within cap and 24h
       W->>W: sleep(reset - now)

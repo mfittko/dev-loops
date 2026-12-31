@@ -239,7 +239,7 @@ Wait for a new comment of a trusted author on a GitHub issue (the `discussion` r
 Aggregate the current Copilot-loop status for every open PR in one repository.
 
 Contract:
-- lists all open PRs via `gh pr list --state open --limit 1000` to avoid GitHub CLI default truncation
+- lists up to 1000 open PRs, so no default page size truncates the list
 - reuses `detect-copilot-loop-state.mjs` logic for each PR instead of inventing a second state classifier
 - reports one queue-level summary with per-PR loop state, next action, and whether human follow-up is needed now
 - reports `queue_complete` when the open-PR queue is empty

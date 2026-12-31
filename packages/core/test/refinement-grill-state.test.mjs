@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import {
-  buildSpecChangeFactsGhArgs,
+  fetchSpecChangeFacts,
   detectGrillProvenance,
   detectSpecChangedSinceGrill,
   readSimplicityReview,
@@ -535,7 +535,7 @@ test("a truncated comment window with no results comment fails closed; an untrun
   assert.equal(detectSpecChangedSinceGrill({ comments: [resultsComment(GRILL_AT)], commentsTruncated: true }), false);
 });
 
-test("parseSpecChangeFacts reads the GraphQL node and tolerates a body-only payload", () => {
+test("parseSpecChangeFacts reads the GraphQL node and tolerates a body-only payload", async () => {
   assert.deepEqual(
     parseSpecChangeFacts({ body: "b", lastEditedAt: AFTER, comments: { nodes: [{ body: "c", createdAt: GRILL_AT }] } }),
     { body: "b", lastEditedAt: AFTER, commentsTruncated: false, comments: [{ body: "c", createdAt: GRILL_AT }] },
@@ -543,10 +543,8 @@ test("parseSpecChangeFacts reads the GraphQL node and tolerates a body-only payl
   assert.deepEqual(parseSpecChangeFacts({ body: "b" }), { body: "b", lastEditedAt: null, commentsTruncated: false, comments: [] });
   assert.equal(parseSpecChangeFacts({ comments: { pageInfo: { hasPreviousPage: true }, nodes: [] } }).commentsTruncated, true);
   assert.throws(() => parseSpecChangeFacts({ body: "b", comments: [] }), /comments must be/);
-  assert.ok(buildSpecChangeFactsGhArgs({ repo: "o/r", number: 7 }).includes("number=7"));
-  assert.ok(buildSpecChangeFactsGhArgs({ repo: "mfittko/dev-loops", number: 7 }).includes("name=dev-loops"));
   for (const repo of ["foo", "a/b/c", "mfittko/dev-loops/extra"]) {
-    assert.throws(() => buildSpecChangeFactsGhArgs({ repo, number: 7 }), /repo must match <owner\/name>/);
+    await assert.rejects(fetchSpecChangeFacts({ repo, number: 7 }), /repo must match <owner\/name>/);
   }
 });
 

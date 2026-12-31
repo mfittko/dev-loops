@@ -1,0 +1,46 @@
+// The reads of startup, run inspection and the viewer: a missing field, a second page and a refused permission.
+import assert from "node:assert/strict";
+import { test } from "bun:test";
+
+import * as wire from "../src/index.ts";
+import { FAKE_GITHUB_ENV, fakeGitHubFetch, githubAnswer } from "../../../test/_github-fake.mjs";
+
+async function open(routes) {
+  const github = fakeGitHubFetch(routes);
+  return { github, client: await wire.createGitHubClient({ env: FAKE_GITHUB_ENV, fetch: github.fetch, retryBaseMs: 1 }) };
+}
+
+const row = (number, extra = {}) => ({
+  number, title: `PR ${number}`, repository_url: "https://api.github.com/repos/o/r", updated_at: "2026-01-01T00:00:00Z", state: "open", ...extra,
+});
+
+test("the pull request search reads a second page and maps the fields of gh search prs", async () => {
+  const { github, client } = await open({
+    "GET /search/issues": (url) => ({ items: url.searchParams.get("page") === "1" ? Array.from({ length: 100 }, (_, i) => row(i + 1)) : [row(101, { state: "closed", draft: true, pull_request: { merged_at: "2026-01-01T00:00:00Z" } })] }),
+  });
+  const rows = await wire.searchPullRequests(client, { qualifiers: ["assignee:@me", "state:open"], limit: 101 });
+  assert.equal(rows.length, 101);
+  assert.deepEqual(rows[100], { number: 101, title: "PR 101", repository: { nameWithOwner: "o/r" }, updatedAt: "2026-01-01T00:00:00Z", state: "merged", isDraft: true });
+  const sent = new URL(`http://x${github.requests[0].split(" ")[1]}`).searchParams;
+  assert.equal(sent.get("q"), "assignee:@me state:open type:pr");
+  assert.equal(sent.get("sort"), "updated");
+});
+
+test("a search row without a title and a refused search are errors", async () => {
+  const missing = await open({ "GET /search/issues": { items: [{ number: 1 }] } });
+  await assert.rejects(wire.searchPullRequests(missing.client, { qualifiers: [], limit: 5 }), /title/);
+  const refused = await open({ "GET /search/issues": githubAnswer({ message: "Resource not accessible" }, 403) });
+  await assert.rejects(wire.searchPullRequests(refused.client, { qualifiers: [], limit: 5 }), /Resource not accessible/);
+});
+
+test("the linked pull requests of several issues keep the answered issues beside an errored one", async () => {
+  const { client } = await open({ "POST /graphql": { data: { repository: { i1: { timelineItems: { pageInfo: { hasNextPage: false }, nodes: [] } }, i2: null } }, errors: [{ message: "Could not resolve", path: ["repository", "i2"] }] } });
+  const repository = await wire.listIssuePullLinksBatch(client, { owner: "o", repo: "r", issues: [1, 2] });
+  assert.equal(repository.i2, null);
+  assert.deepEqual(repository.i1.timelineItems.nodes, []);
+});
+
+test("a refused spec-change read is an error", async () => {
+  const { client } = await open({ "POST /graphql": { data: null, errors: [{ message: "Resource not accessible" }] } });
+  await assert.rejects(wire.getSpecChangeFacts(client, { owner: "o", repo: "r", number: 1 }), /Resource not accessible/);
+});

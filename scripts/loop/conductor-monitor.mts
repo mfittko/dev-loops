@@ -196,7 +196,7 @@ export async function runConductorMonitor(
     repoRoot = process.cwd(),
   }: Io = {},
 ) {
-  const prs = await listOpenPrs({ repo }, { env, ghCommand, runChild });
+  const prs = await listOpenPrs({ repo }, { env });
   if (prs.length === 0) {
     return buildBaseResult(repo, []);
   }

@@ -4892,13 +4892,13 @@ test("3749: one loadPrGateCoordinationContext run resolves the authenticated log
       if (cmd === "gh" && args[0] === "api" && args[1] === "user") loginLookups += 1;
       return runtime.runChild(cmd, args, ...rest);
     };
-    const context = await loadPrGateCoordinationContext({ repo: "owner/repo", pr: 10 }, { ...runtime, runChild });
+    const context = await loadPrGateCoordinationContext({ repo: "owner/repo", pr: 10 }, { ...runtime, runChild: useGhBridge(runChild) });
     assert.equal(context.resolvedGateThreads.length, 1, "the resolved marker thread reached the second login reader");
     assert.equal(loginLookups, 1);
     assert.equal(context.resolvedGateThreadsUnread, false);
     // A failed lookup is reported: the declined set was not read.
     const failing = buildMockRuntime(await capFixedDetectorEnv(fixture.tempDir, { isDraft: true, headSha: fixture.headSha, draftGateBody: "no verdict", resolvedThreads: [declinedThread(ACT)] }), { repoRoot: fixture.tempDir });
-    const unread = await loadPrGateCoordinationContext({ repo: "owner/repo", pr: 10 }, { ...failing, runChild: async (cmd, args, ...rest) => cmd === "gh" && args[0] === "api" && args[1] === "user" ? { code: 1, stdout: "", stderr: "HTTP 500" } : failing.runChild(cmd, args, ...rest) });
+    const unread = await loadPrGateCoordinationContext({ repo: "owner/repo", pr: 10 }, { ...failing, runChild: useGhBridge(async (cmd, args, ...rest) => cmd === "gh" && args[0] === "api" && args[1] === "user" ? { code: 1, stdout: "", stderr: "HTTP 500" } : failing.runChild(cmd, args, ...rest)) });
     assert.deepEqual([unread.resolvedGateThreads, unread.resolvedGateThreadsUnread], [[], true]);
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
@@ -5483,6 +5483,7 @@ describe("GATE-EXEC-BASE-REFRESH coordination", () => {
         runtime.runChild = async (cmd, args = [], ...rest) => (cmd === "gh" && args[0] === "api" && args[1] === "user"
           ? { code: 0, stdout: JSON.stringify({ login }), stderr: "" }
           : inner(cmd, args, ...rest));
+        useGhBridge(runtime.runChild);
         return detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, runtime);
       },
     });
@@ -6811,7 +6812,7 @@ describe("onlyStaleGateRoundThreadsOpen", () => {
         await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate, headSha: heads[head], verdict, loggedAt, findings }), "utf8");
         if (unreadable) await writeFile(file, "{ not json", "utf8");
       }
-      const runChild = async () => ({ code: 0, stdout: JSON.stringify({ login: GATE_LOGIN }), stderr: "" });
+      const runChild = useGhBridge(async () => ({ code: 0, stdout: JSON.stringify({ login: GATE_LOGIN }), stderr: "" }));
       return await onlyStaleGateRoundThreadsOpen({ threadsPayload: threads, repo: REPO, pr: PR, currentHeadSha: b, preApprovalGate: postedAtCurrentHead ? { visible: true, headSha: b.slice(0, 7), verdict: postedVerdict } : { visible: false }, runtime: { repoRoot, env: {}, ghCommand: "gh", runChild } });
     } finally {
       await rm(repoRoot, { recursive: true, force: true });

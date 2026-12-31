@@ -241,7 +241,7 @@ test("the old import paths return the same functions", () => {
   assert.equal(reviewThreads.parseJsonText, parseJsonText);
   assert.equal(primitives.assertGhSuccess, assertGhSuccess);
   assert.equal(scriptPrimitives.assertGhSuccess, assertGhSuccess);
-  for (const name of ["viewIssue", "VIEW_ISSUE_DEFAULT_FIELDS", "ISSUE_PARENT_QUERY", "buildIssueParentGhArgs"]) {
+  for (const name of ["viewIssue", "VIEW_ISSUE_DEFAULT_FIELDS", "readIssueParent"]) {
     assert.ok(issueReads[name], name);
     assert.equal(issueOps[name], issueReads[name], name);
   }

@@ -9,6 +9,7 @@ import { main as mergeMain } from "../../scripts/github/merge-pr.mts";
 import { runCli as handoff } from "../../scripts/loop/copilot-pr-handoff.mts";
 import { readCopilotReviewObservable } from "../../scripts/loop/_copilot-review-request-status.mts";
 import { readSignificantChange } from "../../scripts/loop/_post-convergence-change.mts";
+import { runGhStub } from "../_github-fake-preload.mjs";
 import { captureStream, makeGhMock, resolverTestEnv, runGitFixture, runMain, runNode, trustGhEntries, useGhBridge, useMergeFake, withReviewRequestDefaults, writeGhStub } from "../_helpers.mjs";
 
 const STARTUP = path.resolve("scripts/loop/resolve-dev-loop-startup.mts");
@@ -78,6 +79,8 @@ async function mergeCheck({ env, reviews = [], maxCopilotRounds = 0, compare, gr
   const runChild = async (_cmd, args) => {
     if (isWrite(args)) writes.push(args.slice(0, 4).join(" "));
     if (args[0] === "api" && args[1] === "graphql") {
+      // The retrospective association read answers from the stub of `env`.
+      if (args.some((a) => String(a).includes("associatedPullRequests"))) return runGhStub(env.DEV_LOOPS_FAKE_GH, env)(_cmd, args);
       if (args.some((a) => String(a).includes("reviewThreads"))) return json({ data: { repository: { pullRequest: { reviewThreads: { nodes: threads, pageInfo: { hasNextPage: false, endCursor: null } } } } } });
       return graphql ?? json({ data: { repository: { pullRequest: { reviewRequests: { nodes: [] }, reviews: { nodes: [] } } } } });
     }

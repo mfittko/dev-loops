@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
-import { takeGhSlot } from "@dev-loops/core/github/gh-throttle";
-import { withSecondaryLimitBackoff } from "@dev-loops/core/github/gh";
+import { createGitHubClient, listPullRequests } from "@dev-loops/core/github/rest-reads";
+import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { rmSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -166,11 +166,7 @@ export function parseResolvePrConflictsCliArgs(argv: string[]): Options {
 }
 
 function run(command: string, args: string[], { cwd, env = process.env, timeoutMs }: RunOptions = {}): Promise<RunResult> {
-  const attempt = async () => {
-    if (command === "gh") await takeGhSlot({ env, cwd });
-    return spawnChild(command, args, { cwd, env: command === "git" ? gitEnvNoDirOverrides(env) : env, timeoutMs });
-  };
-  return command === "gh" ? withSecondaryLimitBackoff(attempt) : attempt();
+  return spawnChild(command, args, { cwd, env: command === "git" ? gitEnvNoDirOverrides(env) : env, timeoutMs });
 }
 function spawnChild(command: string, args: string[], { cwd, env, timeoutMs }: RunOptions): Promise<RunResult> {
   return new Promise((resolve, reject) => {
@@ -353,6 +349,26 @@ async function abortMerge({ cwd, env }: { cwd: string; env: Env }) {
   await run("git", ["merge", "--abort"], { cwd, env });
 }
 
+// The base of the one open pull request of the current branch in the repository of `origin`, else null. A rate
+// limit is thrown, so a merge never takes the default base because GitHub refused the read.
+async function openPrBase({ cwd, env }: { cwd: string; env: Env }): Promise<string | null> {
+  const branch = (await run("git", ["symbolic-ref", "--short", "-q", "HEAD"], { cwd, env })).stdout.trim();
+  const repo = detectRepoSlug(cwd);
+  if (!branch || !repo) return null;
+  try {
+    const { owner, name } = parseRepoSlug(repo);
+    const rows = await listPullRequests(await createGitHubClient({ env: env as NodeJS.ProcessEnv, cwd }), {
+      owner, repo: name, state: "open", head: branch, fields: ["baseRefName", "isCrossRepository"], limit: 100,
+    });
+    const own = rows.filter((row) => row.isCrossRepository === false);
+    const base = own.length === 1 ? own[0].baseRefName : null;
+    return typeof base === "string" && base.trim() ? base.trim() : null;
+  } catch (error: any) {
+    if (error?.code === "RATE_LIMITED") throw error;
+    return null;
+  }
+}
+
 export async function resolvePrConflicts(options: { base?: string | null; repoRoot: string; verify?: boolean; push?: boolean }, { env: callerEnv = process.env, runVerification = run, installDeps = defaultInstallDeps, readBase = readBaseValidation, regenerateLockfile = defaultRegenerateLockfile }: Seams & { env?: Env } = {}): Promise<Resolution> {
   // Every child of this merge acts on options.repoRoot, never on an inherited repository.
   const env = gitEnvNoDirOverrides(callerEnv);
@@ -369,23 +385,10 @@ export async function resolvePrConflicts(options: { base?: string | null; repoRo
     throw new Error(`git rev-parse HEAD failed: ${headResult.stderr.trim() || `exit ${headResult.code}`}`);
   }
 
-  // Resolve base branch: explicit flag, else `gh pr view`, else "main".
+  // Resolve base branch: explicit flag, else the open PR of the current branch, else "main".
   let base = options.base;
   if (!base) {
-    const view = await run("gh", ["pr", "view", "--json", "baseRefName"], { cwd, env });
-    if (view.code === 0) {
-      try {
-        const parsed = JSON.parse(view.stdout);
-        if (typeof parsed?.baseRefName === "string" && parsed.baseRefName.trim().length > 0) {
-          base = parsed.baseRefName.trim();
-        }
-      } catch {
-        // fall through to default
-      }
-    }
-    if (!base) {
-      base = "main";
-    }
+    base = await openPrBase({ cwd, env }) ?? "main";
   }
 
   const fetch = await run("git", ["fetch", "origin", base], { cwd, env });

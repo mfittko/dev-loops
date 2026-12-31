@@ -17,7 +17,11 @@ export const listPullRequestCommits = (client: GitHubClient, target: PageTarget 
   get(client, "GET /repos/{owner}/{repo}/pulls/{pull_number}/commits", paged({ ...target, pr: undefined, pull_number: target.pr }));
 export const listPullRequestFiles = (client: GitHubClient, target: PageTarget & { pr: number }) =>
   get(client, "GET /repos/{owner}/{repo}/pulls/{pull_number}/files", paged({ ...target, pr: undefined, pull_number: target.pr }));
-export const listIssueCommentsPage = (client: GitHubClient, target: PageTarget & { issue: number }) =>
+export const listPullRequestReviewsPage = (client: GitHubClient, target: PageTarget & { pr: number }) =>
+  get(client, "GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews", paged({ ...target, pr: undefined, pull_number: target.pr }));
+export const listReviewCommentsPage = (client: GitHubClient, target: PageTarget & { pr: number }) =>
+  get(client, "GET /repos/{owner}/{repo}/pulls/{pull_number}/comments", paged({ ...target, pr: undefined, pull_number: target.pr }));
+export const listIssueCommentsPage =(client: GitHubClient, target: PageTarget & { issue: number }) =>
   get(client, "GET /repos/{owner}/{repo}/issues/{issue_number}/comments", paged({ ...target, issue: undefined, issue_number: target.issue }));
 export const listTimelinePage = (client: GitHubClient, target: PageTarget & { issue: number }) =>
   get(client, "GET /repos/{owner}/{repo}/issues/{issue_number}/timeline", paged({ ...target, issue: undefined, issue_number: target.issue }));
@@ -59,7 +63,8 @@ export async function queryPullRequest(client: GitHubClient, { owner, repo, pr, 
   return data?.repository?.pullRequest;
 }
 export const getRepository = (client: GitHubClient, { owner, repo }: RepoTarget) => get(client, "GET /repos/{owner}/{repo}", { owner, repo });
-export const getViewer = (client: GitHubClient) => get(client, "GET /user", {});
+// The recommended media type also tells this read apart from the `@me` lookup of a write in the test fake.
+export const getViewer = (client: GitHubClient) => get(client, "GET /user", { headers: { accept: "application/vnd.github+json" } });
 export const getRateLimit = (client: GitHubClient) => get(client, "GET /rate_limit", {});
 
 /** null on 404: unprotected, missing, or not visible to the token. */
@@ -189,6 +194,23 @@ export async function searchIssues(client: GitHubClient, { owner, repo, terms, l
       url: need(row, "html_url"),
     };
   });
+}
+
+/**
+ * At most `limit` pull requests of any repository that match the search qualifiers, latest update first.
+ * `repository.nameWithOwner`, `state` (`open`, `closed`, `merged`) and `isDraft` as `gh search prs --json`.
+ */
+export async function searchPullRequests(client: GitHubClient, { qualifiers, limit }: { qualifiers: string[]; limit: number }): Promise<object[]> {
+  const q = [...qualifiers, "type:pr"].join(" ");
+  const rows = await allRows(client, `GET /search/issues?q=${encodeURIComponent(q)}`, { advanced_search: true, sort: "updated", order: "desc" }, "items", limit);
+  return rows.map((row) => ({
+    number: need(row, "number"),
+    title: need(row, "title"),
+    repository: { nameWithOwner: String(need(row, "repository_url")).split("/").slice(-2).join("/") },
+    updatedAt: need(row, "updated_at"),
+    state: row.pull_request?.merged_at ? "merged" : need(row, "state"),
+    isDraft: row.draft === true,
+  }));
 }
 
 /** The workflows of the repository. A run answer holds no workflow name. */

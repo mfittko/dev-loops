@@ -94,7 +94,7 @@ async function main(request: MoveQueueItemRequest, { env = process.env, runChild
     // Refuses a malformed `priorities` key before any write into the pickup column.
     if (repoRoot) priorities = resolvePriorities(readDevloopsSettings(repoRoot).priorities);
     if (issueNumber !== null) {
-      const decision = await admitToNextUp({ issueNumber, repo, env, runChild: child, repoRoot });
+      const decision = await admitToNextUp({ issueNumber, repo, env, runChild: child, signal, repoRoot });
       refinement = { refined: decision.action === "enqueue" };
     }
   }

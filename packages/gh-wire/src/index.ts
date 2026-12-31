@@ -42,9 +42,9 @@ export {
   rateLimitedError,
   rateLimitedResult,
   resolveOwner,
-  withGraphqlRateLimitWait,
   withSecondaryLimitBackoff,
 } from "./gh.ts";
+export { withGraphqlRateLimitWait } from "./rate-limit-wait.ts";
 export { gitEnvNoDirOverrides } from "./git-env.ts";
 export { listAllIssueComments, listIssueCommentRows, listTimelineEvents, listPullRequestReviews, listReviewThreads, readThreadPages, type ThreadConnection } from "./reads.ts";
 export {
@@ -59,6 +59,7 @@ export {
   type CommitTarget,
 } from "./ci-reads.ts";
 export { getIssue, listIssues, type IssueFilter } from "./issue-reads.ts";
+export { ISSUE_PARENT_QUERY, getIssueParent, getSpecChangeFacts, listCommitPullRequests, listIssuePullLinks, listIssuePullLinksBatch } from "./graph-reads.ts";
 export { getPullRequest, getPullRequestGateFacts } from "./pr-reads.ts";
 export {
   dedupeRepoSlugOptions,
@@ -128,6 +129,9 @@ export {
   listPullRequestCommits,
   listPullRequestFiles,
   listPullRequests,
+  listPullRequestReviewsPage,
+  listReviewCommentsPage,
+  searchPullRequests,
   listRulesetsPage,
   listRunJobsPage,
   listSubIssues,

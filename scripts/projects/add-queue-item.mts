@@ -253,7 +253,7 @@ async function main(args: AddOptions, { env = process.env, runChild, cwd = proce
   let effectiveTargetOption = targetOption;
   let effectiveColumn = columnRef;
   if (issueNumber !== null && columnRef.logical === "next_up") {
-    const decision = await admitToNextUp({ issueNumber, repo, env, runChild: child, repoRoot: cwd, auto: !!args.auto });
+    const decision = await admitToNextUp({ issueNumber, repo, env, runChild: child, signal, repoRoot: cwd, auto: !!args.auto });
     if (decision.action === "divert") {
       const parkedColumn = nonSuccessBoardColumn(cwd);
       // `!`: `resolveStatusColumn` answers only a field with options.

@@ -98,6 +98,14 @@ const THREAD_FILTERS = ["parseReviewThreads", "parseUnresolvedThreadBodies", "is
 const REST_READ_NAMES = new Map([
   ["scripts/loop/ui-review-diagnose.mjs", ["createGitHubClient", "getPullRequestDiff"]],
   ["scripts/loop/loop-board.mjs", ["createGitHubClient", "listPullRequests"]],
+  // The round metrics of a run inspection use the authors and times of these rows only. The names of the
+  // other files read pull request numbers, states, titles, branch names and commit data, and no comment text.
+  ["scripts/loop/_inspect-run.mjs", ["createGitHubClient", "getPullRequestHeadSha", "listPullRequestCommits", "listPullRequestReviewsPage", "listReviewCommentsPage", "listTimelinePage"]],
+  ["scripts/loop/_inspect-run-viewer-adapter.mjs", ["createGitHubClient", "searchPullRequests"]],
+  ["scripts/loop/_loop-pr-aggregation.mjs", ["createGitHubClient", "listPullRequests"]],
+  ["scripts/loop/_retrospective-checkpoint.mjs", ["createGitHubClient", "listCommitPullRequests"]],
+  ["scripts/loop/detect-tracker-first-loop-state.mjs", ["createGitHubClient", "listPullRequests"]],
+  ["scripts/loop/resolve-pr-conflicts.mjs", ["createGitHubClient", "listPullRequests"]],
 ].map(([file, names]) => [commandName(file), names]));
 const isExemptReadImport = (file, node) => REST_READ_NAMES.has(commandName(file))
   && ts.isImportDeclaration(node) && !node.importClause?.name

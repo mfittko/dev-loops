@@ -343,6 +343,7 @@ describe("reconcile-queue main (#1069)", () => {
       calls.push({ cmd, argv });
       return { code: 0, stdout: JSON.stringify({ data: { repository: { i2: batchTimeline([]) } } }), stderr: "" };
     };
+    useGhBridge(runChild);
     const items = [
       { itemId: "I_done", issueNumber: 1, prNumber: null, status: "Done", contentState: "OPEN" },
       { itemId: "I_backlog", issueNumber: 2, prNumber: null, status: "Backlog", contentState: "OPEN" },
@@ -356,11 +357,11 @@ describe("reconcile-queue main (#1069)", () => {
   });
 
   it("maps contentState to facts: merged PR, closed issue, open issue with an open linked PR", async () => {
-    const runChild = async () => ({
+    const runChild = useGhBridge(async () => ({
       code: 0,
       stdout: JSON.stringify({ data: { repository: { i3: batchTimeline([crossRef(300)]), i4: batchTimeline([]) } } }),
       stderr: "",
-    });
+    }));
     const items = [
       { itemId: "P", issueNumber: null, prNumber: 1, status: "Backlog", contentState: "MERGED" },
       { itemId: "C", issueNumber: 2, prNumber: null, status: "Backlog", contentState: "CLOSED" },
@@ -375,11 +376,11 @@ describe("reconcile-queue main (#1069)", () => {
   });
 
   it("a PR that only body-mentions a sibling issue does NOT link it (no move)", async () => {
-    const runChild = async () => ({
+    const runChild = useGhBridge(async () => ({
       code: 0,
       stdout: JSON.stringify({ data: { repository: { i1084: batchTimeline([crossRef(1128, false)]) } } }),
       stderr: "",
-    });
+    }));
     const items = [{ itemId: "I_B", issueNumber: 1084, prNumber: null, status: "Backlog", contentState: "OPEN" }];
     const facts = await gatherLiveFacts(items, "o/r", { env: {}, runChild });
     assert.deepEqual(facts.get("I_B"), UNTOUCHED);
@@ -390,14 +391,14 @@ describe("reconcile-queue main (#1069)", () => {
   });
 
   it("gatherLiveFacts WITHOUT doneColumn gathers a Done-status item (explicit-run recovery)", async () => {
-    const runChild = async () => ({ code: 0, stdout: JSON.stringify({ data: { repository: { i1: batchTimeline([crossRef(5)]) } } }), stderr: "" });
+    const runChild = useGhBridge(async () => ({ code: 0, stdout: JSON.stringify({ data: { repository: { i1: batchTimeline([crossRef(5)]) } } }), stderr: "" }));
     const items = [{ itemId: "I_done", issueNumber: 1, prNumber: null, status: "Done", contentState: "OPEN" }];
     const facts = await gatherLiveFacts(items, "o/r", { env: {}, runChild });
     assert.deepEqual(facts.get("I_done"), OPEN_LINKED_PR_FACTS);
   });
 
   it("a failed batch query or missing contentState is reported as a fact gap and never fails the run", async () => {
-    const runChild = async () => ({ code: 1, stdout: "", stderr: "rate limited" });
+    const runChild = useGhBridge(async () => ({ code: 1, stdout: "", stderr: "rate limited" }));
     const items = [
       { itemId: "I_1", issueNumber: 1, prNumber: null, status: "Backlog", contentState: "OPEN" },
       { itemId: "I_2", issueNumber: 2, prNumber: null, status: "Backlog" },
@@ -644,11 +645,11 @@ describe("reconcile-queue main (#1069)", () => {
     it("uses the PR number detectLinkedIssuePrs selects for an In Progress issue item", async () => {
       const cwd = tmp();
       await claim(cwd, 300);
-      const runChild = async () => ({
+      const runChild = useGhBridge(async () => ({
         code: 0,
         stdout: JSON.stringify({ data: { repository: { i10: batchTimeline([crossRef(300)]), i11: batchTimeline([crossRef(301)]) } } }),
         stderr: "",
-      });
+      }));
       const items = [
         { itemId: "I_10", issueNumber: 10, prNumber: null, status: "In Progress", contentState: "OPEN", url: "https://github.com/o/r/issues/10" },
         { itemId: "I_11", issueNumber: 11, prNumber: null, status: "In Progress", contentState: "OPEN", url: "https://github.com/o/r/issues/11" },
@@ -660,13 +661,13 @@ describe("reconcile-queue main (#1069)", () => {
 
     it("one run over a mixed board moves only the merged PR, the closed issue and the stale In Progress issue", async () => {
       const cwd = tmp();
-      const runChild = async () => ({
+      const runChild = useGhBridge(async () => ({
         code: 0,
         stdout: JSON.stringify({ data: { repository: {
           i3: batchTimeline([crossRef(903)]), i4: batchTimeline([]), i5: batchTimeline([crossRef(905)]), i6: batchTimeline([crossRef(906)]),
         } } }),
         stderr: "",
-      });
+      }));
       const issue = (n, status, contentState = "OPEN") => ({ itemId: `I_${n}`, issueNumber: n, prNumber: null, status, contentState, url: `https://github.com/o/r/issues/${n}` });
       const items = [
         { itemId: "P_1", issueNumber: null, prNumber: 1, status: "In Progress", contentState: "MERGED" },

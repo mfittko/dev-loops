@@ -53,7 +53,7 @@ for (const [name, routes, code, output] of trackerCases) {
 const facts = { body: "text", lastEditedAt: null, comments: { pageInfo: { hasPreviousPage: false }, nodes: [] } };
 const grillCases = [
   ["readable", ok(facts), 0, /"state":/],
-  ["unreadable", garbage, 1, /invalid JSON|GH_API_ERROR|gh api graphql/i],
+  ["unreadable", garbage, 1, /JSON|spec-change read/i],
   ["refused", refused, 1, /Resource not accessible/],
 ];
 for (const [name, answer, code, output] of grillCases) {

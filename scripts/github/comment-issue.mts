@@ -231,7 +231,7 @@ async function promoteGrillCleanSteps({ repo, issue, cwd, env, run, signal }: { 
     const labels: string[] = card.labels.map((label: { name: string }) => label.name);
     const priorities = resolvePriorities(readDevloopsSettings(cwd).priorities);
     if (!labels.some((label) => ["P0", "P1"].includes(labelToLevel(label, priorities) ?? ""))) return null;
-    const facts = await fetchSpecChangeFacts({ repo, number: issue, env, runChild: run });
+    const facts = await fetchSpecChangeFacts({ repo, number: issue, env, signal });
     const grill = interpretRefinementGrillState(buildGrillFactsSnapshot({
       body: facts.body,
       comments: facts.comments,
@@ -271,7 +271,7 @@ async function postAndPromote(options: CommentIssueOptions, { env, ghCommand, ru
     // The board step after the post reads the settings, so a broken file refuses first. A comment
     // with no grill results reads none: it is how a lane reports the broken file.
     await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(cwd) });
-    await assertIssuePromotable({ issueNumber: issue, repo, env, runChild: (_gh: string, args: string[]) => run(ghCommand, args, env) });
+    await assertIssuePromotable({ issueNumber: issue, repo, env });
   }
   const result = await commentIssue({ ...options, body, bodyFile: undefined }, { env, ghCommand, run });
   if (firstLine(body) === GRILL_RESULTS_HEADING) {

@@ -7,8 +7,6 @@ import { test } from "bun:test";
 import {
   createInspectionViewerAdapter,
   describeRetryAfter,
-  isRateLimitError,
-  readRateLimitResetMs,
 } from "../../scripts/loop/_inspect-run-viewer-adapter.mts";
 import {
   formatInspectRunViewerUrl,
@@ -18,6 +16,10 @@ import {
   runCli,
 } from "../../scripts/loop/inspect-run-viewer.mts";
 import { makeSnapshot } from "./inspect-run-viewer-test-helpers.mjs";
+// The qualifier names and values of one search, as separate words.
+const words = (search) => search.qualifiers.join(" ").split(/[ :]/u);
+const searchOf = (...qualifiers) => ({ qualifiers, limit: 25 });
+
 test("createInspectionViewerAdapter loadSnapshot validates target deterministically", async () => {
   const adapter = createInspectionViewerAdapter({
     inspectRunImpl: async () => ({ ok: true }),
@@ -54,62 +56,7 @@ test("createInspectionViewerAdapter keeps normalized target authoritative over o
   });
 });
 
-test("rate-limit failures carry a retry-at hint read from the live reset header", async () => {
-  assert.equal(isRateLimitError(new Error("gh command failed: GraphQL: API rate limit already exceeded")), true);
-  assert.equal(isRateLimitError(new Error("You have exceeded a secondary rate limit")), true);
-  assert.equal(isRateLimitError(new Error("gh command failed: not found")), false);
-  // A PR title or proxy body echoing the phrase is not a rate limit, and showing
-  // the operator a retry time for it is wrong guidance.
-  assert.equal(isRateLimitError(new Error('gh command failed: no results for "raise the rate limit doc"')), false);
-
-  // The failing inbox call spends the SEARCH budget, so only a reading that says
-  // it came from the search resource may drive the hint.
-  const probedArgs = [];
-  const resetMs = await readRateLimitResetMs({
-    runChildImpl: async (_command, args) => {
-      probedArgs.push(args);
-      return {
-        code: 0,
-        stdout: "HTTP/2.0 200 OK\r\nX-RateLimit-Resource: search\r\nX-RateLimit-Reset: 1789568063\r\n",
-        stderr: "",
-      };
-    },
-  });
-  assert.equal(resetMs, 1789568063000);
-  assert.match(probedArgs[0].join(" "), /search/, "the probe must hit the resource the failing call spends");
-
-  // graphql resets hourly while search resets per minute, so a graphql reading
-  // would tell the operator "~47 min" for a limit clearing in seconds.
-  assert.equal(
-    await readRateLimitResetMs({
-      runChildImpl: async () => ({
-        code: 0,
-        stdout: "HTTP/2.0 200 OK\r\nX-RateLimit-Resource: graphql\r\nX-RateLimit-Reset: 1789568063\r\n",
-        stderr: "",
-      }),
-    }),
-    null,
-  );
-
-  // An unterminated stdout must not merge its last line into stderr's first and
-  // silently break the anchored header match.
-  assert.equal(
-    await readRateLimitResetMs({
-      runChildImpl: async () => ({
-        code: 0,
-        stdout: "HTTP/2.0 200 OK\r\nx-ratelimit-resource: search",
-        stderr: "x-ratelimit-reset: 1789568063\n",
-      }),
-    }),
-    1789568063000,
-  );
-
-  // A probe that never settles must not hang the request path it is awaited on.
-  assert.equal(
-    await readRateLimitResetMs({ timeoutMs: 20, runChildImpl: () => new Promise(() => {}) }),
-    null,
-  );
-
+test("the retry hint names the minutes until the reset", () => {
   // A reset a year out is a bad header, not a rate limit, and must not reach
   // `new Date(...).toISOString()` where an absurd value throws RangeError.
   assert.equal(describeRetryAfter(Date.now() + (400 * 24 * 60 * 60 * 1000)), null);
@@ -122,10 +69,6 @@ test("rate-limit failures carry a retry-at hint read from the live reset header"
   // A reset already in the past yields no hint rather than a negative countdown.
   assert.equal(describeRetryAfter(1789568063000, 1789568063000 + 1), null);
   assert.equal(describeRetryAfter(null), null);
-
-  // A probe that cannot run degrades to "no hint", never throws.
-  assert.equal(await readRateLimitResetMs({ runChildImpl: async () => { throw new Error("gh missing"); } }), null);
-  assert.equal(await readRateLimitResetMs({ runChildImpl: async () => ({ code: 0, stdout: "no headers", stderr: "" }) }), null);
 });
 
 test("createInspectionViewerAdapter caches snapshots per target, coalesces concurrent loads, and honors refresh", async () => {
@@ -282,34 +225,17 @@ test("createInspectionViewerAdapter omits --updated when updatedWithinDays is nu
   const seenArgs = [];
   const adapter = createInspectionViewerAdapter({
     inspectRunImpl: async () => ({ ok: true }),
-    runGhJsonImpl: async (args) => {
-      seenArgs.push(args);
+    searchImpl: async (search) => {
+      seenArgs.push(search);
       return [];
     },
   });
 
   await adapter.listAssignedPullRequests({ repo: "owner/repo", updatedWithinDays: null });
 
-  assert.deepEqual(seenArgs[0], [
-    "search",
-    "prs",
-    "--assignee",
-    "@me",
-    "--repo",
-    "owner/repo",
-    "--state",
-    "open",
-    "--sort",
-    "updated",
-    "--order",
-    "desc",
-    "--limit",
-    "25",
-    "--json",
-    "number,title,repository,updatedAt,state,isDraft",
-  ]);
-  for (const args of seenArgs) {
-    assert.equal(args.includes("--updated"), false);
+  assert.deepEqual(seenArgs[0], searchOf("assignee:@me", "repo:owner/repo", "state:open"));
+  for (const search of seenArgs) {
+    assert.equal(words(search).includes("updated"), false);
   }
 });
 
@@ -317,7 +243,8 @@ test("createInspectionViewerAdapter shares one dot-signal fan-out between concur
   let signalCalls = 0;
   const adapter = createInspectionViewerAdapter({
     inspectRunImpl: async () => ({ ok: true }),
-    runGhJsonImpl: async (args) => {
+    searchImpl: async (search) => {
+      const args = words(search);
       if (args.includes("changes_requested") || args.includes("failure") || args.includes("pending") || args.includes("approved")) {
         signalCalls += 1;
         return [];
@@ -340,7 +267,8 @@ test("createInspectionViewerAdapter never caches a failed dot-signal fan-out", a
   let failNextSignalQuery = true;
   const adapter = createInspectionViewerAdapter({
     inspectRunImpl: async () => ({ ok: true }),
-    runGhJsonImpl: async (args) => {
+    searchImpl: async (search) => {
+      const args = words(search);
       if (args.includes("changes_requested") || args.includes("failure") || args.includes("pending") || args.includes("approved")) {
         signalCalls += 1;
         if (failNextSignalQuery) {
@@ -371,7 +299,8 @@ test("createInspectionViewerAdapter refreshes expired assigned PR cache entries"
   const adapter = createInspectionViewerAdapter({
     inspectRunImpl: async () => ({ ok: true }),
     nowImpl: () => nowMs,
-    runGhJsonImpl: async (args) => {
+    searchImpl: async (search) => {
+      const args = words(search);
       ghCalls += 1;
       if (args.includes("changes_requested") || args.includes("failure") || args.includes("pending") || args.includes("approved")) {
         return [];
@@ -411,8 +340,9 @@ test("createInspectionViewerAdapter lists assigned open PRs for the current user
   const adapter = createInspectionViewerAdapter({
     inspectRunImpl: async () => ({ ok: true }),
     nowImpl: () => Date.parse("2026-05-21T00:00:00.000Z"),
-    runGhJsonImpl: async (args) => {
-      seenArgs.push(args);
+    searchImpl: async (search) => {
+      const args = words(search);
+      seenArgs.push(search);
       if (args.includes("changes_requested")) {
         return [
           { number: 77, repository: { owner: { login: "other" }, name: "repo" } },
@@ -450,26 +380,7 @@ test("createInspectionViewerAdapter lists assigned open PRs for the current user
 
   const assigned = await adapter.listAssignedPullRequests({ repo: "owner/repo" });
 
-  assert.deepEqual(seenArgs[0], [
-    "search",
-    "prs",
-    "--assignee",
-    "@me",
-    "--repo",
-    "owner/repo",
-    "--state",
-    "open",
-    "--sort",
-    "updated",
-    "--order",
-    "desc",
-    "--updated",
-    ">=2026-05-18",
-    "--limit",
-    "25",
-    "--json",
-    "number,title,repository,updatedAt,state,isDraft",
-  ]);
+  assert.deepEqual(seenArgs[0], searchOf("assignee:@me", "repo:owner/repo", "state:open", "updated:>=2026-05-18"));
   assert.equal(seenArgs.length, 5);
   assert.deepEqual(assigned, [
     { target: { repo: "other/repo", pr: 77 }, title: "Needs attention PR", updatedAt: null, signal: "attention" },
@@ -477,32 +388,10 @@ test("createInspectionViewerAdapter lists assigned open PRs for the current user
   ]);
 });
 
-test("createInspectionViewerAdapter listAssignedPullRequests reports invalid gh JSON deterministically", async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "inspect-viewer-gh-"));
-
-  try {
-    const fakeGh = path.join(dir, "fake-gh.sh");
-    await writeFile(fakeGh, "#!/bin/sh\nprintf 'not json\n'\n", "utf8");
-    await chmod(fakeGh, 0o755);
-
-    const adapter = createInspectionViewerAdapter({
-      inspectRunImpl: async () => ({ ok: true }),
-    });
-
-    await assert.rejects(
-      () => adapter.listAssignedPullRequests({ repo: "owner/repo", ghCommand: fakeGh }),
-      /Invalid JSON from gh: not json/,
-    );
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-
 test("createInspectionViewerAdapter listAssignedPullRequests wraps malformed repo filters deterministically", async () => {
   const adapter = createInspectionViewerAdapter({
     inspectRunImpl: async () => ({ ok: true }),
-    runGhJsonImpl: async () => {
+    searchImpl: async () => {
       throw new Error("should not reach gh");
     },
   });
@@ -516,7 +405,8 @@ test("createInspectionViewerAdapter listAssignedPullRequests wraps malformed rep
 test("createInspectionViewerAdapter listAssignedPullRequests skips malformed search rows", async () => {
   const adapter = createInspectionViewerAdapter({
     inspectRunImpl: async () => ({ ok: true }),
-    runGhJsonImpl: async (args) => {
+    searchImpl: async (search) => {
+      const args = words(search);
       if (args.includes("changes_requested") || args.includes("failure") || args.includes("pending") || args.includes("approved")) {
         return [];
       }

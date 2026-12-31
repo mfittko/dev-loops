@@ -28,9 +28,7 @@ import {
 import {
   createInspectionViewerAdapter,
   describeRetryAfter,
-  isRateLimitError,
   normalizeInspectionTarget,
-  readRateLimitResetMs,
 } from "../_inspect-run-viewer-adapter.mts";
 import type { InboxEntry } from "../_inspect-run-viewer-adapter.mts";
 import { createSnapshotLoader, runResolverForTarget } from "./snapshot-loader.mts";
@@ -68,7 +66,6 @@ export interface ViewerServerDeps {
   logErrorImpl?: (error: unknown) => void;
   runResolverForTargetImpl?: (target: ViewerTarget, options: { repoRoot?: string; timeoutMs?: number }) => Promise<any>;
   loadDevLoopConfigImpl?: (options: { repoRoot: string }) => Promise<{ config: any; errors?: unknown[] }>;
-  readRateLimitResetMsImpl?: (options: AdapterOptions) => Promise<number | null>;
 }
 
 interface Response {
@@ -373,7 +370,6 @@ export function createInspectRunViewerServer(options: ViewerServerOptions, deps:
   const runResolverForTargetImpl = deps.runResolverForTargetImpl ?? runResolverForTarget;
   // Report read: the read-only viewer must start while settings are broken.
   const loadDevLoopConfigImpl = deps.loadDevLoopConfigImpl ?? loadSettingsForReport;
-  const readRateLimitResetMsImpl = deps.readRateLimitResetMsImpl ?? readRateLimitResetMs;
   const fixedRepo = options.repo === undefined ? null : normalizeCliRepoOption(options.repo);
   const fallbackTarget = options.pr === undefined || options.pr === null || fixedRepo === null
     ? null
@@ -382,8 +378,6 @@ export function createInspectRunViewerServer(options: ViewerServerOptions, deps:
   const supportsAssignedInbox = options.copilotInputPath === undefined && options.reviewerInputPath === undefined;
   const jsonErrorTarget = fallbackTarget ?? { repo: fixedRepo, pr: null };
   const loader = createSnapshotLoader({ adapter, runResolverForTargetImpl, loadDevLoopConfigImpl, logErrorImpl });
-  const RATE_LIMIT_PROBE_TTL_MS = 60 * 1000;
-  let rateLimitResetProbe: { promise: Promise<number | null>; expiresAt: number } | null = null;
 
   const HTML_HEADERS = { "content-type": "text/html; charset=utf-8" };
   async function respondWithFragment(requestPath: string, target: ViewerTarget | null, response: Response) {
@@ -556,28 +550,12 @@ export function createInspectRunViewerServer(options: ViewerServerOptions, deps:
         } catch (error) {
           logErrorImpl(error);
           inboxError = error instanceof Error ? error : new Error(String(error));
-          // A rate-limited operator's first question is "when can I retry?".
-          // The reset moment does not move, so the probe is cached: a rate-limited
-          // viewer must not spend a call per render asking about its own limit.
-          if (isRateLimitError(inboxError)) {
-            // Cache the PROMISE, not the settled value: assigning only after the
-            // await let every concurrent render (two tabs auto-reloading on the
-            // same tick) start its own probe, each spending budget the operator
-            // has already run out of. Same promise-caching rule as every other
-            // cache here.
-            if (rateLimitResetProbe === null || Date.now() > rateLimitResetProbe.expiresAt) {
-              const promise = readRateLimitResetMsImpl({ ...adapterOptions });
-              rateLimitResetProbe = { promise, expiresAt: Date.now() + RATE_LIMIT_PROBE_TTL_MS };
-              promise.catch(() => {
-                if (rateLimitResetProbe?.promise === promise) {
-                  rateLimitResetProbe = null;
-                }
-              });
-            }
-            const retryHint = describeRetryAfter(await rateLimitResetProbe.promise);
-            if (retryHint !== null) {
-              inboxError = new Error(`${inboxError.message} ${retryHint}`);
-            }
+          // A rate-limited operator's first question is "when can I retry?". The refusal carries the
+          // reset time of the answer that failed.
+          const { code, resetAt } = inboxError as Error & { code?: string; resetAt?: string | null };
+          const retryHint = code === "RATE_LIMITED" && resetAt ? describeRetryAfter(Date.parse(resetAt)) : null;
+          if (retryHint !== null) {
+            inboxError = new Error(`${inboxError.message} ${retryHint}`);
           }
           assignedEntries = [];
           scopeSourceEntries = [];

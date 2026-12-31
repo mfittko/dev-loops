@@ -1,12 +1,13 @@
-import { assertGhSuccess, runChild as defaultRunChild } from "../cli/primitives.mts";
+import { runChild as defaultRunChild } from "../cli/primitives.mts";
 import { assertWritableBody, NO_OVERRIDE_BODY_REMEDY, postIssueComment, resolveBodyOrFile, type WriteRuntime } from "./issue-writes.mts";
-import { parseJsonText } from "./review-threads.mts";
+import { readViewer } from "./ci-reads.mts";
+import { getPullRequest, listIssuePullLinks, listIssuePullLinksBatch } from "./ci-issue-transport.mts";
 import { parseRepoSlug, repoSlugEquals } from "./repo-slug.mts";
 import { guardCommentBodyNoIssuePrIds } from "./comment-id-guard.mts";
 import { extractLoneRefsIssue } from "./issue-references.mts";
 import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mts";
 import { classifyOwnership, ownershipNeedsViewerLogin, OWNERSHIP_STATE } from "./ownership-helpers.mts";
-import { readIssueList } from "./issue-reads.mts";
+import { open as openRead, readIssueList, viewIssue } from "./issue-reads.mts";
 import type { Runtime } from "./issue-reads.mts";
 
 type RunChild = typeof defaultRunChild;
@@ -15,6 +16,7 @@ interface GhRunDeps {
   env?: NodeJS.ProcessEnv;
   ghCommand?: string;
   runChild?: RunChild;
+  signal?: AbortSignal;
 }
 
 interface LinkedPrNode {
@@ -31,7 +33,7 @@ interface LinkedPrCandidate {
   createdAtMs: number;
 }
 
-export { open as openRepo, viewIssue, readSubIssues, VIEW_ISSUE_DEFAULT_FIELDS, ISSUE_PARENT_QUERY, buildIssueParentGhArgs } from "./issue-reads.mts";
+export { open as openRepo, viewIssue, readSubIssues, VIEW_ISSUE_DEFAULT_FIELDS, readIssueParent } from "./issue-reads.mts";
 export { createIssue, editIssue, assertWritableBody, NO_OVERRIDE_BODY_REMEDY, postIssueComment, updateIssueComment, addSubIssue, reorderSubIssue } from "./issue-writes.mts";
 
 /**
@@ -128,74 +130,7 @@ export async function listIssues(options: Parameters<typeof readIssueList>[0], r
 
 // ── detect-linked-issue-pr ──────────────────────────────────────────────
 
-const LINKED_PR_NODES_LINES = [
-  "        nodes {",
-  "          __typename",
-  "          ... on ConnectedEvent {",
-  "            createdAt",
-  "            subject {",
-  "              __typename",
-  "              ... on PullRequest {",
-  "                number",
-  "                state",
-  "                url",
-  "                repository { nameWithOwner }",
-  "              }",
-  "            }",
-  "          }",
-  "          ... on CrossReferencedEvent {",
-  "            createdAt",
-  "            willCloseTarget",
-  "            source {",
-  "              __typename",
-  "              ... on PullRequest {",
-  "                number",
-  "                state",
-  "                url",
-  "                repository { nameWithOwner }",
-  "              }",
-  "            }",
-  "          }",
-  "        }",
-];
-
-export const LINKED_ISSUE_PR_QUERY = [
-  "query($owner:String!, $name:String!, $issue:Int!, $after:String) {",
-  "  repository(owner:$owner, name:$name) {",
-  "    issue(number:$issue) {",
-  "      timelineItems(first:100, after:$after, itemTypes:[CONNECTED_EVENT, CROSS_REFERENCED_EVENT]) {",
-  "        pageInfo {",
-  "          hasNextPage",
-  "          endCursor",
-  "        }",
-  ...LINKED_PR_NODES_LINES,
-  "      }",
-  "    }",
-  "  }",
-  "}",
-].join("\n");
-
-function buildLinkedPrQueryArgs({ owner, name, issue, after }: { owner: string; name: string; issue: number; after: string | null }) {
-  const args = [
-    "api",
-    "graphql",
-    "--field",
-    `owner=${owner}`,
-    "--field",
-    `name=${name}`,
-    "-F",
-    `issue=${issue}`,
-    "--field",
-    `query=${LINKED_ISSUE_PR_QUERY}`,
-  ];
-  if (typeof after === "string" && after.length > 0) {
-    args.push("--field", `after=${after}`);
-  }
-  return args;
-}
-
-function readLinkedPrTimelineConnection(payload: any) {
-  const connection = payload?.data?.repository?.issue?.timelineItems;
+function readLinkedPrTimelineConnection(connection: any) {
   if (!connection || typeof connection !== "object") {
     throw new Error("Invalid linked-PR GraphQL payload: missing data.repository.issue.timelineItems");
   }
@@ -295,20 +230,13 @@ export function selectLinkedIssuePr(candidates: LinkedPrCandidate[]) {
   return sorted[0] ?? null;
 }
 
-export async function detectLinkedIssuePr({ repo, issue }: { repo: string; issue: number }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: GhRunDeps = {}) {
-  const { owner, name } = parseRepoSlug(repo);
+export async function detectLinkedIssuePr({ repo, issue }: { repo: string; issue: number }, { env = process.env, signal }: GhRunDeps = {}) {
+  const { client, target } = await openRead(repo, { env, signal });
   const candidates: LinkedPrCandidate[] = [];
   const closedUnmergedCandidates: LinkedPrCandidate[] = [];
   let after: string | null = null;
   while (true) {
-    const result = await runChild(
-      ghCommand,
-      buildLinkedPrQueryArgs({ owner, name, issue, after }),
-      env,
-    );
-    assertGhSuccess(result);
-    const payload = parseJsonText(result.stdout);
-    const { nodes, hasNextPage, endCursor } = readLinkedPrTimelineConnection(payload);
+    const { nodes, hasNextPage, endCursor } = readLinkedPrTimelineConnection(await listIssuePullLinks(client, { ...target, issue, after }));
     for (const node of nodes) {
       const normalizedNode = normalizeLinkedPrNode(node);
       if (!normalizedNode) {
@@ -362,43 +290,28 @@ export async function detectLinkedIssuePr({ repo, issue }: { repo: string; issue
 
 const LINKED_PR_BATCH_CHUNK = 50;
 
-function buildLinkedPrBatchQueryArgs({ owner, name, issues }: { owner: string; name: string; issues: number[] }) {
-  const aliases = issues.map((n) => [
-    `  i${n}: issue(number:${n}) {`,
-    "    timelineItems(first:100, itemTypes:[CONNECTED_EVENT, CROSS_REFERENCED_EVENT]) {",
-    "      pageInfo { hasNextPage }",
-    ...LINKED_PR_NODES_LINES,
-    "    }",
-    "  }",
-  ].join("\n"));
-  const query = ["query($owner:String!, $name:String!) {", "  repository(owner:$owner, name:$name) {", ...aliases, "  }", "}"].join("\n");
-  return ["api", "graphql", "--field", `owner=${owner}`, "--field", `name=${name}`, "--field", `query=${query}`];
-}
-
 // Batched detectLinkedIssuePr: one aliased query per 50 issues. Returns Map<issue, selected open PR number | null>.
-// An errored alias, or a chunk whose stdout carries no `data`, leaves those issues out of the map.
-export async function detectLinkedIssuePrs({ repo, issues }: { repo: string; issues: number[] }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: GhRunDeps = {}) {
-  const { owner, name } = parseRepoSlug(repo);
+// An errored alias, or a chunk whose read fails, leaves those issues out of the map.
+export async function detectLinkedIssuePrs({ repo, issues }: { repo: string; issues: number[] }, { env = process.env, signal }: GhRunDeps = {}) {
+  parseRepoSlug(repo);
   const result = new Map<number, number | null>();
   const validIssues = [...new Set(issues.filter((n) => Number.isInteger(n) && n > 0))];
   for (let start = 0; start < validIssues.length; start += LINKED_PR_BATCH_CHUNK) {
     const chunk = validIssues.slice(start, start + LINKED_PR_BATCH_CHUNK);
-    let payload;
+    let repository;
     try {
-      const out = await runChild(ghCommand, buildLinkedPrBatchQueryArgs({ owner, name, issues: chunk }), env);
-      // gh exits non-zero when one alias errors, but stdout still carries the partial `data`.
-      payload = parseJsonText(out.stdout);
+      const { client, target } = await openRead(repo, { env, signal });
+      repository = await listIssuePullLinksBatch(client, { ...target, issues: chunk });
     } catch {
       continue;
     }
-    const repository = payload?.data?.repository;
     if (!repository || typeof repository !== "object") continue;
     for (const n of chunk) {
       const connection = repository[`i${n}`]?.timelineItems;
       if (!connection) continue;
       if (connection.pageInfo?.hasNextPage) {
         try {
-          result.set(n, (await detectLinkedIssuePr({ repo, issue: n }, { env, ghCommand, runChild })).prNumber);
+          result.set(n, (await detectLinkedIssuePr({ repo, issue: n }, { env, signal })).prNumber);
         } catch {
           // Leave this issue out of the map: it stays inert.
         }
@@ -418,37 +331,45 @@ export async function detectLinkedIssuePrs({ repo, issues }: { repo: string; iss
 
 // ── single-contributor ownership reads ─────────────────────────────────
 
-// Fetch the target's current assignees via `gh`. The viewer login is resolved
+// `runChild` is ignored: callers pass their command context.
+interface OwnershipRead { env?: NodeJS.ProcessEnv; signal?: AbortSignal; runChild?: unknown }
+
+// Fetch the target's current assignees. The viewer login is resolved
 // separately and only when a non-copilot assignee is present, keeping the
 // copilot/empty cases immune to viewer-login resolution failures.
-export async function fetchAssignees(target: { kind: string; number: number | string }, repo: string, { env, runChild }: { env?: NodeJS.ProcessEnv; runChild: RunChild }) {
-  const viewArgs = target.kind === "pr" ? ["pr", "view"] : ["issue", "view"];
-  const result = await runChild("gh", [...viewArgs, String(target.number), "--repo", repo, "--json", "assignees"], env);
-  if (result.code !== 0) {
-    throw new Error(`gh ${viewArgs.join(" ")} ${target.number} failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
+export async function fetchAssignees(target: { kind: string; number: number | string }, repo: string, { env, signal }: OwnershipRead) {
+  const noun = target.kind === "pr" ? "pull request" : "issue";
+  let assignees;
+  try {
+    let view: any;
+    if (target.kind === "pr") {
+      const read = await openRead(repo, { env, signal });
+      view = await getPullRequest(read.client, { ...read.target, pr: Number(target.number), fields: ["assignees"] });
+    } else {
+      view = (await viewIssue({ repo, issue: target.number, fields: "assignees" }, { env, signal })).issue;
+    }
+    assignees = view?.assignees;
+  } catch (error: any) {
+    throw new Error(`Reading the assignees of ${noun} #${target.number} failed: ${error?.message ?? error}; cannot verify ownership — fail closed.`, { cause: error });
   }
-  const payload = JSON.parse(result.stdout);
-  if (!Array.isArray(payload?.assignees)) {
-    throw new Error(`gh ${viewArgs.join(" ")} ${target.number} returned no assignees array; cannot verify ownership — fail closed.`);
+  if (!Array.isArray(assignees)) {
+    throw new Error(`The read of ${noun} #${target.number} returned no assignees array; cannot verify ownership — fail closed.`);
   }
-  return payload.assignees;
+  return assignees;
 }
 
-export async function resolveViewerLogin({ env, runChild }: { env?: NodeJS.ProcessEnv; runChild: RunChild }) {
-  const result = await runChild("gh", ["api", "user"], env);
-  if (result.code !== 0) {
-    throw new Error(
-      `Unable to resolve the current GitHub viewer login (gh api user failed: ${result.stderr.trim() || `exit code ${result.code}`}); cannot verify or claim single-contributor ownership — fail closed. Check \`gh auth status\` and retry.`,
-    );
-  }
+export async function resolveViewerLogin({ env, signal }: OwnershipRead) {
   let login;
   try {
-    login = JSON.parse(result.stdout)?.login;
-  } catch (err: any) {
-    throw new Error(`Unable to parse gh api user output while resolving the viewer login: ${err.message}`);
+    login = (await readViewer({ env, signal }))?.login;
+  } catch (error: any) {
+    throw new Error(
+      `Unable to resolve the current GitHub viewer login (the viewer read failed: ${error?.message ?? error}); cannot verify or claim single-contributor ownership — fail closed. Check \`gh auth status\` and retry.`,
+      { cause: error },
+    );
   }
   if (typeof login !== "string" || login.length === 0) {
-    throw new Error("gh api user returned no login; cannot verify or claim single-contributor ownership — fail closed.");
+    throw new Error("The viewer read returned no login; cannot verify or claim single-contributor ownership — fail closed.");
   }
   return login;
 }
@@ -461,12 +382,12 @@ export async function resolveViewerLogin({ env, runChild }: { env?: NodeJS.Proce
  * classifies the issue as Copilot-owned also when a human is co-assigned, as
  * in the startup ownership gate: no refusal and no viewer login read.
  */
-export async function assertIssuePromotable({ issueNumber, repo, env, runChild }: { issueNumber: number; repo: string; env?: NodeJS.ProcessEnv; runChild: RunChild }) {
-  const assignees = await fetchAssignees({ kind: "issue", number: issueNumber }, repo, { env, runChild });
+export async function assertIssuePromotable({ issueNumber, repo, env, signal }: { issueNumber: number; repo: string } & OwnershipRead) {
+  const assignees = await fetchAssignees({ kind: "issue", number: issueNumber }, repo, { env, signal });
   if (assignees.some((a: any) => typeof a?.login !== "string" || a.login.length === 0)) {
     throw new Error(`QUEUE-NEXT-UP-OWNERSHIP: issue #${issueNumber} has assignees without a login; cannot verify ownership — fail closed.`);
   }
-  const viewerLogin = ownershipNeedsViewerLogin(assignees) ? await resolveViewerLogin({ env, runChild }) : null;
+  const viewerLogin = ownershipNeedsViewerLogin(assignees) ? await resolveViewerLogin({ env, signal }) : null;
   const ownership = classifyOwnership(assignees, viewerLogin);
   if (ownership.state === OWNERSHIP_STATE.ASSIGNED_TO_OTHER) {
     throw Object.assign(

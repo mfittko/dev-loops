@@ -28,9 +28,11 @@
  * recorded fact, not a second refinedness detector.
  */
 
+import "../config/gh-settings.mts"; // request pacing for the spec-change read
 import { trimmedOrNull } from "./normalize.mts";
 import { findOperatorOwnedLineRefusal } from "../github/operator-owned-lines.mts";
 import { parseRepoSlugParts } from "../github/repo-slug.mts";
+import { readSpecChangeNode } from "../github/issue-reads.mts";
 import { detectIssueRefinementArtifact } from "./issue-refinement-artifact.mts";
 import { extractSection, stripFencedCode } from "./markdown-sections.mts";
 
@@ -205,33 +207,8 @@ function commentsThroughOf(body: string | null) {
   return Math.min(...lines.map(([, value]) => (ISO_TIMESTAMP.test(value) ? timestampOrNull(value) : null) ?? Number.NEGATIVE_INFINITY));
 }
 
-// shortcut: reads the last 100 comments only; a window with no results comment but older comments fails closed (changed), page the connection if that false positive becomes common.
-const SPEC_CHANGE_FACTS_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issueOrPullRequest(number:$number){
-... on Issue { body lastEditedAt comments(last:100) { pageInfo { hasPreviousPage } nodes { body createdAt } } }
-... on PullRequest { body lastEditedAt comments(last:100) { pageInfo { hasPreviousPage } nodes { body createdAt } } }
-}}}`;
-
 /**
- * `gh` args that read an issue or PR body, its GraphQL `lastEditedAt` and its
- * comments with `createdAt`. `gh issue view --json` does not expose `lastEditedAt`.
- *
- * @param {{repo: string, number: number|string}} input
- * @returns {string[]}
- */
-export function buildSpecChangeFactsGhArgs({ repo, number }: { repo: string; number: number | string }): string[] {
-  const { owner, name } = parseRepoSlugParts(repo);
-  return [
-    "api", "graphql",
-    "-f", `query=${SPEC_CHANGE_FACTS_QUERY}`,
-    "-f", `owner=${owner}`,
-    "-f", `name=${name}`,
-    "-F", `number=${number}`,
-    "--jq", ".data.repository.issueOrPullRequest",
-  ];
-}
-
-/**
- * Normalize the `buildSpecChangeFactsGhArgs` output node. Pure.
+ * Normalize the node of the spec-change read. Pure.
  *
  * @param {unknown} node
  * @returns {{body: string, lastEditedAt: string|null, commentsTruncated: boolean, comments: Array<{body?: string, createdAt?: string}>}}
@@ -250,27 +227,22 @@ export function parseSpecChangeFacts(node: any): { body: string; lastEditedAt: s
 }
 
 /**
- * Run `buildSpecChangeFactsGhArgs` through an injected async `runChild`
- * (`{code, stdout, stderr}`) and parse the result. A failed or unparseable
- * read throws with code `GH_API_ERROR`.
+ * The spec-change facts of one issue or pull request: its body, its GraphQL `lastEditedAt` and its comments
+ * with `createdAt`. A failed or unreadable read throws with code `GH_API_ERROR`; a typed refusal keeps its code.
  */
-export async function fetchSpecChangeFacts({ repo, number, env, runChild }: {
+export async function fetchSpecChangeFacts({ repo, number, env, signal }: {
   repo: string;
   number: number | string;
-  env?: object;
-  runChild: Function;
+  env?: NodeJS.ProcessEnv;
+  signal?: AbortSignal;
 }) {
-  // Unchecked cast: `runPickupRefinementGate` declares `env: object` and `runChild: Function`, and its callers
-  // pass `process.env` and a `runChild` of this signature.
-  const result = await (runChild as (command: string, args: string[], env?: object) => Promise<{ code: number; stdout: string; stderr?: string }>)("gh", buildSpecChangeFactsGhArgs({ repo, number }), env);
-  if (result.code !== 0) {
-    const detail = result.stderr?.trim() || `exit code ${result.code}`;
-    throw Object.assign(new Error(`gh api graphql failed: ${detail}`), { code: "GH_API_ERROR" });
-  }
+  // A malformed repository is refused as itself, not as a failed read.
+  parseRepoSlugParts(repo);
   try {
-    return parseSpecChangeFacts(JSON.parse(result.stdout));
-  } catch {
-    throw Object.assign(new Error("gh api graphql returned invalid JSON"), { code: "GH_API_ERROR" });
+    return parseSpecChangeFacts(await readSpecChangeNode({ repo, number }, { env, signal }));
+  } catch (error: any) {
+    if (error?.code) throw error;
+    throw Object.assign(new Error(`The spec-change read of #${number} failed: ${error?.message ?? error}`, { cause: error }), { code: "GH_API_ERROR" });
   }
 }
 

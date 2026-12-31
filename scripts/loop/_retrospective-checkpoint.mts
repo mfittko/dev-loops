@@ -1,12 +1,11 @@
 // The retrospective checkpoint (RETRO-GATE-FAIL-CLOSED): the durable record, its recency against merges on
-// the base branch, and the bounded synchronous `gh` read that startup shares with it.
+// the base branch, and the bounded GitHub read that startup shares with it.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { resolveWorkflowConfig } from "@dev-loops/core/config";
 import { resolveBaseBranch } from "../lib/git-delta.mts";
-import { ghCommandFailed } from "@dev-loops/core/github/gh";
-import { ghSync } from "@dev-loops/core/github/gh-call-log";
+import { createGitHubClient, listCommitPullRequests } from "@dev-loops/core/github/rest-reads";
 import { detectRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { normalizeCheckpointCycleIdentity, resolveCheckpointStateFromArtifact } from "@dev-loops/core/loop/public-dev-loop-routing";
 import { gitEnvNoDirOverrides, resolveMainWorktreeRoot } from "./_repo-root-resolver.mts";
@@ -37,46 +36,15 @@ export function resolveCheckpointRepoRoot(cwd: string) {
   return resolveMainWorktreeRoot(cwd);
 }
 
-// Bounds every synchronous `gh` call of startup and of this file (including the
-// retrospective-completion query) so a hung/offline `gh` can never block
-// startup indefinitely — it fails (and callers treat that as a normal `gh`
-// failure) after this timeout instead of hanging forever.
+// Bounds each short read of startup and of this file, so a hung or offline GitHub can never block
+// startup: the read fails after this time.
 export const GH_CALL_TIMEOUT_MS = 10000;
-
-export function ghJson(args: string[], cwd: string, env: NodeJS.ProcessEnv = process.env) {
-  try {
-    const stdout = ghSync(args, {
-      cwd,
-      env,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: GH_CALL_TIMEOUT_MS,
-      // Default 1 MiB overflows on 100 long comment bodies (spec-change facts read).
-      maxBuffer: 16 * 1024 * 1024,
-    });
-    return JSON.parse(String(stdout));
-  } catch (err) {
-    throw ghCommandFailed(err as Parameters<typeof ghCommandFailed>[0]);
-  }
-}
 
 // Bounds the best-effort `git fetch` below so a slow/offline remote can never
 // delay startup indefinitely.
 const RETROSPECTIVE_FETCH_TIMEOUT_MS = 10000;
 
 const COMMIT_ASSOCIATION_MAX_PAGES = 10;
-const COMMIT_ASSOCIATION_QUERY = `query($owner:String!,$name:String!,$oid:String!,$after:String) {
-  repository(owner:$owner,name:$name) {
-    object(expression:$oid) {
-      ... on Commit {
-        associatedPullRequests(first:100,after:$after) {
-          nodes { number state mergedAt baseRefName mergeCommit { oid } }
-          pageInfo { hasNextPage endCursor }
-        }
-      }
-    }
-  }
-}`;
 
 interface AssociationNode {
   number?: number;
@@ -105,7 +73,7 @@ interface AssociationQuery {
   env: NodeJS.ProcessEnv;
 }
 
-function resolveCommitPullRequestsFromGitHub({ repo, commitSha, cwd, env }: AssociationQuery) {
+async function resolveCommitPullRequestsFromGitHub({ repo, commitSha, cwd, env }: AssociationQuery) {
   if (typeof repo !== "string" || repo.trim().length === 0) {
     throw new Error("repository identity is required for commit-to-PR association");
   }
@@ -117,20 +85,9 @@ function resolveCommitPullRequestsFromGitHub({ repo, commitSha, cwd, env }: Asso
   const associations = [];
   let after: string | null = null;
   for (let page = 0; page < COMMIT_ASSOCIATION_MAX_PAGES; page += 1) {
-    const args = [
-      "api", "graphql",
-      "-f", `query=${COMMIT_ASSOCIATION_QUERY}`,
-      "-f", `owner=${owner}`,
-      "-f", `name=${name}`,
-      "-f", `oid=${commitSha}`,
-    ];
-    if (after !== null) args.push("-f", `after=${after}`);
-    const response = ghJson(args, cwd, env);
-    if (Array.isArray(response?.errors) && response.errors.length > 0) {
-      throw new Error("GraphQL commit-to-PR association response contains errors");
-    }
-
-    const connection = response?.data?.repository?.object?.associatedPullRequests;
+    // An answer with errors is thrown by the client.
+    const client = await createGitHubClient({ env, cwd, signal: AbortSignal.timeout(GH_CALL_TIMEOUT_MS) });
+    const connection = await listCommitPullRequests(client, { owner, repo: name, oid: commitSha, after });
     if (!connection || !Array.isArray(connection.nodes) || typeof connection.pageInfo?.hasNextPage !== "boolean") {
       throw new Error("GraphQL commit-to-PR association response is malformed");
     }
@@ -198,7 +155,7 @@ const UNVERIFIABLE_NEWER_MERGE: Readonly<NewerMerge> = Object.freeze({ stale: tr
  * `stale: true` is the fail-closed outcome; `pending` names the qualifying
  * merge when one is identified, `reason` is set when the lookup is unverifiable.
  */
-export function inspectNewerMergeSinceCheckpoint({
+export async function inspectNewerMergeSinceCheckpoint({
   mergeCommit,
   baseBranch,
   cwd,
@@ -214,7 +171,7 @@ export function inspectNewerMergeSinceCheckpoint({
   env?: NodeJS.ProcessEnv;
   resolveCommitPullRequests?: (query: AssociationQuery) => unknown;
   fetch?: boolean;
-}): NewerMerge {
+}): Promise<NewerMerge> {
   try {
     if (fetch) execFileSync("git", ["fetch", "origin", baseBranch], {
       cwd,
@@ -257,7 +214,7 @@ export function inspectNewerMergeSinceCheckpoint({
   for (const commitSha of candidateCommits) {
     let associations;
     try {
-      associations = resolveCommitPullRequests({ repo, commitSha, cwd, env });
+      associations = await resolveCommitPullRequests({ repo, commitSha, cwd, env });
       if (!Array.isArray(associations)) return UNVERIFIABLE_NEWER_MERGE;
     } catch {
       return UNVERIFIABLE_NEWER_MERGE;
@@ -319,13 +276,13 @@ export function inspectNewerMergeSinceCheckpoint({
  * `unreadable`/`malformed` for a broken file, or null when it is absent; `checkpointState` is the
  * mapped state after the recency check.
  */
-export function resolvePendingRetrospectives({ config, cwd, env = process.env, resolveHasNewerMerge = inspectNewerMergeSinceCheckpoint, fetch = true }: {
+export async function resolvePendingRetrospectives({ config, cwd, env = process.env, resolveHasNewerMerge = inspectNewerMergeSinceCheckpoint, fetch = true }: {
   fetch?: boolean;
   config: Parameters<typeof resolveWorkflowConfig>[0];
   cwd: string;
   env?: NodeJS.ProcessEnv;
-  resolveHasNewerMerge?: (params: Parameters<typeof inspectNewerMergeSinceCheckpoint>[0]) => NewerMerge | boolean;
-}): { checkpointState: string | undefined; recordedState?: string | null; pendingRetrospectives: PendingRetrospective[] } {
+  resolveHasNewerMerge?: (params: Parameters<typeof inspectNewerMergeSinceCheckpoint>[0]) => Promise<NewerMerge | boolean> | NewerMerge | boolean;
+}): Promise<{ checkpointState: string | undefined; recordedState?: string | null; pendingRetrospectives: PendingRetrospective[] }> {
   if (resolveWorkflowConfig(config, "requireRetrospective") !== true) {
     return { checkpointState: undefined, pendingRetrospectives: [] };
   }
@@ -356,7 +313,7 @@ export function resolvePendingRetrospectives({ config, cwd, env = process.env, r
         // lookups or discharge a cycle here.
         staleness = { stale: true, pending: null, reason: "checkpoint_foreign_repo" };
       } else {
-        const inspected = resolveHasNewerMerge({
+        const inspected = await resolveHasNewerMerge({
           mergeCommit: identity.mergeCommit,
           baseBranch: resolveBaseBranch(config, { cwd }),
           cwd,

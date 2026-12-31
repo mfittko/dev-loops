@@ -4,5 +4,6 @@ export {
   listPullRequestCommits, listPullRequestFiles, listPullRequests, listRulesetsPage, listRunJobsPage, listTimelinePage,
   listWorkflowRuns, searchIssues, listAllIssueComments, listIssueCommentRows, listPullRequestReviews, listReviewThreads,
   getPullRequest, getPullRequestGateFacts, getReviewComment,
-  listOpenMilestoneIssues,
+  listOpenMilestoneIssues, listPullRequestReviewsPage, listReviewCommentsPage,
+  getPullRequestHeadSha, listCommitPullRequests, searchPullRequests,
 } from "@dev-loops/gh-wire";

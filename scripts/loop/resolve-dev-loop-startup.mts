@@ -4,7 +4,7 @@ import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveAuthoritativeStartupResumeBundle } from "@dev-loops/core/loop/public-dev-loop-routing";
-import { GH_CALL_TIMEOUT_MS, ghJson, inspectNewerMergeSinceCheckpoint, resolvePendingRetrospectives } from "./_retrospective-checkpoint.mts";
+import { GH_CALL_TIMEOUT_MS, inspectNewerMergeSinceCheckpoint, resolvePendingRetrospectives } from "./_retrospective-checkpoint.mts";
 import { WORKTREE_LIST_FAILED, WORKTREE_REFUSALS } from "./_worktree-refusals.mts";
 import { ensureLaneRunContext, refreshRunContextHeartbeat, resolveNativeCodexContext, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
@@ -34,7 +34,8 @@ import {
   classifyOwnership,
   ownershipNeedsViewerLogin,
 } from "@dev-loops/core/github/ownership-helpers";
-import { buildIssueParentGhArgs, editIssue, keepSameRepoClosingRefs, parseIssueParent, selectPrClosingIssue, viewIssue } from "@dev-loops/core/github/issue-ops";
+import { editIssue, keepSameRepoClosingRefs, parseIssueParent, readIssueParent, selectPrClosingIssue, viewIssue } from "@dev-loops/core/github/issue-ops";
+import { readViewer } from "@dev-loops/core/github/ci-reads";
 import { claimRunnerOwnership, releaseRunnerOwnership, RUNNER_OWNERSHIP_ERROR } from "./_pr-runner-coordination.mts";
 import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.mts";
 import { closingRefs } from "./_slice-linkage.mts";
@@ -52,9 +53,8 @@ import {
   GRILL_STATE,
   buildGrillFactsSnapshot,
   SPEC_CHANGED_SINCE_GRILL_REASON,
-  buildSpecChangeFactsGhArgs,
+  fetchSpecChangeFacts,
   interpretRefinementGrillState,
-  parseSpecChangeFacts,
 } from "@dev-loops/core/loop/refinement-grill-state";
 import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 import { enqueueBoardItem } from "../github/create-pr.mts";
@@ -523,8 +523,11 @@ function cliLauncher(root: string, env: Env) {
   return resolveRuntimeHarness(env) === "claude" ? `dev-loops-run --repo-root ${root} cli/index.mjs` : "dev-loops";
 }
 // Adds the same-repository sub-issue parent to a target that binds an issue. Informational only: no authority.
-function attachParentIssue(target: TargetLike, repo: string, repoRoot: string, env: Env) {
-  const parentIssue = parseIssueParent(ghJson(buildIssueParentGhArgs({ repo, number: target.issue! }), repoRoot, env), repo);
+async function attachParentIssue(target: TargetLike, repo: string, env: Env) {
+  const answer = await readIssueParent({ repo, number: target.issue! }, ghRuntime(env, GH_CALL_TIMEOUT_MS)).catch((error) => {
+    throw new Error(`Reading the parent of issue #${target.issue} failed: ${error?.message ?? error}`, { cause: error });
+  });
+  const parentIssue = parseIssueParent(answer, repo);
   if (parentIssue !== null) target.parentIssue = parentIssue;
 }
 function mapGhState(ghState: unknown) {
@@ -561,19 +564,19 @@ function buildNeedsReconcileStartupResult(bundle: BundleLike, nextAction: string
 // verify OR claim ownership at all, so it fails closed with its own distinct
 // reason rather than falling back to a default.
 type ViewerLoginMemo = { login: string | null };
-function resolveViewerLogin(memo: ViewerLoginMemo, cwd: string, env: Env): string {
+async function resolveViewerLogin(memo: ViewerLoginMemo, env: Env): Promise<string> {
   if (memo.login !== null) return memo.login;
   let login;
   try {
-    login = ghJson(["api", "user"], cwd, env)?.login;
+    login = (await readViewer(ghRuntime(env, GH_CALL_TIMEOUT_MS)))?.login;
   } catch (err) {
     throw new Error(
-      `Unable to resolve the current GitHub viewer login (gh api user failed: ${err instanceof Error ? err.message : String(err)}); cannot verify or claim single-contributor ownership — fail closed, do not start. Check \`gh auth status\` and retry.`,
+      `Unable to resolve the current GitHub viewer login (the viewer read failed: ${err instanceof Error ? err.message : String(err)}); cannot verify or claim single-contributor ownership — fail closed, do not start. Check \`gh auth status\` and retry.`,
     );
   }
   if (typeof login !== "string" || login.length === 0) {
     throw new Error(
-      "gh api user returned no login; cannot verify or claim single-contributor ownership — fail closed, do not start.",
+      "The viewer read returned no login; cannot verify or claim single-contributor ownership — fail closed, do not start.",
     );
   }
   memo.login = login;
@@ -583,8 +586,8 @@ function resolveViewerLogin(memo: ViewerLoginMemo, cwd: string, env: Env): strin
 // a non-copilot assignee is present (keeps the copilot flow and the genuinely
 // empty-assignees case immune to viewer-login resolution failures).
 type Assignees = Parameters<typeof classifyOwnership>[0];
-function resolveOwnershipState(assignees: Assignees, memo: ViewerLoginMemo, cwd: string, env: Env) {
-  const viewerLogin = ownershipNeedsViewerLogin(assignees) ? resolveViewerLogin(memo, cwd, env) : null;
+async function resolveOwnershipState(assignees: Assignees, memo: ViewerLoginMemo, env: Env) {
+  const viewerLogin = ownershipNeedsViewerLogin(assignees) ? await resolveViewerLogin(memo, env) : null;
   return classifyOwnership(assignees, viewerLogin);
 }
 /** The start facts that routing never reads. */
@@ -777,7 +780,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
     // The UX refinement is part of the grill, so it runs on an issue whose grill is not clean and reads no grill state.
     if (!uxRefine) {
       try {
-        const facts = parseSpecChangeFacts(ghJson(buildSpecChangeFactsGhArgs({ repo, number: issue }), repoRoot, env));
+        const facts = await fetchSpecChangeFacts({ repo, number: issue, env, signal: AbortSignal.timeout(GH_CALL_TIMEOUT_MS) });
         issueBody = facts.body;
         const snapshot = buildGrillFactsSnapshot({
           body: facts.body,
@@ -857,11 +860,11 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
     // regardless of strategy — resolveAuthoritativeStartupResumeBundle itself
     // never shells out, so this peek costs no extra gh calls.
     // The parent read runs before any claim write, so a failed read leaves no assignment. A grill stop starts no unit and reads no parent.
-    if (!issueReadinessReason) attachParentIssue(result.currentState.target, repo, repoRoot, env);
+    if (!issueReadinessReason) await attachParentIssue(result.currentState.target, repo, env);
     if (!ownershipGateBypassed(env)) {
       const peekedStrategy = resolveAuthoritativeStartupResumeBundle(result).selectedStrategy ?? "none";
       if (ownershipGateAppliesToStrategy(peekedStrategy)) {
-        const ownership = resolveOwnershipState(assignees, viewerLoginMemo, repoRoot, env);
+        const ownership = await resolveOwnershipState(assignees, viewerLoginMemo, env);
         // A grill stop keeps the foreign-owner refusal and skips the claim write and the unassigned refusal.
         if (issueReadinessReason && ownership.state !== OWNERSHIP_STATE.ASSIGNED_TO_OTHER) return result;
         // --claim only claims an OPEN issue; the extra state read runs only
@@ -964,7 +967,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
     },
   };
   // The parent read runs before any claim write, so a failed read leaves no assignment.
-  if (closingIssue !== null) attachParentIssue(result.currentState.target, repo, repoRoot, env);
+  if (closingIssue !== null) await attachParentIssue(result.currentState.target, repo, env);
   // Scoped single-contributor ownership gate (ADR 0042): peek the strategy
   // the pure routing evaluator would select for this canonical state
   // (review/ui_review for their explicit selectors, one of the
@@ -977,7 +980,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
   if (!ownershipGateBypassed(env)) {
     const peekedStrategy = resolveAuthoritativeStartupResumeBundle(result).selectedStrategy ?? "none";
     if (ownershipGateAppliesToStrategy(peekedStrategy)) {
-      const prOwnership = resolveOwnershipState(prAssignees, viewerLoginMemo, repoRoot, env);
+      const prOwnership = await resolveOwnershipState(prAssignees, viewerLoginMemo, env);
       const reviewRouteHint = ` For a read-only review that needs no ownership, use: dev-loops loop startup --pr ${pr} --review`;
       // A PR whose linked issue is foreign-owned is foreign too — the issue
       // owner owns the whole loop. This only checks for a FOREIGN linked
@@ -1002,7 +1005,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
             }
             continue;
           }
-          const linkedIssueOwnership = resolveOwnershipState(linkedIssueAssignees, viewerLoginMemo, repoRoot, env);
+          const linkedIssueOwnership = await resolveOwnershipState(linkedIssueAssignees, viewerLoginMemo, env);
           if (linkedIssueOwnership.state === OWNERSHIP_STATE.ASSIGNED_TO_OTHER) {
             throw new Error(
               `PR #${pr}'s linked issue #${linkedIssueNumber} is assigned to ${linkedIssueOwnership.foreignLogins.join(", ")}, not the current viewer; the issue owner owns the whole loop — fail closed, do not continue. Have the owner unassign it, or pick a different item.${reviewRouteHint}`,
@@ -1340,7 +1343,7 @@ interface BuildOptions {
   /** false for a read-only start: the retrospective check reads the present remote refs. */
   fetch?: boolean;
 }
-export function buildResolveDevLoopStartupResult(input: StartupInput | null | undefined, {
+export async function buildResolveDevLoopStartupResult(input: StartupInput | null | undefined, {
   adapter = createPiAdapter(),
   env,
   cwd,
@@ -1349,7 +1352,7 @@ export function buildResolveDevLoopStartupResult(input: StartupInput | null | un
   claim = false,
   resolveHasNewerMerge = inspectNewerMergeSinceCheckpoint,
   fetch = true,
-}: BuildOptions = {}): StartupResult {
+}: BuildOptions = {}): Promise<StartupResult> {
   const effectiveEnv = env ?? adapter.getEnv();
   const effectiveCwd = cwd ?? adapter.getCwd();
   // A configured workflow.baseBranch is surfaced in the worktree nextAction
@@ -1393,7 +1396,7 @@ export function buildResolveDevLoopStartupResult(input: StartupInput | null | un
   // A missing checkpoint no longer blocks routing: it is reported as a typed
   // obligation the orchestrator dispatches in parallel, and merge-pr enforces
   // it fail-closed at merge time (ADR 0125).
-  const { checkpointState, pendingRetrospectives } = resolvePendingRetrospectives({
+  const { checkpointState, pendingRetrospectives } = await resolvePendingRetrospectives({
     config,
     cwd: effectiveCwd,
     env: effectiveEnv,
@@ -1717,7 +1720,7 @@ async function operate(options: Args, context: CommandContext & Seams): Promise<
   // The read-only form is --no-reconcile or the inspection bypass: no lane heartbeat, no board write and no git fetch. With --claim it is a start.
   const readOnly = !options.claim && (options.reconcile === false || ownershipGateBypassed(adapter.getEnv()));
   if (!readOnly) try { refreshRunContextHeartbeat({ env: adapter.getEnv(), cwd: sessionCwd }); } catch { /* best-effort lane heartbeat (#1963) */ }
-  let result = withClaimRunContext(buildResolveDevLoopStartupResult(input, {
+  let result = withClaimRunContext(await buildResolveDevLoopStartupResult(input, {
     asyncStartMode: asyncStartMode as string,
     adapter,
     config: devLoopConfig,
