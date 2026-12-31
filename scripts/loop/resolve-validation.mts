@@ -196,7 +196,7 @@ interface PathSelection {
 
 // Chooses the run from facts the caller read. Without `selected` the request's own profile and suites apply.
 // A selection of full-repository validation or of no gate suite runs the full-repository profile; a PR cannot narrow it.
-export function selectValidationRun(request: Request, { mode, fullCommand, hasPackageJson, selected, scripts }: { mode: Validation["mode"]; fullCommand: Validation["fullCommand"]; hasPackageJson: boolean; selected?: PathSelection; scripts: Record<string, string> }) {
+function selectValidationRun(request: Request, { mode, fullCommand, hasPackageJson, selected, scripts }: { mode: Validation["mode"]; fullCommand: Validation["fullCommand"]; hasPackageJson: boolean; selected?: PathSelection; scripts: Record<string, string> }) {
   let run = request;
   if (selected) {
     // Under auto, local mode with package.json selects targeted only when the gate suites classify as targeted; a throw (suite missing from package.json) counts as not targeted.

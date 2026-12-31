@@ -280,7 +280,7 @@ const PR_TITLE_READ_TIMEOUT_MS = 10_000;
 // ends on its own time limit, so the CLI process can exit some seconds later.
 // DEVLOOPS_SKIP_PR_TITLE_READ=1 skips the read (hermetic tests).
 export async function defaultReadPrTitle(
-  { repo, pr }: { repo: string; pr?: number },
+  { repo, pr }: { repo: string; pr: number },
   env: NodeJS.ProcessEnv = process.env,
   { read: viewTitle = viewPr, timeoutMs = PR_TITLE_READ_TIMEOUT_MS }: { read?: typeof viewPr; timeoutMs?: number } = {},
 ) {
@@ -288,8 +288,7 @@ export async function defaultReadPrTitle(
   let timer;
   const timeout = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); });
   try {
-    // cast (`pr!`): without a number the read fails, and the title is null.
-    const read = viewTitle({ repo, pr: pr!, fields: "title" }, { env, signal: AbortSignal.timeout(timeoutMs) }).then(({ pr: view }) => view.title).catch(() => null);
+    const read = viewTitle({ repo, pr, fields: "title" }, { env, signal: AbortSignal.timeout(timeoutMs) }).then(({ pr: view }) => view.title).catch(() => null);
     return await Promise.race([read, timeout]);
   } finally {
     clearTimeout(timer);
@@ -306,7 +305,7 @@ export async function buildValidationArtifact(
   { repo, pr, gate, headSha, suites, tmpRoot }: { repo: string; pr: number; gate: string; headSha: string; suites: readonly string[]; tmpRoot: string },
   { repoRoot, readPrTitle = defaultReadPrTitle, env = process.env }: {
     repoRoot: string;
-    readPrTitle?: (target: { repo: string; pr?: number }, env: NodeJS.ProcessEnv) => unknown;
+    readPrTitle?: (target: { repo: string; pr: number }, env: NodeJS.ProcessEnv) => unknown;
     env?: NodeJS.ProcessEnv;
   },
 ) {
