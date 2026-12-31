@@ -166,13 +166,13 @@ Do not create, read, or update `docs/phases/phase-<n>.md` for the same tracker-b
 
 ## Issue readiness (issues without a linked PR)
 
-For a Copilot-owned issue without a linked PR (`currentState.target.kind=issue`, `ownership=copilot`), orchestration reads readiness and authorization from authoritative issue facts before routing:
+For an issue without a linked PR (`currentState.target.kind=issue`), orchestration reads readiness and authorization from authoritative issue facts before routing:
 
-1. `issueReadiness=needs_clarification` → ask clarification questions and stop; when `issueReadinessReason` is set, follow the startup `nextAction` instead: `provenance_missing`, `simplest_design_missing`, `simplicity_review_missing`, `simplicity_review_counts_mismatch`, `simplicity_review_malformed` and `await_answers` route to a grill (`GRILL-SUBLOOP-SIMPLICITY-REVIEW`) and `spec_change_read_failed` routes to a startup retry (`GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL`)
+1. `issueReadiness=needs_clarification` → for a Copilot-owned issue (`ownership=copilot`), ask clarification questions and stop; for every owner, when `issueReadinessReason` is set, follow the startup `nextAction` instead: `provenance_missing`, `simplest_design_missing`, `simplicity_review_missing`, `simplicity_review_counts_mismatch`, `simplicity_review_malformed` and `await_answers` route to a grill (`GRILL-SUBLOOP-SIMPLICITY-REVIEW`) and `spec_change_read_failed` routes to a startup retry (`GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL`)
 2. `issueReadiness=ready` + `authorization=needs_confirmation` → ask for the confirmation to start the implementation
 3. `issueReadiness=ready` + `authorization=authorized` → normalize the issue, confirm scope, and determine whether an existing PR already exists
 
-Fail closed if the readiness facts are missing or invalid.
+Fail closed if the readiness facts are invalid, or if they are missing for a Copilot-owned issue.
 
 ## Single-contributor ownership gate (resolve-dev-loop-startup)
 

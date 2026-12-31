@@ -532,7 +532,7 @@ function resolveIssueIntakeStep(canonicalState: CanonicalState, issueReadiness: 
         nextAction: `Issue #${issue} is not ready yet; ask focused clarification questions and stop.`,
       };
     }
-  } else if (canonicalState.authorization === DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION) {
+  } else if (issueReadiness === DEV_LOOP_ISSUE_READINESS.READY && canonicalState.authorization === DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION) {
     return {
       routeKind: DEV_LOOP_ROUTE_KIND.ROUTE,
       nextAction: `Authorize the next mutation: start the implementation of issue #${issue} now?`,

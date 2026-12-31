@@ -983,10 +983,10 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
       // owner owns the whole loop. This only checks for a FOREIGN linked
       // issue (not unassigned): the PR's own ownership gate covers the
       // unclaimed case, and an unassigned linked issue is not evidence
-      // anyone else owns it. Copilot-assigned PRs short-circuit: the
-      // Copilot-first flow governs them, and their path stays immune to
-      // viewer-login resolution entirely. Read-only; with --claim it runs
-      // BEFORE the claim write so a refusal leaves no assignment behind.
+      // anyone else owns it. A Copilot assignee short-circuits this check,
+      // so the viewer login is never resolved for it. Read-only; with
+      // --claim it runs BEFORE the claim write so a refusal leaves no
+      // assignment behind.
       const claimNow = claim && prRead && prOwnership.state === OWNERSHIP_STATE.UNASSIGNED;
       const checkLinkedIssues = async ({ strict = false } = {}) => {
         for (const linkedIssueNumber of prOwnership.state === OWNERSHIP_STATE.ASSIGNED_TO_COPILOT ? [] : linkedIssueNumbers) {
