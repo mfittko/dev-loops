@@ -685,8 +685,8 @@ async function runEvidenceOnlyClosePass({ repo, pr, gate, headSha, round, thread
 // An inline draft_gate or pre_approval_gate round has no provenance: it closes a thread only on its own `addressed` record in priorItems,
 // with the posted inline clean verdict at this head, and names the recovery for an act thread it has not recorded as addressed.
 // An act thread of an inline round stays open with no `dispositionFailures` entry only in these cases: the inline ledger verdict
-// is not `clean`; the operator focus file (`closed`) defers or rejects every one of its findings; a finding marker of the thread is
-// malformed; the earlier local ledgers of this gate do not record every finding of the thread as a judge `act` with no `remedyKind`
+// is not `clean`; the operator focus file (`closed`) defers or rejects every one of its findings; the earlier local ledgers
+// of this gate do not record every finding of the thread as a judge `act` with no `remedyKind`
 // at one head other than this head (an entry is missing or ambiguous, or has another disposition or a `remedyKind`);
 // or the thread is recorded as `addressed` and either the newest trusted verdict comment of this gate at this head is not
 // a clean inline one (a converged comment does not count) or no commit of the pull request follows the act head.

@@ -1266,7 +1266,7 @@ function baseFacts(input: ReadFacts) {
     ? { ...fields, reason: `${fields.reason} ${NO_CI_RESULT_ANSWER}` }
     : fields);
   // Every branch result shares these fields; a branch passes only what differs.
-  const result =(fields: Pick<ResultInput, "lifecycleState" | "loopDisposition" | "gateBoundary" | "nextAction" | "reason" | "gateEvidenceNote" | "blockedOn" | "recovery"> & Pick<Remedy, "agentRemedy">) => buildResult({
+  const result = (fields: Pick<ResultInput, "lifecycleState" | "loopDisposition" | "gateBoundary" | "nextAction" | "reason" | "gateEvidenceNote" | "blockedOn" | "recovery"> & Pick<Remedy, "agentRemedy">) => buildResult({
     repo: input.repo ?? null,
     pr: Number.isInteger(input.pr) ? input.pr! : null,
     currentHeadSha,
