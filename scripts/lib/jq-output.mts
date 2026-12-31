@@ -382,6 +382,12 @@ export function emitResult(
   return ok ? 0 : 1;
 }
 
+// The exit code that emitResult gives for a result, with no output: a command refuses its output selector before it writes state.
+export function outputStatus(result: unknown, { jq, silent, fields }: OutputOptions) {
+  const sink = { write: () => {} };
+  return emitResult(result, { jq, silent, fields, stdout: sink, stderr: sink });
+}
+
 // The options every command on runCommandCli has: `--help=<value>` is refused, `--silent=<value>` still means silent.
 export const COMMAND_OPTIONS: {
   help: { type: "boolean"; short: string; inline: "refuse" };

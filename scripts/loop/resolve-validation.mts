@@ -98,8 +98,7 @@ export function parseResolveValidationArgs(argv: string[]): Partial<Request> & O
   if (profile === "targeted" && !hasSuite) throw new Error("targeted profile requires an explicit --suite");
   // The verify suite is a placeholder for auto; the resolver replaces it with the selection.
   if (profile !== "targeted" && !hasSuite) args.push("--suite", "verify");
-  // cast: the untyped parser infers its empty defaults.
-  const options = parseRunGateValidationCliArgs(args) as unknown as Omit<Request, "profile" | "base"> & OutputOptions;
+  const options = parseRunGateValidationCliArgs(args);
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(options.headSha)) throw new Error("--head-sha must be a full 40- or 64-character SHA");
   if (profile === "full-repository" && options.suites.join(",") !== "verify") {
     throw new Error("full-repository profile requires the single verify suite");

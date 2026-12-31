@@ -2,11 +2,12 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { exitCodeOf, spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
+import { exitCodeOf, runForCode, spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
 import { claimRunnerOwnership, handoffRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mts";
 import { ROUTINE_BOUNDARY_CAP, ROUTINE_NEXT_ACTIONS, validateCoordinatorHandback } from "../../scripts/loop/_coordinator-handback.mts";
 import { runCli as handbackCli } from "../../scripts/loop/validate-coordinator-handback.mts";
-import { renderCoordinatorWorkOrder, runCli as emitCli } from "../../scripts/loop/emit-coordinator-work-order.mts";
+import { runCli as emitCli } from "../../scripts/loop/emit-coordinator-work-order.mts";
+import { renderCoordinatorWorkOrder } from "../../scripts/github/_coordinator-work-order.mts";
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 
 const sink = () => ({ text: "", write(chunk) { this.text += String(chunk); return true; } });
@@ -161,7 +162,7 @@ test("AC2 the emitted fresh coordinator brief derives state and embeds no head S
     }));
     const stdout = sink();
     const stderr = sink();
-    assert.equal(await emitCli(["--input", input, "--repo", "owner/repo"], { stdout, stderr }), 0, stderr.text);
+    assert.equal(await runForCode(emitCli, ["--input", input, "--repo", "owner/repo"], { stdout, stderr }), 0, stderr.text);
     const { workOrder } = JSON.parse(stdout.text);
     const ref = `${MAIN}#${ID}`;
     assert.deepEqual(workOrder.ruleReferences.stateDerivation, [ref]);

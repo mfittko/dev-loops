@@ -10,7 +10,7 @@ import { runCli } from "../../scripts/loop/emit-gate-coordinator-work-order.mts"
 import { buildSourceTemplate, registerRoleTemplate } from "../../scripts/github/_role-template.mts";
 import { CONTRACT_FILE, CONTRACT_PINS } from "../../scripts/loop/gate-runbook.mts";
 import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mts";
-import { addLocalOrigin, ensureTrustConfigCheckout, initGitFixture, runGitFixture, useGhBridge } from "../_helpers.mjs";
+import { addLocalOrigin, ensureTrustConfigCheckout, initGitFixture, runForCode, runGitFixture, useGhBridge } from "../_helpers.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const EMIT = path.join(ROOT, "scripts/loop/emit-gate-coordinator-work-order.mts");
@@ -43,7 +43,7 @@ const emitIn = async (root, args = ARGS, { run, ...runtime } = {}) => {
   // The PR read answers from the case's `gh` stub.
   if (run) useGhBridge(run);
   let stdout = "";
-  const code = await runCli(args, { cwd: root, stdout: { write: (text) => { stdout += text; } }, stderr: { write: () => {} }, ...runtime });
+  const code = await runForCode(runCli, args, { cwd: root, stdout: { write: (text) => { stdout += text; } }, stderr: { write: () => {} }, ...runtime });
   return { code, body: JSON.parse(stdout.split("\n")[0]) };
 };
 
