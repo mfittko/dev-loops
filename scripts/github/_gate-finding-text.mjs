@@ -2,6 +2,7 @@
 // cuts, per-field caps, the filler-phrase lint, and the same-defect merge
 // rule. Everything here works on raw reviewer text, before any sanitizer runs.
 
+import { createHash } from "node:crypto";
 import { resolveFindingFile, severityRank } from "@dev-loops/core/loop/gate-fanin";
 
 // Per-field caps in characters. The problem cap is the summary bound. The
@@ -115,6 +116,17 @@ export function lintFillerPhrases(text) {
 // lowercase, every non-alphanumeric run collapsed to one space, trimmed.
 export function normalizeFindingSummary(summary) {
   return String(summary).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+// 16-hex sha256 over path + normalized summary. Line is deliberately excluded
+// (it drifts across heads); angle/severity are excluded (a cross-gate or
+// cross-severity re-raise of the same underlying finding must still dedupe).
+// files[0] is trimmed here too (readGateFindingsLedger also normalizes it)
+// for any other caller of this function.
+export function fingerprintFinding(finding) {
+  const filePath = Array.isArray(finding.files) && finding.files.length > 0 ? String(finding.files[0]).trim() : "";
+  const normalizedSummary = normalizeFindingSummary(finding.summary);
+  return createHash("sha256").update(`${filePath}|${normalizedSummary}`).digest("hex").slice(0, 16);
 }
 
 // Same-defect rule for the pre-post merge. Two findings merge only when ALL of:

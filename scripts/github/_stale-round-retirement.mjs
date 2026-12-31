@@ -2,7 +2,7 @@ import { access, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { baseAngleName, listOpenActItems, normalizeSeverity, validateAngleResult } from "@dev-loops/core/loop/gate-fanin";
-import { fingerprintFinding } from "./_gate-finding-surface.mjs";
+import { fingerprintFinding } from "./_gate-finding-text.mjs";
 import { isDeltaBodyItem } from "@dev-loops/core/loop/fixer-disposition";
 import { claimRetainedRound, nextRetainedPath, readSealed } from "./_gate-artifact-seal.mjs";
 import { readEmitPlan, retireGateRound } from "./retire-gate-round.mjs";
