@@ -81,11 +81,25 @@ test("issue-intake follow-up has one wait-tools owner and a watch-procedure rout
     rawTarget === "../docs/wait-watch-procedure.md"));
 });
 
-test("issue-intake surface names the resume states, the draft wrapper and the merge-authorization stop", async () => {
+test("procedures name the next step of each situation without a Copilot intake", async () => {
+  const [intake, followup, graph, waitWatch] = await Promise.all([
+    readRepo(INTAKE_PATH),
+    readRepo("skills/copilot-pr-followup/SKILL.md"),
+    readRepo("skills/docs/copilot-loop-state-graph.md"),
+    readRepo("skills/docs/wait-watch-procedure.md"),
+  ]);
+  assert.match(intake, /assigned to Copilot and has no linked PR: ask the operator to remove the assignment, or to start again when the PR exists/);
+  assert.match(intake, /hasPriorClosedUnmergedPr.*: ask the operator before new work starts/);
+  for (const doc of [followup, graph]) {
+    assert.match(doc, /--remove-assignee copilot-swe-agent[\s\S]{0,200}`draftStart` for a draft and `readyStart` for a ready PR/);
+  }
+  assert.match(waitWatch, /`--input`.*Do not wait\. Run .*loop startup --issue <n>` and follow its answer/);
+});
+
+test("issue-intake surface names local isolation, the draft wrapper and the merge-authorization stop", async () => {
   const content = await readIssueIntakeSurface();
   assertRuleOwned("FACADE-BOOTSTRAP-ISOLATED-WORKTREE-CONTINUATION", PUBLIC_CONTRACT_PATH);
-  assert.match(content, /linked_pr_ready_for_followup[\s\S]*FACADE-BOOTSTRAP-ISOLATED-WORKTREE-CONTINUATION/);
-  assert.match(content, /waiting_for_initial_copilot_implementation/);
+  assert.match(content, /requiresLocalIsolation=true[\s\S]*FACADE-BOOTSTRAP-ISOLATED-WORKTREE-CONTINUATION/);
   assertRuleOwned("OPS-DRAFT-FIRST-PR", "skills/docs/copilot-loop-operations.md");
   assert.match(content, /OPS-DRAFT-FIRST-PR/);
   assert.match(content, /node <dev-loops-package-root>\/scripts\/github\/create-pr\.mjs --repo <owner\/name> --assignee @me --base <base> --head <head> --title/);
@@ -105,10 +119,7 @@ test("issue-based auto shorthand routes to auto_continue_current and stops for m
   assert.match(publicContract, /`dev-loop --intent auto_continue_current`/);
   assert.match(devLoopSkill, /`auto_continue_current`/);
   assert.match(issueIntakeSkill, /after approval, report `waiting_for_merge_authorization` and stop again/i);
-  for (const id of [
-    "FACADE-BOOTSTRAP-WATCH-ROUTE", "FACADE-BOOTSTRAP-QUIET-NO-EJECT",
-    "FACADE-BOOTSTRAP-FOLLOWUP-REENTRY", "FACADE-BOOTSTRAP-ISOLATED-WORKTREE-CONTINUATION",
-  ]) assertRuleOwned(id, PUBLIC_CONTRACT_PATH);
+  assertRuleOwned("FACADE-BOOTSTRAP-ISOLATED-WORKTREE-CONTINUATION", PUBLIC_CONTRACT_PATH);
   assertApprovalStopGates(publicContract);
 });
 
@@ -130,7 +141,7 @@ test("issue-intake commands carry the resolved repo slug and use the guarded wra
   assert.match(claudeIntake, /dev-loops-run scripts\/github\/manage-sub-issues\.mjs add/);
   assert.doesNotMatch(claudeIntake, /node <dev-loops-package-root>\/scripts\/github\/manage-sub-issues\.mjs/);
   assert.match(skillContent, /loop startup --issue <number> --claim/);
-  assert.match(skillContent, /node <dev-loops-package-root>\/cli\/index\.mjs issue edit --repo <resolved-repo> --issue <number> --add-assignee copilot-swe-agent/);
+  assert.match(skillContent, /local-implementation\/SKILL\.md#tracker-backed-local-implementation/);
   const intake = await readRepo(INTAKE_PATH);
   assertIntakePrEditUsesWrapper(intake);
   const ready = intake.match(/^node <dev-loops-package-root>\/scripts\/github\/ready-for-review\.mjs (.+)$/m);
@@ -163,20 +174,12 @@ test("issue-intake docs stop on a closed issue and keep discovery on the resolve
   assertPlanDocClosedStop(await readRepo(INTAKE_PATH));
   assert.match(skillContent, /copilot-pr-handoff\.mjs --repo <resolved-repo> --pr <number>/);
   assert.match(skillContent, /detect-linked-issue-pr\.mjs --repo <resolved-repo> --issue <number>/);
-  assert.match(skillContent, /detect-initial-copilot-pr-state\.mjs --repo <resolved-repo> --issue <number>/);
   assert.doesNotMatch(skillContent, /gh pr list --repo <resolved-repo> --state open --search "copilot\/ <issue-number>"/);
 });
 
-test("issue-intake overlay names the watch seam and its owned rules", async () => {
+test("issue-intake overlay names its owned rules", async () => {
   const skillContent = await readIssueIntakeSurface();
-  assert.match(skillContent, /watch-initial-copilot-pr\.mjs --repo <resolved-repo> --issue <number>/);
-  assert.match(skillContent, /conductorRouting\.handoffEnvelope\.requiresLocalIsolation=true/);
-  assertRuleOwned("FACADE-BOOTSTRAP-WATCH-ROUTE", PUBLIC_CONTRACT_PATH);
-  assert.match(skillContent, /FACADE-BOOTSTRAP-WATCH-ROUTE/);
-  for (const id of [
-    "INTAKE-TIMEOUT-ROUTE-ON-SEAM-EXIT", "INTAKE-TIMEOUT-SURFACE-BUDGET-EXHAUSTED",
-    "INTAKE-LINKED-PR-HELPER-DELEGATION", "INTAKE-REPO-SLUG-RESOLVE-FIRST",
-  ]) {
+  for (const id of ["INTAKE-LINKED-PR-HELPER-DELEGATION", "INTAKE-REPO-SLUG-RESOLVE-FIRST"]) {
     assertRuleOwned(id, INTAKE_PATH);
     assert.ok(skillContent.includes(id), `missing ${id}`);
   }

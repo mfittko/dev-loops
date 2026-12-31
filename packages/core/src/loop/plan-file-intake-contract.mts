@@ -7,10 +7,9 @@
  * refinement. The classification drives whether the next step is refinement or
  * promotion.
  *
- * This evaluator mirrors the `DEV_LOOP_ISSUE_ASSIGNMENT_SEAM` precedent: a
- * frozen enum plus a pure, deterministic function. It performs no GitHub or
- * filesystem side effects — the caller supplies the section-presence facts it
- * has already read.
+ * This evaluator is a frozen enum plus a pure, deterministic function. It
+ * performs no GitHub or filesystem side effects — the caller supplies the
+ * section-presence facts it has already read.
  */
 
 export const PLAN_FILE_INTAKE_STATE = Object.freeze({

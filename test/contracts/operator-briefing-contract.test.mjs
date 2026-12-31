@@ -122,7 +122,6 @@ test("operatorBriefing is rendered in startup stdout and via --jq; requiredReads
       artifactState: "not_applicable",
       issueLinkageResolution: "resolved_no_open_pr",
       issueReadiness: "ready",
-      issueAssignmentState: "unassigned",
       loopState: "active",
     }));
     ensureTrustConfigCheckout(tmpDir, cliPath);

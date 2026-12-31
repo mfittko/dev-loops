@@ -8,16 +8,13 @@
  */
 export const DEFAULT_POLL_INTERVAL_MS = 60_000;
 
-/** Copilot-first durable-wait seam: bootstrap-only PR watch budget */
-export const COPILOT_FIRST_DURABLE_WAIT_TIMEOUT_MS = 3_600_000;
-
 /** Copilot review wait: external healthy-wait budget */
 export const COPILOT_REVIEW_WAIT_TIMEOUT_MS = 1_800_000;
 
 /**
  * Longest wait for a GraphQL rate-limit reset before a tool returns RATE_LIMITED.
  * The spec-context CLI waits up to this long in one call and is outside
- * the five capped waits of GATE-EXEC-BOUNDED-WAIT-CAP.
+ * the four capped waits of GATE-EXEC-BOUNDED-WAIT-CAP.
  */
 export const GRAPHQL_RATE_LIMIT_MAX_WAIT_MS = 540_000;
 

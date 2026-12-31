@@ -21,10 +21,8 @@ export const OWNERSHIP_STATE = Object.freeze({
 /**
  * Classify assignee ownership of an issue/PR relative to the viewer.
  *
- * Copilot assignment is checked FIRST and short-circuits before any human
- * comparison — the viewer login is never required to detect it, so a
- * copilot-assigned artifact is unaffected by viewer-login resolution
- * failures (matches the existing, unchanged Copilot-first flow).
+ * A Copilot assignee is checked FIRST and short-circuits before any human
+ * comparison, so the viewer login is never resolved for it.
  *
  * `assigned_to_me` requires the viewer to be the SOLE human assignee.
  * `gh issue/pr edit --add-assignee` is not compare-and-swap, so two loopers

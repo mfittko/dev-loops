@@ -10,7 +10,6 @@ describe("removed --timeout-ms alias", () => {
     "probe-copilot-review.mjs": ["scripts/github/probe-copilot-review.mjs", ["--repo", "o/r", "--pr", "1"]],
     "wait-pr-checks.mjs": ["scripts/github/wait-pr-checks.mjs", ["--repo", "o/r", "--pr", "1"]],
     "wait-for-gate-units.mjs": ["scripts/loop/wait-for-gate-units.mjs", ["--emit-plan", "a", "--tmp-root", "t"]],
-    "watch-initial-copilot-pr.mjs": ["scripts/loop/watch-initial-copilot-pr.mjs", ["--repo", "o/r", "--issue", "1"]],
   };
   for (const [name, [script, base]] of Object.entries(scripts)) {
     test(`${name} rejects --timeout-ms as an unknown argument`, () => {

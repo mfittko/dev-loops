@@ -8,8 +8,6 @@ import {
   DEV_LOOP_CONTRACT_TRACE_CLASSIFICATION,
   DEV_LOOP_EXECUTION_MODE,
   DEV_LOOP_GATE,
-  DEV_LOOP_ISSUE_ASSIGNMENT_SEAM,
-  DEV_LOOP_ISSUE_ASSIGNMENT_STATE,
   DEV_LOOP_ISSUE_LINKAGE_RESOLUTION,
   DEV_LOOP_ISSUE_READINESS,
   DEV_LOOP_PUBLIC_INTENT,
@@ -47,25 +45,62 @@ test("start_on_issue routes to issue_intake through the public dev-loop façade"
   assert.equal(result.canonicalState.target.kind, DEV_LOOP_TARGET_KIND.ISSUE);
   assert.equal(result.canonicalState.nextActor, DEV_LOOP_ACTOR.USER);
   assert.equal(result.canonicalState.authorization, DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION);
-  assert.equal(result.issueAssignmentSeam, DEV_LOOP_ISSUE_ASSIGNMENT_SEAM.READY_NEEDS_ASSIGNMENT_CONFIRMATION);
-  assert.equal(result.nextAction, "Authorize the next mutation: assign copilot-swe-agent to issue #86 now?");
+  assert.equal(result.nextAction, "Authorize the next mutation: start the implementation of issue #86 now?");
   assert.doesNotMatch(result.nextAction, /approval gate/i);
 });
 
-test("copilot-first unassigned issue stops for clarification when readiness is missing", () => {
+test("a Copilot-owned issue with needs_clarification stops for clarification", () => {
   const result = resolveBundle({
     intent: DEV_LOOP_PUBLIC_INTENT.START_ON_ISSUE,
     issue: 86,
     issueReadiness: DEV_LOOP_ISSUE_READINESS.NEEDS_CLARIFICATION,
-    issueAssignmentState: DEV_LOOP_ISSUE_ASSIGNMENT_STATE.UNASSIGNED,
     targetPreference: DEV_LOOP_TARGET_PREFERENCE.PREFER_GITHUB_FIRST,
   });
 
   assert.equal(result.selectedGate, DEV_LOOP_GATE.ISSUE_INTAKE);
   assert.equal(result.routeKind, DEV_LOOP_ROUTE_KIND.STOP);
-  assert.equal(result.issueAssignmentSeam, DEV_LOOP_ISSUE_ASSIGNMENT_SEAM.NEEDS_REFINEMENT);
-  assert.match(result.nextAction, /ask focused clarification questions/i);
-  assert.match(result.nextAction, /stop before assigning copilot-swe-agent/i);
+  assert.equal(result.nextAction, "Issue #86 is not ready yet; ask focused clarification questions and stop.");
+});
+
+test("a ready issue with needs_confirmation asks for start confirmation when Copilot does not own it", () => {
+  const result = resolveBundle({
+    intent: DEV_LOOP_PUBLIC_INTENT.START_ON_ISSUE,
+    issue: 86,
+    currentState: {
+      target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86 },
+      ownership: DEV_LOOP_ACTOR.USER,
+      nextActor: DEV_LOOP_ACTOR.USER,
+      status: DEV_LOOP_STATUS.ACTIVE,
+      authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
+    },
+    issueLinkageResolution: "resolved_no_open_pr",
+    issueReadiness: DEV_LOOP_ISSUE_READINESS.READY,
+    targetPreference: DEV_LOOP_TARGET_PREFERENCE.PREFER_GITHUB_FIRST,
+  });
+
+  assert.equal(result.selectedGate, DEV_LOOP_GATE.ISSUE_INTAKE);
+  assert.equal(result.nextAction, "Authorize the next mutation: start the implementation of issue #86 now?");
+});
+
+test("an issue not known to be ready gets the normalize answer despite needs_confirmation", () => {
+  for (const issueReadiness of [undefined, DEV_LOOP_ISSUE_READINESS.NOT_APPLICABLE]) {
+    const result = resolveBundle({
+      intent: DEV_LOOP_PUBLIC_INTENT.START_ON_ISSUE,
+      issue: 86,
+      currentState: {
+        target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86 },
+        ownership: DEV_LOOP_ACTOR.USER,
+        nextActor: DEV_LOOP_ACTOR.USER,
+        status: DEV_LOOP_STATUS.ACTIVE,
+        authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
+      },
+      issueLinkageResolution: "resolved_no_open_pr",
+      issueReadiness,
+    });
+
+    assert.equal(result.selectedGate, DEV_LOOP_GATE.ISSUE_INTAKE, String(issueReadiness));
+    assert.equal(result.nextAction, "Normalize the issue, confirm scope, and determine whether an existing PR already exists.", String(issueReadiness));
+  }
 });
 
 test("clarification stops emit blocked contract trace classification", () => {
@@ -73,7 +108,6 @@ test("clarification stops emit blocked contract trace classification", () => {
     intent: DEV_LOOP_PUBLIC_INTENT.START_ON_ISSUE,
     issue: 86,
     issueReadiness: DEV_LOOP_ISSUE_READINESS.NEEDS_CLARIFICATION,
-    issueAssignmentState: DEV_LOOP_ISSUE_ASSIGNMENT_STATE.UNASSIGNED,
     targetPreference: DEV_LOOP_TARGET_PREFERENCE.PREFER_GITHUB_FIRST,
   });
 

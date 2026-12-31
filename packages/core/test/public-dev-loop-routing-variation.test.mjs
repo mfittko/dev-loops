@@ -8,8 +8,6 @@ import {
   DEV_LOOP_CONTRACT_TRACE_CLASSIFICATION,
   DEV_LOOP_EXECUTION_MODE,
   DEV_LOOP_GATE,
-  DEV_LOOP_ISSUE_ASSIGNMENT_SEAM,
-  DEV_LOOP_ISSUE_ASSIGNMENT_STATE,
   DEV_LOOP_ISSUE_LINKAGE_RESOLUTION,
   DEV_LOOP_ISSUE_READINESS,
   DEV_LOOP_PUBLIC_INTENT,
@@ -41,7 +39,6 @@ test("variation parameter contract exports the bounded allow-list, precedence, a
     ["mode", "intent", "targetPreference"],
   );
   assert.ok(!DEV_LOOP_VARIATION_PARAMETER_CONTRACT.allowedParameters.includes("issueReadiness"));
-  assert.ok(!DEV_LOOP_VARIATION_PARAMETER_CONTRACT.allowedParameters.includes("issueAssignmentState"));
   assert.deepEqual(
     [...DEV_LOOP_VARIATION_PARAMETER_CONTRACT.allowedModeValues],
     [DEV_LOOP_EXECUTION_MODE.BOUNDED_HANDOFF, DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO],
