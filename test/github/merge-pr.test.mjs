@@ -1,5 +1,8 @@
-import { test, mock, spyOn } from "bun:test";
+import { describe, test, mock, spyOn } from "bun:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import registerExtension from "../../extension/index.ts";
 import { parseDecisionWatch } from "../../scripts/github/_signed-decision-handoff.mts";
 import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mts";
 import { boundedUnzipExec, fetchHeadDeclaredKeys } from "../../scripts/github/_head-declared-keys.mts";
@@ -3248,6 +3251,58 @@ test.each(LATE)("late check %s: --check and the merge name the same failure and 
   const error = await mergePr(baseOptions(), runtime).catch((e) => e);
   assert.deepEqual({ error: error.message, ...error.mergePrFailure }, lateRefusal(precondition, reason, recovery));
   assert.equal(mergeCalls(calls).length, 0);
+});
+
+// The same merge call through both harness entries, per approval state: the entry writes the grant, the wrapper run answers.
+const ENTRY_ARGV = ["--repo", "mfittko/dev-loops", "--pr", "5", "--human-approved-by", "mfittko"];
+const ENTRY_COMMAND = `dev-loops-run scripts/github/merge-pr.mjs ${ENTRY_ARGV.join(" ")}`;
+const ENTRY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+
+const ENTRIES = {
+  "packed-source Pi extension": async (env) => {
+    const events = new Map();
+    registerExtension({ on: (e, h) => events.set(e, h), registerCommand() {}, exec: async () => ({ code: 0 }) }, { approvalEnv: env });
+    const answer = await events.get("tool_call")({ toolName: "bash", input: { command: ENTRY_COMMAND } }, { cwd: ENTRY_ROOT });
+    return { denied: answer.block === true, marker: { [NATIVE_PI_SESSION_MARKER]: "s1" } };
+  },
+  "Claude Code hook": async (env) => {
+    const run = spawnSync("node", [path.join(ENTRY_ROOT, ".claude", "hooks", "pre-tool-use-bash-gate.mjs")], {
+      input: JSON.stringify({ tool_name: "Bash", tool_input: { command: ENTRY_COMMAND }, cwd: ENTRY_ROOT }), encoding: "utf8", env: { ...process.env, ...env },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    return { denied: run.stdout.includes('"deny"'), marker: { CLAUDECODE: "1" } };
+  },
+};
+
+const APPROVALS = [
+  ["for this head", { comments: [{ user: { login: "mfittko" }, body: `approve merge ${HEAD}` }] }, null],
+  ["for an earlier head", { comments: [{ user: { login: "mfittko" }, body: `approve merge ${MERGE_BASE}` }] }, "merge_approval"],
+  // The one approval that expires is the main-session merge grant.
+  ["expired", { comments: [{ user: { login: "mfittko" }, body: `approve merge ${HEAD}` }] }, "merge_owner_required", 31_000],
+  ["withdrawn", { reviews: [{ user: { login: "mfittko" }, state: "DISMISSED", commit_id: HEAD }] }, "merge_approval"],
+];
+
+describe.each(Object.keys(ENTRIES))("merge approval through the %s", (entry) => {
+  test.each(APPROVALS)("approval %s", async (_state, facts, refusal, age = 0) => {
+    await withGrantEnv(async (g) => {
+      const { denied, marker } = await ENTRIES[entry](g.env);
+      assert.equal(denied, false);
+      assert.equal(g.left(), 1);
+      const consumeGrant = ({ now }) => askMergeApproval.consumeMergeOwnerGrant({ now: now + age, argv: ENTRY_ARGV }, g.env);
+      const { runtime, calls } = ownerRuntime(marker, { consumeGrant }, facts);
+      const result = await mergePr(baseOptions({ standingAuthorization: false }), runtime).catch((e) => e);
+      assert.equal(g.left(), 0);
+      if (refusal === null) {
+        assert.equal(result.merged, true, result.message);
+        return;
+      }
+      assert.equal(result.mergePrFailure.failures[0].precondition, refusal, result.message);
+      assert.match(result.message + result.mergePrFailure.recovery, {
+        merge_approval: /approve merge/, merge_owner_required: /starts within 30 seconds/,
+      }[refusal]);
+      assert.deepEqual([mergeCalls(calls), calls.comments, calls.postMerge], [[], [], []]);
+    });
+  });
 });
 
 test("late checks: --check lists all four in order and the merge stops at each first one", async () => {
