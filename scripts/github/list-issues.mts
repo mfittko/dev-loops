@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
-import { requireTokenValue } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { parseCommandArgs } from "@dev-loops/core/cli/primitives";
 import { listIssues as coreListIssues } from "@dev-loops/core/github/issue-ops";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runCommandCli } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
-const STATES = new Set(["open", "closed", "all"]);
+const STATES = ["open", "closed", "all"] as const;
 
 const USAGE = `Usage: list-issues.mjs --repo <owner/name> [--state <open|closed|all>] [--label <l>] [--limit <n>]
 List/filter repository issues, as \`gh issue list\` does — use this instead
@@ -29,96 +28,74 @@ ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
   1  Argument error or GitHub failure
-  2  Invalid --jq filter, or a --jq path that matches no field`.trim();
-const parseError = buildParseError(USAGE);
+  2  Wrong --jq or --fields selector, or a --jq path that matches no field`.trim();
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-export function parseListIssuesCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      state: { type: "string" },
-      label: { type: "string", multiple: true },
-      limit: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = {
-    help: false,
-    repo: undefined,
+type ListOptions = OutputOptions & Parameters<typeof coreListIssues>[0] & { labels: string[] };
+
+type ListArgs = OutputOptions & { repo?: string; state?: string; label?: string[]; limit?: string };
+
+export function parseListIssuesCliArgs(argv: string[]): ListOptions {
+  const args = parseCommandArgs<ListArgs>(argv, {
+    ...COMMAND_OPTIONS,
+    repo: { type: "string" },
+    state: { type: "string" },
+    label: { type: "string", multiple: true },
+    limit: { type: "string" },
+  }, parseError, { flagPattern: /^--/u, positionalLabel: null });
+  const options: ListOptions = {
+    help: args.help === true,
+    repo: "",
     state: "open",
     labels: [],
     limit: 30,
-    jq: undefined,
-    silent: false,
+    jq: args.jq,
+    silent: args.silent === true,
+    fields: args.fields,
   };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
+  if (options.help) return options;
+  const repo = args.repo?.trim();
+  if (args.state !== undefined) {
+    const raw = args.state.trim().toLowerCase();
+    const state = STATES.find((known) => known === raw);
+    if (state === undefined) {
+      throw parseError("--state must be one of: open, closed, all");
     }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "state") {
-      const state = requireTokenValue(token, parseError).trim().toLowerCase();
-      if (!STATES.has(state)) {
-        throw parseError("--state must be one of: open, closed, all");
-      }
-      options.state = state;
-      continue;
-    }
-    if (token.name === "label") {
-      // `gh issue list --label` takes a comma-separated list.
-      const labels = requireTokenValue(token, parseError).split(",").map((label) => label.trim());
-      if (labels.includes("")) {
-        throw parseError("--label must be a non-empty string");
-      }
-      options.labels.push(...labels);
-      continue;
-    }
-    if (token.name === "limit") {
-      const raw = requireTokenValue(token, parseError);
-      const value = Number(raw);
-      if (!Number.isInteger(value) || value < 1) {
-        throw parseError(`--limit must be a positive integer, got "${raw}"`);
-      }
-      options.limit = value;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
+    options.state = state;
   }
-  if (options.repo === undefined) {
+  for (const value of args.label ?? []) {
+    // `gh issue list --label` takes a comma-separated list.
+    const labels = value.split(",").map((label) => label.trim());
+    if (labels.includes("")) {
+      throw parseError("--label must be a non-empty string");
+    }
+    options.labels.push(...labels);
+  }
+  if (args.limit !== undefined) {
+    options.limit = Number(args.limit);
+    if (!Number.isInteger(options.limit) || options.limit < 1) {
+      throw parseError(`--limit must be a positive integer, got "${args.limit}"`);
+    }
+  }
+  if (repo === undefined) {
     throw parseError("Listing issues requires --repo <owner/name>");
   }
   try {
-    parseRepoSlug(options.repo);
+    parseRepoSlug(repo);
   } catch (error) {
     throw parseError(error instanceof Error ? error.message : String(error));
   }
-  return options;
+  return { ...options, repo };
 }
 
-export async function listIssues(options, runtime = {}) {
+export async function listIssues(options: Parameters<typeof coreListIssues>[0], runtime: Parameters<typeof coreListIssues>[1] = {}) {
   return coreListIssues(options, runtime);
 }
 
-export async function runCli(argv = process.argv.slice(2), io = {}) {
-  return runCommandCli({ parse: parseListIssuesCliArgs, operate: listIssues, usage: `${USAGE}\n` }, argv, io);
+const SHELL: CommandShell<ListOptions, Awaited<ReturnType<typeof listIssues>>> = { parse: parseListIssuesCliArgs, operate: listIssues, usage: `${USAGE}\n` };
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().then((code) => { process.exitCode = code; });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

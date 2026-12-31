@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { parseViewIssueCliArgs, viewIssue, runCli } from "../../scripts/github/view-issue.mts";
-import { captureStream, makeJsonGhStub as stubGh } from "../_helpers.mjs";
+import { parseViewIssueCliArgs, viewIssue, runCli as commandCli } from "../../scripts/github/view-issue.mts";
+import { captureStream, exitCodeOf, makeJsonGhStub as stubGh } from "../_helpers.mjs";
+
+const runCli = exitCodeOf(commandCli);
 
 const ISSUE = {
   number: 1354,
@@ -51,41 +53,12 @@ test("viewIssue: throws when gh returns a non-object", async () => {
   await assert.rejects(() => viewIssue({ repo: "o/n", issue: 1354, fields: "state" }, { run }), /The answer of GitHub has no field state/);
 });
 
-// Wiring: this command's parser + viewIssue operation compose through the shared
-// runCommandCli shell to produce the `.issue.*` result shape. The generic
-// shell matrix (--silent, invalid-filter refusal, parse-vs-runtime errors) is
-// covered once in test/lib/run-read-command-cli.test.mjs (#2037).
-test("runCli: parser + viewIssue wire through the shared shell (--jq extracts the issue body)", async () => {
-  const { run } = stubGh(ISSUE);
-  const stdout = captureStream();
-  const code = await runCli(["--repo", "o/n", "--issue", "1354", "--jq", ".issue.body"], { run, stdout });
-  assert.equal(code, 0);
-  assert.equal(stdout.get().trim(), "## Summary\nApply the grounding pass to the intro deck.");
-});
-
+// Wiring: the command's parser, viewIssue and its `.issue` root key. The shell rules are proved
+// once in test/lib/run-read-command-cli.test.mjs.
 test("runCli: --json body --jq .body resolves against the requested field (AC1)", async () => {
   const { run } = stubGh({ body: ISSUE.body });
   const stdout = captureStream();
   const code = await runCli(["--repo", "o/n", "--issue", "1354", "--json", "body", "--jq", ".body"], { run, stdout });
   assert.equal(code, 0);
   assert.equal(stdout.get().trim(), ISSUE.body);
-});
-
-test("runCli: a --jq path matching no field exits non-zero, names the real paths, never prints null (AC2)", async () => {
-  const { run } = stubGh({ title: ISSUE.title });
-  const stdout = captureStream();
-  const stderr = captureStream();
-  const code = await runCli(["--repo", "o/n", "--issue", "1354", "--json", "title", "--jq", ".body"], { run, stdout, stderr });
-  assert.notEqual(code, 0);
-  assert.equal(stdout.get(), "");
-  assert.match(stderr.get(), /path \.body matches no field/);
-  assert.match(stderr.get(), /\.issue\.title/);
-});
-
-test("runCli: a field that is present but null still prints null (AC2 keeps real nulls)", async () => {
-  const { run } = stubGh({ milestone: null });
-  const stdout = captureStream();
-  const code = await runCli(["--repo", "o/n", "--issue", "1354", "--json", "milestone", "--jq", ".milestone"], { run, stdout });
-  assert.equal(code, 0);
-  assert.equal(stdout.get().trim(), "null");
 });

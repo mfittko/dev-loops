@@ -367,8 +367,8 @@ test("every emitResult call in a --fields-accepting script passes fields (or the
       missing.push(`${relPath}: ${call.replace(/\s+/g, " ").slice(0, 100)}`);
     }
   }
-  // A guard against a scan that finds too little. The tree has 38 calls: a command that moves to the runner lowers this bound with it.
-  assert.ok(checkedCalls > 37, `expected over 37 discovered emitResult calls, got ${checkedCalls}`);
+  // A guard against a scan that finds too little. The tree has 24 calls: a command that moves to the runner lowers this bound with it.
+  assert.ok(checkedCalls > 23, `expected over 23 discovered emitResult calls, got ${checkedCalls}`);
   assert.deepEqual(missing, [], `emitResult call(s) drop options.fields; add fields: options.fields:\n  ${missing.join("\n  ")}`);
 });
 
@@ -440,10 +440,10 @@ describe("sync-item-status.mjs (the originally observed gap): --jq/--silent/inva
 // --fields reaches the output for a read shell and a projects script.
 test("github/view-issue.mjs: --fields number prints only the number", async () => {
   const { runCli } = await import("../../scripts/github/view-issue.mts");
-  const { makeJsonGhStub } = await import("../_helpers.mjs");
+  const { exitCodeOf, makeJsonGhStub } = await import("../_helpers.mjs");
   const { run } = makeJsonGhStub({ number: 1354, title: "t", body: "b", state: "OPEN" });
   const out = [];
-  const code = await runCli(["--repo", "o/n", "--issue", "1354", "--fields", "number"], { run, stdout: { write: (s) => out.push(s) } });
+  const code = await exitCodeOf(runCli)(["--repo", "o/n", "--issue", "1354", "--fields", "number"], { run, stdout: { write: (s) => out.push(s) } });
   assert.equal(code, 0);
   assert.equal(out.join(""), "1354\n");
 });
@@ -465,23 +465,10 @@ test("projects/sync-item-status.mjs: --fields prints only the requested field", 
 const MUTATION_WRAPPERS = [
   ["github/post-gate-findings.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--findings", "[]"]],
   ["github/close-gate-findings.mjs", (dir) => ["--ledger", path.join(dir, "ledger.json")]],
-  ["github/tick-verified-checkboxes.mjs", () => ["--repo", "o/n", "--pr", "1", "--verified", "x"]],
-  ["github/edit-pr.mjs", () => ["--repo", "o/n", "--pr", "1", "--title", "t"]],
   ["github/merge-pr.mjs", () => ["--repo", "o/n", "--pr", "1", "--check"]],
-  ["github/ready-for-review.mjs", () => ["--repo", "o/n", "--pr", "1"]],
-  ["github/convert-to-draft.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/upsert-checkpoint-verdict.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "a".repeat(40), "--verdict", "clean", "--findings-summary", "s", "--next-action", "n", "--inline-reason", "r"]],
-  // Each of these mutation wrappers must also refuse a bad --jq or --fields
-  // before its first gh call, not only after the gh write completes.
-  ["github/edit-comment.mjs", () => ["--repo", "o/n", "--comment-id", "1", "--body", "b"]],
-  ["github/create-label.mjs", () => ["--repo", "o/n", "--name", "test-label"]],
-  ["github/restore-ready.mjs", () => ["--repo", "o/n", "--pr", "1"]],
-  // Needs the confirmed --assign action flag to reach the gh pr edit call
-  // (without --assign/--request-review the command stays in no-op offer mode).
-  ["github/offer-human-handoff.mjs", () => ["--repo", "o/n", "--pr", "1", "--assign", "octocat"]],
   ["github/reconcile-draft-gate.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/reconcile-gate-evidence-status.mjs", () => ["--repo", "o/n", "--pr", "1"]],
-  ["github/stage-reviewer-draft.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--review-file", path.join(dir, "review.json")]],
   // verify-fixer-disposition.mjs's main() runs preflightFieldsSpec/preflightJqFilter before
   // the only await that reads --fixer-plan (verifyFixerDisposition), so no fixer-plan.json
   // fixture is needed here: a bad --jq/--fields never reaches that read.

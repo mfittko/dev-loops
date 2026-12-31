@@ -1,17 +1,17 @@
 #!/usr/bin/env node
 import { readFile as fsReadFile } from "node:fs/promises";
 import path from "node:path";
-import { parseArgs } from "node:util";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
+import { parsePrNumber, runChild } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { parseCommandArgs } from "@dev-loops/core/cli/primitives";
 import {
   loadDevLoopConfig,
   resolveHumanHandoffConfig,
 } from "@dev-loops/core/config";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: resolve-handoff-candidates.mjs --repo <owner/name> --pr <number> [--changed-files <a,b,c>] [--pr-author <login>]
 Resolve an ordered, deduped list of human-handoff reviewer/assignee candidates
@@ -45,72 +45,73 @@ Output (stdout, JSON):
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success (including disabled no-op and fail-soft per-source skips)
-  1  Argument error
-  2  Invalid --jq filter`.trim();
+  1  Argument error or a failed operation
+  2  Wrong --jq or --fields selector`.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
 const RECENT_COMMITTERS_LIMIT = 50;
 const CODEOWNERS_PATHS = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"];
 // Bot author handles to exclude from recent-committers.
 const BOT_PATTERN = /\[bot\]$|^(?:dependabot|github-actions|copilot|renovate)$/i;
 
-export function parseResolveCandidatesCliArgs(argv) {
-  const options = { help: false, repo: undefined, pr: undefined, changedFiles: undefined, prAuthor: undefined };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      "changed-files": { type: "string" },
-      "pr-author": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError);
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "changed-files") {
-      options.changedFiles = requireTokenValue(token, parseError)
-        .split(",").map((s) => s.trim()).filter((s) => s.length > 0);
-      continue;
-    }
-    if (token.name === "pr-author") {
-      options.prAuthor = requireTokenValue(token, parseError).trim().replace(/^@/, "");
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
-  if (options.repo === undefined || options.pr === undefined) {
+interface HandoffTarget {
+  repo: string;
+  pr: number;
+  changedFiles?: string[];
+  prAuthor?: string | null;
+}
+
+interface Candidate {
+  login: string;
+  source: string;
+  isTeam?: boolean;
+  paths?: string[];
+}
+
+interface Rule {
+  pattern: string;
+  owners: string[];
+}
+
+/** Starts `gh` and `git`. */
+export type Run = (command: string, args: string[], env?: NodeJS.ProcessEnv) => Promise<{ code: number | null; stdout: string; stderr: string }>;
+
+export interface HandoffDeps {
+  config?: Parameters<typeof resolveHumanHandoffConfig>[0];
+  repoRoot?: string;
+  ghCommand?: string;
+  run?: Run;
+  readFile?: (file: string, encoding: "utf8") => Promise<string>;
+}
+
+type ResolveOptions = OutputOptions & HandoffTarget;
+
+type ResolveArgs = OutputOptions & { repo?: string; pr?: string; changedFiles?: string; prAuthor?: string };
+
+export function parseResolveCandidatesCliArgs(argv: string[]): ResolveOptions {
+  const args = parseCommandArgs<ResolveArgs>(argv, {
+    ...COMMAND_OPTIONS,
+    repo: { type: "string" },
+    pr: { type: "string" },
+    "changed-files": { type: "string" },
+    "pr-author": { type: "string" },
+  }, parseError, { flagPattern: /^--/u, positionalLabel: null });
+  const options = { help: args.help === true, jq: args.jq, silent: args.silent === true, fields: args.fields };
+  if (options.help) return { ...options, repo: "", pr: 0 };
+  const { repo } = args;
+  const pr = args.pr === undefined ? undefined : parsePrNumber(args.pr, parseError);
+  const changedFiles = args.changedFiles?.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
+  const prAuthor = args.prAuthor?.trim().replace(/^@/, "");
+  if (repo === undefined || pr === undefined) {
     throw parseError("Resolving handoff candidates requires both --repo <owner/name> and --pr <number>");
   }
   try {
-    parseRepoSlug(options.repo);
+    parseRepoSlug(repo);
   } catch (error) {
     throw parseError(error instanceof Error ? error.message : String(error));
   }
-  return options;
+  return { ...options, repo, pr, changedFiles, prAuthor };
 }
 
 // ---------------------------------------------------------------------------
@@ -123,8 +124,8 @@ export function parseResolveCandidatesCliArgs(argv) {
  * @param {string} content
  * @returns {{ pattern: string, owners: string[] }[]}
  */
-export function parseCodeowners(content) {
-  const rules = [];
+export function parseCodeowners(content: string) {
+  const rules: Rule[] = [];
   for (const rawLine of String(content).split("\n")) {
     // A `#` starts a comment only at line start (after leading whitespace) or
     // when preceded by whitespace; a mid-token `#` is part of the pattern/owner
@@ -147,7 +148,7 @@ export function parseCodeowners(content) {
  * @param {string} filePath
  * @returns {boolean}
  */
-export function codeownersMatch(pattern, filePath) {
+export function codeownersMatch(pattern: string, filePath: string) {
   const file = filePath.replace(/^\.?\//, "");
   let pat = pattern;
   if (pat.endsWith("/")) pat = pat.slice(0, -1);
@@ -155,7 +156,7 @@ export function codeownersMatch(pattern, filePath) {
   const anchored = pat.startsWith("/");
   if (anchored) pat = pat.slice(1);
 
-  const toRegex = (p) => {
+  const toRegex = (p: string) => {
     let re = "";
     for (let i = 0; i < p.length; i += 1) {
       const c = p[i];
@@ -189,15 +190,12 @@ export function codeownersMatch(pattern, filePath) {
 /**
  * Resolve CODEOWNERS owners for a set of changed paths. Last-match-wins per
  * CODEOWNERS semantics: the final matching rule for each path wins.
- * @param {{ pattern: string, owners: string[] }[]} rules
- * @param {string[]} changedFiles
- * @returns {Map<string, Set<string>>} owner login (no `@`) -> set of paths
+ * @returns owner login (no `@`) -> set of paths
  */
-export function ownersForPaths(rules, changedFiles) {
-  /** @type {Map<string, Set<string>>} */
-  const byOwner = new Map();
+export function ownersForPaths(rules: Rule[], changedFiles: string[]) {
+  const byOwner = new Map<string, Set<string>>();
   for (const file of changedFiles) {
-    let winner = null;
+    let winner: Rule | null = null;
     for (const rule of rules) {
       if (codeownersMatch(rule.pattern, file)) winner = rule;
     }
@@ -205,8 +203,7 @@ export function ownersForPaths(rules, changedFiles) {
     for (const owner of winner.owners) {
       const login = owner.replace(/^@/, "");
       if (login === "") continue;
-      if (!byOwner.has(login)) byOwner.set(login, new Set());
-      byOwner.get(login).add(file);
+      byOwner.set(login, (byOwner.get(login) ?? new Set<string>()).add(file));
     }
   }
   return byOwner;
@@ -216,8 +213,8 @@ export function ownersForPaths(rules, changedFiles) {
 // Source resolvers (each fail-soft: returns candidates + a warning on error)
 // ---------------------------------------------------------------------------
 
-async function resolveCodeownersSource(changedFiles, { repoRoot, readFile }) {
-  const warnings = [];
+async function resolveCodeownersSource(changedFiles: string[], { repoRoot, readFile }: Required<Pick<HandoffDeps, "repoRoot" | "readFile">>) {
+  const warnings: string[] = [];
   for (const rel of CODEOWNERS_PATHS) {
     let content;
     try {
@@ -226,7 +223,7 @@ async function resolveCodeownersSource(changedFiles, { repoRoot, readFile }) {
       // ENOENT => genuinely absent at this location: try the next path quietly.
       // Any other error (EACCES / IO) is real: surface it rather than silently
       // claiming "no CODEOWNERS file found".
-      if (error && error.code === "ENOENT") continue;
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") continue;
       warnings.push(`codeowners: failed to read ${rel}: ${error instanceof Error ? error.message : String(error)}`);
       continue;
     }
@@ -252,7 +249,7 @@ async function resolveCodeownersSource(changedFiles, { repoRoot, readFile }) {
  * (optionally `<id>+<login>@...`) carries the login directly; otherwise fall
  * back to the local-part of the email as a best-effort handle.
  */
-export function loginFromCommitEmail(email) {
+export function loginFromCommitEmail(email: string) {
   const e = String(email).trim().toLowerCase();
   const noreply = e.match(/^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$/);
   if (noreply) return noreply[1];
@@ -260,7 +257,7 @@ export function loginFromCommitEmail(email) {
   return at > 0 ? e.slice(0, at) : null;
 }
 
-async function resolveRecentCommittersSource(changedFiles, { repoRoot, prAuthor, run }) {
+async function resolveRecentCommittersSource(changedFiles: string[], { repoRoot, prAuthor, run }: { repoRoot: string; prAuthor: string | null; run: Run }): Promise<{ candidates: Candidate[]; warnings: string[] }> {
   if (changedFiles.length === 0) {
     return { candidates: [], warnings: [] };
   }
@@ -279,8 +276,8 @@ async function resolveRecentCommittersSource(changedFiles, { repoRoot, prAuthor,
     return { candidates: [], warnings: [`recent-committers: ${error instanceof Error ? error.message : String(error)}`] };
   }
   const author = prAuthor ? prAuthor.toLowerCase() : null;
-  const seen = new Set();
-  const candidates = [];
+  const seen = new Set<string>();
+  const candidates: Candidate[] = [];
   for (const line of stdout.split("\n")) {
     const email = line.trim();
     if (email === "") continue;
@@ -300,16 +297,22 @@ async function resolveRecentCommittersSource(changedFiles, { repoRoot, prAuthor,
 // gh lookups for changed files / author (only when not supplied)
 // ---------------------------------------------------------------------------
 
-async function fetchPrFacts(repo, pr, { run, ghCommand }) {
+/** The parts of `gh pr view --json files,author` that are read here. */
+interface PrFacts {
+  files?: ({ path?: unknown } | null)[];
+  author?: { login?: unknown } | null;
+}
+
+async function fetchPrFacts(repo: string, pr: number, { run, ghCommand }: { run: Run; ghCommand: string }) {
   const result = await run(ghCommand, [
     "pr", "view", String(pr), "--repo", repo, "--json", "files,author",
   ]);
   if (result.code !== 0) {
     throw new Error(result.stderr.trim() || `gh pr view exited ${result.code}`);
   }
-  const payload = JSON.parse(result.stdout);
+  const payload: PrFacts | null = JSON.parse(result.stdout);
   const files = Array.isArray(payload?.files)
-    ? payload.files.map((f) => (typeof f?.path === "string" ? f.path : "")).filter((p) => p.length > 0)
+    ? payload.files.map((f) => (typeof f?.path === "string" ? f.path : "")).filter((p: string) => p.length > 0)
     : [];
   const author = typeof payload?.author?.login === "string" ? payload.author.login : null;
   return { files, author };
@@ -321,11 +324,8 @@ async function fetchPrFacts(repo, pr, { run, ghCommand }) {
 
 /**
  * Resolve handoff candidates. Pure-ish: all IO is injected.
- * @param {{ repo: string, pr: number, changedFiles?: string[], prAuthor?: string|null }} input
- * @param {object} deps
- * @returns {Promise<object>}
  */
-export async function resolveHandoffCandidates(input, deps = {}) {
+export async function resolveHandoffCandidates(input: HandoffTarget, deps: HandoffDeps = {}) {
   const {
     config,
     repoRoot = process.cwd(),
@@ -335,7 +335,7 @@ export async function resolveHandoffCandidates(input, deps = {}) {
   } = deps;
 
   const handoff = resolveHumanHandoffConfig(config);
-  const warnings = [];
+  const warnings: string[] = [];
 
   if (!handoff.enabled) {
     return {
@@ -361,7 +361,7 @@ export async function resolveHandoffCandidates(input, deps = {}) {
     }
   }
 
-  const ordered = [];
+  const ordered: Candidate[] = [];
   // 1. Static assignees — highest priority.
   for (const login of handoff.assignees) {
     ordered.push({ login: login.replace(/^@/, ""), source: "assignees", isTeam: login.includes("/") });
@@ -385,8 +385,8 @@ export async function resolveHandoffCandidates(input, deps = {}) {
 
   // Dedup by login (case-insensitive), first occurrence wins (preserves the
   // assignees > codeowners > recent-committers priority).
-  const seen = new Set();
-  const candidates = [];
+  const seen = new Set<string>();
+  const candidates: Candidate[] = [];
   for (const c of ordered) {
     const key = c.login.toLowerCase();
     if (seen.has(key)) continue;
@@ -404,29 +404,25 @@ export async function resolveHandoffCandidates(input, deps = {}) {
   };
 }
 
-export async function main(argv = process.argv.slice(2), deps = {}) {
-  let options;
-  try {
-    options = parseResolveCandidatesCliArgs(argv);
-  } catch (error) {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    return 1;
-  }
-  if (options.help) {
-    process.stdout.write(`${USAGE}\n`);
-    return 0;
-  }
-  const repoRoot = deps.repoRoot ?? process.cwd();
-  const { config } = deps.config !== undefined
-    ? { config: deps.config }
-    : await loadDevLoopConfig({ repoRoot });
-  const result = await resolveHandoffCandidates(
+type Seams = Pick<HandoffDeps, "config" | "repoRoot" | "run" | "readFile">;
+
+async function operate(options: ResolveOptions, { cwd, repoRoot = cwd ?? process.cwd(), config, ghCommand, run, readFile }: CommandContext & Seams) {
+  return resolveHandoffCandidates(
     { repo: options.repo, pr: options.pr, changedFiles: options.changedFiles, prAuthor: options.prAuthor ?? null },
-    { ...deps, config, repoRoot },
+    { config: config !== undefined ? config : (await loadDevLoopConfig({ repoRoot })).config, repoRoot, ghCommand, run, readFile },
   );
-  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  main().then((code) => { process.exitCode = code; });
+const SHELL: CommandShell<ResolveOptions, Awaited<ReturnType<typeof operate>>, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseResolveCandidatesCliArgs,
+  operate,
+  formatError: formatCliError,
+  strictPaths: false,
+};
+
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

@@ -153,7 +153,7 @@ async function operate(options: Options, context: CommandContext & Seams) {
     if (!execution) {
       return { ok: false, refusal: "execution_required", message: "the hand-back is accepted only with the coordinator's pull receipts, and no --execution names them", recovery: "if your dispatch names a coordinator work order pull, run that pull if you skipped it, then run `dev-loops-run scripts/loop/validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>` again, with that identity. If no work order pull started this run (your dispatch named none), release your runner claim under RUNNER-HANDOFF-TEARDOWN and hand back the packet with this refusal JSON under COORDINATOR-ROUND-BOUNDARY-HANDBACK; do not emit or pull a work order for this run yourself" };
     }
-    const check = await verifyReceipts(execution);
+    const check = await verifyReceipts(execution, context.cwd);
     if (!check.ok) return { ok: false, refusal: check.reason, message: `the coordinator execution ${execution} has no matching pull receipts (${check.reason})`, recovery: check.recovery };
     // A work order that targets a pull request accepts only the hand-back of that pull request. An issue target has no pull request to compare: its unit opens one.
     if (check.target?.pr != null && packet.pr != null && check.target.pr !== packet.pr) {
