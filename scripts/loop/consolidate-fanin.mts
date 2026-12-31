@@ -66,7 +66,7 @@ import { isPostedCommentLimitError, normalizeStructuredFindings, renderStructure
 import { verifyBriefingPrefixesForHead } from "../github/verify-briefing-prefixes.mts";
 import { isDispatchPromptRecordEntry, verifyDispatchPromptLayoutForHead } from "../github/verify-dispatch-prompt-layout.mts";
 import { unitDelivery } from "../github/_work-order-protocol.mts";
-import { resolveGateArtifactTmpRoot, toolchainRootMismatch } from "./_repo-root-resolver.mts";
+import { resolveGateArtifactTmpRoot, resolveRepoRoot, toolchainRootMismatch } from "./_repo-root-resolver.mts";
 import { ConfigLoadFailedError, configLoadFailure, loadDevLoopConfig, resolveGateConfig } from "@dev-loops/core/config";
 import { resolveGateAngleContract } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
@@ -1409,7 +1409,7 @@ export async function consolidateGateFanin(options) {
     if (!rootStat?.isDirectory()) {
       throw new Error(`--repo-root ${JSON.stringify(repoRoot)} is not an existing directory`);
     }
-    const loaded = await loadDevLoopConfig({ repoRoot });
+    const loaded = await loadDevLoopConfig({ repoRoot: resolveRepoRoot(repoRoot) });
     const { config } = loaded;
     // loadDevLoopConfig never throws: on a parse/validation failure it still
     // returns `config` merged from the shipped defaults, silently replacing

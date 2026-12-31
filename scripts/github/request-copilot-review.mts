@@ -18,6 +18,7 @@ import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { buildSnapshotFromPrFacts, interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
 import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveRefinement } from "@dev-loops/core/config";
+import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { COPILOT_REVIEWER_BOT_LOGIN, fetchCopilotRequested, readCopilotReviewObservable, resolveCopilotReviewRequestStatus, withdrawCopilotRequest, type GhRuntime } from "../loop/_copilot-review-request-status.mts";
 import { REQUEST_NOT_OBSERVABLE_THRESHOLD, recordUnobservableRequest } from "../loop/_unobservable-review-request-record.mts";
@@ -451,7 +452,7 @@ async function performRequest(
   }
   // The one config load of this request; a config load error throws config_load_failed
   // and the round cap never falls back to a default.
-  const { config } = await loadDevLoopConfigStrict({ repoRoot });
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
   // Operator-marker suppression, checked BEFORE the round-cap logic so a
   // below-cap re-request cannot immediately re-strand the withdrawn head. The
   // shared resolver is the one the gate coordination detector calls; it

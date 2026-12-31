@@ -413,6 +413,15 @@ test("3380: a merge moves the card to the renamed Done column of queue.statusCol
   assert.equal(board.get(7), "Shipped");
 }));
 
+test("a merge with a settings file that fails the schema moves no card and still reports merged", withRepo({}, async (repo) => {
+  const board = new Map([[7, "In Progress"]]);
+  const result = await mergePr(OPTIONS, withBoard(repo, makeRuntime(repo), { board, done: 5 }));
+  assert.equal(result.merged, true);
+  assert.deepEqual(result.postMerge.board.results.map((r) => [r.target, r.skipped]), [[7, true]]);
+  assert.match(result.postMerge.board.results[0].reason, /\.devloops[\s\S]*Fix or remove/);
+  assert.equal(board.get(7), "In Progress");
+}));
+
 test("3380: a merge moves each same-repo closing issue to Done, not the PR", withRepo({}, async (repo) => {
   const board = new Map([[41, "In Progress"], [7, "In Progress"]]);
   const runtime = makeRuntime(repo, { prView: { closingIssuesReferences: [{ number: 41 }, { number: 42, repository: { owner: { login: "other" }, name: "repo" } }] } });

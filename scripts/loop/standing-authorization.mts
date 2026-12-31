@@ -34,7 +34,7 @@ function resolveDefaultBranch({ repoRoot = process.cwd(), git = defaultGit } = {
  * Probes the family in loader order and stops at the first file that exists on
  * the branch; an existing file that cannot be read or parsed is `malformed`,
  * never "try the next name".
- * @returns {{ ok: true, parsed: object, defaultBranch: string } | { ok: false, state: string, detail: string, defaultBranch: string|null, noConfigFile?: true }}
+ * @returns {{ ok: true, parsed: object, defaultBranch: string, sourceName: string } |{ ok: false, state: string, detail: string, defaultBranch: string|null, noConfigFile?: true }}
  */
 export function readDefaultBranchConfig({ repoRoot = process.cwd(), defaultBranch, git = defaultGit, fetchOrigin = defaultFetchOrigin } = {}) {
   const branch = defaultBranch ?? resolveDefaultBranch({ repoRoot, git });
@@ -72,9 +72,12 @@ export function readDefaultBranchConfig({ repoRoot = process.cwd(), defaultBranc
   if (source === null) return refuse("missing", `no .devloops on origin/${branch}`, { noConfigFile: true });
   let parsed;
   try {
-    parsed = (sourceName.endsWith(".json") ? JSON.parse(source) : parseYaml(source)) ?? {};
+    parsed = sourceName.endsWith(".json") ? JSON.parse(source) : parseYaml(source);
   } catch {
-    return refuse("malformed", `.devloops on origin/${branch} does not parse`);
+    return refuse("malformed", `${sourceName} on origin/${branch} does not parse`);
   }
-  return { ok: true, parsed, defaultBranch: branch };
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return refuse("malformed", `${sourceName} on origin/${branch} is not a mapping`);
+  }
+  return { ok: true, parsed, defaultBranch: branch, sourceName };
 }

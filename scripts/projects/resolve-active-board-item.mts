@@ -102,9 +102,9 @@ ${JQ_OUTPUT_USAGE}
 
 Exit codes (default / unfiltered output):
   0 — a single continue target resolved (in-progress or "${NEXT_UP_COLUMN}" head)
-  1 — usage or config error, including no board resolvable from --project or
+  1 — usage error, including no board resolvable from --project or
       .devloops (INVALID_PROJECT)
-  2 — GitHub API error / invalid --jq filter
+  2 — GitHub API error / invalid --jq filter / malformed .devloops (CONFIG_ERROR)
   3 — fail closed (pass an explicit issue/PR): multiple in-progress items, an
       empty "${NEXT_UP_COLUMN}" column, or the configured board/project was
       not found on GitHub (project, status field, or the column not found)

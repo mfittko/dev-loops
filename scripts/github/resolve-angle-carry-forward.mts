@@ -47,7 +47,7 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 import { computeBaseMergeCarry } from "./_base-merge-carry.mts";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mts";
 import { normalizeGate, normalizeHeadSha } from "./_gate-names.mts";
-import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mts";
+import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { COPILOT_BODY_ANGLE } from "./_copilot-body-disposition.mts";
 import { SECOND_MODEL_ANGLE } from "./_second-model-review.mts";
 import { buildLogPath } from "./write-gate-findings-log.mts";
@@ -502,7 +502,7 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
     // cover the hardcoded ALWAYS_INCLUDE set. A config load error throws
     // config_load_failed AFTER the stale-plan removal above, so it leaves no
     // plan behind.
-    const { config } = await loadDevLoopConfigStrict({ repoRoot });
+    const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
     const { mandatoryAngles } = resolveGateAngleContract(config, mapGateToConfigKey(options.gate));
     const rules = resolveClassifyRules(config);
     // The prior findings-log ledger is written under the MAIN worktree tmp

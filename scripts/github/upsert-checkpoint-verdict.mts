@@ -2214,7 +2214,7 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
   // must not be the one place a schema-invalid config still resolves gate
   // config and posts. Checked before any GitHub read so the refusal is
   // immediate and side-effect free.
-  const loaded = await loadDevLoopConfig({ repoRoot });
+  const loaded = await loadDevLoopConfig({ repoRoot: resolveRepoRoot(repoRoot) });
   const { config } = loaded;
   const failure = configLoadFailure(loaded);
   if (failure) {

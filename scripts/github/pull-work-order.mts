@@ -18,7 +18,7 @@ import { runCommandCli, type CommandContext, type CommandIo, type CommandShell, 
 import { roleTemplateBuilder } from "./_role-template.mts";
 import "./_review-work-order.mts"; // registers the review role adapter
 import { fixerPlanPath } from "../loop/emit-fixer-work-order.mts"; // also registers the fixer role adapter
-import { TOOLCHAIN_ROOT, isOtherDevLoopsCheckout, listWorktreeEntries, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot } from "../loop/_repo-root-resolver.mts";
+import { TOOLCHAIN_ROOT, isOtherDevLoopsCheckout, listWorktreeEntries, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import "../loop/emit-judge-work-order.mts"; // registers the judge role adapter
 import "./_coordinator-work-order.mts"; // registers the coordinator role adapter
 import "./_worker-work-order.mts"; // registers implementation and refinement worker adapters
@@ -139,7 +139,7 @@ async function pull({ role, tmpRoot, positionals, longForm }: Options, { cwd = p
     return usageError(`unknown --role ${JSON.stringify(role)}; the registered roles are ${[...WORK_ORDER_ROLES.keys()].sort().join(", ")}`, 1);
   }
   if (lookup && tmpRoot !== undefined) return usageError("the lookup form --role <role> reads no executionIdentity and takes no --tmp-root");
-  if (lookup) return lookupRoleTemplate(role, (await loadDevLoopConfigStrict({ repoRoot: cwd })).config);
+  if (lookup) return lookupRoleTemplate(role, (await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(cwd) })).config);
   const tmpRoots = tmpRoot ? [path.resolve(cwd, tmpRoot)] : resolveLedgerCheckouts(cwd).map((root) => path.join(root, "tmp"));
   // An injected receiptTmpRoot pins where the receipt lands, which the child cannot honor: pull locally.
   const execution = positionals[0];

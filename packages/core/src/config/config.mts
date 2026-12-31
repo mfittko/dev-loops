@@ -1800,8 +1800,8 @@ const onDisk = (filePath: string) => lstatSync(filePath, { throwIfNoEntry: false
  * `.yml` and `.json` that exists. A broken file is the answer and is refused; a
  * later variant never replaces it.
  */
-export function chooseConfigFile(basePath: string, exists: (filePath: string) => boolean = onDisk): string | null {
-  return CONFIG_VARIANTS.map((ext) => basePath + ext).find((filePath) => exists(filePath)) ?? null;
+export function chooseConfigFile(basePath: string): string | null {
+  return CONFIG_VARIANTS.map((ext) => basePath + ext).find(onDisk) ?? null;
 }
 
 /** {@link chooseConfigFile} for a source with an async read, such as a git ref. `read` resolves `null` when the file is absent. */

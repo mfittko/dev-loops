@@ -11,7 +11,7 @@ import {
 } from "./_checkpoint-paths.mts";
 import { readExistingCheckpoint } from "./_checkpoint-io.mts";
 import { loadCopilotEvidence, loadReviewerEvidence } from "./_loop-evidence.mts";
-import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
+import { gitEnvNoDirOverrides, resolveRepoRoot } from "./_repo-root-resolver.mts";
 import {
   buildPrLocalIdentityStopRouting,
   evaluateConductorRouting,
@@ -218,7 +218,7 @@ export async function runOuterLoop(options: Options, { env = process.env, ghComm
   const isSnapshotMode = copilotInputPath !== undefined && reviewerInputPath !== undefined;
   let devLoopConfig = null;
   if (!isSnapshotMode) {
-    devLoopConfig = (await loadDevLoopConfigStrict()).config;
+    devLoopConfig = (await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(process.cwd()) })).config;
   }
   const configuredAsyncStartMode = devLoopConfig === null
     ? "required"

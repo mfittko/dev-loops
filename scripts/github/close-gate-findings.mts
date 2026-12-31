@@ -28,7 +28,7 @@ import { FINDING_MARKER_RE, collectFingerprints, filterTrustedRoundInputs, fixed
 import { extractFindingSummary, parseRenderedJudgeDisposition } from "./_finding-rendering.mts";
 import { assertReplyTargetFromSnapshot, replyAndMaybeResolve, validateReplyTarget } from "./_review-thread-mutations.mts";
 import { resolveThread } from "@dev-loops/core/github/pr-writes";
-import { resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mts";
+import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { loadDevLoopConfigStrict, resolveGateConfig, resolveTrackerProvider } from "@dev-loops/core/config";
 import { GATE_CONFIG_KEY, isOpenActItem, provenanceConsistencyError, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
@@ -1209,7 +1209,7 @@ export async function closeGateFindings(options: CloseOptions, { env = process.e
 
   // 3. Resolve this gate's per-gate medium fix window and inline severity
   // floor (GATE-COMMENT-INLINE-SEVERITY-FLOOR) together.
-  const { config } = await loadDevLoopConfigStrict({ repoRoot });
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
   const gateConfigKey = GATE_CONFIG_KEY[gate as keyof typeof GATE_CONFIG_KEY] ?? gate; // cast: a gate without a config key falls back to its name.
   const inlineSeverityFloor = resolveGateConfig(config, gateConfigKey)?.inlineSeverityFloor ?? "medium";
 

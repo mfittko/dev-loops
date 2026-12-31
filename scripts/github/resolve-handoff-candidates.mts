@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mts";
-import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
+import { gitEnvNoDirOverrides, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
   loadDevLoopConfigStrict,
@@ -419,7 +419,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const repoRoot = deps.repoRoot ?? process.cwd();
   const { config } = deps.config !== undefined
     ? { config: deps.config }
-    : await loadDevLoopConfigStrict({ repoRoot });
+    : await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
   const result = await resolveHandoffCandidates(
     { repo: options.repo, pr: options.pr, changedFiles: options.changedFiles, prAuthor: options.prAuthor ?? null },
     { ...deps, config, repoRoot },

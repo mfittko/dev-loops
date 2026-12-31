@@ -4,7 +4,7 @@ import { existsSync, realpathSync, rmSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { ValidationConfig, readDevloopsFile, resolveValidationConfig } from "@dev-loops/core/config";
+import { ValidationConfig, chooseConfigFile, readDevloopsFile, resolveValidationConfig } from "@dev-loops/core/config";
 import { resolveTargetedValidation, selectAutoValidation } from "@dev-loops/core/loop/validation-classify";
 import { LOOP_DERIVED_CI_CHECK_NAMES, deriveLoopCiStatusFromRollup, partitionEntriesByCheckName } from "@dev-loops/core/loop/copilot-ci-status";
 
@@ -119,6 +119,8 @@ export async function defaultReadCi({ repo, pr }: { repo: string; pr: number }, 
   }
 }
 
+const validationIssues = (error: { issues: { path: PropertyKey[]; message: string }[] }) => error.issues.map((issue) => `${["validation", ...issue.path].map(String).join(".")}: ${issue.message}`).join("; ");
+
 // The validation block as the default branch declares it (ADR 0137): the only
 // trusted source of the command, mode and paths. The base is `origin/HEAD`, as
 // `readDefaultBranchConfig` reads it, never the checkout's `workflow.baseBranch`
@@ -128,10 +130,12 @@ export async function defaultReadCi({ repo, pr }: { repo: string; pr: number }, 
 export function readBaseValidation(repoRoot: string) {
   const base = readDefaultBranchConfig({ repoRoot });
   if (!base.ok && !base.noConfigFile) return { reason: `cannot read the base branch validation config: ${base.detail}`, state: base.state };
-  const doc = base.ok ? base.parsed : undefined;
-  if (doc != null && (typeof doc !== "object" || Array.isArray(doc))) return { reason: "base branch validation config is malformed" };
-  const parsed = ValidationConfig.optional().safeParse(doc?.validation);
-  if (!parsed.success) return { reason: "base branch validation config is malformed" };
+  const parsed = ValidationConfig.optional().safeParse(base.ok ? (base.parsed as { validation?: unknown }).validation : undefined);
+  if (!parsed.success) {
+    // Only a read file fails: an absent block parses.
+    const { sourceName, defaultBranch } = base as { sourceName?: string; defaultBranch?: string | null };
+    return { reason: `base branch validation config is malformed: ${sourceName} on ${defaultBranch}: ${validationIssues(parsed.error)}; fix the file on ${defaultBranch}, run \`git fetch origin\`, then run the command again` };
+  }
   // `absent`: no validation key, or a block with no keys.
   const absent = parsed.data === undefined || Object.keys(parsed.data).length === 0;
   return { validation: resolveValidationConfig({ validation: parsed.data }), absent };
@@ -164,7 +168,7 @@ export function readCheckoutValidation(repoRoot: string) {
     raw = readDevloopsFile(repoRoot)?.validation;
   } catch (error) { return { reason: `checkout settings do not parse: ${(error as Error).message}` }; }
   const parsed = ValidationConfig.optional().safeParse(raw);
-  if (!parsed.success) return { reason: "checkout validation config is malformed" };
+  if (!parsed.success) return { reason: `checkout validation config is malformed: ${chooseConfigFile(path.join(repoRoot, ".devloops"))}: ${validationIssues(parsed.error)}; Fix or remove the named settings file, then run the command again.` };
   return { validation: resolveValidationConfig({ validation: parsed.data }) };
 }
 

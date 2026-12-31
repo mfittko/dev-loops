@@ -65,7 +65,7 @@ ${JQ_OUTPUT_USAGE}
 Exit codes:
   0 — success (list may be empty)
   1 — usage or argument error
-  2 — GitHub API error / invalid --jq filter
+  2 — GitHub API error / invalid --jq filter / malformed .devloops (CONFIG_ERROR)
   3 — project, field, or column not found
 `.trim();
 

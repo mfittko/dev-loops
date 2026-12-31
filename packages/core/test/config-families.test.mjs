@@ -151,7 +151,7 @@ async function inLowerLayer(settings, check) {
 
 test("the readers of the restricted keys ignore a lower layer", async () => {
   const settings = { priorities: { P0: "urgent" }, validation: { mode: "local" }, decisions: { triggerPaths: ["db/**"] }, trust: { githubActionsBot: false } };
-  await inLowerLayer(settings, (repoRoot) => {
+  await inLowerLayer(settings, async (repoRoot) => {
     assert.equal(readDevloopsSettings(repoRoot).priorities, undefined);
     assert.deepEqual(readCheckoutValidation(repoRoot), { validation: { mode: "ci-only", fullCommand: null, paths: [] } });
 
@@ -162,6 +162,10 @@ test("the readers of the restricted keys ignore a lower layer", async () => {
     // The default branch holds the lower layer alone; its trust block is not applied.
     const git = (args) => (args[0] === "ls-tree" && args.at(-1) === ".pi/dev-loop/defaults.json" ? args.at(-1) : args[0] === "show" ? JSON.stringify(settings) : "");
     assert.deepEqual(loadCommentTrustConfig({ repoRoot, defaultBranch: "main", git }), {});
+
+    // The loader reads a bare JSON file with a duplicate key; the queue reader reads it the same way.
+    await writeFile(path.join(repoRoot, ".devloops"), '{"queue":{},"queue":{"archiveOlderThanDays":3}}');
+    assert.deepEqual(readDevloopsSettings(repoRoot).settings, { archiveOlderThanDays: 3 });
   });
 });
 

@@ -134,7 +134,7 @@ worktree:
   resolve **inside** the main checkout or it is rejected with a log line
   (path-traversal guard).
 - **Fail-soft:** a missing source or an empty glob logs one warning and continues
-  — provisioning never aborts init. Idempotent on worktree reuse.
+  — a bad entry never aborts init. A broken settings file of the main checkout refuses before any copy or link. Idempotent on worktree reuse.
 - **Opt-in:** empty/absent by default; no baked-in file list.
 - In a dev-loops checkout (`package.json` name `dev-loops` plus `agents/`), provisioning also renders `.pi/agents` from the worktree's own `agents/` and reports a `mode: "render"` action that the summary does not count. It skips the render, with a `mode: "skip"` action, when the branch still tracks `.pi/agents` (decision record 0173).
 - **Not for `node_modules`:** `ensure-worktree` installs them from `bun.lock` or `pnpm-lock.yaml` in a newly created worktree, and in a reused worktree when the dependency fingerprint changed (`WORKTREE-DEPS-ISOLATED`).

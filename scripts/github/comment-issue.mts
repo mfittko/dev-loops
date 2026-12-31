@@ -101,7 +101,7 @@ Error output (stderr, JSON; the board line above is the one plaintext exception 
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
-  1  Argument error, ownership refusal or gh failure
+  1  Argument error, ownership refusal, config load failure of a grill results comment or gh failure
   2  Invalid --jq filter`.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);
 

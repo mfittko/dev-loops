@@ -894,6 +894,8 @@ test("an empty or dangling checkout settings file is refused with the file and t
   try {
     await writeFile(path.join(repoRoot, ".devloops"), "");
     assert.match(readCheckoutValidation(repoRoot).reason, refusal);
+    await writeFile(path.join(repoRoot, ".devloops"), "version: 1\nvalidation:\n  mode: lokal\n");
+    assert.match(readCheckoutValidation(repoRoot).reason, /^checkout validation config is malformed: .*\.devloops: validation\.mode: .*Fix or remove the named settings file/);
     await rm(path.join(repoRoot, ".devloops"));
     await symlink(path.join(repoRoot, "gone"), path.join(repoRoot, ".devloops"));
     await writeFile(path.join(repoRoot, ".devloops.yaml"), "version: 1\n");
@@ -930,11 +932,11 @@ test("an unreadable or malformed base validation block resolves incomplete and r
     ["no origin base", /cannot read the base branch validation config/, async (repoRoot) => {
       await writeFile(path.join(repoRoot, ".devloops"), good(path.join(repoRoot, "MARKER")));
     }, { origin: false }],
-    ["malformed base block", /base branch validation config is malformed/, async (repoRoot) => {
+    ["malformed base block", /base branch validation config is malformed: \.devloops on main: validation\.mode: .*git fetch origin/, async (repoRoot) => {
       await writeFile(path.join(repoRoot, ".devloops"), good(path.join(repoRoot, "MARKER")));
       execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qam", "valid block"], { cwd: repoRoot });
     }, { origin: true, base: "version: 1\nvalidation:\n  mode: sometimes\n" }],
-    ["non-object base file", /base branch validation config is malformed/, async (repoRoot) => {
+    ["non-object base file", /cannot read the base branch validation config: \.devloops on origin\/main is not a mapping/, async (repoRoot) => {
       await writeFile(path.join(repoRoot, ".devloops"), good(path.join(repoRoot, "MARKER")));
       execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qam", "valid block"], { cwd: repoRoot });
     }, { origin: true, base: "- a\n- b\n" }],

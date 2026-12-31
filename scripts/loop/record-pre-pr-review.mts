@@ -107,7 +107,9 @@ async function operate(values: Options, { cwd = process.cwd(), readIssueBody, re
     try { rationale = readFileSync(flag, "utf8").trim(); } catch (error) { throw refuse(`cannot read --rationale-file ${flag}: ${error instanceof Error ? error.message : String(error)}`, "rerun with --rationale-file <file> naming a readable file that holds the rationale"); }
     if (!rationale) throw refuse(`--rationale-file ${flag} is empty`, "write the reason for each declined finding to the file and rerun with --rationale-file <file>");
   }
-  const base = values.base ?? await defaultBase(cwd);
+  // The default is resolved with --base too: it loads the settings, so a broken file refuses before the write.
+  const configured = await defaultBase(cwd);
+  const base = values.base ?? configured;
   const head = resolveHead(cwd);
   const scan = await scanPrePrStaleSurface({ cwd, base, head, bodyFile: values.bodyFile, issue: values.issue, ...(readIssueBody ? { readIssueBody } : {}) });
   if (values.scan) return scan;

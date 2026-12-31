@@ -10,8 +10,9 @@
  * (lifecycle-state + handoff stopRules); this script lets the Bash gate add the same bound.
  */
 import { loadSettingsForReport, resolveHumanMergeOnly } from "@dev-loops/core/config";
+import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 
 // Report read: the Bash gate hook fails open when this prints nothing, so it must answer.
 // A load error prints `true`, because a broken file must not relax STOP-HUMAN-MERGE-001.
-const result = await loadSettingsForReport({ repoRoot: process.cwd() });
+const result = await loadSettingsForReport({ repoRoot: resolveRepoRoot(process.cwd()) });
 process.stdout.write(result.errors.length > 0 || resolveHumanMergeOnly(result.config) ? "true\n" : "false\n");

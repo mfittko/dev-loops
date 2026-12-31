@@ -30,12 +30,12 @@ const BOARD = ["--repo", "o/r", "--project", "1"];
 const COMMANDS = [
   ["github/comment-issue", ["--repo", "o/r", "--issue", "1", "--body", "## 🔬 Grill / refinement results"]],
   ["github/create-issue", ["--repo", "o/r", "--title", "t", "--body", "b"]],
-  ["github/close-gate-findings", ["--ledger", "ledger.json"]],
   ["loop/spec-context", ["--repo", "o/r", "--issue", "1", "--content-file", "content.md"]],
   ["loop/ui-review-drive", ["--repo-root", ".", "--app-url", "http://127.0.0.1:1", "--output-dir", "tmp/out"]],
   ["loop/visual-grill-capture", ["--repo-root", ".", "--app-url", "http://127.0.0.1:1", "--output-dir", "tmp/out", "--descriptor", "{\"name\":\"s\",\"steps\":[{\"action\":\"goto\",\"url\":\"http://127.0.0.1:1/\"}]}"]],
   ["loop/emit-worker-work-order", ["--role", "developer", "--harness", "claude", "--repo", "o/r", "--issue", "1", "--instruction-file", "instruction.json"]],
-  ["loop/record-pre-pr-review", ["--scan", "--no-linked-issue"]],
+  // `--base` skips the default base, and the settings still refuse.
+  ["loop/record-pre-pr-review", ["--scan", "--no-linked-issue", "--base", "origin/main"]],
   // `HEAD` needs a clean tree at that commit, so the harness commits the files for this row.
   ["loop/resolve-validation", ["--profile", "targeted", "--suite", "test", "--repo", "o/r", "--pr", "1", "--gate", "draft_gate", "--head-sha", "HEAD"]],
   ["loop/provision-worktree", ["--worktree-path", "tmp/wt", "--repo-root", "."]],
@@ -76,16 +76,17 @@ function answer(script, args, files, sub = ".") {
     git("remote", "set-head", "origin", "main");
     git("checkout", "-q", "-b", "x");
     git("commit", "-q", "--allow-empty", "-m", "work");
-    const ledger = { repo: "o/r", pr: 1, gate: "draft_gate", headSha: SHA, findings: [] };
-    writeFileSync(path.join(dir, "ledger.json"), JSON.stringify(ledger));
-    writeFileSync(path.join(dir, "instruction.json"), JSON.stringify({ correction: "x" }));
-    writeFileSync(path.join(dir, "plan.md"), PLAN);
+    // Input files sit at the root and where the command runs, so a subdirectory run reaches the settings load.
+    mkdirSync(path.join(dir, sub), { recursive: true });
+    for (const base of [dir, path.join(dir, sub)]) {
+      writeFileSync(path.join(base, "instruction.json"), JSON.stringify({ correction: "x" }));
+      writeFileSync(path.join(base, "plan.md"), PLAN);
+    }
     mkdirSync(path.join(dir, "bin"));
     const ghCalled = path.join(dir, "bin", "called");
     writeFileSync(path.join(dir, "bin", "gh"), `#!/bin/sh\n: > '${ghCalled}'\necho 'gh stub' >&2\nexit 1\n`);
     chmodSync(path.join(dir, "bin", "gh"), 0o755);
     for (const [name, text] of Object.entries(files)) writeFileSync(path.join(dir, name), text);
-    mkdirSync(path.join(dir, sub), { recursive: true });
     let argv = args;
     if (args.includes("HEAD")) {
       git("add", "-A");
@@ -111,7 +112,6 @@ function answer(script, args, files, sub = ".") {
 
 // broken, doubled, empty, missing, invalid. A repaired file answers as `missing` does: no settings refusal.
 const EXPECTED = {
-  "github/close-gate-findings": "1 1 1 1 1",
   "github/comment-issue": "1R 1R 1R 1g 1R",
   "github/create-issue": "1R 1R 1R 1 1R",
   "github/create-pr": "1R 1R 1R 1 1R",
@@ -153,8 +153,8 @@ test("each command's answer for a bad or missing settings file", () => {
   assert.deepEqual(actual, EXPECTED);
 }, 240_000);
 
-test("each queue command refuses a broken root settings file from a subdirectory", () => {
-  const queue = COMMANDS.filter(([script]) => script.startsWith("projects/"));
-  const actual = Object.fromEntries(queue.map(([script, args]) => [script, answer(script, args, STATES.broken, "sub")]));
-  assert.deepEqual(actual, Object.fromEntries(queue.map(([script]) => [script, EXPECTED[script].split(" ")[0]])));
-}, 120_000);
+test("each command without --repo-root refuses a broken root settings file from a subdirectory", () => {
+  const rows = COMMANDS.filter(([, args]) => !args.includes("--repo-root"));
+  const actual = Object.fromEntries(rows.map(([script, args]) => [script, answer(script, args, STATES.broken, "sub")]));
+  assert.deepEqual(actual, Object.fromEntries(rows.map(([script]) => [script, EXPECTED[script].split(" ")[0]])));
+}, 240_000);

@@ -7,6 +7,7 @@ import { keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/g
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
 import { gateActionsWith } from "@dev-loops/core/loop/gate-actions";
 import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
+import { requireDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import { runChild as liveRunChild } from "../_cli-primitives.mts";
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { WorkOrderRefusal, verifyExecutionReceipts } from "../github/_work-order-protocol.mts";
@@ -57,12 +58,10 @@ async function parkOnHold({ target, cwd, env, runChild, budgetMs, stderr }: Park
   let failure: string | null | undefined;
   try {
     const root = resolveRepoRoot(cwd);
-    const { columnNames, error } = loadStateColumnMap(root);
-    if (error) {
-      // An unreadable config hides the configured name, so the line names the default.
-      column = "On hold";
-      throw new Error(`config read/parse error: ${error}`);
-    }
+    // A refused settings file hides the configured name, so the failure line names the default.
+    column = "On hold";
+    await requireDevloopsSettings(root);
+    const { columnNames } = loadStateColumnMap(root);
     column = columnNames.on_hold;
     if (!column || !loadBoardConfig(root).enabled) return;
     assertGithubWriteStubbedInTestMode(runChild, "handback board move", { env });

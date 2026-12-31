@@ -31,7 +31,7 @@ ${JQ_OUTPUT_USAGE}
 Exit codes:
   0 — success
   1 — usage or argument error
-  2 — GitHub API error / invalid --jq filter / item still present after delete
+  2 — GitHub API error / invalid --jq filter / item still present after delete / malformed .devloops (CONFIG_ERROR)
   3 — project or item not found
 `.trim();
 

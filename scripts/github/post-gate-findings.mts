@@ -5,6 +5,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { flattenPaginatedSlurp } from "@dev-loops/core/github/gh";
 import { listIssueComments } from "@dev-loops/core/github/pr-reads";
 import { loadDevLoopConfigStrict, resolveGatePostFindingsComments } from "@dev-loops/core/config";
+import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 // Severity vocabulary and its most-urgent-first ordering are owned by finding.mts (re-exported by gate-fanin).
 import { SEVERITY_ORDER, VALID_SEVERITIES, UNJUDGED_DISPOSITION, normalizeSeverity } from "@dev-loops/core/loop/gate-fanin";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -226,7 +227,7 @@ export async function postGateFindings(options: PostOptions, { env = process.env
   // posts the visible comment and drops `overallVerdict` here — only
   // write-gate-findings-log.mjs persists it to the ledger.
   const { findings } = await resolveFindings(options);
-  const { config } = await loadDevLoopConfigStrict({ repoRoot });
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
   if (!resolveGatePostFindingsComments(config)) {
     return {
       ok: true,

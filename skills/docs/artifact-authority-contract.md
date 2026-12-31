@@ -180,6 +180,8 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/loop/visual-grill-capture.mjs` | Fail closed: stop reason names the broken file, no browser starts |
 | `scripts/refine/promote-plan.mjs` | Fail closed: `config_load_failed` before the first write |
 
+The queue commands load the settings through `requireDevloopsSettings`: a load error ends them with `CONFIG_ERROR` and exit 2, and `sync-item-status` skips without a write.
+
 The loader, the queue reader, startup and `readValidationPaths` choose one settings file for each base name: the first of the bare name, `.yaml`, `.yml` and `.json` that exists. A broken chosen file is refused and no later variant replaces it.
 
 ### CLI checkout delegation

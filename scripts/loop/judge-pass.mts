@@ -50,7 +50,7 @@ import { requireTokenValue, shellQuote } from "../_cli-primitives.mts";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { locateJudgeUnit, renderWorkOrder } from "./emit-judge-work-order.mts";
-import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, toolchainRootMismatch } from "./_repo-root-resolver.mts";
+import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot, toolchainRootMismatch } from "./_repo-root-resolver.mts";
 import {
   JQ_OUTPUT_PARSE_OPTIONS,
   JQ_OUTPUT_USAGE,
@@ -798,7 +798,7 @@ async function writeApprovalsRecord(approvalsPath, specAuthority, roundClean) {
  * degraded to the ["high"] default, mirroring consolidate-fanin.mjs.
  */
 async function resolveGateSettings(options, resolvedRoot) {
-  const loaded = await loadDevLoopConfig({ repoRoot: resolvedRoot });
+  const loaded = await loadDevLoopConfig({ repoRoot: resolveRepoRoot(resolvedRoot) });
   const { config } = loaded;
   const failure = configLoadFailure(loaded);
   if (failure) {

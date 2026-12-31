@@ -758,7 +758,9 @@ export async function mergePr(options: MergePrOptions, runtime: MergePrRuntime =
     // enforcement, so a fresh approval must not be able to merge past a config we
     // could not verify.
     if (Array.isArray(configLoad?.errors) && configLoad.errors.length > 0) {
-      throw mergeRefusal(`merge refused: dev-loop config could not be loaded/validated (${configLoad.errors.length} error(s)) — cannot verify humanMergeOnly or standing authorization`, { ...headFields(), configError: true });
+      const detail = configLoad.errors.map((e: Payload) => `${e.path}: ${e.message}`).join("; ");
+      const recovery = `fix the named file on branch ${baseName}, run \`git fetch origin ${baseName}\`, then call merge-pr again`;
+      throw mergeRefusal(`merge refused: dev-loop config could not be loaded/validated (${configLoad.errors.length} error(s)): ${detail} — cannot verify humanMergeOnly or standing authorization; ${recovery}`, { ...headFields(), configError: true, recovery });
     }
 
     // Under autonomy.humanMergeOnly, merge is a fixed human-only action: the agent

@@ -27,7 +27,8 @@
  * `.pi/agents` (then a `mode: "skip"` action records why).
  *
  * Prints a JSON summary of actions to stdout. Never throws on a per-entry
- * problem; exits 0 unless its own arguments are invalid.
+ * problem; exits 0 unless its own arguments are invalid or the main checkout's
+ * settings file does not load, which refuses before any copy or link.
  */
 import { execFileSync } from "node:child_process";
 import fsp from "node:fs/promises";
@@ -290,9 +291,8 @@ export async function provisionWorktree({ worktreePath, repoRoot }: { worktreePa
     }
   }
 
-  // Unconditional (not driven by .devloops, still applies under a fail-closed
-  // empty config) — the worktree's own package resolution is a structural
-  // need, not an opt-in copy/link entry.
+  // Unconditional (not driven by .devloops) — the worktree's own package
+  // resolution is a structural need, not an opt-in copy/link entry.
   for (const name of ["core", "gh-wire"]) {
     const entry = `node_modules/@dev-loops/${name}`;
     try {

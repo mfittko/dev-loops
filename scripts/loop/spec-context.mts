@@ -16,6 +16,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
+import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import {
   buildRevisionIdentity,
   computeContentDigest,
@@ -259,7 +260,7 @@ export async function specContextExtract(
       };
     } else {
       const resolvedTracker = tracker ?? await (async () => {
-        const { config } = await loadDevLoopConfigStrict({ repoRoot });
+        const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
         return resolveTrackerAdapter(config, { env, ghCommand });
       })();
       readSource = () => resolveTrackerLocalSpec(

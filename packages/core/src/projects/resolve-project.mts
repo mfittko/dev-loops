@@ -1,7 +1,4 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import { parse as parseYaml } from "yaml";
-import { chooseConfigFile, loadDevLoopConfigStrict } from "../config/config.mts";
+import { loadDevLoopConfigStrict, readDevloopsFile } from "../config/config.mts";
 import type { ItemRef, ProjectRef, ProjectSelector } from "./board-access.mts";
 
 export type { ItemRef, ProjectRef, ProjectSelector };
@@ -20,23 +17,16 @@ interface DevloopsSettings {
 // best-effort board steps report `error` after their command has written.
 // A malformed tracker gives `tracker: null` beside the usable queue settings.
 export function readDevloopsSettings(repoRoot: string): DevloopsSettings {
-  let file = path.join(repoRoot, ".devloops");
   try {
-    const found = chooseConfigFile(file);
-    if (!found) return { settings: null, tracker: null };
-    file = found;
-    const raw = readFileSync(file, "utf8");
-    const settings = file.endsWith(".json") ? JSON.parse(raw) : parseYaml(raw);
-    if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
-      throw new Error("settings must be an object");
-    }
+    const settings = readDevloopsFile(repoRoot);
+    if (!settings) return { settings: null, tracker: null };
     const { queue, tracker, priorities } = settings;
     if (tracker !== undefined && (!tracker || typeof tracker !== "object" || Array.isArray(tracker))) {
       return { settings: queue ?? null, tracker: null, priorities };
     }
     return { settings: queue ?? null, tracker: tracker ?? null, priorities };
   } catch (err) {
-    return { error: `${file}: ${(err as Error).message}` };
+    return { error: (err as Error).message };
   }
 }
 

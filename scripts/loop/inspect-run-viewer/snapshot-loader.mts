@@ -9,6 +9,7 @@ import type { ViewerAdapter, ViewerServerDeps } from "./server.mts";
 import { detectRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { buildDevLoopHandoffEnvelope } from "@dev-loops/core/loop/handoff-envelope";
 import { runContextEnv } from "@dev-loops/core/loop/run-context";
+import { resolveRepoRoot } from "../_repo-root-resolver.mts";
 
 const execFile = promisify(execFileCallback);
 
@@ -110,7 +111,7 @@ export function createSnapshotLoader({ adapter, runResolverForTargetImpl, loadDe
       if (!resolverResult || resolverResult.bundleKind !== "resolved") {
         return null;
       }
-      const { config: devLoopConfig, errors: configErrors } = await loadDevLoopConfigImpl({ repoRoot: process.cwd() });
+      const { config: devLoopConfig, errors: configErrors } = await loadDevLoopConfigImpl({ repoRoot: resolveRepoRoot(process.cwd()) });
       if (configErrors && configErrors.length > 0) {
         return null;
       }

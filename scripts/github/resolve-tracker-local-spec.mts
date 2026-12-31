@@ -5,6 +5,7 @@ import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { resolveTrackerAdapter } from "@dev-loops/core/tracker";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
+import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE,runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 interface ResolveOptions extends OutputOptions {
   help: boolean;
@@ -158,7 +159,7 @@ export async function resolveTrackerLocalSpec(
 }
 async function resolveFromConfig(options: ResolveOptions, { env, ghCommand }: CommandContext) {
   // `tracker.provider` (default "github"); a missing file gives the default.
-  const { config } = await loadDevLoopConfigStrict({ repoRoot: process.cwd() });
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(process.cwd()) });
   const tracker = resolveTrackerAdapter(config, { env, ghCommand });
   return resolveTrackerLocalSpec(
     // `!`: the parser requires --repo and --issue, or the issue URL that gives both.
