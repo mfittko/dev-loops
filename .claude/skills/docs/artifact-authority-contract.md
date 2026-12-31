@@ -187,7 +187,7 @@ The queue commands load the settings through `requireDevloopsSettings`: a load e
 Other reads of the settings files:
 
 - `create-issue`, `create-label` and `edit-issue` read the label allowlist through `loadLabelAllowlist`, which refuses with `config_load_failed` before a label write.
-- `resolve-validation` and `validation-record` read the `validation` block of the checkout file and of the default-branch file, and end `incomplete` with a reason that names the file and the repair.
+- `resolve-validation` reads the `validation` block of the checkout file and of the default-branch file, and ends `incomplete` with a reason that names the file and the repair.
 - `emit-worker-work-order` reads `validation.paths` through `readValidationPaths`, which refuses a broken file.
 - Each command that loads the comment trust config reads the default-branch file and refuses with exit 3, naming the file and the repair.
 - `inspect-run` is a report: it drops the Copilot evidence with the reason `config_load_failed`.

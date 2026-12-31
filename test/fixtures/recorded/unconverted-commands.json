@@ -8,6 +8,6 @@
  "loop/detect-pr-gate-coordination-state.mjs",
  "loop/emit-fixer-work-order.mjs", "loop/emit-judge-work-order.mjs", "loop/judge-pass.mjs",
  "loop/print-gates.mjs",
- "loop/validation-record.mjs", "loop/wait-for-gate-units.mjs",
+ "loop/wait-for-gate-units.mjs",
  "rename-to-ts.mjs"
 ]

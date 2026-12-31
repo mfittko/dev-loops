@@ -18,7 +18,7 @@
 - The decision-record check also scans a bare `.pi/dev-loop/defaults` (#4626)
 - A broken trust block or a malformed settings file on the default branch names the file that was read (#4626)
 - `usability-provision`, a broken PR-head `.devloops` in the gate evidence check and the `pr create` changelog check name a repair that the next run reads (#4626)
-- `resolve-validation`, `validation-record` and `resolve-pr-conflicts` name the repair for an invalid `validation` block and for a default branch they cannot read (#4626)
+- `resolve-validation` and `resolve-pr-conflicts` name the repair for an invalid `validation` block and for a default branch they cannot read (#4626)
 - `create-issue` and `comment-issue` report a settings refusal with `code: config_load_failed` (#4626)
 - A copilot_convergence refusal of merge-pr names a settings file that stops its internal-only check (#4626)
 - Every command that already refused a broken settings file now names the repair; for a command that reports `code: config_load_failed`, the CLI error payload also carries it as `recovery` (#4626)
