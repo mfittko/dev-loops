@@ -262,7 +262,6 @@ mindmap
     loop 34
       startup
       coordinator-work-order
-      validation-record
     gate 18
       judge-pass
       consolidate-fanin

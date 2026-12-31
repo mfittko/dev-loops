@@ -387,6 +387,7 @@ const SHELL: CommandShell<Options, Awaited<ReturnType<typeof operate>>, Seams> =
   parse: parseSpecContextCliArgs,
   operate,
   formatArgumentError: (error) => formatCliError(error, { usage: USAGE }),
+  formatError: formatCliError,
   strictPaths: false,
 };
 

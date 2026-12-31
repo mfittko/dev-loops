@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — 2026-10-20 ([issue 2866](https://github.com/mfittko/dev-loops/issues/2866))
+Superseded by [4626](./4626-one-command-validates-a-tree.md), 2026-12-27 ([issue 4626](https://github.com/mfittko/dev-loops/issues/4626))
 
 Amends [0105](./0105-targeted-validation-and-full-run-authority.md): the producer of the validation record is a sanctioned local run launcher. Amends [0137](./0137-validation-modes-and-consumer-configured-commands.md): the validation mode selects the producer, and the gate runs no suite. Amends [0163](./0163-same-head-validation-artifact-reuse.md): head records replace cross-gate artifact reuse. The records that introduced those rules stay unedited.
 

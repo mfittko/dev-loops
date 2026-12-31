@@ -40,7 +40,6 @@ flowchart LR
   loop --> l1["startup"] --> s5["scripts/loop/resolve-dev-loop-startup.mjs"]
   loop --> l2["build-envelope"] --> s6["scripts/loop/build-handoff-envelope.mjs"]
   loop --> l3["info"] --> s7["scripts/loop/info.mjs"]
-  loop --> l4["validation-record"] --> s8["scripts/loop/validation-record.mjs"]
   pr --> p1["create"] --> s9["scripts/github/create-pr.mjs"]
   pr --> p2["ready-for-review"] --> s10["scripts/github/ready-for-review.mjs"]
   pr -.->|"alias, deprecated"| p3["create-draft"] -.-> p1
@@ -309,7 +308,6 @@ journey
   section Work
     loop ensure-worktree: 4: Coordinator
     Dispatch developer or fixer: 3: Coordinator
-    loop validation-record: 3: Coordinator
   section Gate
     pr create as draft: 4: Coordinator
     gate wait-for-units: 3: Coordinator
