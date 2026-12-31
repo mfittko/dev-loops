@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parseIssueNumber, requireTokenValue } from "../_cli-primitives.mts";
+import { parseIssueNumber } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { parseCommandArgs } from "@dev-loops/core/cli/primitives";
 import {
   selectLinkedIssuePr,
   detectLinkedIssuePr,
 } from "@dev-loops/core/github/issue-ops";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 export { selectLinkedIssuePr, detectLinkedIssuePr };
 const USAGE = `Usage: detect-linked-issue-pr.mjs --repo <owner/name> --issue <number>
 Detect whether an issue already has an open linked pull request in the same repository.
@@ -36,79 +36,36 @@ priorClosedUnmergedPrNumber, and priorClosedUnmergedPrUrl reflecting any same-re
 linked PR that was closed without merging.
 Error output (stderr, JSON):
   Argument/usage errors:
-    { "ok": false, "error": "...", "usage": "..." }
+    ${JQ_OUTPUT_ERROR_ENVELOPE}
   gh/runtime failures:
     { "ok": false, "error": "..." }
 ${JQ_OUTPUT_USAGE}`.trim();
-const parseError = buildParseError(USAGE);
-export function parseDetectLinkedIssuePrCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      issue: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = {
-    help: false,
-    repo: undefined,
-    issue: undefined,
-  };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "issue") {
-      options.issue = parseIssueNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
-  if (options.repo === undefined || options.issue === undefined) {
+const parseError = (message: string) => buildParseError(USAGE)(message);
+type DetectOptions = OutputOptions & { repo: string; issue: number };
+export function parseDetectLinkedIssuePrCliArgs(argv: string[]): DetectOptions {
+  const args = parseCommandArgs<OutputOptions & { repo?: string; issue?: string }>(argv, { ...COMMAND_OPTIONS, repo: { type: "string" }, issue: { type: "string" } }, parseError, { flagPattern: /^--/u, positionalLabel: null });
+  const options = { help: args.help === true, jq: args.jq, silent: args.silent === true, fields: args.fields };
+  if (options.help) return { ...options, repo: "", issue: 0 };
+  const repo = args.repo?.trim();
+  const issue = args.issue === undefined ? undefined : parseIssueNumber(args.issue, parseError);
+  if (repo === undefined || issue === undefined) {
     throw parseError("Linked PR detection requires both --repo <owner/name> and --issue <number>");
   }
   try {
-    parseRepoSlug(options.repo);
+    parseRepoSlug(repo);
   } catch (error) {
     throw parseError(error instanceof Error ? error.message : String(error));
   }
-  return options;
+  return { ...options, repo, issue };
 }
-export async function runCli(
-  argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh" } = {},
-) {
-  const options = parseDetectLinkedIssuePrCliArgs(argv);
-  if (options.help) {
-    stdout.write(`${USAGE}\n`);
-    return;
-  }
-  const result = await detectLinkedIssuePr(
-    { repo: options.repo, issue: options.issue },
-    { env, ghCommand },
-  );
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
+const SHELL: CommandShell<DetectOptions, Awaited<ReturnType<typeof detectLinkedIssuePr>>> = {
+  usage: `${USAGE}\n`,
+  parse: parseDetectLinkedIssuePrCliArgs,
+  operate: (options, { env, ghCommand }) => detectLinkedIssuePr({ repo: options.repo, issue: options.issue }, { env, ghCommand }),
+  formatError: formatCliError,
+  strictPaths: false,
+};
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
-if (isDirectCliRun(import.meta.url)) {
-  runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

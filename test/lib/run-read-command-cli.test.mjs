@@ -182,7 +182,7 @@ test("jqRootKey merges the inner object under the envelope; a path matching no f
     const stdout = captureStream();
     const stderr = captureStream();
     const code = await runCommandCli(
-      { parse: makeParse({ jq }), operate: async () => ({ ok: true, issue: { body: "hi" } }), usage: USAGE, jqRootKey: "issue" },
+      { parse: makeParse({ jq }), operate: async () => ({ ok: true, issue: { body: "hi", closedAt: null } }), usage: USAGE, jqRootKey: "issue" },
       [],
       { stdout, stderr },
     );
@@ -190,7 +190,9 @@ test("jqRootKey merges the inner object under the envelope; a path matching no f
   };
   assert.equal((await run(".body")).out, "hi");
   assert.equal((await run(".issue.body")).out, "hi");
+  assert.deepEqual(await run(".closedAt"), { code: 0, out: "null", err: "" });
   const miss = await run(".bdoy");
   assert.equal(miss.code, 2);
   assert.match(miss.err, /matches no field/);
+  assert.match(miss.err, /\.issue\.body/);
 });

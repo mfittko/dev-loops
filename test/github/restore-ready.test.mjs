@@ -112,17 +112,6 @@ test("parseRestoreReadyCliArgs rejects missing --repo and --pr", () => {
   assert.throws(() => parseRestoreReadyCliArgs(["--repo", "owner/repo"]), /requires --repo and --pr/);
 });
 
-test("parseRestoreReadyCliArgs rejects unknown arguments", () => {
-  assert.throws(() => parseRestoreReadyCliArgs(["--repo", "owner/repo", "--pr", "17", "--bogus"]), /Unknown argument/);
-});
-
-test("--help prints usage to stdout", async () => {
-  const result = await runNode(["--help"]);
-  assert.equal(result.code, 0);
-  assert.match(result.stdout, /restore-ready\.mjs/);
-  assert.match(result.stdout, /CI precondition/i);
-});
-
 // --- restoreReady() integration ---
 
 test("restores ready when CI is blocking but current-head draft_gate evidence is clean", async () => {

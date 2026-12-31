@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
-import { parseArgs } from "node:util";
+import { CommentTrustConfigError, loadCommentTrustConfig, TRUST_REFUSAL } from "./_comment-trust-config.mts";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mts";
+import { parsePrNumber } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { parseCommandArgs } from "@dev-loops/core/cli/primitives";
 import { readyForReview } from "./ready-for-review.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: restore-ready.mjs --repo <owner/name> --pr <number>
 Restores a transient draft PR to ready when CI is still blocking (the
@@ -25,51 +25,44 @@ Required:
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success — PR is marked ready again
-  1  Argument error, gh failure, or a ready-for-review.mjs guard refused
-  2  Invalid --jq filter
+  1  Argument error, config load failure, gh or git failure, or a ready-for-review.mjs guard refused
+  2  Wrong --jq or --fields selector
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
-export function parseRestoreReadyCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: { help: { type: "boolean", short: "h" }, repo: { type: "string" }, pr: { type: "string" }, ...JQ_OUTPUT_PARSE_OPTIONS },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = { help: false, repo: undefined, pr: undefined };
-  for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
-    if (token.kind !== "option") continue;
-    if (token.name === "help") { options.help = true; return options; }
-    if (token.name === "repo") { options.repo = requireTokenValue(token, parseError).trim(); continue; }
-    if (token.name === "pr") { options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError); continue; }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
-  if (!options.repo || options.pr === undefined) throw parseError("restore-ready requires --repo and --pr");
-  parseRepoSlug(options.repo);
-  return options;
+type RestoreOptions = OutputOptions & { repo: string; pr: number };
+
+export function parseRestoreReadyCliArgs(argv: string[]): RestoreOptions {
+  const args = parseCommandArgs<OutputOptions & { repo?: string; pr?: string }>(argv, { ...COMMAND_OPTIONS, repo: { type: "string" }, pr: { type: "string" } }, parseError, { flagPattern: /^--/u, positionalLabel: null });
+  const options = { help: args.help === true, jq: args.jq, silent: args.silent === true, fields: args.fields };
+  if (options.help) return { ...options, repo: "", pr: 0 };
+  const repo = args.repo?.trim();
+  const pr = args.pr === undefined ? undefined : parsePrNumber(args.pr, parseError);
+  if (!repo || pr === undefined) throw parseError("restore-ready requires --repo and --pr");
+  parseRepoSlug(repo);
+  return { ...options, repo, pr };
 }
 
-export async function restoreReady(options, runtime = {}) {
+export async function restoreReady(options: Parameters<typeof readyForReview>[0], runtime: Parameters<typeof readyForReview>[1] = {}) {
   return readyForReview(options, { ...runtime, skipCiPrecondition: true });
 }
 
-export async function main(argv = process.argv.slice(2), runtime = {}) {
-  const options = parseRestoreReadyCliArgs(argv);
-  if (options.help) { process.stdout.write(`${USAGE}\n`); return 0; }
-  const outputError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent }) ?? preflightJqFilter(options.jq);
-  if (outputError !== undefined) return outputError;
-  const result = await restoreReady(options, runtime);
-  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
+// Every failed call of this command names the usage.
+const formatHintedError = (error: unknown) => formatCliError(error, { usage: USAGE });
+
+const SHELL: CommandShell<RestoreOptions, Awaited<ReturnType<typeof restoreReady>>> = {
+  usage: `${USAGE}\n`,
+  parse: parseRestoreReadyCliArgs,
+  formatArgumentError: formatHintedError,
+  ...TRUST_REFUSAL,
+  formatError: (error) => (error instanceof CommentTrustConfigError ? TRUST_REFUSAL.formatError(error) : formatHintedError(error)),
+  loadTrust: (_options, { cwd }) => loadCommentTrustConfig({ repoRoot: cwd }),
+  operate: (options, { env, ghCommand, cwd }) => restoreReady(options, { env, ghCommand, repoRoot: cwd }),
+  strictPaths: false,
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseRestoreReadyCliArgs(process.argv.slice(2)).help);
-  main().then((code) => { process.exitCode = code; }).catch((error) => {
-    process.stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
-    process.exitCode = 1;
-  });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

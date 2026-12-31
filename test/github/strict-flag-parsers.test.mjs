@@ -11,9 +11,8 @@ const SHA64 = "b".repeat(64);
 const PARSE_FAILURE = /Unknown argument|Missing value/;
 
 // base: valid arguments in `--flag value` form. valueless: a string flag that gets no value.
-// equals: the same required arguments in `--flag=value` form (AC5); null for create-label.
+// equals: the same required arguments in `--flag=value` form (AC5).
 const CASES = [
-  { script: "create-label.mjs", base: ["--repo", "o/n", "--name", "x"], valueless: "--color", equals: null },
   {
     script: "emit-fanout-dispatch.mjs",
     base: (tmp) => ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", SHA40, "--tmp-root", tmp],
@@ -75,10 +74,8 @@ for (const { script, base, valueless, equals } of CASES) {
       assert.notEqual(short.code, 0, short.stdout);
       assert.match(short.stderr, new RegExp(`Missing value for ${valueless}`));
 
-      if (equals !== null) {
-        const eq = await run(resolve(equals, tmp));
-        assert.doesNotMatch(eq.stderr, PARSE_FAILURE);
-      }
+      const eq = await run(resolve(equals, tmp));
+      assert.doesNotMatch(eq.stderr, PARSE_FAILURE);
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }

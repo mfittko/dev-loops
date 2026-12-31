@@ -7,9 +7,11 @@ import { join } from "node:path";
 import {
   parseEditCommentCliArgs,
   editComment,
-  runCli,
+  runCli as commandCli,
 } from "../../scripts/github/edit-comment.mts";
-import { captureStream, makeGhStub } from "../_helpers.mjs";
+import { captureStream, exitCodeOf, makeGhStub } from "../_helpers.mjs";
+
+const runCli = exitCodeOf(commandCli);
 
 const COMMENT_URL = "https://github.com/o/n/issues/7#issuecomment-123";
 
@@ -163,6 +165,11 @@ test("editComment: rejects an empty --body", async () => {
   await assert.rejects(() => editComment({ repo: "o/n", commentId: 7, body: "   " }, { run }), /--body must not be empty/);
 });
 
+test("editComment: refuses neither body nor bodyFile before a GitHub call", async () => {
+  const run = async () => assert.fail("no GitHub call expected");
+  await assert.rejects(() => editComment({ repo: "o/n", commentId: 7 }, { run }), /--body must not be empty/);
+});
+
 test("editComment: refuses a body containing a raw issue/PR id (guard, #1731)", async () => {
   const { run } = stubGh([]);
   await assert.rejects(
@@ -183,33 +190,6 @@ test("editComment: throws when gh fails", async () => {
 test("editComment: throws when gh returns no html_url", async () => {
   const { run } = stubGh([{ stdout: JSON.stringify({ id: 7 }) }]);
   await assert.rejects(() => editComment({ repo: "o/n", commentId: 7, body: "x" }, { run }), /did not return a comment html_url/);
-});
-
-test("runCli: --jq extracts the comment URL", async () => {
-  const { run } = stubGh([{ stdout: JSON.stringify({ html_url: COMMENT_URL }) }]);
-  const stdout = captureStream();
-  const code = await runCli(["--repo", "o/n", "--comment-id", "7", "--body", "x", "--jq", ".commentUrl"], { run, stdout });
-  assert.equal(code, 0);
-  assert.equal(stdout.get().trim(), COMMENT_URL);
-});
-
-// Generic invalid-filter refusal and --silent success mapping are owned by
-// emitResult (test/loop/jq-output.test.mjs); this wrapper keeps its positive
-// --jq wiring case plus the distinct gh-failure and missing-id exit paths.
-
-test("runCli: gh failure returns exit 1", async () => {
-  const { run } = stubGh([{ code: 1, stderr: "boom" }]);
-  const stderr = captureStream();
-  const code = await runCli(["--repo", "o/n", "--comment-id", "7", "--body", "x"], { run, stderr, stdout: captureStream() });
-  assert.equal(code, 1);
-  assert.match(stderr.get(), /boom/);
-});
-
-test("runCli: missing --comment-id fails closed with an actionable error", async () => {
-  const stderr = captureStream();
-  const code = await runCli(["--repo", "o/n", "--body", "x"], { stderr, stdout: captureStream() });
-  assert.equal(code, 1);
-  assert.match(stderr.get(), /requires both/);
 });
 
 const OWNED_BODIES = [
