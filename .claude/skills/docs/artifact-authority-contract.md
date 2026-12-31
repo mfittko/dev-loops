@@ -144,6 +144,7 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/loop/emit-fixer-work-order.mjs` | Fail closed: refusal |
 | `scripts/loop/claude-launch.mjs` | Fail closed: `fail()` |
 | `scripts/claude/headless-dev-loop.mjs` | Fail closed: `ok: false` |
+| `scripts/controller/coordinator-run.mjs` | Fail closed: no coordinator starts (`coordinator_not_started`) |
 | `scripts/loop/resolve-reviewer-role.mjs` | Fail closed: `ok: false` |
 | `scripts/loop/emit-coordinator-work-order.mjs` | Fail closed: `ok: false` before materialization |
 | `scripts/loop/detect-change-scope.mjs` | Fail closed: `config_load_failed` |
