@@ -141,7 +141,7 @@ classDiagram
 
 Type: `sequenceDiagram`
 
-The diagram shows how a Pi slash command reaches dev-loops code. `pi-extension-adapter.ts` is the only module allowed to import the Pi SDK. It converts each Pi `ExtensionContext` into a neutral `HarnessContext` at call time, so the rest of the extension never sees a Pi type. `exec` runs every command as `bash -lc` with the caller's cwd and timeout. Derived from `extension/pi-extension-adapter.ts`, `extension/harness-types.ts` and `packages/core/src/harness/extension-adapter.mts`.
+The diagram shows how a Pi slash command reaches dev-loops code. `pi-extension-adapter.ts` is the only module allowed to import the Pi SDK. It converts each Pi `ExtensionContext` into a neutral `HarnessContext` at call time, so the rest of the extension never sees a Pi type. `exec` runs every command as `bash -lc` with the caller's cwd and timeout. Derived from `extension/pi-extension-adapter.ts` and `packages/core/src/harness/extension-adapter.mts`.
 
 ```mermaid
 sequenceDiagram

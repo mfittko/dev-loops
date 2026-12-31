@@ -277,6 +277,7 @@ const PURE = [
   "packages/core/src/github/gate-verdict-comment.mts",
   "packages/core/src/loop/issue-refinement-artifact.mts",
   "packages/core/src/loop/pr-body-spec.mts",
+  "extension/tool-call-policy.ts",
 ];
 const EFFECT_MODULES = /^(?:node:)?(?:child_process|cluster|dgram|dns|fs|http|http2|https|net|os|perf_hooks|process|readline|sqlite|tls|worker_threads)(?:\/|$)|^bun(?::|$)|^@octokit\//u;
 
@@ -421,7 +422,7 @@ const LISTED = {
       [".claude/hooks/subagent-stop-uncommitted-guard.mjs", 3],
       ["cli/index.mjs", 3],
       ["extension/checks.ts", 2],
-      ["extension/post-merge-update.ts", 5],
+      ["extension/post-merge-update.ts", 3],
       ["packages/core/src/loop/worktree-guard.mjs", 3],
       "scripts/controller/probes/u3-main-thread.mts",
       ["scripts/controller/probes/u6-claim-block.mts", 6],
@@ -482,7 +483,6 @@ const LISTED = {
     "poster-rest": ["scripts/github/upsert-checkpoint-verdict.mts -> ./_verdict-body.mts"],
     "none named": [
       "extension/index.ts -> ./sync-packaged-agents.ts",
-      "extension/post-merge-update.ts -> @dev-loops/core/loop/bash-command-classify",
       "extension/sync-packaged-agents.ts -> ../scripts/lib/pi-agent-render.mts",
       "packages/core/src/claude/hook-decisions.mjs -> ../loop/bash-gate-decisions.mjs",
       "packages/core/src/config/config.mts -> ../analysis/change-classifier.mts",

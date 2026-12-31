@@ -1,19 +1,26 @@
 // The answers of the Pi entry per input: the answer, the exit code and the order of the commands and writes.
 import { test, afterAll } from "bun:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { gitEnvNoDirOverrides } from "@dev-loops/core/loop/git-env";
 import registerExtension from "../extension/index.ts";
 import { createPostMergeUpdateHook, PRE_PR_READY_GATE_SCRIPT } from "../extension/post-merge-update.ts";
+import { useGhBridge } from "./_helpers.mjs";
 
 const root = mkdtempSync(path.join(os.tmpdir(), "pi-entry-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
+// The later steps run only when the origin of the main checkout names the merged repository.
 const managed = path.join(root, "managed");
-mkdirSync(path.join(managed, ".git"), { recursive: true });
+mkdirSync(managed);
 writeFileSync(path.join(managed, ".devloops"), "version: 1\n");
+for (const args of [["init", "--quiet"], ["config", "remote.origin.url", "git@github.com:o/n.git"]]) {
+  execFileSync("git", args, { cwd: managed, env: gitEnvNoDirOverrides() });
+}
 
 function toolCall(approvalDir) {
   const events = new Map();
@@ -41,8 +48,7 @@ test.each([
   assert.equal(unusable ? 0 : grantCount(dir), grants);
 });
 
-const q = (value) => `'${value}'`;
-function typedHook({ fail = () => null } = {}) {
+function typedHook({ fail = () => null, postMergeSteps } = {}) {
   const commands = [];
   const notes = [];
   const exec = async (command) => {
@@ -56,7 +62,7 @@ function typedHook({ fail = () => null } = {}) {
     return { code: 0, stdout, stderr: "", killed: false };
   };
   const ctx = { cwd: managed, hasUI: true, ui: { notify: (message, level) => notes.push([level, message]) } };
-  return { hook: createPostMergeUpdateHook({ exec }), commands, notes, ctx };
+  return { hook: createPostMergeUpdateHook({ exec, postMergeSteps }), commands, notes, ctx };
 }
 const RESOLVE = ["git rev-parse --show-toplevel", "git config --get remote.origin.url"];
 
@@ -83,12 +89,75 @@ test("Pi user_bash, unreadable: a directory outside a repository passes through"
   assert.deepEqual(commands, [RESOLVE[0]]);
 });
 
-test("after a typed merge, agent_end runs the later commands in order", async () => {
-  const { hook, commands, ctx } = typedHook();
+const STEPS = ["fastForward", "worktreeCleanup", "deferralFollowUp", "board", "actions"];
+const MERGED = { state: "MERGED", headRefName: "feat", headRefOid: "a".repeat(40), closingIssuesReferences: [{ number: 7 }] };
+
+// The later steps record their run and context. `failing` names a step that throws until `heal` is called.
+function recordingSteps(failing) {
+  const ran = [];
+  const contexts = [];
+  let broken = failing;
+  const steps = Object.fromEntries(STEPS.map((name) => [name, async (context) => {
+    ran.push(name);
+    contexts.push(context);
+    if (name === broken) throw new Error(`${name} broke`);
+    return name === "fastForward" ? { status: "fast_forwarded" } : { ok: true, results: [] };
+  }]));
+  return { steps, ran, contexts, heal: () => { broken = undefined; } };
+}
+const fakePr = (view) => useGhBridge(async () => (view ? { code: 0, stdout: JSON.stringify(view), stderr: "" } : { code: 1, stdout: "", stderr: "HTTP 502" }));
+const typedMerge = async ({ hook, ctx }) => {
   await hook.onUserBash({ command: "gh pr merge 5", cwd: managed }, ctx);
-  commands.length = 0;
   await hook.onAgentEnd({}, ctx);
-  assert.equal(commands.length, 2);
-  assert.equal(commands[0], "git worktree list");
-  assert.ok(commands[1].includes("run-post-merge-actions") && commands[1].includes(q(managed)), commands[1]);
+};
+
+test("after a typed merge, agent_end runs the later steps of the merge command in order", async () => {
+  fakePr(MERGED);
+  const { steps, ran, contexts } = recordingSteps();
+  const session = typedHook({ postMergeSteps: steps });
+  await typedMerge(session);
+  assert.deepEqual(session.commands, [...RESOLVE, "gh pr merge 5", "git worktree list"]);
+  assert.deepEqual(ran, STEPS);
+  const { mainCheckout, repo, pr, branch, headSha, closingIssues } = contexts[0];
+  assert.deepEqual({ mainCheckout, repo, pr, branch, headSha, closingIssues },
+    { mainCheckout: managed, repo: "o/n", pr: 5, branch: "feat", headSha: MERGED.headRefOid, closingIssues: [7] });
+  assert.deepEqual(session.notes.at(-1), ["info", "Post-merge steps completed for PR #5"]);
+});
+
+test.each(STEPS)("a failed %s step warns, and a second typed merge repeats only that step", async (failing) => {
+  fakePr(MERGED);
+  const { steps, ran, heal } = recordingSteps(failing);
+  const session = typedHook({ postMergeSteps: steps });
+  await typedMerge(session);
+  assert.deepEqual(ran, STEPS);
+  const [level, message] = session.notes.at(-1);
+  assert.equal(level, "warning");
+  assert.ok(message.includes(`${failing}: ${failing} broke`) && message.includes("Run `gh pr merge 5` again"), message);
+  heal();
+  ran.length = 0;
+  await typedMerge(session);
+  assert.deepEqual(ran, [failing]);
+  ran.length = 0;
+  await typedMerge(session);
+  assert.deepEqual(ran, []);
+});
+
+test.each([
+  ["an open PR (merge queued with --auto)", { ...MERGED, state: "OPEN" }, "not merged"],
+  ["an unreadable PR", null, "skipped"],
+])("after a typed merge, %s runs no later step and names the recovery", async (_name, view, text) => {
+  fakePr(view);
+  const { steps, ran } = recordingSteps();
+  const session = typedHook({ postMergeSteps: steps });
+  await typedMerge(session);
+  assert.deepEqual(ran, []);
+  const [level, message] = session.notes.at(-1);
+  assert.equal(level, "warning");
+  assert.ok(message.includes(text) && message.includes("gh pr merge 5"), message);
+});
+
+test("a typed merge without a PR number names the recovery", async () => {
+  const session = typedHook();
+  await session.hook.onUserBash({ command: "gh pr merge --squash", cwd: managed }, session.ctx);
+  assert.match(session.notes.at(-1)[1], /Run `gh pr merge <number>` again/);
 });

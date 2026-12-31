@@ -6,16 +6,16 @@ import { fileURLToPath } from "node:url";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 
 import registerExtension from "../extension/index.ts";
+import { POST_MERGE_UPDATE_COMMAND, createPostMergeUpdateHook } from "../extension/post-merge-update.ts";
+import { useGhBridge } from "./_helpers.mjs";
 import {
-  POST_MERGE_UPDATE_COMMAND,
   TARGET_REPO_SLUG,
-  createPostMergeUpdateHook,
   isMergeCapableCommand,
   isGhPrReadyCommand,
   extractPrNumberFromGhPrReady,
   extractRepoFlagFromGhPrReady,
   normalizeGitHubRepoSlug,
-} from "../extension/post-merge-update.ts";
+} from "@dev-loops/core/loop/bash-command-classify";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { buildWorktreeCleanupCommand, buildPostMergeActionsCommand } from "../packages/core/src/loop/main-checkout-ff.mts";
 
@@ -1183,7 +1183,11 @@ test("AC1: gh pr ready is gated and gh pr merge is intercepted in a managed cons
   });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].command, "gh pr merge 42 --squash --delete-branch");
-  assert.equal(hook.getState().pendingPostMergeActionsRoot, "/repo", "merge was intercepted and queued");
+  // The queued later steps read the merged PR at agent_end.
+  useGhBridge(async () => ({ code: 0, stdout: JSON.stringify({ state: "OPEN", headRefName: "f", headRefOid: "a".repeat(40), closingIssuesReferences: [] }), stderr: "" }));
+  const { ctx: endCtx, notifications } = createUiCalls();
+  await hook.onAgentEnd({}, endCtx);
+  assert.match(notifications.at(-1).message, /PR #42 not run: the PR is not merged/, "merge was intercepted and queued");
 });
 
 test("AC2 (fail-closed): gh pr ready stays gated in a managed repo whose identity is unresolvable", async () => {

@@ -1,0 +1,198 @@
+/**
+ * The decisions of the Pi entry: facts go in, an answer comes out. The entry files read the facts
+ * (files, processes, Pi) and pass them in; this module reads and writes nothing.
+ */
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { commandContainsGhApiMerge, commandContainsGhPrMerge, explicitRepoProvenForeign, deriveInManagedRepo, isCleanRepoSlug,trimToNull, waitUntilProbeCommands } from '@dev-loops/core/loop/bash-command-classify';
+import { withHookMarker } from '@dev-loops/core/loop/bash-gate-decisions';
+
+export type PiDenial = { block: true; reason: string };
+
+// Every string under one of `keys`, at any depth (`tasks[].output`, `chain[].cwd`).
+function stringsUnder(value: unknown, keys: string[], out: string[] = []): string[] {
+  if (value && typeof value === 'object') {
+    for (const [key, child] of Object.entries(value)) {
+      if (keys.includes(key) && typeof child === 'string') out.push(child);
+      else stringsUnder(child, keys, out);
+    }
+  }
+  return out;
+}
+
+export type ApprovalDirFacts = {
+  cwd: string;
+  home: string;
+  namesDir: (text: string) => boolean;
+  isApprovalPath: (target: string) => boolean;
+  recovery: string;
+};
+
+// Pi has no PreToolUse approval guard, so a tagged session is kept out of the approval directory here.
+export function decideApprovalDirDeny(toolName: string | undefined, input: { command?: unknown; path?: unknown } | undefined, facts: ApprovalDirFacts): PiDenial | undefined {
+  const { cwd, home, namesDir, isApprovalPath } = facts;
+  let id: string | undefined;
+  const command = (toolName === 'bash' || toolName === 'powershell') && typeof input?.command === 'string' ? input.command : undefined;
+  if (command !== undefined && namesDir(command)) id = 'MERGE_ASK_APPROVAL_NAME_HIT';
+  // A relative path reaches the directory without naming it when the session runs inside it.
+  if (command !== undefined && isApprovalPath(cwd)) id = 'MERGE-ASK-APPROVAL';
+  // The path arguments of the tools that write a file: Pi's `write`/`edit` and pi-subagents' output and session paths (ADR 3897).
+  const subagent = toolName === 'subagent' || !!toolName?.startsWith('subagent_');
+  const paths = toolName === 'write' || toolName === 'edit' ? stringsUnder({ path: input?.path }, ['path'])
+    : subagent ? stringsUnder(input, ['output', 'sessionDir']) : [];
+  if (subagent && paths.some(namesDir)) id = 'MERGE_ASK_APPROVAL_NAME_HIT';
+  const bases = [cwd, ...stringsUnder(input, ['cwd'])];
+  for (const raw of paths) {
+    // Pi's file tools map Unicode spaces, drop a leading `@`, expand `~` and decode `file://` before they resolve a path.
+    let target = raw.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ').replace(/^@/, '').replace(/^~(?=$|[/\\])/, () => home);
+    try {
+      if (target.startsWith('file://')) target = fileURLToPath(target);
+      if (bases.some((base) => isApprovalPath(path.resolve(cwd, base, target)))) id = 'MERGE-ASK-APPROVAL';
+    } catch {
+      id = 'MERGE-ASK-APPROVAL'; // an undecodable file URL fails closed
+    }
+  }
+  return id ? { block: true, reason: withHookMarker(id, `MERGE-ASK-APPROVAL: the merge approval record directory is written by the harness only. No agent tool writes or names it. ${facts.recovery}`) } : undefined;
+}
+
+// `loop wait-until` runs the argv after `--` itself, so the probe is judged as its own command.
+export function holdsRawMerge(command: string): boolean {
+  return commandContainsGhPrMerge(command) || commandContainsGhApiMerge(command) || waitUntilProbeCommands(command).some(holdsRawMerge);
+}
+
+export function rawMergeDenial(): PiDenial {
+  return {
+    block: true,
+    reason: withHookMarker('RAW-GH-PR-MERGE-BYPASS', 'RAW-GH-PR-MERGE-BYPASS: a raw merge is forbidden in a managed checkout. '
+      + 'The main session merges through the merge wrapper `node <dev-loops-package-root>/scripts/github/merge-pr.mjs --repo <owner/name> --pr <n> --human-approved-by <login>`. '
+      + 'A worker hands back the merge-ready evidence. A human merges only where the repository sets `autonomy.humanMergeOnly`.'),
+  };
+}
+
+const GATE_MIN_SUBAGENT_DEPTH = 3;
+const DEFAULT_SUBAGENT_MAX_DEPTH = 2;
+
+// pi-subagents/src/shared/types.js normalizes numeric strings, including blank -> 0.
+export function normalizeMaxSubagentDepth(value: unknown): number | undefined {
+  const depth = typeof value === 'string' ? Number(value) : value;
+  return typeof depth === 'number' && Number.isInteger(depth) && depth >= 0 ? depth : undefined;
+}
+
+export function subagentDepthRefusal(configuredDepth: number | undefined, configPath: string): string | undefined {
+  const depth = configuredDepth ?? DEFAULT_SUBAGENT_MAX_DEPTH;
+  if (depth >= GATE_MIN_SUBAGENT_DEPTH) return undefined;
+  const ceiling = configuredDepth === undefined
+    ? `The hook could not verify the configured ceiling and is using fallback ceiling ${depth}.`
+    : `The hook found a configured ceiling ${depth}.`;
+  return `GATE-EXEC-GATE-COORDINATOR: dev-loop requires subagent nesting depth ${GATE_MIN_SUBAGENT_DEPTH}. ${ceiling} `
+    + `Set PI_SUBAGENT_MAX_DEPTH=${GATE_MIN_SUBAGENT_DEPTH} and restart Pi. `
+    + `Alternatively, set maxSubagentDepth to ${GATE_MIN_SUBAGENT_DEPTH} in ${configPath} and restart Pi. `
+    + `The file option works only if the active loader accepts the file and no PI_SUBAGENT_MAX_DEPTH override takes precedence.`;
+}
+
+// pi-subagents 0.90.0 and earlier only: they strip literal "null" from direct tool parameters and options.
+function subagentString(value: unknown, direct: boolean): string | undefined {
+  return typeof value === 'string' && (!direct || value !== 'null') ? value : undefined;
+}
+
+/** What one subagent tool call asks to start. Null for a call of another tool. */
+export function readSubagentLaunch(toolName: string | undefined, input: unknown) {
+  const direct = toolName === 'subagent' || toolName === 'subagent_resume' || toolName === 'subagent_workflow';
+  if (!direct && toolName !== 'subagent_launch') return null;
+  type Sub = {
+    agent?: unknown; model?: unknown; resume?: unknown; cwd?: unknown; agentScope?: unknown;
+    options?: { cwd?: unknown; agentScope?: unknown; machine?: unknown };
+  };
+  const sub = (input ?? {}) as Sub;
+  const agent = subagentString(sub.agent, direct)?.trim();
+  // Workflow children mark resumes with a run ID; a direct resume or workflow call names no agent.
+  const fresh = direct || sub.resume === undefined;
+  const agentScope = subagentString(sub.options?.agentScope, direct) ?? subagentString(sub.agentScope, direct);
+  return {
+    direct,
+    agent,
+    fresh,
+    checked: direct || Boolean(fresh && agent),
+    launchCwd: subagentString(sub.options?.cwd, direct) || subagentString(sub.cwd, direct),
+    // With explicit machine placement, cwd belongs to the destination; Pi discovers agents from the session cwd.
+    placed: direct && subagentString(sub.options?.machine, direct) !== undefined,
+    // Preserve the rendered-set check even when a direct call excludes project agents.
+    selected: fresh && !(direct && agentScope === 'user') ? agent : undefined,
+    model: subagentString(sub.model, direct)?.trim(),
+  };
+}
+
+/** The refusal for a rendered agent that lists unavailable tools or a model Pi cannot resolve, else null. */
+export function checkLaunchedAgent(
+  { file, tools, frontmatter }: { file: string; tools: string[]; frontmatter: string },
+  { offered, requestedModel, hasAvailableModel }: { offered: Set<string>; requestedModel: string | undefined; hasAvailableModel: (reference: string) => boolean },
+): string | null {
+  const missing = tools.filter((name) => !offered.has(name));
+  if (missing.length) {
+    return `unsupported_child_tools: ${file} lists unavailable Pi tools: ${missing.join(', ')}. `
+      + 'Install or enable those tools in Pi, or correct the packaged allowlist and re-render the project agents.'
+      // Only pi-subagents 0.91.0 and later has `subagent_reply`.
+      + (missing.includes('subagent_reply') ? ' dev-loops needs pi-subagents 0.91.0 or later: run `pi install npm:pi-subagents@0.91.0` and restart Pi.' : '');
+  }
+  let model = requestedModel;
+  if (!model) {
+    // The renderer writes a single-line JSON string; older pins can be plain or single-quoted.
+    const pin = frontmatter.match(/^model:[ \t]*([^\r\n]*)/m)?.[1]?.trim();
+    if (pin?.startsWith('"')) {
+      try {
+        model = String(JSON.parse(pin)).trim();
+      } catch {
+        return `agent_set_not_rendered: ${file} has an unreadable model pin. `
+          + 'Correct the role model id in `.devloops` and re-render the project agents.';
+      }
+    } else {
+      model = pin?.replace(/^'(.*)'$/, '$1').trim();
+    }
+  }
+  if (model && model !== 'inherit' && !hasAvailableModel(model)) {
+    return `model_not_enabled: Pi could not resolve ${JSON.stringify(model)} in its available model catalogue. `
+      + 'Enable its provider in Pi, use an available provider-qualified model, or correct the role model id in `.devloops` and restart Pi to re-render the agents.';
+  }
+  return null;
+}
+
+/** True when a `gh pr ready` or `gh pr merge` the operator typed is no business of this checkout. */
+export function passesThrough(explicitRepo: string | null | undefined, repo: { inManagedContext: boolean; repoSlug: string | null }): boolean {
+  const managedRepoSlug = repo.inManagedContext ? repo.repoSlug : null;
+  if (explicitRepo && explicitRepoProvenForeign(explicitRepo, managedRepoSlug)) return true; // provably foreign target
+  return !deriveInManagedRepo({ inManagedContext: repo.inManagedContext, managedRepoSlug, repoSlug: repo.repoSlug });
+}
+
+/**
+ * Refuses a `gh pr ready` whose target cannot go into the gate command, else null. The repository reaches a
+ * `bash -lc` interpolation, so a value that is no clean `owner/name` fails closed; null renders as the inert word "null".
+ */
+export function readyTargetRefusal(prNumber: number | null, repoSlug: string | null): string | null {
+  if (prNumber === null) return 'gh pr ready blocked: could not determine PR number from command. Include the PR number explicitly.';
+  if (repoSlug && !isCleanRepoSlug(repoSlug)) return 'gh pr ready blocked: resolved repo identity is not a valid owner/name — refusing to run the draft-gate check.';
+  return null;
+}
+
+export function readyGateRefusal(stderr: string | undefined, prNumber: number): string {
+  const text = trimToNull(stderr);
+  if (text) {
+    try {
+      const { error } = JSON.parse(text);
+      if (error) return `gh pr ready blocked: ${error}`;
+    } catch {
+      return `gh pr ready blocked:\n${text}`;
+    }
+  }
+  return `gh pr ready blocked: the readiness checks did not pass for PR #${prNumber}. Run \`dev-loops-run --repo-root <checkout> scripts/loop/pre-pr-ready-gate.mjs --repo <owner/name> --pr ${prNumber}\` to print the refusal.`;
+}
+
+type StepResult = { ok?: boolean; status?: string; reason?: string | null; recovery?: string | null; results?: { ok?: boolean; reason?: string | null }[] };
+
+/** The later steps that did not finish, so a second run repeats them and nothing else. */
+export function unfinishedSteps(results: Record<string, unknown>): { name: string; reason: string; recovery: string | null }[] {
+  return Object.entries(results as Record<string, StepResult>).flatMap(([name, step]) => {
+    const failedRow = step.results?.find((row) => row.ok === false);
+    const finished = name === 'fastForward' ? step.status === 'fast_forwarded' : step.ok !== false && !failedRow;
+    return finished ? [] : [{ name, reason: step.reason ?? failedRow?.reason ?? step.status ?? 'failed', recovery: step.recovery ?? null }];
+  });
+}

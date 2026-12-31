@@ -9,8 +9,17 @@ import { createPiExtensionAdapter, type ExtensionAPI } from './pi-extension-adap
 import { loadSettingsForReport } from '@dev-loops/core/config';
 import { resolveRoleModel } from '@dev-loops/core/config/role-routing';
 import { NATIVE_PI_CHILD_MARKER } from '@dev-loops/core/loop/run-context';
-import { commandContainsGhApiMerge, commandContainsGhPrMerge, commandNamesMergeScript, DEVLOOPS_CONFIG_VARIANTS, waitUntilProbeCommands } from '@dev-loops/core/loop/bash-command-classify';
-import { decideSubagentHarnessCliDeny, withHookMarker } from '@dev-loops/core/loop/bash-gate-decisions';
+import { commandNamesMergeScript, DEVLOOPS_CONFIG_VARIANTS } from '@dev-loops/core/loop/bash-command-classify';
+import { decideSubagentHarnessCliDeny } from '@dev-loops/core/loop/bash-gate-decisions';
+import {
+  checkLaunchedAgent,
+  decideApprovalDirDeny,
+  holdsRawMerge,
+  normalizeMaxSubagentDepth,
+  rawMergeDenial,
+  readSubagentLaunch,
+  subagentDepthRefusal,
+} from './tool-call-policy.ts';
 import { ASK_APPROVAL_RECOVERY, commandNamesApprovalDir, isApprovalPath, writeMergeOwnerGrant } from '@dev-loops/core/github/ask-merge-approval';
 import {
   createChildRoleGateRegistrar,
@@ -35,48 +44,6 @@ type ExtensionRuntimeOverrides = NonNullable<Parameters<typeof createExtensionCo
   approvalEnv?: NodeJS.ProcessEnv;
 };
 
-// Every string under one of `keys`, at any depth (`tasks[].output`, `chain[].cwd`).
-function stringsUnder(value: unknown, keys: string[], out: string[] = []): string[] {
-  if (value && typeof value === 'object') {
-    for (const [key, child] of Object.entries(value)) {
-      if (keys.includes(key) && typeof child === 'string') out.push(child);
-      else stringsUnder(child, keys, out);
-    }
-  }
-  return out;
-}
-
-// Pi has no PreToolUse approval guard, so a tagged session is kept out of the approval directory here.
-function decideApprovalDirDeny(toolName: string | undefined, input: { command?: unknown; path?: unknown } | undefined, cwd: string | undefined, env: NodeJS.ProcessEnv) {
-  let id: string | undefined;
-  const command = (toolName === 'bash' || toolName === 'powershell') && typeof input?.command === 'string' ? input.command : undefined;
-  if (command !== undefined && commandNamesApprovalDir(command, env)) id = 'MERGE_ASK_APPROVAL_NAME_HIT';
-  // A relative path reaches the directory without naming it when the session runs inside it.
-  if (command !== undefined && isApprovalPath(cwd ?? process.cwd(), env)) id = 'MERGE-ASK-APPROVAL';
-  // The path arguments of the tools that write a file: Pi's `write`/`edit` and pi-subagents' output and session paths (ADR 3897).
-  const subagent = toolName === 'subagent' || !!toolName?.startsWith('subagent_');
-  const paths = toolName === 'write' || toolName === 'edit' ? stringsUnder({ path: input?.path }, ['path'])
-    : subagent ? stringsUnder(input, ['output', 'sessionDir']) : [];
-  if (subagent && paths.some((raw) => commandNamesApprovalDir(raw, env))) id = 'MERGE_ASK_APPROVAL_NAME_HIT';
-  const bases = [cwd ?? process.cwd(), ...stringsUnder(input, ['cwd'])];
-  for (const raw of paths) {
-    // Pi's file tools map Unicode spaces, drop a leading `@`, expand `~` and decode `file://` before they resolve a path.
-    let target = raw.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ').replace(/^@/, '').replace(/^~(?=$|[/\\])/, () => homedir());
-    try {
-      if (target.startsWith('file://')) target = fileURLToPath(target);
-      if (bases.some((base) => isApprovalPath(path.resolve(cwd ?? process.cwd(), base, target), env))) id = 'MERGE-ASK-APPROVAL';
-    } catch {
-      id = 'MERGE-ASK-APPROVAL'; // an undecodable file URL fails closed
-    }
-  }
-  return id && { block: true, reason: withHookMarker(id, `MERGE-ASK-APPROVAL: the merge approval record directory is written by the harness only. No agent tool writes or names it. ${ASK_APPROVAL_RECOVERY}`) };
-}
-
-// `loop wait-until` runs the argv after `--` itself, so the probe is judged as its own command.
-function holdsRawMerge(command: string): boolean {
-  return commandContainsGhPrMerge(command) || commandContainsGhApiMerge(command) || waitUntilProbeCommands(command).some(holdsRawMerge);
-}
-
 // Managed: the nearest directory with a `.git` entry holds a `.devloops` config. File system only, no git process.
 function inManagedCheckout(cwd: string): boolean {
   for (let dir = realpathSync(cwd); ; dir = path.dirname(dir)) {
@@ -85,20 +52,8 @@ function inManagedCheckout(cwd: string): boolean {
   }
 }
 
-const RAW_MERGE_REFUSAL = 'RAW-GH-PR-MERGE-BYPASS: a raw merge is forbidden in a managed checkout. '
-  + 'The main session merges through the merge wrapper `node <dev-loops-package-root>/scripts/github/merge-pr.mjs --repo <owner/name> --pr <n> --human-approved-by <login>`. '
-  + 'A worker hands back the merge-ready evidence. A human merges only where the repository sets `autonomy.humanMergeOnly`.';
-
 const STATUS_KEY = 'dev-loops';
 const WIDGET_KEY = 'dev-loops.setup';
-const GATE_MIN_SUBAGENT_DEPTH = 3;
-const DEFAULT_SUBAGENT_MAX_DEPTH = 2;
-
-// pi-subagents/src/shared/types.js normalizes numeric strings, including blank -> 0.
-function normalizeMaxSubagentDepth(value: unknown): number | undefined {
-  const depth = typeof value === 'string' ? Number(value) : value;
-  return typeof depth === 'number' && Number.isInteger(depth) && depth >= 0 ? depth : undefined;
-}
 
 async function readConfiguredSubagentDepth(pi: ExtensionAPI): Promise<number | undefined> {
   try {
@@ -128,15 +83,7 @@ async function devLoopDepthRefusal(pi: ExtensionAPI): Promise<string | undefined
   // reads the live config file; a Pi restart is still needed for pi-subagents to load it.
   const configuredDepth = normalizeMaxSubagentDepth(process.env.PI_SUBAGENT_MAX_DEPTH)
     ?? await readConfiguredSubagentDepth(pi);
-  const depth = configuredDepth ?? DEFAULT_SUBAGENT_MAX_DEPTH;
-  if (depth >= GATE_MIN_SUBAGENT_DEPTH) return undefined;
-  const ceiling = configuredDepth === undefined
-    ? `The hook could not verify the configured ceiling and is using fallback ceiling ${depth}.`
-    : `The hook found a configured ceiling ${depth}.`;
-  return `GATE-EXEC-GATE-COORDINATOR: dev-loop requires subagent nesting depth ${GATE_MIN_SUBAGENT_DEPTH}. ${ceiling} `
-    + `Set PI_SUBAGENT_MAX_DEPTH=${GATE_MIN_SUBAGENT_DEPTH} and restart Pi. `
-    + `Alternatively, set maxSubagentDepth to ${GATE_MIN_SUBAGENT_DEPTH} in ${configPath} and restart Pi. `
-    + `The file option works only if the active loader accepts the file and no PI_SUBAGENT_MAX_DEPTH override takes precedence.`;
+  return subagentDepthRefusal(configuredDepth, configPath);
 }
 
 // `syncPackagedAgents` remaps the harness-neutral `tools:` frontmatter to Pi
@@ -151,11 +98,6 @@ import { decidePiToolCall, isReadOnlyPiRole, resolvePiRole } from './readonly-ro
 // session id scoping the untagged native-async-child fail-closed row (readonly-role-gate.ts).
 const resolveSessionRole = (ctx: { getSystemPrompt?: () => string; getSessionId?: () => string }) =>
   resolvePiRole({ systemPrompt: ctx?.getSystemPrompt?.(), sessionId: ctx?.getSessionId?.() });
-
-function subagentString(value: unknown, direct: boolean): string | undefined {
-  // pi-subagents 0.90.0 and earlier only: they strip literal "null" from direct tool parameters and options.
-  return typeof value === 'string' && (!direct || value !== 'null') ? value : undefined;
-}
 
 async function dispatchDevLoopIntent(ctx: { sendUserMessage?: (message: string) => unknown }, intent: string) {
   await ctx.sendUserMessage?.(`/skill:dev-loop ${intent}`);
@@ -213,61 +155,22 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
   // read-only roles; Pi honours `{ block, reason }` from `tool_call`.
   adapter.on('tool_call', async (event, ctx) => {
     const { toolName, input } = event as { toolName?: string; input?: { command?: unknown; path?: unknown } };
-    const direct = toolName === 'subagent' || toolName === 'subagent_resume' || toolName === 'subagent_workflow';
-    if ((direct || toolName === 'subagent_launch') && ctx.cwd) {
-      type Sub = {
-        agent?: unknown; model?: unknown; resume?: unknown; cwd?: unknown; agentScope?: unknown;
-        options?: { cwd?: unknown; agentScope?: unknown; machine?: unknown };
-      };
-      const sub = (input ?? {}) as Sub;
-      const agent = subagentString(sub.agent, direct)?.trim();
-      // Workflow children mark resumes with a run ID; a direct resume or workflow call names no agent.
-      const fresh = direct || sub.resume === undefined;
-      if (fresh && process.env[NATIVE_PI_CHILD_MARKER] !== '1' && agent === 'dev-loop') {
+    const launch = ctx.cwd ? readSubagentLaunch(toolName, input) : null;
+    if (launch) {
+      if (launch.fresh && process.env[NATIVE_PI_CHILD_MARKER] !== '1' && launch.agent === 'dev-loop') {
         const reason = await devLoopDepthRefusal(pi);
         if (reason) return { block: true, reason };
       }
-      if (direct || (fresh && agent)) {
-        const launchCwd = subagentString(sub.options?.cwd, direct) || subagentString(sub.cwd, direct);
-        // With explicit machine placement, cwd belongs to the destination; Pi discovers agents from the session cwd.
-        const placed = direct && subagentString(sub.options?.machine, direct) !== undefined;
-        const discoveryCwd = !placed && launchCwd ? path.resolve(ctx.cwd, launchCwd) : ctx.cwd;
-        const agentScope = subagentString(sub.options?.agentScope, direct) ?? subagentString(sub.agentScope, direct);
-        // Preserve the rendered-set check even when a direct call excludes project agents.
-        const checkSelected = fresh && !(direct && agentScope === 'user');
-        const reason = checkAgentSetRendered(discoveryCwd, undefined, checkSelected && agent ? {
-          name: agent,
-          only: !direct,
-          check: ({ file, tools, frontmatter }) => {
-            const offered = new Set(pi.getAllTools().map(({ name }) => name));
-            const missing = tools.filter((name) => !offered.has(name));
-            if (missing.length) {
-              return `unsupported_child_tools: ${file} lists unavailable Pi tools: ${missing.join(', ')}. `
-                + 'Install or enable those tools in Pi, or correct the packaged allowlist and re-render the project agents.'
-                // Only pi-subagents 0.91.0 and later has `subagent_reply`.
-                + (missing.includes('subagent_reply') ? ' dev-loops needs pi-subagents 0.91.0 or later: run `pi install npm:pi-subagents@0.91.0` and restart Pi.' : '');
-            }
-            let model = subagentString(sub.model, direct)?.trim();
-            if (!model) {
-              // The renderer writes a single-line JSON string; older pins can be plain or single-quoted.
-              const pin = frontmatter.match(/^model:[ \t]*([^\r\n]*)/m)?.[1].trim();
-              if (pin?.startsWith('"')) {
-                try {
-                  model = JSON.parse(pin).trim();
-                } catch {
-                  return `agent_set_not_rendered: ${file} has an unreadable model pin. `
-                    + 'Correct the role model id in `.devloops` and re-render the project agents.';
-                }
-              } else {
-                model = pin?.replace(/^'(.*)'$/, '$1').trim();
-              }
-            }
-            if (model && model !== 'inherit' && !ctx.hasAvailableModel(model)) {
-              return `model_not_enabled: Pi could not resolve ${JSON.stringify(model)} in its available model catalogue. `
-                + 'Enable its provider in Pi, use an available provider-qualified model, or correct the role model id in `.devloops` and restart Pi to re-render the agents.';
-            }
-            return null;
-          },
+      if (launch.checked) {
+        const discoveryCwd = !launch.placed && launch.launchCwd ? path.resolve(ctx.cwd, launch.launchCwd) : ctx.cwd;
+        const reason = checkAgentSetRendered(discoveryCwd, undefined, launch.selected ? {
+          name: launch.selected,
+          only: !launch.direct,
+          check: (agent) => checkLaunchedAgent(agent, {
+            offered: new Set(pi.getAllTools().map(({ name }) => name)),
+            requestedModel: launch.model,
+            hasAvailableModel: (reference) => ctx.hasAvailableModel(reference),
+          }),
         } : undefined);
         if (reason) return { block: true, reason };
       }
@@ -275,7 +178,13 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
     const role = resolveSessionRole(ctx);
     const approvalEnv = runtimeOverrides.approvalEnv ?? process.env;
     if (role !== null) {
-      const denied = decideApprovalDirDeny(toolName, input, ctx.cwd, approvalEnv);
+      const denied = decideApprovalDirDeny(toolName, input, {
+        cwd: ctx.cwd ?? process.cwd(),
+        home: homedir(),
+        namesDir: (text) => commandNamesApprovalDir(text, approvalEnv),
+        isApprovalPath: (target) => isApprovalPath(target, approvalEnv),
+        recovery: ASK_APPROVAL_RECOVERY,
+      });
       if (denied) return denied;
       const harnessCli = (toolName === 'bash' || toolName === 'powershell') && typeof input?.command === 'string' && decideSubagentHarnessCliDeny({ command: input.command, role });
       if (harnessCli) return { block: true, reason: harnessCli.reason };
@@ -283,7 +192,7 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
     // Read-only roles stay under decidePiToolCall alone. This runs before the grant write, so a blocked call leaves no grant.
     if ((toolName === 'bash' || toolName === 'powershell') && !isReadOnlyPiRole(role) && typeof input?.command === 'string'
       && holdsRawMerge(input.command) && inManagedCheckout(ctx.cwd ?? process.cwd())) {
-      return { block: true, reason: withHookMarker('RAW-GH-PR-MERGE-BYPASS', RAW_MERGE_REFUSAL) };
+      return rawMergeDenial();
     }
     // merge_owner_required: only an untagged main session gets the one-use grant the merge wrapper consumes.
     if (toolName === 'bash' && role === null && typeof input?.command === 'string' && commandNamesMergeScript(input.command)) {
