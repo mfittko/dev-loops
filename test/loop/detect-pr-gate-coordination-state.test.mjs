@@ -6127,7 +6127,7 @@ test("resolveCapBrakes does not count a pre_approval_gate round forced by a base
 // The approval-directory entries of a makeRoundGrantEnv() env, spread into the raw env that buildMockRuntime turns into the runtime env.
 const grantEnvOf = (grantEnv) => ({ DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: grantEnv.DEVLOOPS_APPROVAL_DIR });
 
-async function detectWithPriorLedger(headSummary, { tamper = false, corrupt = false, pastCap = false, freshRounds = 0, withFocusFile = false, grant = null } = {}) {
+async function detectWithPriorLedger(headSummary, { tamper = false, corrupt = false, pastCap = false, freshRounds = 0, withFocusFile = false, grant = null, noFindings = null, truncateNewest = false } = {}) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-cap-brakes-warning-"));
   try {
     initGitFixture(tempDir, { branch: "main" });
@@ -6154,6 +6154,11 @@ async function detectWithPriorLedger(headSummary, { tamper = false, corrupt = fa
       const file = path.join(findings, `draft_gate-${"1".repeat(40)}.json`);
       await writeFile(file, (await readFile(file, "utf8")).replace("2026-11-15", "2026-11-14"));
     }
+    // Sealed, so the newest ledger reads as unparseable and never as an out-of-band edit.
+    if (truncateNewest) await writeSealed(path.join(findings, `${gate}-${String(freshRounds).repeat(40)}.json`), "{ not json");
+    // No findings directory: `"file"` puts a file in its place (readdir fails with ENOTDIR), `"absent"` removes it.
+    if (noFindings) await rm(findings, { recursive: true, force: true });
+    if (noFindings === "file") await writeFile(findings, "not a directory");
     const body = renderGateReviewCommentBody({ gate: freshRounds ? "draft_gate" : gate, headSha, verdict: freshRounds ? "clean" : "findings_present", findingsSummary: "1 finding", nextAction: "fix" });
     const env = await capFixedDetectorEnv(tempDir, { isDraft: !pastCap, headSha, draftGateBody: body });
     // `grant` ({ env, grant, round }) signs the operator grant of `round` of the gate for the head the detector reads.
@@ -6400,7 +6405,7 @@ test("an operator focus file deciding every act fingerprint clears the scoped-fi
 
 // GATE-EXEC-CAP-BRAKES: one operator-clear predicate feeds the refusal and the fixer route of a draft PR.
 // `sets` are the act keys of each round, one head per entry; with `forcedLast` the last head is a pure base merge of the one before, so it is a forced round (effective latest set: the one before).
-async function detectDraftPastScope({ sets, fresh = false, forcedLast = false, decide, grant = null }) {
+async function detectDraftPastScope({ sets, fresh = false, forcedLast = false, decide, grant = null, truncateNewest = false }) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-draft-past-scope-"));
   try {
     initGitFixture(tempDir, { branch: "main", commit: null });
@@ -6433,6 +6438,7 @@ async function detectDraftPastScope({ sets, fresh = false, forcedLast = false, d
     const ctx = { repo: "owner/repo", pr: 10, currentHeadSha: headSha, prData: { isDraft: true, baseRefName: "main" } };
     const brakes = await resolveCapBrakes(ctx, { repoRoot: tempDir, config: { version: 1, gates: { draft: { maxReviewRounds: 1 } } } });
     const fingerprints = brakes.items.map((item) => item.slice(0, 16));
+    if (truncateNewest) await writeSealed(path.join(findings, `draft_gate-${headSha}.json`), "{ not json");
     let operatorFocusFile;
     if (decide) {
       operatorFocusFile = path.join(tempDir, "focus.json");
@@ -6462,6 +6468,10 @@ test("the draft detector reports recovery at cap+3 and an exhausted focus file a
   assert.match(result.reason, /no longer clears/);
   assertCeilingRecovery(result);
   assert.match(result.recovery, /no longer clears.*maxReviewRounds.*retiring/);
+  // A truncated newest ledger still counts, so the refusal stays; it names no act item of an older round (AC8).
+  const truncated = (await detectDraftPastScope({ fresh: true, sets: [["a"], ["b"], ["c"]], truncateNewest: true })).result;
+  assert.equal(truncated.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, truncated.reason);
+  assert.doesNotMatch(truncated.reason, /Open act items:/);
 });
 
 test("a fresh ready head after cap+2 requires a covering focus file for one more pre-approval round", async () => {
@@ -6470,6 +6480,9 @@ test("a fresh ready head after cap+2 requires a covering focus file for one more
   assert.equal(stopped.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, stopped.reason);
   assert.match(stopped.reason, /pre_approval_gate.*round_cap_reached.*Open act items: [a-f0-9]{16}/);
   assertCeilingRecovery(stopped);
+  const truncated = await detectWithPriorLedger("x", { ...options, truncateNewest: true });
+  assert.equal(truncated.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, truncated.reason);
+  assert.doesNotMatch(truncated.reason, /Open act items:/);
   const cleared = await detectWithPriorLedger("x", { ...options, withFocusFile: true });
   assert.equal(cleared.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, cleared.reason);
   const spent = await detectWithPriorLedger("x", { ...options, freshRounds: 5, withFocusFile: true });
@@ -6561,6 +6574,11 @@ test("a cap-brakes read over an unreadable prior ledger leaves the brakes uneval
   const corrupt = await detectWithPriorLedger("x", { corrupt: true });
   assert.match(corrupt.capBrakesWarning, /^GATE-EXEC-CAP-BRAKES \(advisory\): .*prior round ledger draft_gate-1+\.json is unreadable/);
   assert.equal(corrupt.nextAction, healthy.nextAction, "the route is unchanged");
+  // An unreadable ledger directory is not an empty one (AC8).
+  const absent = await detectWithPriorLedger("x", { noFindings: "absent" });
+  const notDir = await detectWithPriorLedger("x", { noFindings: "file" });
+  assert.match(notDir.capBrakesWarning, /^GATE-EXEC-CAP-BRAKES \(advisory\): .*prior round ledger directory is unreadable/);
+  assert.equal(notDir.nextAction, absent.nextAction, "the route is unchanged");
 });
 
 test("a cap-brakes read that meets a tampered sealed ledger propagates OUT_OF_BAND_WRITE", async () => {

@@ -1757,7 +1757,7 @@ export async function resolveCapBrakes(context: Json, { repoRoot, config, operat
   if (!/^[0-9a-f]{40,64}$/.test(head)) return null;
   const gate = context.prData?.isDraft === true ? "draft_gate" : "pre_approval_gate";
   // An unreadable ledger leaves a gap in the round list: throw so the caller sets capBrakesWarning and leaves the brakes unevaluated (AC7).
-  const logs = await readClosedPriorRoundLogs({ repo: context.repo, pr: context.pr, gate, headSha: head }, { repoRoot, includeLiveCurrentHead: true, onUnreadable: (name) => { throw new Error(`prior round ledger ${name} is unreadable`); } });
+  const logs = await readClosedPriorRoundLogs({ repo: context.repo, pr: context.pr, gate, headSha: head }, { repoRoot, includeLiveCurrentHead: true, onUnreadable: (name) => { throw new Error(`prior round ledger ${name} is unreadable`); }, onDirUnreadable: () => { throw new Error("prior round ledger directory is unreadable"); } });
   const last = logs.at(-1);
   if (!last) return null;
   // Issue 3691: a head with no ledger of its own that follows the latest round head by merges only (a conflicted merge included) is that round, not a new one.
@@ -2035,8 +2035,11 @@ export async function detectPrGateCoordinationState(options: DetectTarget, baseR
   const lowOnlyExit = await resolveLowOnlyDraftExit(context, { repoRoot, deferred, runtime }).catch((error): typeof NOT_READ => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return NOT_READ; });
   // The three probes above skip an unreadable ledger, so their empty answer then comes from a partial read.
   // An out-of-band edit already threw in resolveCapBrakes.
-  let ledgerUnread = false;
-  if (typeof isDraft === "boolean") await readClosedPriorRoundLogs(review, { repoRoot, includeLiveCurrentHead: true, includeRetainedCurrentHead: true, onUnreadable: () => { ledgerUnread = true; }, onOutOfBand: () => { ledgerUnread = true; } });
+  let ledgerUnread = typeof isDraft !== "boolean";
+  let ledgerDirUnread = false;
+  if (typeof isDraft === "boolean") await readClosedPriorRoundLogs(review, { repoRoot, includeLiveCurrentHead: true, includeRetainedCurrentHead: true, onUnreadable: () => { ledgerUnread = true; }, onOutOfBand: () => { ledgerUnread = true; }, onDirUnreadable: () => { ledgerUnread = ledgerDirUnread = true; } });
+  // An unreadable ledger directory gives an empty round count, so its "not refused" answer was not read.
+  const refusalUnread = roundUnread || (ledgerDirUnread && !refused);
   let result: ReturnType<typeof evaluatePrGateCoordination> & Record<string, any> = evaluatePrGateCoordination(buildGateCoordinationEvaluatorInput({
     context: evaluatorContext,
     maxCopilotRounds,
@@ -2054,17 +2057,18 @@ export async function detectPrGateCoordinationState(options: DetectTarget, baseR
     earlySurface,
     // A readOnly run skipped the local conflict read; undefined keeps the context value.
     conflictFiles: runtime.readOnly ? NOT_READ : undefined,
-    draftRoundRefused: roundUnread ? NOT_READ : isDraft && refused,
-    draftFocusSpent: roundUnread ? NOT_READ : spent,
-    draftRefusedItems: roundUnread ? NOT_READ : items ?? NOT_READ,
-    roundGrant: roundUnread ? NOT_READ : roundGrant,
-    preApprovalRefusal: roundUnread ? NOT_READ : !isDraft && refused ? { spent, items: items ?? [] } : null,
+    draftRoundRefused: refusalUnread ? NOT_READ : isDraft && refused,
+    draftFocusSpent: refusalUnread ? NOT_READ : spent,
+    // The act items come from the latest ledger that reads, so an unreadable ledger can leave them stale.
+    draftRefusedItems: refusalUnread || ledgerUnread ? NOT_READ : items ?? NOT_READ,
+    roundGrant: refusalUnread ? NOT_READ : roundGrant,
+    preApprovalRefusal: refusalUnread ? NOT_READ : !isDraft && refused ? { spent, items: ledgerUnread ? [] : items ?? [] } : null,
     draftOpenActList: draftOpenActList ?? (ledgerUnread || actListUnread ? NOT_READ : null),
     bodyOnlyRetire: bodyOnlyRetire || (ledgerUnread ? NOT_READ : false),
     lowOnlyExit: lowOnlyExit ?? (ledgerUnread || context.resolvedGateThreadsUnread ? NOT_READ : null),
     operatorFocus: deferred.size > 0,
     // A read fact keeps its value: only an absent one turns into "not read".
-    capBrakes: capBrakes ?? (capBrakesUnread ? NOT_READ : null),
+    capBrakes: capBrakes ?? (capBrakesUnread || typeof isDraft !== "boolean" ? NOT_READ : null),
   }));
   // Copilot review request guard: when Copilot has reviewed the PR but no
   // formal review request was made, block pre-approval gate entry. Only

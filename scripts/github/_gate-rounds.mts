@@ -22,7 +22,7 @@ export type RoundQuery = { repo: string; pr: number | string; gate: string; head
 type Finding = { clusterId?: unknown; judgeDisposition?: unknown; judgeTitle?: unknown; summary?: unknown; angle?: unknown; severity?: unknown; judgeRationale?: unknown; line?: unknown; remedyKind?: unknown; file?: unknown; files?: unknown; capClosed?: unknown };
 /** The fields this module and the cap rule read of a closed round's ledger; the file holds more. */
 export type RoundLog = { headSha: string; verdict?: unknown; loggedAt?: unknown; roundCause?: unknown; prBodySha256?: unknown; roundIdentity?: RoundIdentity; findings?: Finding[] };
-type ReadOptions = { repoRoot: string; onUnreadable?: (name: string) => void; onOutOfBand?: (name: string) => void; includeRetainedCurrentHead?: boolean; includeLiveCurrentHead?: boolean; withPaths?: boolean };
+type ReadOptions = { repoRoot: string; onUnreadable?: (name: string) => void; onOutOfBand?: (name: string) => void; onDirUnreadable?: () => void; includeRetainedCurrentHead?: boolean; includeLiveCurrentHead?: boolean; withPaths?: boolean };
 export type Counting = { repoRoot: string; includeLiveCurrentHead?: boolean };
 
 /**
@@ -69,14 +69,14 @@ export function isInRoundRewrite(log: Pick<RoundLog, "roundIdentity" | "findings
  * dispositions are settled memory; a `blocked` verdict is skipped silently,
  * and a missing or unknown verdict (a truncated write, a hand-edited ledger)
  * is dropped and reported through `onUnreadable` when its identity matches. A
- * missing directory (first round) yields `[]`. A sealed-ledger mismatch throws OUT_OF_BAND_WRITE, unless the caller passes `onOutOfBand`
+ * missing directory (first round) yields `[]`. A directory that cannot be read (any error but ENOENT) yields `[]` as well and calls `onDirUnreadable`. A sealed-ledger mismatch throws OUT_OF_BAND_WRITE, unless the caller passes `onOutOfBand`
  * (telemetry readers only): it receives the ledger file name and the read continues without that ledger.
  *
  * With `withPaths`, each round is `{ log, ledgerPath }`.
  */
 export function readClosedPriorRoundLogs(options: RoundQuery, how: ReadOptions & { withPaths: true }): Promise<{ log: RoundLog; ledgerPath: string }[]>;
 export function readClosedPriorRoundLogs(options: RoundQuery, how: ReadOptions): Promise<RoundLog[]>;
-export async function readClosedPriorRoundLogs(options: RoundQuery, { repoRoot, onUnreadable, onOutOfBand, includeRetainedCurrentHead = false, includeLiveCurrentHead = false, withPaths = false }: ReadOptions) {
+export async function readClosedPriorRoundLogs(options: RoundQuery, { repoRoot, onUnreadable, onOutOfBand, onDirUnreadable, includeRetainedCurrentHead = false, includeLiveCurrentHead = false, withPaths = false }: ReadOptions) {
   let ledgerDir;
   try {
     const sampleLogPath = buildLogPath({
@@ -87,7 +87,10 @@ export async function readClosedPriorRoundLogs(options: RoundQuery, { repoRoot, 
   } catch {
     return [];
   }
-  const names = (await readdir(ledgerDir).catch(() => [])).sort();
+  const names = (await readdir(ledgerDir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") onDirUnreadable?.();
+    return [];
+  })).sort();
   const head = String(options.headSha).trim().toLowerCase();
   const namePrefix = `${options.gate}-`;
   const repo = options.repo.trim().toLowerCase();
