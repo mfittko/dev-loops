@@ -13,7 +13,8 @@ import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "./check-size-b
 import { evaluateAdrTripwire as realEvaluateAdrTripwire } from "./_adr-tripwire.mts";
 import { verifyPolicyChangeApproval as realVerifyPolicyChangeApproval, policyChangeApprovalRefusal } from "../github/_policy-change-approval.mts";
 import { evaluateCommentDiscipline as realEvaluateCommentDiscipline } from "./check-comment-discipline.mts";
-import { extractSliceRef, validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { extractSliceRef } from "@dev-loops/core/github/issue-references";
+import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/pr-body-spec";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { CommentTrustConfigError, loadCommentTrustConfig, TRUST_REFUSAL } from "../github/_comment-trust-config.mts";

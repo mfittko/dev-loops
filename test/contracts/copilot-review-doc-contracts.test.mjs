@@ -10,7 +10,7 @@ import { assertRuleOwned, assertRulePresent } from "./_rule-helpers.mjs";
 import { rewriteCliInvocation } from "../../packages/core/src/claude/asset-generation.mts";
 import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mts";
 import { extractRuleReferences } from "../../scripts/lib/rule-text.mts";
-import { parseMarkdownSections } from "../../packages/core/src/loop/issue-refinement-artifact.mts";
+import { parseMarkdownSections } from "../../packages/core/src/loop/markdown-sections.mts";
 
 function assertReference(content, target) {
   const targets = extractRelativeMarkdownLinks(content).map(({ rawTarget }) => rawTarget.split("#")[0]);

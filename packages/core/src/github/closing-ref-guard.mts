@@ -5,12 +5,10 @@
 // would then close the wrong issue — this is the fail-closed backstop against
 // that data-integrity hole.
 
-import { extractClosingIssueNumbers as extractCanonicalClosingRefs, extractLoneRefsIssue, extractSliceRef } from "../loop/issue-refinement-artifact.mts";
-
-export { extractLoneRefsIssue, extractSliceRef };
+import { extractClosingIssueNumbers as extractCanonicalClosingRefs } from "./issue-references.mts";
 
 // Every issue number the body's closing references name. Delegates to the ONE
-// canonical body-spec parser so the closing-keyword vocabulary (close/closes/
+// canonical reference parser so the closing-keyword vocabulary (close/closes/
 // closed, fix/fixes/fixed, resolve/resolves/resolved, any case), the cross-repo
 // `owner/repo#N` form, fenced/inline-code stripping (a `Closes #N` inside a
 // ```fenced``` example or `inline code` span does not auto-close on GitHub and

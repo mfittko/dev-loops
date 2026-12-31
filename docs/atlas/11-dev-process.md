@@ -179,7 +179,7 @@ flowchart TD
 
 Type: `requirementDiagram`
 
-The invariants a lightweight PR body must carry under `ARTIFACT-LIGHTWEIGHT-BODY-INVARIANTS`. The closing reference is conditional: required when an issue backs the work, forbidden on the issue-less path. The validator fails closed with a distinct reason per violated invariant. Derived from `scripts/loop/validate-pr-body-spec.mjs`, `packages/core/src/loop/issue-refinement-artifact.mts` and `skills/docs/artifact-authority-contract.md`.
+The invariants a lightweight PR body must carry under `ARTIFACT-LIGHTWEIGHT-BODY-INVARIANTS`. The closing reference is conditional: required when an issue backs the work, forbidden on the issue-less path. The validator fails closed with a distinct reason per violated invariant. Derived from `scripts/loop/validate-pr-body-spec.mjs`, `packages/core/src/loop/pr-body-spec.mts` and `skills/docs/artifact-authority-contract.md`.
 
 ```mermaid
 requirementDiagram
@@ -221,7 +221,7 @@ requirementDiagram
 
 Type: `sequenceDiagram`
 
-What happens when an issue is enqueued into the pickup column under `QUEUE-ENQUEUE-REFINEMENT-GATE`. The gate reuses `detectIssueRefinementArtifact`, the same check the draft gate uses. Without `--auto` the enqueue throws `MISSING_REFINEMENT_ARTIFACT` (exit 4). With `--auto` it diverts the issue to the `queue.nonSuccessStatus` park column, which must differ from Next Up. The grill and re-enqueue steps belong to the orchestration layer: the contract requires them, and `add-queue-item.mjs` does not run them. Derived from `scripts/projects/add-queue-item.mjs`, `packages/core/src/projects/move-queue-item.mts`, `packages/core/src/loop/issue-refinement-artifact.mts` and `skills/docs/projects-queue-contract.md`.
+What happens when an issue is enqueued into the pickup column under `QUEUE-ENQUEUE-REFINEMENT-GATE`. The gate reuses `detectIssueRefinementArtifact`, the same check the draft gate uses. Without `--auto` the enqueue throws `MISSING_REFINEMENT_ARTIFACT` (exit 4). With `--auto` it diverts the issue to the `queue.nonSuccessStatus` park column, which must differ from Next Up. The grill and re-enqueue steps belong to the orchestration layer: the contract requires them, and `add-queue-item.mjs` does not run them. Derived from `scripts/projects/add-queue-item.mjs`, `packages/core/src/projects/move-queue-item.mts`, `packages/core/src/loop/pickup-refinement-gate.mts`, `packages/core/src/loop/issue-refinement-artifact.mts` and `skills/docs/projects-queue-contract.md`.
 
 ```mermaid
 sequenceDiagram

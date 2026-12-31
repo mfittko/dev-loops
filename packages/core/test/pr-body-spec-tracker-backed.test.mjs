@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { validatePrBodySpec, validateTrackerBackedPrBodySpec } from "../src/loop/issue-refinement-artifact.mts";
+import { validatePrBodySpec, validateTrackerBackedPrBodySpec } from "../src/loop/pr-body-spec.mts";
 
 // ---------------------------------------------------------------------------
 // Tracker-backed PR-description contract enforcement (issue #1863)

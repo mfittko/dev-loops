@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { named, parseCommandArgs, parseIssueNumber, parsePrNumber, runChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { CHECKBOX_ROW_RE } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { CHECKBOX_ROW_RE } from "@dev-loops/core/loop/pr-body-spec";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { editPr } from "./edit-pr.mts";
@@ -87,7 +87,7 @@ const OPTIONS: Record<string, OptionSpec> = {
   "dry-run": { type: "boolean", inline: "ignore" },
 };
 
-// Row grammar: CHECKBOX_ROW_RE in core issue-refinement-artifact.mts (captures indent, quote, marker and `\r` so a flip round-trips byte-for-byte).
+// Row grammar: CHECKBOX_ROW_RE in core pr-body-spec.mts (captures indent, quote, marker and `\r` so a flip round-trips byte-for-byte).
 
 // PURE: flip only unchecked checklist lines whose trimmed label EXACTLY equals a
 // verified label. Never unchecks. Never touches non-checkbox text. Idempotent:
