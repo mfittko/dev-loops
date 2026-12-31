@@ -335,7 +335,7 @@ function formatBlockedMergeReason(mergeStateStatus: string | null, conflictFiles
     return reason;
   }
 
-  let reason = "The current branch conflicts with the base branch, so resolve the conflict locally on the PR branch (run `node scripts/loop/resolve-pr-conflicts.mjs --push` for the safe additive-CHANGELOG and root lockfile cases), rerun validation, rerun gate detection, and only then resume the normal gate path.";
+  let reason = "The current branch conflicts with the base branch, so resolve the conflict locally on the PR branch (run `dev-loops-run --repo-root <checkout> scripts/loop/resolve-pr-conflicts.mjs --push` for the safe additive-CHANGELOG and root lockfile cases), rerun validation, rerun gate detection, and only then resume the normal gate path.";
 
   if (mergeable === "CONFLICTING") {
     reason += " GitHub mergeable: CONFLICTING.";

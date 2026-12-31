@@ -16,7 +16,7 @@ import { collectReport, REPORT_SHELL, type Report } from "../lib/report-shell.mt
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { LIBRARY_MODULES, sweepHelp } from "./lint-command-usage.mts";
 
-const USAGE = "Usage: node scripts/docs/generate-command-catalog.mjs [--check]";
+const USAGE = "Usage: node scripts/docs/generate-command-catalog.mts [--check]";
 export const CATALOG_PATH = "skills/docs/command-catalog.md";
 const REGENERATE = "Recovery: run `node scripts/docs/generate-command-catalog.mts`, then `node scripts/claude/generate-claude-assets.mts`, and commit the result.";
 

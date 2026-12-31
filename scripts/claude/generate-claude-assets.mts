@@ -284,7 +284,7 @@ export function checkAssets(assets: readonly Asset[], { repoRoot = process.cwd()
   return drifted;
 }
 
-const USAGE = "Usage: node scripts/claude/generate-claude-assets.mjs [--check] [--repo-root <path>] [--help]";
+const USAGE = "Usage: node scripts/claude/generate-claude-assets.mts [--check] [--repo-root <path>] [--help]";
 
 const OPTIONS: Record<string, OptionSpec> = {
   help: COMMAND_OPTIONS.help,
