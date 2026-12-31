@@ -4,7 +4,7 @@ export const WRITE_RESULTS = ["confirmed", "already satisfied", "rejected", "par
 export type WriteResult = (typeof WRITE_RESULTS)[number];
 
 /** Why GitHub, or a check before the write, refused a write. A command compares this and no text. */
-export type RejectReason = "not found" | "already exists" | "blocked by policy" | "conflict" | "invalid";
+export type RejectReason = "not found" | "already exists" | "blocked by policy" | "conflict" | "invalid" | "not requestable";
 
 export type Rejected = { result: "rejected"; reason: RejectReason; error: Error };
 /** `applied` names the parts of an operation with several steps that GitHub confirmed before the lost answer. */

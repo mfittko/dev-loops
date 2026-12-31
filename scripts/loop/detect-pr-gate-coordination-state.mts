@@ -401,7 +401,8 @@ export function parseGitStatusConflictFiles(text: unknown) {
   }
   return conflictFiles;
 }
-const fetchPrFacts = (target: Json, { env }: Json) => readPrGateFacts(target, { env });
+// The target also carries the command's own `--fields`, which are no pull request fields.
+const fetchPrFacts = ({ repo, pr }: Json, { env }: Json) => readPrGateFacts({ repo, pr }, { env });
 
 // Only `mergeable` and `mergeStateStatus` change while GitHub settles, so the
 // re-polls read just those two plus `headRefOid`. A re-poll that sees a different

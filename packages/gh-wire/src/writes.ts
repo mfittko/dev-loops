@@ -134,12 +134,14 @@ async function resolveFields(client: GitHubClient, target: RepoTarget, fields: I
 
 interface Resolved { milestone?: number | null; add: string[]; remove: string[] }
 
+// An empty or dot name changes the request path: removing label "" would remove every label.
+const changesPath = (name: string) => name === "" || name === "." || name === "..";
+
 async function lookUpFields(client: GitHubClient, { owner, repo }: RepoTarget, fields: IssueFields): Promise<Rejected | Resolved> {
   // A missing repository also answers 404, so a miss reads the repository before it names the field.
   const missing = async (message: string) =>
     rejected("not found", await exists(client, "GET /repos/{owner}/{repo}", { owner, repo }) ? message : `repository ${owner}/${repo} not found`);
-  // An empty or dot name changes the request path: removing label "" would remove every label.
-  const unsafe = [...(fields.addLabels ?? []), ...(fields.removeLabels ?? []), ...(fields.addAssignees ?? [])].find((name) => name === "" || name === "." || name === "..");
+  const unsafe = [...(fields.addLabels ?? []), ...(fields.removeLabels ?? []), ...(fields.addAssignees ?? [])].find(changesPath);
   if (unsafe !== undefined) return rejected("invalid", `'${unsafe}' is not a label or user name`);
   for (const name of [...(fields.addLabels ?? []), ...(fields.removeLabels ?? [])]) {
     if (!await exists(client, "GET /repos/{owner}/{repo}/labels/{name}", { owner, repo, name })) return missing(`label '${name}' not found`);
@@ -415,15 +417,53 @@ async function setThreadResolved(client: GitHubClient, threadId: string, resolve
 export const resolveReviewThread = (client: GitHubClient, { threadId }: { threadId: string }) => setThreadResolved(client, threadId, true);
 export const unresolveReviewThread = (client: GitHubClient, { threadId }: { threadId: string }) => setThreadResolved(client, threadId, false);
 
+// ── requested reviewers ────────────────────────────────────────────────
+
+type Reviewers = RepoTarget & { number: number; reviewers: string[] };
+
+const REVIEWERS_ROUTE = "/repos/{owner}/{repo}/pulls/{pull_number}/requested_reviewers";
+// GitHub names no error code for a reviewer who cannot be requested, only these texts.
+const NOT_REQUESTABLE = /not a collaborator|not requestable|copilot review|reviews may only be requested/iu;
+
+/** The refusal of a reviewer who cannot be requested has the reason `not requestable`. */
+export async function requestReviewers(client: GitHubClient, { owner, repo, number, reviewers }: Reviewers): Promise<WriteOutcome<object>> {
+  const outcome = await post(client, `POST ${REVIEWERS_ROUTE}`, { owner, repo, pull_number: number, reviewers }, () => done);
+  return outcome.result === "rejected" && NOT_REQUESTABLE.test(outcome.error.message) ? { ...outcome, reason: "not requestable" } : outcome;
+}
+
+/** A lost answer stays `unknown`: the caller reads the request back. */
+export const removeReviewers = (client: GitHubClient, { owner, repo, number, reviewers }: Reviewers) =>
+  post(client, `DELETE ${REVIEWERS_ROUTE}`, { owner, repo, pull_number: number, reviewers }, () => done);
+
+// ── labels ─────────────────────────────────────────────────────────────
+
+export interface LabelFields { name: string; color: string; description?: string }
+
+/** Without `force`, a label that exists is rejected with `already exists`. With it, the label gets these fields. */
+export async function createLabel(client: GitHubClient, { owner, repo, name, color, description, force }: RepoTarget & LabelFields & { force?: boolean }): Promise<WriteOutcome<object>> {
+  if (changesPath(name)) return rejected("invalid", `'${name}' is not a label name`);
+  const fields = { color, ...(description !== undefined && { description }) };
+  const holds: Check<object> = async () => {
+    const label = await rest(client, "GET /repos/{owner}/{repo}/labels/{name}", { owner, repo, name });
+    return label.color?.toLowerCase() === color.toLowerCase() && (description === undefined || label.description === description) ? done : undefined;
+  };
+  const created = await post(client, "POST /repos/{owner}/{repo}/labels", { owner, repo, name, ...fields }, () => done, holds);
+  if (!force || created.result !== "rejected" || created.reason !== "already exists") return created;
+  return post(client, "PATCH /repos/{owner}/{repo}/labels/{name}", { owner, repo, name, ...fields }, () => done, holds);
+}
+
 // ── milestones ─────────────────────────────────────────────────────────
 
 export interface MilestoneFields { title?: string; description?: string; dueOn?: string; state?: "open" | "closed" }
 
 const milestoneParams = ({ title, description, dueOn, state }: MilestoneFields) =>
-  Object.fromEntries(Object.entries({ title, description, due_on: dueOn, state }).filter(([, value]) => value !== undefined));
+  Object.fromEntries(Object.entries({ title, due_on: dueOn, description, state }).filter(([, value]) => value !== undefined));
 const milestoneData = (data: any) => {
   if (!Number.isInteger(data?.number)) throw unusable("The answer holds no milestone number.");
-  return { number: data.number as number, title: data.title as string, url: data.html_url as string };
+  return {
+    number: data.number as number, title: data.title as string, url: data.html_url as string,
+    state: data.state as string, dueOn: (data.due_on ?? null) as string | null, description: (data.description ?? null) as string | null,
+  };
 };
 
 // GitHub moves the time of a due date, so only its day counts.

@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
-import { parseCommandArgs, parsePositiveInteger, runChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
 import { unknownArgumentError, type OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
+import { saveMilestone } from "@dev-loops/core/github/issue-writes";
 import { strictIsoDay } from "../loop/adr-waiver-markers.mts";
 import {
   COMMAND_OPTIONS,
@@ -42,7 +42,7 @@ Error output (stderr, JSON):
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
-  1  Argument error, refusal or gh failure
+  1  Argument error, refusal or GitHub failure
   2  Invalid --jq filter`.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);
 
@@ -56,7 +56,7 @@ const OPTIONS: Record<string, OptionSpec> = {
   state: { type: "string" },
 };
 
-const DEFAULT_RECOVERY = "Rerun the same milestone.mjs command once. On a repeat failure, hand the gh error to the operator.";
+const DEFAULT_RECOVERY = "Rerun the same milestone.mjs command once. On a repeat failure, hand the GitHub error to the operator.";
 
 const refusal = (reason: string, message: string, recovery: string) => Object.assign(new Error(message), { reason, recovery });
 
@@ -105,33 +105,34 @@ export function parseMilestoneCliArgs(argv: readonly string[]): MilestoneOptions
   return options;
 }
 
-export async function milestone(options: MilestoneOptions, { env = process.env, ghCommand = "gh", run = runChild }: { env?: NodeJS.ProcessEnv; ghCommand?: string; run?: typeof runChild } = {}) {
-  assertGithubWriteStubbedInTestMode(run, `milestone ${options.action}`, { env });
+/** `run` only attests a stub to the test-mode write guard. */
+export async function milestone(options: MilestoneOptions, { env = process.env, run }: { env?: NodeJS.ProcessEnv; run?: unknown } = {}) {
   const creating = options.action === "create";
-  const fields = { title: options.title, due_on: options.dueOn === undefined ? undefined : `${options.dueOn}T00:00:00Z`, description: options.description, state: options.state };
-  const args = ["api", "-X", creating ? "POST" : "PATCH", `repos/${options.repo}/milestones${creating ? "" : `/${options.milestone}`}`];
-  for (const [key, value] of Object.entries(fields)) if (value !== undefined) args.push("-f", `${key}=${value}`);
-  const result = await run(ghCommand, args, env);
-  if (result.code !== 0) {
-    // GitHub answers a title already in use with HTTP 422 `already_exists`.
-    if (`${result.stdout}${result.stderr}`.includes("already_exists")) {
+  let saved: Awaited<ReturnType<typeof saveMilestone>>;
+  try {
+    saved = await saveMilestone({
+      repo: options.repo!, number: options.milestone, title: options.title, description: options.description,
+      dueOn: options.dueOn === undefined ? undefined : `${options.dueOn}T00:00:00Z`, state: options.state as "open" | "closed" | undefined,
+    }, { env, run });
+  } catch (error) {
+    if ((error as { writeReason?: string }).writeReason === "already exists") {
       throw refusal("title_exists", `A milestone titled ${JSON.stringify(options.title)} already exists in ${options.repo} (open or closed)`, "Pick another title, or edit the existing milestone by its number (scripts/github/view-issue.mjs --repo <owner/name> --issue <number> --json milestone, on an issue in that milestone).");
     }
-    throw new Error(`gh api milestones failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
+    throw error;
   }
-  const m = JSON.parse(result.stdout);
+  const { number, title, state, dueOn, description, url } = saved;
   return {
     ok: true,
     action: creating ? "created" : "edited",
     repo: options.repo,
-    milestone: { number: m.number, title: m.title, state: m.state, dueOn: m.due_on ?? null, description: m.description ?? null, url: m.html_url },
+    milestone: { number, title, state, dueOn, description, url },
   };
 }
 
-const SHELL: CommandShell<MilestoneOptions, unknown, { run?: typeof runChild }> = {
+const SHELL: CommandShell<MilestoneOptions, unknown, { run?: unknown }> = {
   usage: `${USAGE}\n`,
   parse: parseMilestoneCliArgs,
-  operate: (options, { env, ghCommand, run }) => milestone(options, { env, ghCommand, run }),
+  operate: (options, { env, run }) => milestone(options, { env, run }),
   formatError: (error) => {
     const { reason, recovery } = (error ?? {}) as { reason?: string; recovery?: string };
     return JSON.stringify({ ok: false, reason, error: error instanceof Error ? error.message : String(error), recovery: recovery ?? DEFAULT_RECOVERY });
@@ -139,7 +140,7 @@ const SHELL: CommandShell<MilestoneOptions, unknown, { run?: typeof runChild }> 
   strictPaths: false,
 };
 
-export async function runCli(argv: string[], io?: CommandIo & { run?: typeof runChild }) {
+export async function runCli(argv: string[], io?: CommandIo & { run?: unknown }) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

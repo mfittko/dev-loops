@@ -249,7 +249,7 @@ describe("withdraw-copilot-review-request", () => {
       const gh = ghStub({ copilotRequested: true, reviews: SUBMITTED_COPILOT_REVIEW, threads: [], removeFails: true });
       await assert.rejects(
         () => main({ repo: "o/n", pr: 10 }, { env: {}, repoRoot: REPO_ROOT, runChild: gh.runChild, delayImpl: async () => {} }),
-        /gh command failed/,
+        /Review request removal failed: .*not authorized/,
       );
     });
 
