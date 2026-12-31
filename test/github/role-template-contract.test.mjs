@@ -39,16 +39,12 @@ const spawnRun = (script, args, cwd) => {
   return spawnSync("node", [script, ...args], { cwd, encoding: "utf8" });
 };
 // The exported entry of each command. The entry block of a `main` script writes a throw and exits 2 (the runInProcess default).
-// A `runCli` entry block has no catch, so node exits 1 on a throw.
-const exitOneOnThrow = (runCli) => async (argv) => {
-  try { return await runCli(argv); } catch (error) { process.stderr.write(`${error.stack}\n`); return 1; }
-};
 const ENTRIES = new Map(Object.entries({
   "github/pull-work-order": (argv) => pullMain(argv),
   "github/emit-fanout-dispatch": (argv) => emitFanout(argv),
-  "loop/emit-coordinator-work-order": exitOneOnThrow((argv) => emitCoordinator(argv)),
-  "loop/emit-gate-coordinator-work-order": exitOneOnThrow((argv) => emitGateCoordinator(argv)),
-  "loop/emit-worker-work-order": exitOneOnThrow((argv) => emitWorker(argv)),
+  "loop/emit-coordinator-work-order": (argv) => runForCode(emitCoordinator, argv),
+  "loop/emit-gate-coordinator-work-order": (argv) => runForCode(emitGateCoordinator, argv),
+  "loop/emit-worker-work-order": (argv) => runForCode(emitWorker, argv),
   "loop/validate-coordinator-handback": (argv) => exitCodeOf(validateHandback)(argv),
 }).map(([name, entry]) => [path.join(REPO_ROOT, "scripts", `${name}.mts`), entry]));
 const run = async (script, args, cwd) => {
