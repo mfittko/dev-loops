@@ -808,7 +808,7 @@ function decideBashGateDenyUnmarked(facts) {
   if (!gatePassed) {
     return {
       ruleId: "GATE-COMMENT-DRAFT-REQUIREMENTS",
-      reason: `gh pr ready blocked: no visible clean draft_gate checkpoint verdict comment found for PR #${prNumber}.`,
+      reason: `gh pr ready blocked: the readiness checks did not pass for PR #${prNumber}. Run \`dev-loops-run --repo-root <checkout> scripts/loop/pre-pr-ready-gate.mjs --repo <owner/name> --pr ${prNumber}\` to print the refusal.`,
     };
   }
 

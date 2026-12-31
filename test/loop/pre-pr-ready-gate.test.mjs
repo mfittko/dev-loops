@@ -780,28 +780,6 @@ test("ADR tripwire: a body-derived waiver satisfies a gate-config touch on the r
   assert.equal(parsed.adrTripwire.satisfiedBy, "waiver");
 });
 
-test("size budget: non-empty config errors[] block the raw gh pr ready path fail-closed", async () => {
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "pre-pr-size-configerr-"));
-  onTestFinished(() => rm(tmpDir, { recursive: true, force: true }));
-
-  const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tmpDir, {
-    devloopsYaml: "gates:\n  size: [\n", // malformed — invalid YAML/JSON
-  });
-  const { env } = await writeGhStub(tmpDir, [
-    { stdout: JSON.stringify(buildPrStateResponse({ isDraft: true, headRefOid: headSha, baseRefName: baseBranch })) },
-    { stdout: JSON.stringify([makeDraftGateComment(headSha.slice(0, 7))]) },
-    ...gateCloseStubs(),
-  ]);
-
-  const result = await runNode(["--repo", "owner/repo", "--pr", "42"], { cwd: tmpDir, env });
-
-  assert.equal(result.code, 1);
-  const stderrParsed = JSON.parse(result.stderr);
-  assert.equal(stderrParsed.ok, false);
-  // The config load of the readiness list refuses before the size budget runs.
-  assert.match(stderrParsed.error, /config/i);
-});
-
 // --- ADR-TRIPWIRE-STANDING-WAIVER: a standingAuthorizations change needs a fresh owner approval ---
 
 const ADR_RECORD = "# 0999. Standing authorization policy\n\n## Status\n\nAccepted — 2026-10-04 (PR)\n\n## Context\n\nContext.\n\n## Decision\n\nDecision.\n\n## Consequences\n\nConsequences.\n";

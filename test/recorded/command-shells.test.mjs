@@ -154,7 +154,9 @@ const DIFFERENCES = {
     stdout: JSON.parse(text).commands["scripts/loop/pre-pr-ready-gate.mjs"]["--help"].stdout
       .replace("transition). Blocks\nunless", "transition). Runs the\nreadiness checks of ready-for-review.mjs in its order, so it also refuses a PR\nthat is not a draft, has a spike or title marker or (unless\ngates.draft.requireCi is false) has CI that is not green. Blocks\nunless")
       .replace("Draft gate evidence exists and the size budget does not block", "Every readiness check passes")
-      .replace("Draft gate evidence missing/insufficient, or the size budget blocks", "A readiness check refuses, or a read failed"),
+      .replace("Draft gate evidence missing/insufficient, or the size budget blocks", "A readiness check refuses, or a read failed")
+      // The error output also names the optional keys of a refusal and of an invalid settings file.
+      .replace('{ "ok": false, "error": "<reason>" }', '{ "ok": false, "error": "<reason>", "recovery"?: "...", "approvalHandoff"?: { ... },\n    "code"?: "...", "configError"?: { ... }, "hint"?: "..." }'),
   },
   // The record holds a `usage` field of the error line that the command does not print.
   ...Object.fromEntries(["submit", "status", "promote"].map((sub) => [`scripts/loop/steer-loop.mjs ${sub} --help`, {

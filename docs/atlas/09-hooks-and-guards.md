@@ -235,7 +235,7 @@ sequenceDiagram
     P-->>H: nonzero exit, no startup error
     H->>D: readyGate passed false
     D-->>H: GATE-COMMENT-DRAFT-REQUIREMENTS
-    H-->>A: deny, no clean draft_gate
+    H-->>A: deny, readiness checks did not pass
   else startup failure or exit 3
     P-->>H: stderr diagnostic
     H->>D: readyGate error text

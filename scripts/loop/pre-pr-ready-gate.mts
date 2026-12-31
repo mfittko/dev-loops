@@ -61,7 +61,8 @@ Output (stdout, JSON on success):
   stays the lightweight/issue-less path's job, unchanged.)
 
 Error output (stderr, JSON):
-  { "ok": false, "error": "<reason>" }
+  { "ok": false, "error": "<reason>", "recovery"?: "...", "approvalHandoff"?: { ... },
+    "code"?: "...", "configError"?: { ... }, "hint"?: "..." }
 ${JQ_OUTPUT_USAGE}`.trim();
 
 const parseError = (message: string) => buildParseError(USAGE)(message);
