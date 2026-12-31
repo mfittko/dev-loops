@@ -1019,8 +1019,30 @@ describe("resolveAffectedCriteria (AC7, issue 2008)", () => {
     assert.equal(out.uncertain, false);
   });
 
+  test("each coverage glob form matches the paths that the table records", () => {
+    // [coverage glob, changed path, matched]
+    const table = [
+      ["src/lib/**", "src/lib", true],
+      ["src/lib/**", "src/lib/a/b.mjs", true],
+      ["src/lib/**", "src/libx", false],
+      ["src/*.mjs", "src/a.mjs", true],
+      ["src/*.mjs", "src/a/b.mjs", false],
+      ["src/a[1].mjs", "src/a[1].mjs", true],
+      ["src/**/b.mjs", "src/a/b.mjs", true],
+      ["src/**/b.mjs", "src/b.mjs", false],
+      ["src/**/b.mjs", "src/a/c/b.mjs", false],
+      ["**/b.mjs", "b.mjs", false],
+      ["**/b.mjs", "a/c/b.mjs", false],
+      ["src/**.mjs", "src/a/b.mjs", false],
+      ["src/*/**", "src/a/b.mjs", false],
+      ["src\\*.mjs", "src/a.mjs", false],
+    ];
+    const answers = table.map(([glob, changedPath]) => [glob, changedPath, resolveAffectedCriteria({ changedPaths: [changedPath], criterionCoverage: { "ac:0": [glob] } }).affectedCriteria.length === 1]);
+    assert.deepEqual(answers, table);
+  });
+
   test("fails closed on malformed input", () => {
-    assert.throws(() => resolveAffectedCriteria({ changedPaths: "not-an-array", criterionCoverage: coverage }), /changedPaths must be an array/);
+    assert.throws(() => resolveAffectedCriteria({ changedPaths: "not-an-array",criterionCoverage: coverage }), /changedPaths must be an array/);
     assert.throws(() => resolveAffectedCriteria({ changedPaths: [""], criterionCoverage: coverage }), /changedPaths\[0\] must be a non-empty string/);
     assert.throws(() => resolveAffectedCriteria({ changedPaths: ["a"], criterionCoverage: null }), /criterionCoverage must be an object/);
     assert.throws(() => resolveAffectedCriteria({ changedPaths: ["a"], criterionCoverage: { "ac:0": "not-an-array" } }), /criterionCoverage\["ac:0"\] must be an array/);
