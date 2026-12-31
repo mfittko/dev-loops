@@ -2872,7 +2872,7 @@ const inlineVerdict = (head, { gate = "pre_approval_gate", mode = "inline_single
 });
 
 // `rounds` are the current-head inline ledgers written in order; each one is followed by the close calls of `closes`.
-async function inlineCase({ threads = [ACT_THREADS[0]], rounds = [{ priorItems: [addressed(0)] }], prior = {}, priorPriorItems, history = ["fix"], comments = (head) => [inlineVerdict(head)], devloops, repeats = 1, focusItems }) {
+async function inlineCase({ threads = [ACT_THREADS[0]], rounds = [{ priorItems: [addressed(0)] }], prior = {}, priorPriorItems, history = ["fix"], gate = "pre_approval_gate", comments = (head) => [inlineVerdict(head, { gate })], devloops, repeats = 1, focusItems }) {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "close-gate-findings-inline-"));
   try {
     initGitFixture(repoRoot);
@@ -2885,11 +2885,11 @@ async function inlineCase({ threads = [ACT_THREADS[0]], rounds = [{ priorItems: 
     const head = runGitFixture(repoRoot, ["rev-parse", "HEAD"]);
     const findingsDir = path.join(repoRoot, "tmp", "gate-findings", REPO.replace("/", "-"), `pr-${PR}`);
     await mkdir(findingsDir, { recursive: true });
-    await writeFile(path.join(findingsDir, `pre_approval_gate-${a}.json`), JSON.stringify(makeLedger({
-      headSha: a, executionMode: "inline_single_agent", ...(priorPriorItems ? { priorItems: priorPriorItems } : {}),
+    await writeFile(path.join(findingsDir, `${gate}-${a}.json`), JSON.stringify(makeLedger({
+      gate, headSha: a, executionMode: "inline_single_agent", ...(priorPriorItems ? { priorItems: priorPriorItems } : {}),
       findings: INLINE_ACTS.map((f) => ({ ...f, judgeDisposition: "act", judgeRationale: "fix it", ...prior })),
     })), "utf8");
-    const ledgerPath = path.join(findingsDir, `pre_approval_gate-${head}.json`);
+    const ledgerPath = path.join(findingsDir, `${gate}-${head}.json`);
     const resolved = new Set();
     const results = [];
     let operatorFocusFile;
@@ -2898,11 +2898,11 @@ async function inlineCase({ threads = [ACT_THREADS[0]], rounds = [{ priorItems: 
       await writeFile(operatorFocusFile, JSON.stringify({ items: focusItems }), "utf8");
     }
     for (const round of rounds) {
-      await writeFile(ledgerPath, JSON.stringify(makeLedger({ headSha: head, verdict: "clean", executionMode: "inline_single_agent", ...round })), "utf8");
+      await writeFile(ledgerPath, JSON.stringify(makeLedger({ gate, headSha: head, verdict: "clean", executionMode: "inline_single_agent", ...round })), "utf8");
       for (let n = 0; n < repeats; n += 1) {
         const marker = (f) => buildFindingMarker({ fp: fingerprintFinding(f), severity: f.severity, angle: f.angle, round: 1 });
-        const nodes = threads.map((t) => threadNode({ id: t.id, commentId: t.commentId, isResolved: resolved.has(t.id), body: `${[t.finding, t.member].filter(Boolean).map(marker).join("\n")}\n**worth-fixing-now** (\`${t.finding.angle}\`): ${t.finding.summary}` }));
-        const entries = roundEntries({ issueComments: comments(head), threads: nodes });
+        const nodes = threads.map((t) => threadNode({ id: t.id, commentId: t.commentId, isResolved: resolved.has(t.id), body: `${[t.finding, t.member].filter(Boolean).map(marker).join("\n")}\n**worth-fixing-now** (\`${t.finding.angle}\`): ${t.finding.summary}${t.extra ? `\n${t.extra}` : ""}` }));
+        const entries = roundEntries({ issueComments: comments(head, a), threads: nodes });
         // Each thread may take one reply and one resolve; the claims mock leaves them unused when the thread stays open.
         for (const t of threads) entries.push({ ...postReplyEntry(t.commentId, { id: t.commentId + 1000 }), matchByClaims: true }, resolveThreadEntry(t.id));
         const { runChild, calls } = makeGhMock(entries, { matchMode: "claims" });
@@ -2957,7 +2957,6 @@ for (const [name, round] of [
 
 for (const [name, options] of [
   ["the current ledger repeats its fingerprint", { rounds: [{ priorItems: [addressed(0)], findings: [FIXED_ACT_FINDING] }] }],
-  ["only a base merge follows the act head", { history: ["merge"] }],
   ["the prior disposition is reject", { prior: { judgeDisposition: "reject" } }],
   ["the prior act has remedyKind evidence_only", { prior: { remedyKind: "evidence_only" } }],
   ["the prior act has remedyKind pr_body", { prior: { remedyKind: "pr_body" } }],
@@ -2976,11 +2975,39 @@ for (const [name, comments] of [
   ["a fan-out comment", (head) => [inlineVerdict(head, { mode: "fanout_fanin" })]],
   ["a clean inline comment with a newer blocked one", (head) => [inlineVerdict(head), inlineVerdict(head, { verdict: "blocked", at: "2026-09-21T00:00:00Z" })]],
 ]) {
-  test(`inline round: ${name} closes no thread`, async () => {
+  test(`inline round: ${name} closes no thread and reports nothing`, async () => {
     const [result] = await inlineCase({ comments });
     assertOpen(result);
+    assert.deepEqual(errorsOf(result), []);
   });
 }
+
+for (const [name, options] of [
+  ["only a base merge follows the act head", { history: ["merge"] }],
+  ["the ledger verdict is not clean", { rounds: [{ verdict: "findings_present", priorItems: [{ ...addressed(0), status: "not_addressed" }] }] }],
+  ["a finding marker of the thread is malformed", { threads: [{ ...ACT_THREADS[0], extra: "<!-- dev-loops:finding abc123 broken -->" }] }],
+]) {
+  test(`inline round: a recorded or reported thread stays open with no failure when ${name}`, async () => {
+    const [result] = await inlineCase(options);
+    assertOpen(result);
+    assert.deepEqual(errorsOf(result), []);
+  });
+}
+
+test("inline draft_gate round: a recorded thread closes with a clean inline comment at the head", async () => {
+  const [result] = await inlineCase({ gate: "draft_gate" });
+  assert.equal(result.fixedActClosed, 1);
+  assert.equal(result.unresolvedGateThreadCount, 0);
+});
+
+test("inline draft_gate round: a comment converged to this head from an earlier head closes nothing", async () => {
+  const comments = (head, a) => [{
+    ...inlineVerdict(a, { gate: "draft_gate" }),
+    body: renderGateReviewCommentBody({ gate: "draft_gate", headSha: a, verdict: "clean", findingsSummary: "low", nextAction: "proceed", executionMode: "inline_single_agent", converged: { fixerCommit: head, deltaDigest: `sha256:${"c".repeat(64)}` } }),
+  }];
+  const [result] = await inlineCase({ gate: "draft_gate", comments });
+  assertOpen(result);
+});
 
 test("inline round: the failure names the fixer order for a not_addressed record, a repeated finding and a reworded repeat", async () => {
   const reworded = { ...FIXED_ACT_FINDING, summary: "the cache is still stale" };
