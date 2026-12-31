@@ -773,6 +773,7 @@ for (const [name, findings, closed, current] of [
   ["the left-out item has no severity", [bodyItem, { ...codeItem, severity: undefined }], closedSet(codeItem)],
   ["the closed item has a pending human decision", [bodyItem, { ...codeItem, pendingHumanDecision: true }], closedSet(codeItem)],
   ["the operator closed every item of a mixed list", [bodyItem, codeItem], closedSet(bodyItem, codeItem)],
+  ["a remaining PR-body item of a mixed list has a pending human decision", [{ ...bodyItem, pendingHumanDecision: true }, codeItem], closedSet(codeItem)],
 ]) {
   test(`4819: no body-only rerun when ${name}`, () => {
     assert.equal(superseded(findings, closed, current), null);

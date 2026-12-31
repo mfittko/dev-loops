@@ -9,7 +9,7 @@ import { test } from "bun:test";
 import { REVIEWER_WORK_ORDER_MAX_BYTES, buildAngleNamingSuffix, listPriorFindingsLogHeads, main as emitMain, unitBudgetBasis, unitTemplateKeys } from "../../scripts/github/emit-fanout-dispatch.mjs";
 import { dispatchUnitScope, expandDispatchUnits, packDispatchUnits, sanitizeScopeSegment, splitSubUnitName, unitScopeSegment } from "../../scripts/github/_dispatch-units.mjs";
 import { buildSourceTemplate, registerRoleTemplate, roleTemplateBuilder } from "../../scripts/github/_role-template.mjs";
-import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, countCapRounds, mapGateToConfigKey,parseWriteGateContextCliArgs, readCompletedAnglesForHead, renderPrBodyRead, renderRequiredReadLine, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
+import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, countCapRounds, mapGateToConfigKey, parseWriteGateContextCliArgs, readCompletedAnglesForHead, renderPrBodyRead, renderRequiredReadLine, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { loadDevLoopConfig, resolveGateAngles, resolveGateAnglesDynamic, resolveReviewerRole } from "@dev-loops/core/config";
@@ -4323,3 +4323,18 @@ for (const [name, prior] of [["unreadable", "{"], ["without a roundId", "{}"]]) 
     });
   });
 }
+
+test("4819: a --pending emission whose prior plan cannot be read, other than absent, gives no stamp", async () => {
+  await withTmpDir(async (tmpDir) => {
+    await postedRerunRound(tmpDir, [RERUN_BODY_ITEM, RERUN_CODE_ITEM]);
+    await rename(rerunLogPath(tmpDir), rerunLogPath(tmpDir).replace(/\.json$/, ".round-1.json"));
+    for (const { name: unit } of RERUN_UNITS) await rm(path.join(rerunReviewsDir(tmpDir), `${unit}.json`));
+    // The plan is absent (ENOENT) and its sidecar is a directory (EISDIR).
+    await rm(rerunPlanPath(tmpDir));
+    await rm(`${rerunPlanPath(tmpDir)}.prior`, { force: true });
+    await mkdir(`${rerunPlanPath(tmpDir)}.prior`);
+    const resumed = runEmitCli([...RERUN_ARGS, "--pending", ...await writeRerunFocus(tmpDir, "defer")], { cwd: tmpDir });
+    assert.equal(resumed.status, 0, resumed.stderr || resumed.stdout);
+    assert.equal((await readRerunPlan(tmpDir)).bodyOnlyRerun, undefined);
+  });
+});

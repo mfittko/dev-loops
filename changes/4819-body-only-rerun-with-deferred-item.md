@@ -1,3 +1,3 @@
 ### Fixed
 
-- The body-only rerun now starts when the only other open act items are ones the operator deferred or rejected, and every reader counts the rerun the same way (#4819)
+- The body-only rerun now starts beside operator-deferred or rejected act items; gate coordination, the verdict poster and the fixer order emitter count it the same way (#4819)

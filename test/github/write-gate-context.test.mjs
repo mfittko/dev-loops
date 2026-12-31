@@ -11049,6 +11049,21 @@ test("resolveScopedFinalRound runs a body-only rerun as a full round past the ca
     await rename(path.join(dir, `draft_gate-${headSha}.json`), path.join(dir, `draft_gate-${headSha}.round-1.json`));
     assert.equal(await resolveScopedFinalRound({ ...options, prBody: "Edited body" }, { repoRoot, prBase: "main", config: {} }), null);
     assert.equal(await refusesPastScopedRound(options, { ...past, bodySha256: prBodySha256("Edited body") }), false);
+    // A mixed ledger reruns only with the operator's decision on the code item: first with the live ledger, then with the retained one alone.
+    const live = path.join(dir, `draft_gate-${headSha}.json`);
+    const retained = path.join(dir, `draft_gate-${headSha}.round-1.json`);
+    await rename(retained, live);
+    const codeItem = { angle: "correctness", severity: "medium", summary: "code", files: ["src/a.mjs"], line: 1, judgeDisposition: "act" };
+    const log = JSON.parse(await readFile(live, "utf8"));
+    await writeFile(live, JSON.stringify({ ...log, findings: [...log.findings, codeItem] }), "utf8");
+    const operatorFocusFile = path.join(repoRoot, "focus.json");
+    await writeFile(operatorFocusFile, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(codeItem), decision: "defer" }] }), "utf8");
+    const rerun = (extra) => resolveScopedFinalRound({ ...options, prBody: "Edited body", ...extra }, { repoRoot, prBase: "main", config: {} });
+    for (const crashed of [false, true]) {
+      if (crashed) await rename(live, retained);
+      await assert.rejects(rerun(), /round_cap_reached/);
+      assert.equal(await rerun({ operatorFocusFile }), null);
+    }
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -12260,4 +12275,3 @@ test("4819: a stamped log without an earlier log of its head counts as a round",
     assert.equal(await count({}, true), 3);
   });
 });
-

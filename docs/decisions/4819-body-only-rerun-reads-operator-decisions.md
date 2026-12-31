@@ -13,7 +13,7 @@ The rerun decision read the findings ledger only. One code act item that the ope
 ## Decision
 
 1. The context builder, the fan-out emitter and gate coordination pass the deferred and rejected fingerprints of the operator focus file to the rerun condition. From a mixed list the condition leaves out those items. Every remaining item must be a PR-body item, at least one must remain and the PR body must have changed.
-2. An item with `pendingHumanDecision` stays in the list. A left-out item that is fail-open, `high` or of unknown severity stops the rerun, because the cap blockers would block it after the rerun.
+2. An item with `pendingHumanDecision` stays in the list and stops the rerun of a mixed list. A left-out item that is fail-open, `high` or of unknown severity stops the rerun, because the cap blockers would block it after the rerun.
 3. The emitter stamps `bodyOnlyRerun: true` into the emit plan, and the ledger writer copies it into the findings log. A stamped log with an earlier log of its head is no cap round. A log without the stamp keeps the ledger-only rule. The count never reads the focus file, so a later decision cannot change the count of a round that already ran.
 
 ## Consequences

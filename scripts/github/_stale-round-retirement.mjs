@@ -118,7 +118,7 @@ const LEAVABLE_SEVERITIES = new Set(["medium", "low", "nit", "question"]);
 /**
  * The {@link readBodyOnlySuperseded} condition over a parsed ledger. The context writer, the detector, the emitter and the retirement all read the condition here.
  * `operatorClosed` holds the fingerprints the operator deferred or rejected. A mixed list leaves those items out; an item with `pendingHumanDecision` is never left out,
- * and a left-out item that is fail-open, `high` or of unknown severity gives null.
+ * a left-out item that is fail-open, `high` or of unknown severity gives null, and so does a remaining item with `pendingHumanDecision`.
  */
 export function bodyOnlySupersededDigest(log, currentPrBodySha256, operatorClosed = new Set()) {
   if (!/^[0-9a-f]{64}$/.test(String(currentPrBodySha256)) || !/^[0-9a-f]{64}$/.test(String(log?.prBodySha256)) || log.prBodySha256 === currentPrBodySha256) return null;
@@ -129,7 +129,7 @@ export function bodyOnlySupersededDigest(log, currentPrBodySha256, operatorClose
   const leftOut = new Set(open.filter((item) => !item.pendingHumanDecision && operatorClosed.has(fingerprintFinding(item))));
   const blocked = [...leftOut].some((item) => item.failOpen === true || [item.severity, ...(item.clusterSeverities ?? [])].some((severity) => !LEAVABLE_SEVERITIES.has(normalizeSeverity(severity))));
   const rest = open.filter((item) => !leftOut.has(item));
-  return !blocked && rest.length > 0 && rest.every(isDeltaBodyItem) ? log.prBodySha256 : null;
+  return !blocked && rest.length > 0 && rest.every((item) => isDeltaBodyItem(item) && !item.pendingHumanDecision) ? log.prBodySha256 : null;
 }
 
 // `otherSpecDigests` are further digests the spec source could have; the stop needs the pinned digest to differ from all of them and from `currentSpecDigest`.

@@ -529,9 +529,15 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   const priorPlanSidecar = `${buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot })}.prior`;
   let priorPlan = null;
   let priorText = null;
+  // Only ENOENT shows that no prior plan exists; any other read error gives no body-only stamp.
+  let priorReadFailed = false;
+  const readPrior = (file) => readFile(file, "utf8").catch((err) => {
+    if (err?.code !== "ENOENT") priorReadFailed = true;
+    return null;
+  });
   if (pendingOnly) {
-    priorText = await readFile(buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot }), "utf8").catch(() => null)
-      ?? await readFile(priorPlanSidecar, "utf8").catch(() => null);
+    priorText = await readPrior(buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot }))
+      ?? await readPrior(priorPlanSidecar);
     try {
       priorPlan = priorText === null ? null : JSON.parse(priorText);
     } catch {
@@ -1183,11 +1189,11 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // each earlier finish call, all of which run before the persist) is the one
   // complete seam.
   // GATE-EXEC-BODY-ONLY-RERUN: the plan stamps a body-only rerun. A --pending emission that resumes a round (the prior plan's roundId differs from the latest ledger's)
-  // keeps that plan's stamp. An equal roundId or no prior plan starts a round. An unreadable prior plan or a missing roundId gives no stamp.
+  // keeps that plan's stamp. An equal roundId or an absent prior plan starts a round. An unreadable prior plan or a missing roundId gives no stamp.
   const startsBodyOnlyRerun = () => isBodyOnlyRerun({ repo, pr, gate, headSha, tmpRoot: ledgerTmpRoot }, { repoRoot: process.cwd(), bodySha256: currentPrBodySha256, operatorClosed });
   let bodyOnlyRerun = false;
-  if (priorText === null) bodyOnlyRerun = await startsBodyOnlyRerun();
-  else if (priorPlan !== null) {
+  if (priorText === null) bodyOnlyRerun = !priorReadFailed && await startsBodyOnlyRerun();
+  else if (priorPlan !== null && !priorReadFailed) {
     const logs = await readClosedPriorRoundLogs({ repo, pr, gate, headSha, tmpRoot: ledgerTmpRoot }, { repoRoot: process.cwd(), includeRetainedCurrentHead: true, includeLiveCurrentHead: true });
     const latestId = logs.filter((log) => String(log.headSha).trim().toLowerCase() === headSha.toLowerCase()).at(-1)?.roundIdentity?.roundId;
     if (latestId && priorPlan.roundId) bodyOnlyRerun = priorPlan.roundId === latestId ? await startsBodyOnlyRerun() : priorPlan.bodyOnlyRerun === true;
