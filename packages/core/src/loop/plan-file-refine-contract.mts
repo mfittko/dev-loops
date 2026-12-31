@@ -47,13 +47,13 @@ export const COVERAGE_MATRIX_HEADING = "Coverage matrix";
 /** The heading the per-phase size estimate lives under in the plan file. */
 export const SIZE_ESTIMATE_HEADING = "Size estimate";
 
-/** Size-budget tiers this contract accepts — the same enum check-size-budget.mjs's
+/** Size-budget tiers this contract accepts — the same enum size-budget.mts's
  * `resolveFileTier` resolves a changed file into (Phase 1 of #1480). */
 const VALID_SIZE_TIERS = new Set(["default", "t1", "t3"]);
 
 /**
  * Parse a refiner-authored size-estimate payload into the rendered section body,
- * validating it against the SAME vocabulary/thresholds check-size-budget.mjs's
+ * validating it against the SAME vocabulary/thresholds size-budget.mts's
  * `computeSizeBudget` uses for the actual post-hoc diff measurement: `logicLoc`
  * and tier (`default`|`t1`|`t3`).
  *
