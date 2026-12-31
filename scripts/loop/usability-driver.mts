@@ -11,20 +11,24 @@ import { resolveUiReviewDriveRecipe } from "@dev-loops/core/config/ui-review-rec
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { captureNamedUiState, defaultRunAxe, launchWebkit, normalizeViewportSegment } from "./ui-review-capture.mts";
 import { authenticate } from "./_ui-review-helpers.mts";
+import type { BrowserContext, FileChooser, Page } from "@playwright/test";
+
+type Json = any; // parsed JSON: the provision result of usability-provision
+type Viewport = { width: number; height: number };
 
 const PREFLIGHT_PATH = "/__dev-loops-storage-preflight";
 const PREFLIGHT_BYTES = 5 * 1024 * 1024;
 const PREFLIGHT_TIMEOUT_MS = 10_000;
 
-export function profileDirFor(provisionResult) {
+export function profileDirFor(provisionResult: Json) {
   return path.join(provisionResult.worktreePath, "tmp", "usability-profile");
 }
 
-function stop(message, recovery) {
+function stop(message: string, recovery: string) {
   return Object.assign(new Error(`${message}. Recovery: ${recovery}`), { recovery });
 }
 
-function requireAppOrigin(url, readyUrl, label, recovery) {
+function requireAppOrigin(url: string, readyUrl: string, label: string, recovery: string) {
   let parsed = null;
   try {
     parsed = new URL(url);
@@ -37,7 +41,7 @@ function requireAppOrigin(url, readyUrl, label, recovery) {
 }
 
 /** The tester's profile directory, created inside its worktree. */
-function createProfileDir(provisionResult) {
+function createProfileDir(provisionResult: Json) {
   const { worktreePath } = provisionResult;
   if (!statSync(worktreePath, { throwIfNoEntry: false })?.isDirectory()) {
     throw stop(`the provisioned worktree ${worktreePath} does not exist`, "run usability-provision again");
@@ -53,17 +57,18 @@ function createProfileDir(provisionResult) {
 
 // Runs in its own page on a routed blank document of the app origin. A service
 // worker that the app registered earlier in this profile can still answer it.
-async function preflightStorage(context, origin) {
+async function preflightStorage(context: BrowserContext, origin: string) {
   const url = `${origin}${PREFLIGHT_PATH}`;
   const page = await context.newPage();
   await page.route(url, (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
   await page.goto(url);
   const result = await page.evaluate(async ({ bytes, timeoutMs }) => {
-    const done = (request) => new Promise((resolve, reject) => {
+    type Preflight = { error?: { name?: string; message: string }; quota?: number | null; usage?: number | null };
+    const done = <T,>(request: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
-    const work = async () => {
+    const work = async (): Promise<Preflight> => {
       const name = "dev-loops-storage-preflight";
       const open = indexedDB.open(name, 1);
       open.onupgradeneeded = () => open.result.createObjectStore("blobs");
@@ -81,7 +86,7 @@ async function preflightStorage(context, origin) {
       const estimate = await navigator.storage?.estimate?.();
       return { quota: estimate?.quota ?? null, usage: estimate?.usage ?? null };
     };
-    const timeout = new Promise((resolve) => setTimeout(() => resolve({ error: { name: "TimeoutError", message: `no answer within ${timeoutMs} ms` } }), timeoutMs));
+    const timeout = new Promise<Preflight>((resolve) => setTimeout(() => resolve({ error: { name: "TimeoutError", message: `no answer within ${timeoutMs} ms` } }), timeoutMs));
     return Promise.race([work().catch((e) => ({ error: { name: e?.name, message: String(e?.message ?? e) } })), timeout]);
   }, { bytes: PREFLIGHT_BYTES, timeoutMs: PREFLIGHT_TIMEOUT_MS });
   await page.close();
@@ -106,7 +111,8 @@ function stubGetUserMedia() {
     const tracks = [];
     if (constraints?.video) {
       const canvas = Object.assign(document.createElement("canvas"), { width: 640, height: 480 });
-      canvas.getContext("2d").fillRect(0, 0, 640, 480);
+      // cast: a canvas that was just created has no other context type, so "2d" is available.
+      canvas.getContext("2d")!.fillRect(0, 0, 640, 480);
       tracks.push(...canvas.captureStream().getTracks());
     }
     if (constraints?.audio) tracks.push(...new AudioContext().createMediaStreamDestination().stream.getTracks());
@@ -115,11 +121,11 @@ function stubGetUserMedia() {
 }
 
 // Highest numbered capture already on disk, so a reopened tester never overwrites.
-function lastCaptureNumber(outputDir) {
+function lastCaptureNumber(outputDir: string) {
   let entries;
   try {
     entries = readdirSync(path.join(outputDir, "named-states"));
-  } catch (err) {
+  } catch (err: any) {
     if (err.code !== "ENOENT") throw err;
     return 0;
   }
@@ -127,8 +133,8 @@ function lastCaptureNumber(outputDir) {
 }
 
 export async function openUsabilityTester(
-  { provisionResult, startUrl, viewport, outputDir, stubMedia = false },
-  { launch = launchWebkit, runAxe = defaultRunAxe } = {},
+  { provisionResult, startUrl, viewport, outputDir, stubMedia = false }: { provisionResult: Json; startUrl: string; viewport?: Viewport; outputDir: string; stubMedia?: boolean },
+  { launch = launchWebkit, runAxe = defaultRunAxe }: { launch?: typeof launchWebkit; runAxe?: typeof defaultRunAxe } = {},
 ) {
   if (provisionResult?.ok !== true || provisionResult.boot?.ready !== true || typeof provisionResult.worktreePath !== "string") {
     throw stop("the provision result has no ready app", "run usability-provision again and pass its result");
@@ -141,8 +147,9 @@ export async function openUsabilityTester(
 
   let number = lastCaptureNumber(outputDir);
   const userDataDir = createProfileDir(provisionResult);
-  const context = await launch({ repoRoot: worktreePath, userDataDir, contextOptions: viewport ? { viewport } : {} });
-  let page;
+  // cast: with a userDataDir, launchWebkit returns a persistent context.
+  const context = await launch({ repoRoot: worktreePath, userDataDir, contextOptions: viewport ? { viewport } : {} }) as BrowserContext;
+  let page: Page;
   let storage;
   try {
     page = context.pages()[0] ?? await context.newPage();
@@ -154,9 +161,9 @@ export async function openUsabilityTester(
     throw err;
   }
 
-  const captures = [];
+  const captures: object[] = [];
   // `target` is a second tab of the same context (the "new tab" action).
-  async function capture(name, target = page) {
+  async function capture(name: string, target = page) {
     number += 1;
     const paths = await captureNamedUiState({
       page: target,
@@ -173,7 +180,7 @@ export async function openUsabilityTester(
     try {
       // Same limit as captureNamedUiState; Playwright's default is 30 s.
       aria = await target.locator("body").ariaSnapshot({ timeout: 5000 });
-    } catch (err) {
+    } catch (err: any) {
       aria = `aria snapshot unavailable: ${err.message}`;
     }
     await writeFile(ariaPath, `${aria}\n`, "utf8");
@@ -192,12 +199,12 @@ export async function openUsabilityTester(
       requireAppOrigin(recipe.login.loginUrl, readyUrl, "login URL", `set uiReview.login.loginUrl in the .devloops of the target to a URL on ${new URL(readyUrl).origin}, commit and push it, then provision again`);
       return authenticate({ page, login: recipe.login, interstitials: recipe.interstitials });
     },
-    async pickFiles(selector, files) {
+    async pickFiles(selector: string, files: Parameters<FileChooser["setFiles"]>[0]) {
       const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.click(selector)]);
       await chooser.setFiles(files);
     },
     // Browser zoom at 200% lays the page out in half the CSS pixels.
-    async captureZoom200(name) {
+    async captureZoom200(name: string) {
       const size = page.viewportSize();
       if (!size) throw new Error("captureZoom200 needs a fixed viewport");
       await page.setViewportSize({ width: Math.round(size.width / 2), height: Math.round(size.height / 2) });
@@ -207,7 +214,7 @@ export async function openUsabilityTester(
         await page.setViewportSize(size);
       }
     },
-    async captureRootFont200(name) {
+    async captureRootFont200(name: string) {
       // CSSOM writes pass a strict CSP; an injected style element would not.
       const previous = await page.evaluate(() => {
         const root = document.documentElement;
@@ -218,7 +225,7 @@ export async function openUsabilityTester(
       try {
         return await capture(`${name} root font 200`);
       } finally {
-        await page.evaluate((before) => { document.documentElement.style.fontSize = before; }, previous);
+        await page.evaluate((before: string) => { document.documentElement.style.fontSize = before; }, previous);
       }
     },
     async close() {

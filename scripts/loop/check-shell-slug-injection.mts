@@ -32,6 +32,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+type SourceFile = { path: string; text: string };
+
 // An identifier segment naming a remote-derived / repo-slug value. `repoSlug`,
 // `managedSlug`, `slug`, `remoteUrl`, `originUrl` all match; `prNumber`,
 // `SCRIPT`, `verb` do not. `slugValuePathsOf` tests EVERY segment of every
@@ -88,7 +90,7 @@ const IDENTIFIER_PATH_RE = /[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/gu;
  * `.trim()` or `.toLowerCase()` does not change the value identity used for
  * the guard-set lookup).
  */
-function slugValuePathsOf(expr) {
+function slugValuePathsOf(expr: string) {
   const out = [];
   for (const m of expr.matchAll(IDENTIFIER_PATH_RE)) {
     const segs = m[0].split(".");
@@ -109,7 +111,7 @@ function slugValuePathsOf(expr) {
  * under-detects; catching it needs concat-expression parsing beyond this
  * narrow lexical check, and the reviewer lens is the complement for it.
  */
-export function extractTemplateLiterals(text) {
+export function extractTemplateLiterals(text: string) {
   const out = [];
   for (let i = 0; i < text.length; i++) {
     if (text[i] !== "`") continue;
@@ -141,7 +143,7 @@ export function extractTemplateLiterals(text) {
 // leaves template-literal contents untouched by design (see its own doc comment). Closing this
 // needs interpolation-context-aware lexing, which the no-taint-framework non-goal rules out; it
 // requires a deliberate self-spoof to trigger.
-function guardedTokens(text) {
+function guardedTokens(text: string) {
   const tokens = new Set();
   for (const m of text.matchAll(GUARD_CALL_RE)) tokens.add(m[1]);
   for (const m of text.matchAll(NORMALIZE_ASSIGN_RE)) tokens.add(m[1]);
@@ -159,7 +161,7 @@ function guardedTokens(text) {
 // ponytail: a guard/sink mention inside a STRING literal (not a comment) is still a
 // residual, contrived ceiling — closing it needs a string-aware taint lexer (the
 // no-taint-framework non-goal rules that out).
-function stripComments(text) {
+function stripComments(text: string) {
   let out = "";
   let quote = null;
   for (let i = 0; i < text.length; i++) {
@@ -199,7 +201,7 @@ function stripComments(text) {
   return out;
 }
 
-function lineOf(text, index) {
+function lineOf(text: string, index: number) {
   let line = 1;
   for (let i = 0; i < index && i < text.length; i++) if (text[i] === "\n") line++;
   return line;
@@ -208,9 +210,8 @@ function lineOf(text, index) {
 /**
  * Compute findings for a set of `{ path, text }` source files. Pure — fixtures
  * drive every branch directly.
- * @param {{path: string, text: string}[]} files
  */
-export function computeShellSlugInjection(files) {
+export function computeShellSlugInjection(files: SourceFile[]) {
   const findings = [];
   for (const { path: filePath, text: rawText } of files) {
     // Scan comment-stripped text throughout (guard extraction, sink/shell-shape context,
@@ -265,14 +266,14 @@ const SOURCE_EXT_RE = /\.(?:mjs|cjs|js|ts|mts|cts)$/u;
 const EXCLUDED_DIR_RE = /(?:^|\/)(?:node_modules|\.git|\.claude|tmp|dist|coverage)(?:\/|$)/u;
 const TEST_FILE_RE = /(?:^|\/)(?:test|__tests__|__fixtures__|fixtures)\/|\.test\.[mc]?[jt]s$/u;
 
-function isRuntimeSourceFile(rel) {
+function isRuntimeSourceFile(rel: string) {
   if (!SOURCE_EXT_RE.test(rel) || EXCLUDED_DIR_RE.test(rel) || TEST_FILE_RE.test(rel)) return false;
   // packages/* ships both src and generated mirrors; only scan src.
   if (rel.startsWith("packages/") && !/(?:^|\/)src\//u.test(rel)) return false;
   return true;
 }
 
-function walk(absDir, repoRoot, out) {
+function walk(absDir: string, repoRoot: string, out: SourceFile[]) {
   if (!fs.existsSync(absDir)) return out;
   const entries = fs
     .readdirSync(absDir, { withFileTypes: true })
@@ -293,7 +294,7 @@ function walk(absDir, repoRoot, out) {
 
 /** Scan the repository's runtime source and compute findings. */
 export function evaluateShellSlugInjection({ repoRoot = process.cwd() } = {}) {
-  const files = [];
+  const files: SourceFile[] = [];
   for (const root of RUNTIME_ROOTS) walk(path.join(repoRoot, root), repoRoot, files);
   return computeShellSlugInjection(files);
 }
