@@ -245,7 +245,7 @@ Optional:
   Base freshness (every run, with or without --base): the PR's base branch (baseRefName) is fetched from origin (bounded, no prompt) and the PR head must contain it. A stale head refuses with base_stale_integrate_first, a failed fetch with base_fetch_failed, a --head-sha that is not a local commit with base_head_unresolved; each writes no artifact for pre_approval_gate, and a failed fetch or unresolved head writes none for draft_gate either. An unreadable PR base (base_unresolved) refuses on every gate, review included. The draft_gate (stale head only) and review gates record the non-current status in baseFreshness and continue. The artifact records baseFreshness {status, base} on every path.
   --acceptance-criteria <ptr>    Pointer to acceptance criteria (issue ref, doc path, URL); also used as the linked-issue label in the rendered briefing evidence file. OPTIONAL: when omitted, every of the PR's closing issue references is resolved, comma-joined and cross-repo-qualified (e.g. #1496, #1511 or owner/other#12) — an umbrella PR resolves all of them. The linked issues' bodies are fetched only when --issue-body is also omitted (see below). An unreadable PR or linked issue FAILS CLOSED (exit 1, no artifact written) rather than rendering absence. A whitespace-only value is treated as absent (resolves exactly as if the flag were omitted, never recorded as caller-provided).
   --validation-posture <text>    Short description of the validation posture. Refused (fails closed, never truncated) past 500 chars; keep details in --validation-results.
-  --pr-body <text>               PR description text, written to the round-bound pr-body read. OPTIONAL: when omitted the live PR body is fetched from GitHub. An unreadable PR fails closed rather than rendering the PR as description-less. A whitespace-only value is treated as absent (the live body is fetched; a sentinel is rendered only when the resolved source genuinely has no content). A changed body digest at the same head re-runs every dispatch unit that holds a body-reading angle (an angle whose configured prompt or developer-checklist lines name the PR body or PR description, that declares \`readsPrBody\`, whose surface is always, that is a verifiedItems angle (acceptance-criteria, pr-checklist), or that has no config entry) and retires every finished pending unit with a live sentinel (GATE-EXEC-BODY-ONLY-RERUN), reported in the result field \`bodyOnlyRerun\` ({retired, retirementDir, scopes}). It refuses while a pending unit is in flight, when the PR closes no issue or, on the all-flags path, the body has no Closes, Fixes or Resolves keyword (the body is then treated as the spec of record and the rebuild fails closed) and live sentinels exist, except that a posted round whose open act items are all PR-body items retires as a whole and every unit re-runs (reported in \`retiredRound\`), and under an abbreviated --head-sha when retirement needs the full head.
+  --pr-body <text>               PR description text, written to the round-bound pr-body read. OPTIONAL: when omitted the live PR body is fetched from GitHub. An unreadable PR fails closed rather than rendering the PR as description-less. A whitespace-only value is treated as absent (the live body is fetched; a sentinel is rendered only when the resolved source genuinely has no content). A changed body digest at the same head re-runs every dispatch unit that holds a body-reading angle (an angle whose configured prompt or developer-checklist lines name the PR body or PR description, that declares \`readsPrBody\`, whose surface is always, that is a verifiedItems angle (acceptance-criteria, pr-checklist), or that has no config entry) and retires every finished pending unit with a live sentinel (GATE-EXEC-BODY-ONLY-RERUN), reported in the result field \`bodyOnlyRerun\` ({retired, retirementDir, scopes}). It refuses while a pending unit is in flight, when the PR closes no issue or, on the all-flags path, the body has no Closes, Fixes or Resolves keyword (the body is then treated as the spec of record and the rebuild fails closed) and live sentinels exist, except that a posted round whose open act items are all PR-body items (items the operator deferred or rejected left out) retires as a whole and every unit re-runs (reported in \`retiredRound\`), and under an abbreviated --head-sha when retirement needs the full head.
   --issue-body <text>            Linked-issue body text, inlined into the briefing evidence file under --acceptance-criteria's label. OPTIONAL: when omitted it is fetched from every of the PR's closing issue references (an umbrella PR closes several), but ONLY when --acceptance-criteria is also omitted — supplying --acceptance-criteria suppresses the issue-body fetch, so pass --issue-body too if the evidence file should still carry issue text. An unreadable linked issue FAILS CLOSED (exit 1, no artifact written) rather than rendering the section as absent; the bodies are omitted from the evidence file entirely when the PR closes no issue. A whitespace-only value is treated as absent (resolved/fetched exactly as if the flag were omitted).
   --prefix-file <path>           Record the EXACT BYTES of this file as the briefing-prefix record (<gate>-<headSha>.briefing-prefix.txt) instead of this module's self-rendered prefix — no rendering, no trailing-newline normalization. The emitted prefixHash is the sha256 of those exact bytes and the result/artifact report prefixMode:"file". For an orchestrator that already briefed reviewers with its OWN rendered prefix, this is what lets it record THAT byte sequence so verify-briefing-prefixes.mjs matches. Fails closed (exit 1) if the file is missing, unreadable, or empty. Skips the GitHub spec-of-record resolution (--pr-body/--issue-body/--acceptance-criteria) entirely — the recorded bytes come from this file, so a fetched PR/issue body could never reach them, and skips the label read too; the only GitHub read left in this mode is the PR base branch for the base freshness check (which also runs the base freshness git fetch origin and records baseFreshness; see Base freshness). A --gate review build with a closed ledger of another head also reads the PR reviews and the authenticated login, except with --verify-pre-approval; when one of these reads fails, the command exits 1 with prior_round_posting_unreadable and a rerun is the recovery. Omit for the default self-rendered prefix (prefixMode inline|pointer).
   --validation-results <path>    Path to the run-gate-validation.mjs artifact (GATE-EXEC-VALIDATION-RESOLUTION) recording this round's validation suites, run once for every reviewer of this gate pass to read instead of re-running. Resolved to an absolute path and recorded at scope.validationResultsPath, and appends a trailing "## Validation results at this head" section to the rendered briefing evidence file, bound by sha256 as an optional read (read field by field with jq; the sentinel still verifies its hash) (self-rendered mode only — ignored under --prefix-file, whose bytes are recorded verbatim). Fails closed (exit 1) if the file is missing or unreadable. Omit for no validation-results section (byte-identical to before this flag existed).
@@ -253,7 +253,7 @@ Optional:
   --available-reviewers <n>      Harness remaining reviewer budget for the #1507 reviewer-budget preflight (non-negative integer). When supplied, the artifact's fanout.preflight reports whether the budget covers this round's dispatch units; on a shortfall, fanout.preflight.dispatch is false and the conductor MUST NOT spawn any reviewer (the shortfall is a resumable state — the artifact records it). Omit when the harness does not expose a budget; the preflight then proceeds (no shortfall can be proven).
   --carried-angles <json>        JSON array of angle-name strings CARRIED FORWARD from a prior clean head (mirrors consolidate-fanin.mjs's own --carried-angles vocabulary, minus its --carry-forward-plan-file proof check — the caller here IS the fail-closed carry-forward seam, resolve-angle-carry-forward.mjs, never a guess). Like consolidate-fanin.mjs's own mandatory-angle refusal, a name whose review surface always re-runs (a configured mandatory angle, or a hardcoded ALWAYS_INCLUDE evidence/security/description angle) fails closed (exit 1) rather than being honored. A dispatch group whose angles are all carried-or-already-complete (already-complete: a terminal (clean or findings_present) per-angle artifact that validateAngleResult accepts and that declares no carriedFromHead, already stamped for this head, scanned automatically — see readCompletedAnglesForHead) is excluded from fanout.preflight.requiredReviewers and pendingGroups, and a carried angle in a mixed group is stripped from it (recorded membership stays whole), so a head-bump re-gate does not over-count angles Phase 1.2 is about to carry. A wrong/stale value can only shrink the dispatch plan, never grow it past the true group count — it can under-dispatch, never over-spend the budget or fabricate findings for an angle that DID run: the configured-mandatory coverage check and the fail-closed merge check's clean current-head merge marker requirement catch an under-dispatched round ONLY when the wrongly-carried angle is a CONFIGURED mandatory angle — neither ever unions the hardcoded ALWAYS_INCLUDE set, so a wrong value naming only a non-mandatory, non-ALWAYS_INCLUDE angle under-dispatches with no mechanical refusal, visible only in the ledger's own carried-angle provenance (an ALWAYS_INCLUDE name is already refused at this CLI's own entry, above). A carried body-reading angle is dropped (it re-runs) when the PR body digest differs from the head's sticky baseline (\`prBodyBaselineSha256\`, kept in \`<gate>-<headSha>.pr-body-baseline\` beside the context so a failed write keeps it). Omit for today's full-count behavior (nothing excluded).
   --known-findings <path>        Default \`capture-review-threads.mjs --repo --pr\` output (every open or resolved thread, full bodies). The \`review\` gate lists only the threads the authenticated user opened and submitted (a pending draft review is left out) plus the open findings and not-addressed items of the previous posted ledger that no such thread covers (ADR 2149, ADR 4162). Rendered to the digest-keyed round-bound <gate>-<headSha>.known-findings-<digest12>.json and hash-bound as a required \`known-findings\` read (volatile tail and every work order; never the prefix) when at least one thread exists. Fails closed (exit 1) if unreadable or not that shape.
-  --operator-focus-file <path>   GATE-EXEC-OPERATOR-FOCUS JSON with a fingerprint item carrying a decision for each act fingerprint of the latest effective closed round (draft_gate and pre_approval_gate only). Clears a round_cap_reached stop of the pre_approval_gate scoped final round for a set opened the first time.
+  --operator-focus-file <path>   GATE-EXEC-OPERATOR-FOCUS JSON with a fingerprint item carrying a decision for each act fingerprint of the latest effective closed round (draft_gate and pre_approval_gate only). Clears a round_cap_reached stop of the pre_approval_gate scoped final round for a set opened the first time. Deferred and rejected items also select the body-only rerun after a PR-body edit (GATE-EXEC-BODY-ONLY-RERUN).
   --verify-pre-approval         Require --base naming the fetched PR base for the full PR diff. Bind the review to the plan's exact angles and PR body, using the default artifact root and no suppression inputs.
   --tmp-root <path>              Root tmp directory. Omitted, the worktree-local gate-context
                                  bundle is written under the worktree's tmp/ while the prior-round
@@ -1958,13 +1958,35 @@ export async function readClosedPriorRoundLogs(options, { repoRoot, onUnreadable
   return rounds.map((round) => (withPaths ? { log: round.log, ledgerPath: round.ledgerPath } : round.log));
 }
 
-/** Closed rounds plus the current round. Unreadable ledgers count conservatively. */
+/** The fingerprints the operator deferred or rejected in `options.operatorFocusFile`. */
+const readOperatorClosed = async (options, repoRoot) => closedFingerprints(await readOperatorFocusFile(options.operatorFocusFile ? path.resolve(repoRoot, options.operatorFocusFile) : undefined));
+
+const logHead = (log) => String(log.headSha).trim().toLowerCase();
+const sameHead = (log, head) => logHead(log).startsWith(head) || head.startsWith(logHead(log));
+// GATE-EXEC-BODY-ONLY-RERUN: a rerun is no cap round; the superseded round itself counts. A rerun is a ledger the emitter stamped `bodyOnlyRerun` that has an earlier
+// ledger of its head, or an unstamped ledger right after a same-head round whose open act items are all PR-body items. The count never reads the operator focus file.
+const isStampedRerun = (logs, i) => logs[i].bodyOnlyRerun === true && logs.slice(0, i).some((prior) => logHead(prior) === logHead(logs[i]));
+const isRerunRound = (logs, i) => isStampedRerun(logs, i) || (i > 0 && logHead(logs[i - 1]) === logHead(logs[i]) && bodyOnlySupersededDigest(logs[i - 1], logs[i].prBodySha256) !== null);
+
+/** Every round of the gate, live ledgers included, and the index of the live ledger of `options.headSha` (-1: none). */
+async function readWithLiveRound(options, repoRoot) {
+  const rounds = await readClosedPriorRoundLogs({ ...options, roundIdentity: undefined }, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead: true, withPaths: true });
+  const head = String(options.headSha).trim().toLowerCase();
+  return { logs: rounds.map((round) => round.log), live: rounds.findIndex((round) => !/\.round-\d+\.json$/.test(round.ledgerPath) && sameHead(round.log, head)) };
+}
+
+/** Closed rounds plus the current round. Unreadable ledgers count conservatively. `options.bodyOnlyRerun` is the emit-plan stamp of a current round that has no ledger yet. */
 async function completedRoundState(options, { repoRoot, includeLiveCurrentHead = false }) {
   let unreadable = 0;
   const closed = await readClosedPriorRoundLogs(options, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead, onUnreadable: () => { unreadable += 1; } });
-  // GATE-EXEC-BODY-ONLY-RERUN: a ledger written at the same head right after a body-only superseded round is that round's rerun, no cap round; the superseded round itself counts.
-  const isBodyOnlyRerunLog = (log, i) => i > 0 && String(closed[i - 1].headSha).trim().toLowerCase() === String(log.headSha).trim().toLowerCase() && bodyOnlySupersededDigest(closed[i - 1], log.prBodySha256) !== null;
-  const count = effectiveRounds(closed.filter((log, i) => !isBodyOnlyRerunLog(log, i))).length + unreadable + 1;
+  // A caller counts the current round as the `+ 1`, unless that round is a rerun: its plan carries the stamp, or (for a caller that reads no live ledgers) its live ledger is one.
+  const head = String(options.headSha).trim().toLowerCase();
+  let current = options.bodyOnlyRerun === true && closed.some((log) => sameHead(log, head)) ? 0 : 1;
+  if (current === 1 && !includeLiveCurrentHead) {
+    const { logs, live } = await readWithLiveRound(options, repoRoot);
+    if (live !== -1 && isRerunRound(logs, live)) current = 0;
+  }
+  const count = effectiveRounds(closed.filter((_, i) => !isRerunRound(closed, i))).length + unreadable + current;
   return { count, fromHead: closed.at(-1)?.headSha?.trim().toLowerCase() };
 }
 
@@ -2204,7 +2226,12 @@ async function resolveOperatorClearedRound(options, { repoRoot, includeLiveCurre
  */
 export async function refusesPastScopedRound(options, { repoRoot, cap, round, includeLiveCurrentHead = false, bodySha256 = null, env = process.env }) {
   // A poster passes the digest the rerun read: the retained round it superseded makes the post a body-only rerun, which is no cap round (GATE-EXEC-BODY-ONLY-RERUN).
-  const bodyOnlyRerun = await isBodyOnlyRerun(options, { repoRoot, bodySha256, includeLiveCurrentHead });
+  let bodyOnlyRerun = await isBodyOnlyRerun(options, { repoRoot, bodySha256, includeLiveCurrentHead });
+  // The finished rerun of a mixed list: the poster reads no live ledger, so the stamp of the live ledger proves the rerun (never a later operator decision).
+  if (!bodyOnlyRerun && !includeLiveCurrentHead) {
+    const { logs, live } = await readWithLiveRound(options, repoRoot);
+    bodyOnlyRerun = live !== -1 && isStampedRerun(logs, live);
+  }
   const decision = decideCapRound({ round, cap, bodyOnlyRerun });
   if (decision.reason !== "round_cap_reached") return false;
   // The operator grant of exactly this round is checked before the cap+3 focus-file clear.
@@ -2216,12 +2243,12 @@ export async function refusesPastScopedRound(options, { repoRoot, cap, round, in
  * Whether the head's latest ledger (live, or retained once the automatic retirement moved it) is a round of PR-body act items that read a PR body other than `bodySha256` (default: `options.prBody`'s digest; GATE-EXEC-BODY-ONLY-RERUN).
  * With a `config` (issue 3667) it also requires a body-reading angle in the head's gate context `resolvedAngles`, read from the writer's checkout tmp or the ledger tmp root; a missing or unreadable context, or a non-array `resolvedAngles`, gives false.
  */
-export async function isBodyOnlyRerun(options, { repoRoot, bodySha256 = prBodySha256(options.prBody), includeLiveCurrentHead = true, config = null }) {
+export async function isBodyOnlyRerun(options, { repoRoot, bodySha256 = prBodySha256(options.prBody), includeLiveCurrentHead = true, config = null, operatorClosed = new Set() }) {
   if (typeof bodySha256 !== "string") return false;
   const head = String(options.headSha).trim().toLowerCase();
   const closed = await readClosedPriorRoundLogs(options, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead });
   const latest = closed.filter((log) => String(log.headSha).trim().toLowerCase().startsWith(head)).at(-1);
-  if (!latest || bodyOnlySupersededDigest(latest, bodySha256) === null) return false;
+  if (!latest || bodyOnlySupersededDigest(latest, bodySha256, operatorClosed) === null) return false;
   if (config === null) return true;
   // The emitter retires only when a unit holds a body-reading angle (issue 3667); a missing or unreadable context keeps the earlier routing.
   // shortcut: reads the context's resolvedAngles, not the pending units after carry; upgrade if carried-only rounds matter.
@@ -2248,7 +2275,7 @@ export async function resolveScopedFinalRound(options, { repoRoot, prBase, confi
   if (!(cap > 0)) return null;
   const round = await countCapRounds(options, { repoRoot, prBase, includeLiveCurrentHead: true });
   // Issue 3604: the same-head rerun after a PR-body edit of a round of PR-body act items is no cap round and has no fix to budget.
-  if (await isBodyOnlyRerun(options, { repoRoot })) return null;
+  if (await isBodyOnlyRerun(options, { repoRoot, operatorClosed: await readOperatorClosed(options, repoRoot) })) return null;
   const decision = decideCapRound({ round, cap });
   if (decision.action === "operator") {
     // GATE-EXEC-CAP-BRAKES: a granted round past the ceiling is a full round, checked before the focus-file clear.
@@ -3434,7 +3461,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
       ? buildRetireCommand({ ...retire, reason: `the ${options.gate} round at ${head} ${why}` })
       : buildLiveRoundRecovery({ ...retire, roundId: await readBoundRoundId({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: head, planRoot: findingsRoot, tmpRoot: scanRoot }) });
   };
-  const staleRoundArgs = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: scanRoot, findingsTmpRoot: findingsRoot, verdictRoots: [findingsRoot, scanRoot, resolveGateArtifactTmpRoot(repoRoot)], liveOnly: true };
+  const staleRoundArgs = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: scanRoot, findingsTmpRoot: findingsRoot, verdictRoots: [findingsRoot, scanRoot, resolveGateArtifactTmpRoot(repoRoot)], liveOnly: true, operatorClosed: await readOperatorClosed(options, repoRoot) };
   let rebuildWarning = null;
   let retiredRound = null;
   let rejudge = null;
@@ -3495,7 +3522,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     if (reviewedPrBodySha256 !== null && reviewedPrBodySha256 !== currentPrBodySha256) {
       changedSpecBodySha256 = reviewedPrBodySha256;
       const { names: liveSentinels, scanError } = await scanLiveSentinels(); // a failed scan refuses in the body-only rebuild below
-      let superseded = log?.prBodySha256 === reviewedPrBodySha256 && bodyOnlySupersededDigest(log, currentPrBodySha256) !== null;
+      let superseded = log?.prBodySha256 === reviewedPrBodySha256 && bodyOnlySupersededDigest(log, currentPrBodySha256, staleRoundArgs.operatorClosed) !== null;
       if (superseded) {
         // An earlier round can record the same digest, so loggedAt (a retained copy keeps it, unlike the file time) must be later than every sentinel of the gate at the head, finished or not.
         const loggedMs = Date.parse(log.loggedAt);

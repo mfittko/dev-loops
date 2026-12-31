@@ -346,6 +346,7 @@ async function runMain(input, { repoRoot }) {
   if (input.bodyNamesClosingIssue === false) argv.push("--issue-body", "stub issue body");
   const closing = input.acceptanceCriteriaSource === "none" || input.hasClosingIssue === false ? [] : [{ number: 9 }];
   if (input.carriedAngles) argv.push("--carried-angles", JSON.stringify(input.carriedAngles));
+  if (input.operatorFocusFile) argv.push("--operator-focus-file", input.operatorFocusFile);
   const priorExitCode = process.exitCode;
   const stdoutWrite = process.stdout.write.bind(process.stdout);
   const stderrWrite = process.stderr.write.bind(process.stderr);
@@ -9491,6 +9492,29 @@ for (const gate of ["pre_approval_gate", "draft_gate"]) {
   });
 }
 
+for (const gate of ["pre_approval_gate", "draft_gate"]) {
+  test(`4819: ${gate}: a body edit of a spec-of-record body with a mixed ledger and the focus file retires the whole round, and the rerun is stamped`, async () => {
+    await withSpecRoot(gate, async ({ repoRoot, rebuild, first }) => {
+      await seedSpecRound(repoRoot, gate);
+      await postSpecRound(repoRoot, gate, first, { findings: [PR_BODY_ITEM, CODE_ITEM], roundIdentity: { roundId: "r-mixed", completed: true } });
+      await assert.rejects(rebuild("Edited"), /a verdict is already recorded|Retire the round/);
+      const focus = path.join(repoRoot, "focus.json");
+      await writeFile(focus, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(CODE_ITEM), decision: "defer" }] }), "utf8");
+      const second = await runMain({ ...specInput("Edited", gate), operatorFocusFile: focus }, { repoRoot });
+      assertAllPending(second);
+      assert.deepEqual(await readdir(specReviews(repoRoot, gate)).catch(() => []), []);
+      for (const scope of specUnitScopes(gate)) assert.ok(!existsSync(specSentinel(repoRoot, scope)), scope);
+      assert.ok(existsSync(retainedLedger(repoRoot, gate, 1)));
+      const ciFile = path.join(repoRoot, "ci.json");
+      writeFileSync(ciFile, JSON.stringify({ ok: true, status: "success", settled: true, ciStatus: "success", headSha: BODY_RERUN_SHA }));
+      const child = spawnSync("node", [path.resolve("scripts/github/emit-fanout-dispatch.mjs"), "--repo", "owner/repo", "--pr", "90", "--gate", gate, "--head-sha", BODY_RERUN_SHA, "--ci-file", ciFile, "--operator-focus-file", focus], { cwd: repoRoot, encoding: "utf8" });
+      assert.equal(child.status, 0, child.stderr || child.stdout);
+      assert.equal(JSON.parse(child.stdout).units.length, 3);
+      assert.equal(JSON.parse(child.stdout).bodyOnlyRerun, true);
+    });
+  });
+}
+
 test("issue 4716: three PR-body fixes at one head", async () => {
   const gate = "pre_approval_gate";
   await withSpecRoot(gate, async ({ repoRoot, rebuild, first }) => {
@@ -11025,6 +11049,21 @@ test("resolveScopedFinalRound runs a body-only rerun as a full round past the ca
     await rename(path.join(dir, `draft_gate-${headSha}.json`), path.join(dir, `draft_gate-${headSha}.round-1.json`));
     assert.equal(await resolveScopedFinalRound({ ...options, prBody: "Edited body" }, { repoRoot, prBase: "main", config: {} }), null);
     assert.equal(await refusesPastScopedRound(options, { ...past, bodySha256: prBodySha256("Edited body") }), false);
+    // A mixed ledger reruns only with the operator's decision on the code item: first with the live ledger, then with the retained one alone.
+    const live = path.join(dir, `draft_gate-${headSha}.json`);
+    const retained = path.join(dir, `draft_gate-${headSha}.round-1.json`);
+    await rename(retained, live);
+    const codeItem = { angle: "correctness", severity: "medium", summary: "code", files: ["src/a.mjs"], line: 1, judgeDisposition: "act" };
+    const log = JSON.parse(await readFile(live, "utf8"));
+    await writeFile(live, JSON.stringify({ ...log, findings: [...log.findings, codeItem] }), "utf8");
+    const operatorFocusFile = path.join(repoRoot, "focus.json");
+    await writeFile(operatorFocusFile, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(codeItem), decision: "defer" }] }), "utf8");
+    const rerun = (extra) => resolveScopedFinalRound({ ...options, prBody: "Edited body", ...extra }, { repoRoot, prBase: "main", config: {} });
+    for (const crashed of [false, true]) {
+      if (crashed) await rename(live, retained);
+      await assert.rejects(rerun(), /round_cap_reached/);
+      assert.equal(await rerun({ operatorFocusFile }), null);
+    }
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -12178,4 +12217,82 @@ test("a cap+3 operator clear whose closure head cannot be recovered refuses with
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
+});
+
+// Issue 4819: the cap count reads the ledger stamp and the ledger-only rule, never the operator focus file.
+const COUNT_HEAD = "1".repeat(40);
+const LATER_HEAD = "2".repeat(40);
+const COUNT_BODY_ITEM = { angle: "scope", severity: "medium", summary: "body", judgeDisposition: "act", remedyKind: "pr_body" };
+const COUNT_CODE_ITEM = { angle: "correctness", severity: "medium", summary: "code", files: ["src/a.mjs"], line: 1, judgeDisposition: "act" };
+
+async function withLedgers(logs, fn) {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "cap-count-"));
+  try {
+    for (const [i, { head = COUNT_HEAD, live = false, body, findings, stamp }] of logs.entries()) {
+      const name = `draft_gate-${head}${live ? "" : `.round-${i + 1}`}.json`;
+      const file = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-90", name);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify({ repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: head, verdict: "findings_present", loggedAt: `2026-11-0${i + 1}T00:00:00.000Z`, prBodySha256: body.repeat(64), findings, ...(stamp ? { bodyOnlyRerun: true } : {}) }), "utf8");
+    }
+    const count = (extra = {}, includeLiveCurrentHead = false, headSha = COUNT_HEAD) => countCapRounds({ repo: "owner/repo", pr: 90, gate: "draft_gate", headSha, ...extra }, { repoRoot, includeLiveCurrentHead });
+    return await fn(count, repoRoot);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+}
+
+test("4819: an unstamped full round after a mixed round at the same head counts, with or without the focus file", async () => {
+  await withLedgers([
+    { body: "a", findings: [COUNT_BODY_ITEM, COUNT_CODE_ITEM] },
+    { body: "b", findings: [COUNT_BODY_ITEM], live: true },
+  ], async (count, repoRoot) => {
+    const focus = path.join(repoRoot, "focus.json");
+    await writeFile(focus, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(COUNT_CODE_ITEM), decision: "defer" }] }), "utf8");
+    assert.equal(await count({}, true), 3);
+    assert.equal(await count({ operatorFocusFile: focus }, true), 3);
+  });
+});
+
+test("4819: two stamped reruns at one head do not count, and a later head keeps them uncounted", async () => {
+  await withLedgers([
+    { body: "a", findings: [COUNT_BODY_ITEM, COUNT_CODE_ITEM] },
+    { body: "b", findings: [COUNT_BODY_ITEM], stamp: true },
+    { body: "c", findings: [COUNT_BODY_ITEM], stamp: true, live: true },
+  ], async (count) => {
+    assert.equal(await count({}, true), 2, "coordination: the mixed round and the next one");
+    assert.equal(await count(), 1, "poster: the posted round is the mixed round");
+    assert.equal(await count({}, false, LATER_HEAD), 2);
+    assert.equal(await count({}, true, LATER_HEAD), 2);
+  });
+});
+
+// The detector subtracts the posted round from the live-log count; the poster and the fixer emitter read no live logs.
+test("4819: an unstamped live rerun of a list with only PR-body items gives one number with and without live logs", async () => {
+  await withLedgers([
+    { body: "a", findings: [COUNT_BODY_ITEM] },
+    { body: "b", findings: [COUNT_CODE_ITEM], live: true },
+  ], async (count) => {
+    assert.equal(await count({}, true) - 1, 1);
+    assert.equal(await count(), 1);
+  });
+});
+
+test("4819: an unstamped live round after a mixed list counts with and without live logs", async () => {
+  await withLedgers([
+    { body: "a", findings: [COUNT_BODY_ITEM, COUNT_CODE_ITEM] },
+    { body: "b", findings: [COUNT_CODE_ITEM], live: true },
+  ], async (count) => {
+    assert.equal(await count({}, true) - 1, 2);
+    assert.equal(await count(), 2);
+  });
+});
+
+test("4819: a stamped log without an earlier log of its head counts as a round", async () => {
+  await withLedgers([
+    { head: LATER_HEAD, body: "a", findings: [COUNT_CODE_ITEM] },
+    { body: "b", findings: [COUNT_BODY_ITEM], stamp: true, live: true },
+  ], async (count) => {
+    assert.equal(await count(), 2);
+    assert.equal(await count({}, true), 3);
+  });
 });

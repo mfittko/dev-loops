@@ -528,6 +528,29 @@ test("judgePassCli: a re-judge in the same emit round (new j<id>, same roundId) 
   assert.equal(payload.actCount, 1, "round 1 keeps the all-nit act cluster");
 });
 
+test("4819: judgePassCli does not count a stamped body-only rerun, and counts a stamped plan without an earlier log of its head", async () => {
+  for (const [head, actCount] of [[HEAD, 1], ["9".repeat(40), 0]]) {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-rerun-"));
+    await writeFile(path.join(tmpDir, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: 4 } } }));
+    const ledgerDir = path.join(tmpDir, "tmp", "gate-findings", "mfittko-dev-loops", "pr-3080");
+    await mkdir(ledgerDir, { recursive: true });
+    await writeFile(path.join(ledgerDir, `draft_gate-${head}.round-1.json`), JSON.stringify({ repo: "mfittko/dev-loops", pr: 3080, gate: "draft_gate", headSha: head, verdict: "findings_present", loggedAt: "2026-11-05T00:00:00.000Z", findings: [] }));
+    // Plan and context live under their own --context-tmp-root, so the delivery fixture does not overwrite the recorded PR base (the merge probe of a prior round at another head needs it).
+    const ids = { repo: "mfittko/dev-loops", pr: 3080, gate: "draft_gate", headSha: HEAD, tmpRoot: "ctx" };
+    const planPath = path.join(tmpDir, buildGateEmitPlanPath(ids));
+    await mkdir(path.dirname(planPath), { recursive: true });
+    await writeFile(planPath, JSON.stringify({ roundId: "r2-aa", bodyOnlyRerun: true }));
+    await writeFile(path.join(tmpDir, buildGateContextPath(ids)), JSON.stringify({ baseFreshness: { base: "main" } }));
+    await writeFile(path.join(tmpDir, "ledger.json"), JSON.stringify({ overallVerdict: "findings_present", findings: [finding({ severity: "nit", summary: "a nit" })] }));
+    await writeFile(path.join(tmpDir, "judge-verdict.json"), JSON.stringify(verdict({ dispositions: [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "tidy" }] })));
+    const payload = await judgePassCli(
+      { repo: "mfittko/dev-loops", pr: "3080", gate: "draft_gate", headSha: HEAD, findingsFile: "./ledger.json", judgeVerdict: "./judge-verdict.json", out: "./act.json", ledgerOut: "./enriched.json", tmpRoot: "./tmp", contextTmpRoot: "ctx" },
+      { repoRoot: tmpDir, ...stubDeferralDeps().deps },
+    );
+    assert.equal(payload.actCount, actCount, head === HEAD ? "the rerun is round 1" : "the stamped round without an earlier log is round 2");
+  }
+});
+
 test("runJudgePass never defers an unstamped [low, medium] duplicate cluster through the low-nit coercion (ADR 0188)", () => {
   const findings = ledger(
     locatedFinding({ severity: "low", angle: "correctness", summary: "null deref (low report)" }),

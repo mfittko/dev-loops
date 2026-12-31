@@ -10,7 +10,8 @@ import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { dropBodyReadingCarriedAngles, parseWriteGateContextCliArgs, prBodySha256, readsPrBody, resolveFanoutDispatch, resolvePrSpecContext, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
-import { buildRetireCommand, findUnfinishedSentinels, retireStaleRound } from "../../scripts/github/_stale-round-retirement.mjs";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+import { bodyOnlySupersededDigest, buildRetireCommand, findUnfinishedSentinels, retireStaleRound } from "../../scripts/github/_stale-round-retirement.mjs";
 import { buildGateArtifactPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 
 const HEAD = "d".repeat(40);
@@ -749,6 +750,54 @@ const OLD_BODY = "a".repeat(64);
 const NEW_BODY = "b".repeat(64);
 const bodyItem = { angle: "scope", severity: "medium", summary: "body", judgeDisposition: "act", remedyKind: "pr_body" };
 const codeItem = { angle: "correctness", severity: "medium", summary: "code", file: "src/a.mjs", judgeDisposition: "act" };
+
+// Issue 4819: a mixed list leaves out the items the operator closed. The digest is returned only when the rerun may start.
+const closedSet = (...items) => new Set(items.map(fingerprintFinding));
+const superseded = (findings, closed, current = NEW_BODY) => bodyOnlySupersededDigest({ prBodySha256: OLD_BODY, findings }, current, closed);
+
+test("4819: a mixed list whose code item the operator closed is superseded by a body edit", () => {
+  for (const severity of ["medium", "low", "nit", "question"]) {
+    const item = { ...codeItem, severity };
+    assert.equal(superseded([bodyItem, item], closedSet(item)), OLD_BODY, severity);
+  }
+});
+
+for (const [name, findings, closed, current] of [
+  ["an open code item has no operator decision", [bodyItem, codeItem, { ...codeItem, summary: "other" }], closedSet(codeItem)],
+  ["no focus file supplies decisions", [bodyItem, codeItem], undefined],
+  ["the PR body did not change", [bodyItem, codeItem], closedSet(codeItem), OLD_BODY],
+  ["the left-out item is high", [bodyItem, { ...codeItem, severity: "high" }], closedSet(codeItem)],
+  ["a cluster member of the left-out item is high", [bodyItem, { ...codeItem, clusterSeverities: ["medium", "high"] }], closedSet(codeItem)],
+  ["the left-out item is fail-open", [bodyItem, { ...codeItem, failOpen: true }], closedSet(codeItem)],
+  ["the left-out item has an unknown severity", [bodyItem, { ...codeItem, severity: "urgent" }], closedSet(codeItem)],
+  ["the left-out item has no severity", [bodyItem, { ...codeItem, severity: undefined }], closedSet(codeItem)],
+  ["the closed item has a pending human decision", [bodyItem, { ...codeItem, pendingHumanDecision: true }], closedSet(codeItem)],
+  ["the operator closed every item of a mixed list", [bodyItem, codeItem], closedSet(bodyItem, codeItem)],
+  ["a remaining PR-body item of a mixed list has a pending human decision", [{ ...bodyItem, pendingHumanDecision: true }, codeItem], closedSet(codeItem)],
+]) {
+  test(`4819: no body-only rerun when ${name}`, () => {
+    assert.equal(superseded(findings, closed, current), null);
+  });
+}
+
+test("4819: a fully decided list with only PR-body items and a changed body is still superseded", () => {
+  const high = { ...bodyItem, severity: "high", failOpen: true };
+  assert.equal(superseded([high], closedSet(high)), OLD_BODY);
+});
+
+test("4819: a mixed posted round retires the body-reading units and the units of the PR-body items, and keeps the unit of the closed code item", async () => {
+  const findings = [{ ...bodyItem, angle: "coverage" }, codeItem];
+  await withPostedRound("pre_approval_gate", findings, async ({ key, tmpRoot, prefix, dir, bodyReadingUnits, log }) => {
+    const units = [...bodyReadingUnits, ...["coverage", "correctness"].map((angle) => ({ scope: `${prefix}-${angle}`, angles: [angle] }))];
+    const args = { ...key, tmpRoot, currentPrBodySha256: NEW_BODY, bodyReadingUnits, units };
+    // Without the decision the refusal of the earlier release stays.
+    assert.match((await retireStaleRound(args)).refusal.recovery, /^operator: /);
+    assert.equal(existsSync(log), true);
+    const result = await retireStaleRound({ ...args, operatorClosed: closedSet(codeItem) });
+    assert.deepEqual(result.bodyOnlyScopes, [`${prefix}-scope`, `${prefix}-coverage`]);
+    assert.equal(existsSync(path.join(dir, "coverage.json")), false);
+  });
+});
 
 // Two units: `coverage` reads no PR body and keeps its artifacts, `scope` reads it and reruns.
 const unitsOf = (gate) => {

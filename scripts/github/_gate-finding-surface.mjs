@@ -8,7 +8,6 @@
  * finding/review markers, the in-diff position walk, the ledger read, and the
  * round number — so the two can never drift apart on a shape they both parse.
  */
-import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
@@ -35,7 +34,7 @@ import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { loadKnownRuleIds } from "../lib/known-rule-ids.mjs";
 import { BALANCED_CODE_SPAN_RE, escapeProse, flattenPaginatedSlurp, listIssueComments, renderEvidenceOnlyLabel, resolveAuthenticatedLogin, sanitizeCodeSpan, sanitizeInline } from "./post-gate-findings.mjs";
 import { ghJson } from "@dev-loops/core/github/gh";
-import { PROBLEM_CAP, RECOMMENDATION_CAP, cutAtSentence, normalizeFindingSummary } from "./_gate-finding-text.mjs";
+import { PROBLEM_CAP, RECOMMENDATION_CAP, cutAtSentence, fingerprintFinding, normalizeFindingSummary } from "./_gate-finding-text.mjs";
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { carryFromPostedVerdict } from "./_carried-verdict.mjs";
 import { buildLogPath } from "./_gate-artifact-paths.mjs";
@@ -201,20 +200,7 @@ export function buildReviewHeaderMarker({ gate, headSha, round }) {
 // is always on its own line, never quoted mid-line.
 const REVIEW_HEADER_RE = /^<!--\s*dev-loops:gate-findings-review\s+(draft_gate|pre_approval_gate)\s+([0-9a-f]{7,64})\s+round=(\d+)\s*-->/m;
 
-// ---------------------------------------------------------------------------
-// Fingerprint
-// ---------------------------------------------------------------------------
-
-// 16-hex sha256 over path + normalized summary. Line is deliberately excluded
-// (it drifts across heads); angle/severity are excluded (a cross-gate or
-// cross-severity re-raise of the same underlying finding must still dedupe).
-// files[0] is trimmed here too (readGateFindingsLedger also normalizes it)
-// for any other caller of this function.
-export function fingerprintFinding(finding) {
-  const filePath = Array.isArray(finding.files) && finding.files.length > 0 ? String(finding.files[0]).trim() : "";
-  const normalizedSummary = normalizeFindingSummary(finding.summary);
-  return createHash("sha256").update(`${filePath}|${normalizedSummary}`).digest("hex").slice(0, 16);
-}
+export { fingerprintFinding };
 
 export function collectFingerprints(text, set) {
   if (typeof text !== "string") return;

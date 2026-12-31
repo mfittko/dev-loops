@@ -107,6 +107,8 @@ Optional:
                   Operator decision file (GATE-EXEC-OPERATOR-FOCUS, items with
                   fingerprint and decision): a decision on every act item of
                   the latest judged round clears a cap brake stop.
+                  Deferred and rejected items also select the body-only
+                  rerun after a PR-body edit (GATE-EXEC-BODY-ONLY-RERUN).
   --designer-review-evidence <path>
                   Path to the designer/vision loop's recorded evidence JSON
                   (the existing outcome + artifact bundle, no new schema).
@@ -1657,16 +1659,16 @@ export async function resolveLowOnlyDraftExit(context, { repoRoot, deferred = ne
 }
 
 /**
- * Issue 3604: whether the gate whose round is posted at the current head (draft_gate while the PR is draft, else pre_approval_gate) holds a round of only PR-body act items
+ * Issue 3604: whether the gate whose round is posted at the current head (draft_gate while the PR is draft, else pre_approval_gate) holds a round of only PR-body act items (the `operatorClosed` items of a mixed list left out)
  * that read an older PR body than the live one. That round retires automatically and the body-only rerun follows, so the gate round is the next action
  * (GATE-EXEC-ROUND-RETIREMENT, GATE-EXEC-BODY-ONLY-RERUN). Any read failure is false: the earlier routing stays.
  */
-export async function resolveBodyOnlyRetire(context, { repoRoot, config = null }) {
+export async function resolveBodyOnlyRetire(context, { repoRoot, config = null, operatorClosed }) {
   const head = String(context.currentHeadSha ?? "").trim().toLowerCase();
   if (!/^[0-9a-f]{40,64}$/.test(head) || typeof context.prData?.body !== "string") return false;
   const gate = context.prData.isDraft === true ? "draft_gate" : "pre_approval_gate";
   // The one probe the context writer uses: the latest round at the head, live or retained (the crash-resume state, AC5).
-  return isBodyOnlyRerun({ repo: context.repo, pr: context.pr, gate, headSha: head }, { repoRoot, bodySha256: prBodySha256(context.prData.body), config }).catch(() => false);
+  return isBodyOnlyRerun({ repo: context.repo, pr: context.pr, gate, headSha: head }, { repoRoot, bodySha256: prBodySha256(context.prData.body), config, operatorClosed }).catch(() => false);
 }
 
 /**
@@ -1932,7 +1934,7 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
   const draftOpenActList = typeof isDraft === "boolean"
     ? await resolveDraftOpenActList(context, { repoRoot, cap, operatorCleared: capBrakes?.operatorCleared === true, deferred, gate }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return null; })
     : null;
-  const bodyOnlyRetire = await resolveBodyOnlyRetire(context, { repoRoot, config });
+  const bodyOnlyRetire = await resolveBodyOnlyRetire(context, { repoRoot, config, operatorClosed: deferred });
   const lowOnlyExit = await resolveLowOnlyDraftExit(context, { repoRoot, deferred, runtime }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return null; });
   const result = evaluatePrGateCoordination(buildGateCoordinationEvaluatorInput({
     context: evaluatorContext,
