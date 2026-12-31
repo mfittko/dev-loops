@@ -1,22 +1,24 @@
+type Json = any; // parsed JSON: the review input
+
 // axe-core impact → review finding severity. Computable a11y facts (contrast,
 // missing names/roles, etc.) come from axe.json evidence, not model judgment;
 // this pins how an axe impact rank becomes a finding severity. A null/unknown
 // impact (e.g. an `incomplete` result axe could not rank) maps to `medium` on
 // purpose — conservative, so an unranked issue is not silently minimized.
-const AXE_IMPACT_TO_FINDING_SEVERITY = {
+const AXE_IMPACT_TO_FINDING_SEVERITY: Record<string, string> = {
   critical: 'high',
   serious: 'high',
   moderate: 'medium',
   minor: 'low',
 };
 
-export function mapAxeImpactToFindingSeverity(impact) {
+export function mapAxeImpactToFindingSeverity(impact: unknown) {
   const key = typeof impact === 'string' ? impact.trim().toLowerCase() : '';
   return AXE_IMPACT_TO_FINDING_SEVERITY[key] ?? 'medium';
 }
 
 // Per named state: each field must be non-empty; in vision mode a path must also end with its suffix.
-const ARTIFACT_FIELDS = [
+const ARTIFACT_FIELDS: ReadonlyArray<readonly [string, string | null]> = [
   ['stateName', null],
   ['screenshotPath', 'screenshot.png'],
   ['statePath', 'state.json'],
@@ -25,7 +27,7 @@ const ARTIFACT_FIELDS = [
   ['consolePath', 'console.json'],
 ];
 
-export function validateUiDesignerReviewInput(input = {}) {
+export function validateUiDesignerReviewInput(input: Json = {}) {
   if (input.workType !== 'ui' || input.uiReviewRequested !== true) {
     return {
       ok: true,
@@ -45,7 +47,7 @@ export function validateUiDesignerReviewInput(input = {}) {
     };
   }
   const missing = [];
-  const acceptanceCriteria = Array.isArray(input.acceptanceCriteria) ? input.acceptanceCriteria.filter((entry) => typeof entry === 'string' && entry.trim().length > 0) : [];
+  const acceptanceCriteria = Array.isArray(input.acceptanceCriteria) ? input.acceptanceCriteria.filter((entry: Json) => typeof entry === 'string' && entry.trim().length > 0) : [];
   if (acceptanceCriteria.length === 0) {
     missing.push('acceptanceCriteria');
   }
@@ -68,8 +70,8 @@ export function validateUiDesignerReviewInput(input = {}) {
       missing,
     };
   }
-  const incompleteArtifacts = [];
-  namedStates.forEach((state, index) => {
+  const incompleteArtifacts: string[] = [];
+  namedStates.forEach((state: Json, index: number) => {
     for (const [field, suffix] of ARTIFACT_FIELDS) {
       const value = typeof state[field] === 'string' ? state[field].trim() : '';
       if (value.length === 0 || (reviewMode === 'vision' && suffix && !state[field].trim().endsWith(suffix))) {
@@ -90,8 +92,8 @@ export function validateUiDesignerReviewInput(input = {}) {
   // would silently overwrite each other. Reject the collision fail-closed rather than
   // review a bundle where one state's artifacts have clobbered another's.
   const seenStatePaths = new Set();
-  const collidingStates = [];
-  namedStates.forEach((state, index) => {
+  const collidingStates: string[] = [];
+  namedStates.forEach((state: Json, index: number) => {
     const key = state.statePath.trim();
     if (seenStatePaths.has(key)) {
       collidingStates.push(`artifactBundle.namedStates[${index}].statePath`);
