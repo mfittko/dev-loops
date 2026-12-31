@@ -201,7 +201,7 @@ export function openClaimStore(cwd: string = process.cwd()) {
     /**
      * The controller claims the target and records a new run, or refuses while an earlier run of the target or of the
      * worktree has no end or waits for its confirmation. The worktree counts because an issue run has no pull request
-     * before its hand-back; `linkedIssue` covers its run in another worktree, and the stored `linked_issue` covers the
+     * before its hand-back; `linkedIssue` covers its run without a pull request in another worktree, and the stored `linked_issue` covers the
      * reverse for a target with no known pull request. `resumes` names the run of this target that the operator confirms. Only a start that records the new run confirms it, in one transaction, so one
      * confirmation starts at most one run.
      */
@@ -217,7 +217,7 @@ export function openClaimStore(cwd: string = process.cwd()) {
           if (!run) return refusedRun("nothing_to_confirm", `Run ${resumes} of this target does not wait for a confirmation.`, "operator: run `status` to see the run that waits.");
           resumed = pending(run);
         }
-        const blocker = db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE ((repo = ? AND (issue IN (?, ?) OR pr = ? OR linked_issue = ?)) OR worktree = ?) AND (ended_at IS NULL OR ${UNCONFIRMED}) AND run_id IS NOT ? ORDER BY started_at, run_id LIMIT 1`)
+        const blocker = db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE ((repo = ? AND (issue = ? OR (issue = ? AND pr IS NULL) OR pr = ? OR linked_issue = ?)) OR worktree = ?) AND (ended_at IS NULL OR ${UNCONFIRMED}) AND run_id IS NOT ? ORDER BY started_at, run_id LIMIT 1`)
           // NULL matches no `linked_issue`, so two pull requests of one issue still run at the same time.
           .get(request.target.repo, issue, linkedIssue, pr, pr === null ? issue : null, dir, resumes ?? null) as RunRow | undefined;
         if (blocker?.ended_at === null) return refusedRun("run_active", `Run ${blocker.run_id} of ${targetLabel(blocker)} still runs in worktree ${blocker.worktree}.`, `operator: wait for run ${blocker.run_id} or stop it.`);

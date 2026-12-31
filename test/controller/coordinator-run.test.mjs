@@ -147,6 +147,8 @@ test("a run that waits also blocks its pull request after a drop of the claim", 
   // Another worktree, so only the target of the run can block these.
   assert.equal(begin(PR, "b").error, "unconfirmed_run");
   assert.equal(begin(ISSUE, "b").error, "unconfirmed_run");
+  // The run is bound to PR 7, so its issue does not block another pull request of that issue.
+  assert.equal(begin({ repo: "o/r", pr: 8 }, "p8", path.join(root, "bin"), ISSUE.issue).ok, true);
 
   // An issue run that crashed before its hand-back never bound its pull request. The linked issue blocks it.
   const [first, second] = ["first", "second"].map((name) => path.join(root, name));
