@@ -1498,12 +1498,14 @@ export async function loadPrGateCoordinationContext(options: DetectTarget, baseR
       ? resolvedGateThreadsOf(threadsPayload, await loginOf(runtime).catch(() => { resolvedGateThreadsUnread = true; return null; }))
       : [],
     resolvedGateThreadsUnread,
-    // A count below 0 is a failed read, so neither thread fact was read.
-    hasPriorPreApprovalCodeActThreads: isDraft && unresolvedGateThreadCount < 0 ? NOT_READ : isDraft && unresolvedGateThreadCount > 0
+    // A count below 0 is a failed read, so neither thread fact was read. An unread draft marker hides whether the draft round was clean.
+    hasPriorPreApprovalCodeActThreads: isDraft && (unresolvedGateThreadCount < 0 || (unresolvedGateThreadCount > 0 && gateEvidence.unreadVerdicts?.includes("draftGateMarker"))) ? NOT_READ : isDraft && unresolvedGateThreadCount > 0
       && gateEvidence.draftGateMarker?.visible && gateEvidence.draftGateMarker.verdict === "clean"
       && gateEvidence.draftGateMarker.contractComplete === true
       && Boolean(gateEvidence.draftGateMarker.headSha) && currentHeadSha.startsWith(gateEvidence.draftGateMarker.headSha)
       && await hasPriorPreApprovalCodeActThreads({ threadsPayload, repo: options.repo, pr: options.pr, currentHeadSha, runtime }),
+    // An unread verdict keeps the value here: true selects run_pre_approval_gate, so NOT_READ would change the action, and false never comes from a missing verdict.
+    // The draft round reset of the Copilot review count keeps its value for the same reason.
     staleGateRoundThreadsOnly: unresolvedGateThreadCount < 0 ? NOT_READ : unresolvedGateThreadCount > 0 && snapshot.unresolvedThreadCount === unresolvedGateThreadCount
       && await onlyStaleGateRoundThreadsOpen({ threadsPayload, repo: options.repo, pr: options.pr, currentHeadSha, preApprovalGate: gateEvidence.preApprovalGate, runtime }),
     interpretation,
@@ -1715,6 +1717,7 @@ export async function resolveDraftOpenActList(context: Json, { repoRoot, cap, op
 export async function resolveLowOnlyDraftExit(context: Json, { repoRoot, deferred = new Set(), runtime = {} }: { repoRoot: string; deferred?: Set<string>; runtime?: DetectRuntime }) {
   const head = String(context.currentHeadSha ?? "").trim().toLowerCase();
   const posted = context.gateEvidence?.draftGate;
+  if (context.prData?.isDraft === true && /^[0-9a-f]{40,64}$/.test(head) && context.gateEvidence?.unreadVerdicts?.includes("draftGate")) return NOT_READ;
   if (context.prData?.isDraft !== true || !/^[0-9a-f]{40,64}$/.test(head) || posted?.verdict !== "findings_present" || posted.converged) return null;
   const logs = await readClosedPriorRoundLogs({ repo: context.repo, pr: context.pr, gate: "draft_gate", headSha: head }, { repoRoot, includeLiveCurrentHead: true });
   const last = logs.at(-1);
@@ -1803,6 +1806,7 @@ const readBool = (value: unknown): boolean | typeof NOT_READ => value === NOT_RE
 
 // The evaluator input fields that the detector and the checkpoint poster share; each adds its own after it.
 export function buildSharedEvaluatorInput({ context, maxCopilotRounds, draftGateConfig, preApprovalGateConfig }: Pick<EvaluatorArgs, "context" | "maxCopilotRounds" | "draftGateConfig" | "preApprovalGateConfig">) {
+  const verdictFact = (name: string) => (context.gateEvidence.unreadVerdicts?.includes(name) ? NOT_READ : context.gateEvidence[name]);
   return {
     repo: context.repo,
     pr: context.pr,
@@ -1840,12 +1844,21 @@ export function buildSharedEvaluatorInput({ context, maxCopilotRounds, draftGate
     reviewMode: context.reviewMode ?? null,
     draftGateRequireCi: draftGateConfig.requireCi,
     preApprovalRequireCi: preApprovalGateConfig.requireCi,
-    draftGate: context.gateEvidence.draftGate,
-    draftGateMarker: context.gateEvidence.draftGateMarker,
-    preApprovalGate: context.gateEvidence.preApprovalGate,
-    preApprovalGateMarker: context.gateEvidence.preApprovalGateMarker,
+    draftGate: verdictFact("draftGate"),
+    draftGateMarker: verdictFact("draftGateMarker"),
+    preApprovalGate: verdictFact("preApprovalGate"),
+    preApprovalGateMarker: verdictFact("preApprovalGateMarker"),
     refinementArtifact: context.refinementArtifact,
   };
+}
+
+function gateFullInvalidatedOf({ fanoutEnforcement, unreadVerdicts }: Json): string[] | typeof NOT_READ {
+  if (fanoutEnforcement?.fullLabelUnread === true) return NOT_READ;
+  const names: string[] = fanoutEnforcement?.hasFullLabel === true
+    ? fanoutEnforcement.gates.filter((gate: Json) => gate.executionMode === "inline_single_agent").map((gate: Json) => gate.name)
+    : [];
+  // The label is read only after an inline verdict was seen, so an unread marker leaves an empty list unread.
+  return names.length === 0 && unreadVerdicts?.some((name: string) => name.endsWith("Marker")) ? NOT_READ : names;
 }
 
 // Builds the exact input object passed to evaluatePrGateCoordination.
@@ -1902,9 +1915,7 @@ export function buildGateCoordinationEvaluatorInput({
     unresolvedUndeferredGateThreadCount: context.unresolvedUndeferredGateThreadCount ?? null,
     hasPriorPreApprovalCodeActThreads: readBool(context.hasPriorPreApprovalCodeActThreads),
     // GATE-EXEC-LIGHT-ESCALATION: the inline verdicts that the merge check refuses for the gate:full label, from the same facts it reads.
-    gateFullInvalidated: context.gateEvidence.fanoutEnforcement?.fullLabelUnread === true ? NOT_READ : context.gateEvidence.fanoutEnforcement?.hasFullLabel === true
-      ? context.gateEvidence.fanoutEnforcement.gates.filter((gate: Json) => gate.executionMode === "inline_single_agent").map((gate: Json) => gate.name)
-      : [],
+    gateFullInvalidated: gateFullInvalidatedOf(context.gateEvidence),
     postConvergenceSignificantChange,
     draftRoundRefused,
     preApprovalRefusal,

@@ -110,6 +110,21 @@ test("the posted record stays bounded: digest only, pruned to the current origin
   assert.equal("evidence" in entries[1], false);
 });
 
+test("a failed base ref or git read of the carry calls onUnread; an answered one does not", async () => {
+  const s = setup();
+  const origin = s.head();
+  const cur = s.mergeBase("docs/a.md");
+  s.git("update-ref", "refs/remotes/origin/main", "main");
+  const unreads = async (runJson) => {
+    let count = 0;
+    await carryFromPostedVerdict(marker(origin), { gate: GATE, repo: REPO, pr: 7, currentHeadSha: cur, repoRoot: s.dir, env: {}, comments: [], runJson, onUnread: () => { count += 1; } });
+    return count > 0;
+  };
+  assert.equal(await unreads(async () => ({ baseRefName: "main" })), false);
+  assert.equal(await unreads(async () => { throw new Error("HTTP 502"); }), true, "base ref read");
+  assert.equal(await unreads(async () => ({ baseRefName: "missing" })), true, "git read");
+});
+
 test("the posted record drops unknown fields of existing entries (no operator line is carried forward)", async () => {
   const s = setup();
   const origin = s.head();

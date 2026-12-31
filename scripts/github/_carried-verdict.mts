@@ -83,10 +83,10 @@ export function isCarryCandidate(marker: GateMarker | null | undefined, currentH
  * @returns {Promise<object>} the marker, rewritten to the current head with `carriedFrom` when
  * the verdict carries, else the marker unchanged.
  */
-export async function carryGateMarker(marker: any, { gate, currentHeadSha, baseRef, repoRoot, recorded = [], record = null }: { gate: string; currentHeadSha: string; baseRef?: string | null; repoRoot: string; recorded?: any[]; record?: ((entry: CarriedHead) => Promise<void>) | null }) {
+export async function carryGateMarker(marker: any, { gate, currentHeadSha, baseRef, repoRoot, recorded = [], record = null, onUnread }: { gate: string; currentHeadSha: string; baseRef?: string | null; repoRoot: string; recorded?: any[]; record?: ((entry: CarriedHead) => Promise<void>) | null; onUnread?: () => void }) {
   const origin = originHeadOf(marker, gate)!; // cast: a carry candidate has a full origin head; `isCarryCandidate` below returns first otherwise.
   if (!isCarryCandidate(marker, currentHeadSha, gate) || !baseRef) return marker;
-  const evidence = await computeBaseMergeCarry({ prevHead: origin, headSha: currentHeadSha, baseRef, repoRoot });
+  const evidence = await computeBaseMergeCarry({ prevHead: origin, headSha: currentHeadSha, baseRef, repoRoot, onUnread });
   const valid = evidence.decision === "carry_verdict"
     && validateBaseMergeCarryEvidence(evidence, { expectedSourceHead: origin, expectedNewHead: currentHeadSha }).ok;
   if (!valid) return marker;
@@ -122,9 +122,9 @@ export async function fixerEmitCarryAccepts({ originHead, headSha, baseRef, repo
  * The single carry seam for every gate-evidence reader: resolves the PR base ref (gh, then the
  * REST fallback when the gh binary is missing) and runs carryGateMarker against the posted
  * carried-heads record. `runJson(args)` runs gh and parses JSON. `comments` is the issue-comment
- * list (pass a copy: a successful record appends to it).
+ * list (pass a copy: a successful record appends to it). A failed base ref or git read calls `onUnread`.
  */
-export async function carryFromPostedVerdict(candidate: any, { gate, repo, pr, currentHeadSha, repoRoot, env, runJson, comments, record = false }: { gate: string; repo: string; pr: number | string; currentHeadSha: string; repoRoot: string; env?: NodeJS.ProcessEnv; runJson: RunJson; comments: IssueComment[]; record?: boolean }) {
+export async function carryFromPostedVerdict(candidate: any, { gate, repo, pr, currentHeadSha, repoRoot, env, runJson, comments, record = false, onUnread }: { gate: string; repo: string; pr: number | string; currentHeadSha: string; repoRoot: string; env?: NodeJS.ProcessEnv; runJson: RunJson; comments: IssueComment[]; record?: boolean; onUnread?: () => void }) {
   if (!isCarryCandidate(candidate, currentHeadSha, gate)) return candidate;
   let view = null;
   try {
@@ -133,8 +133,9 @@ export async function carryFromPostedVerdict(candidate: any, { gate, repo, pr, c
     if (isGhBinaryMissing(error)) view = await restFetchPrView(repo, pr, env).catch(() => null);
   }
   const name = typeof view?.baseRefName === "string" ? view.baseRefName.trim() : "";
+  if (!name) onUnread?.();
   return carryGateMarker(candidate, {
-    gate, currentHeadSha, repoRoot, baseRef: name ? `origin/${name}` : null,
+    gate, currentHeadSha, repoRoot, baseRef: name ? `origin/${name}` : null, onUnread,
     recorded: parseCarriedHeads(comments),
     record: record ? (entry: CarriedHead) => upsertCarriedHead({ repo, pr, comments, entry }, runJson) : null,
   });
