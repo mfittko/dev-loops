@@ -10,7 +10,7 @@ import {
   readLightTrackGrant,
 } from "@dev-loops/core/github/ask-merge-approval";
 import { isTrustedAssociation } from "@dev-loops/core/github/comment-trust";
-import { extractLoneRefsIssue } from "@dev-loops/core/github/closing-ref-guard";
+import { extractLoneRefsIssue } from "@dev-loops/core/github/issue-references";
 import { CLAUDE_SESSION_GRANT_ROUTE } from "@dev-loops/core/loop/review-round-cap";
 import { keepSameRepoClosingRefs } from "@dev-loops/core/github/issue-ops";
 

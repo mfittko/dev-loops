@@ -12,7 +12,8 @@ import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../loop/check-
 import { evaluateAdrTripwire } from "../loop/_adr-tripwire.mts";
 import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "./_policy-change-approval.mts";
 import { evaluateCommentDiscipline as realEvaluateCommentDiscipline } from "../loop/check-comment-discipline.mts";
-import { extractSliceRef, validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { extractSliceRef } from "@dev-loops/core/github/issue-references";
+import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/pr-body-spec";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mts";

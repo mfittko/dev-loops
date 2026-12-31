@@ -10,8 +10,8 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
   detectIssueRefinementArtifact,
   REFINEMENT_SOURCE,
-  renderPrChecklistSections,
 } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { renderPrChecklistSections } from "@dev-loops/core/loop/pr-body-spec";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 const USAGE = `Usage:

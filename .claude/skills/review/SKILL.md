@@ -104,8 +104,10 @@ Every command of this route runs with the round's checkout as the launcher root 
       `dev-loops-run scripts/github/view-pr.mjs --repo <owner/repo> --pr <n> --json body,closingIssuesReferences`
       (never raw `gh`). Write the body to `<body-path>` with `--jq '.pr.body'`.
       The closing issues are `closingIssuesReferences`; when that list is empty,
-      they are the issues named by `Closes`/`Fixes`/`Resolves #N` keywords in the PR
-      body, the same resolution `resolveLinkedIssuesFromPr` applies in Phase 1.
+      they are the issues named by a closing keyword (`close`/`closes`/`closed`,
+      `fix`/`fixes`/`fixed`, `resolve`/`resolves`/`resolved`, optionally with a colon)
+      and a bare `#N` in the PR body outside inline code and fences, the same
+      resolution `resolveLinkedIssuesFromPr` applies in Phase 1.
       Each closing issue carries its repository: a `closingIssuesReferences` entry has
       `repository.owner.login` and `repository.name`, a body keyword matches only a bare
       `#N`, which is in the PR repository.

@@ -11,7 +11,7 @@
   "scripts/loop/check-shell-slug-injection.mts": 15,
   "scripts/loop/claude-launch.mts": 1,
   "scripts/loop/consolidate-fanin.mts": 144,
-  "scripts/loop/detect-pr-gate-coordination-state.mts": 245,
+  "scripts/loop/detect-pr-gate-coordination-state.mts": 242,
   "scripts/loop/docs-grill-contract.mts": 5,
   "scripts/loop/early-surface-checks.mts": 5,
   "scripts/loop/emit-fixer-work-order.mts": 197,

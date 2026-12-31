@@ -7,10 +7,9 @@ import {
   detectClosingKeyword,
   extractClosingIssueNumber,
   extractIssueFromBranchSlug,
-  extractLoneRefsIssue,
-  extractSliceRef,
   resolveClosingRefMismatch,
 } from "@dev-loops/core/github/closing-ref-guard";
+import { extractLoneRefsIssue, extractSliceRef } from "@dev-loops/core/github/issue-references";
 import { booleanFlagValue, parseIssueNumber, resolveBodyOrFile, runChild as _runChild } from "../_cli-primitives.mts";
 import { resolveSettings, applyDevloopsBoard } from "../projects/_resolve-project.mts";
 import { assertConfigLoaded, loadDevLoopConfig } from "@dev-loops/core/config";
@@ -27,7 +26,7 @@ import { evaluateAdrTripwire } from "../loop/_adr-tripwire.mts";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mts";
 import { PRE_PR_REVIEW_MISSING, validatePrePrReview } from "../loop/_pre-pr-review-record.mts";
 import { waiverLineChangeRefusal } from "../loop/adr-waiver-markers.mts";
-import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/pr-body-spec";
 import { renderPrBodyFromIssue } from "../loop/detect-issue-refinement-artifact.mts";
 import { createGitClient, main as validateChangelog } from "../lib/changelog-completeness.mts";
 import { readFileSync } from "node:fs";

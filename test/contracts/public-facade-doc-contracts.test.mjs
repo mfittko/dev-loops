@@ -11,7 +11,7 @@ import {
 import { fileURLToPath } from "node:url";
 import { collectGeneratedAssets } from "../../scripts/claude/generate-claude-assets.mts";
 import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mts";
-import { parseMarkdownSections } from "../../packages/core/src/loop/issue-refinement-artifact.mts";
+import { parseMarkdownSections } from "../../packages/core/src/loop/markdown-sections.mts";
 import { assertNotRestated, assertRuleOwned } from "./_rule-helpers.mjs";
 
 const PUBLIC_CONTRACT_PATH = "skills/docs/public-dev-loop-contract.md";

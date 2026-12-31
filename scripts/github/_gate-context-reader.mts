@@ -6,7 +6,7 @@ import path from "node:path";
 import { findAngleEntry, type ConfigInput } from "@dev-loops/core/config";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
 import { VERIFIED_ITEMS_ANGLES, baseAngleName, validateAngleResult } from "@dev-loops/core/loop/gate-fanin";
-import { CHECKBOX_ROW_RE, findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { CHECKBOX_ROW_RE, findUnknownVerifiedItems } from "@dev-loops/core/loop/pr-body-spec";
 import { buildGateArtifactPath, buildGateContextPath, buildGateReviewsDir, buildPrBodyBaselinePath, prBodyReadSuffix } from "./_gate-artifact-paths.mts";
 import { resolveLedgerCheckouts } from "../loop/_repo-root-resolver.mts";
 import { closingRefs, releaseClosingRefs } from "../loop/_slice-linkage.mts";
