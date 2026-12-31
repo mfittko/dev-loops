@@ -310,6 +310,22 @@ export function resolveDraftGateRoundResetMs({ draftGate, currentHeadSha }: {
   return null;
 }
 
+/** The raw submittedAt string of a review (GraphQL or REST shape), or null. */
+export function reviewSubmittedAt(review: any): string | null {
+  if (typeof review?.submittedAt === "string") return review.submittedAt;
+  return typeof review?.submitted_at === "string" ? review.submitted_at : null;
+}
+
+/**
+ * The latest reviews of a list: every review that carries the greatest raw submittedAt string, in list order.
+ * A review without a timestamp loses to any review with one; when none has one, all are tied.
+ * The caller filters the list and decides the tie.
+ */
+export function selectLatestReviews<T>(reviews: T[]): T[] {
+  const latestAt = reviews.map(reviewSubmittedAt).reduce<string | null>((max, at) => (at !== null && (max === null || at > max) ? at : max), null);
+  return reviews.filter((review) => reviewSubmittedAt(review) === latestAt);
+}
+
 export function summarizeCopilotReviews(reviews: unknown, { headSha, draftGateResetAtMs }: { headSha?: string | null; draftGateResetAtMs?: number | null } = {}) {
   const allReviews = Array.isArray(reviews) ? reviews : [];
   // Exact sanctioned reviewer only (ADR 0238): a `copilot-*` lookalike's review body never reaches the judge.
@@ -335,15 +351,9 @@ export function summarizeCopilotReviews(reviews: unknown, { headSha, draftGateRe
 
   let hasPendingReviewOnCurrentHead = false;
   let hasSubmittedReviewOnCurrentHead = false;
-  let latestSubmittedReviewOnCurrentHeadAt = null;
+  const submittedOnCurrentHead = [];
   let latestErrorReviewOnCurrentHeadAt = null;
   let errorReviewCountOnCurrentHead = 0;
-  let hasBodyFindingOnCurrentHead = false;
-  // The id of the review whose body set hasBodyFindingOnCurrentHead: the
-  // review a copilot-body-disposition record must name to clear the finding.
-  // Updated on every branch that updates hasBodyFindingOnCurrentHead so the two
-  // never drift.
-  let bodyFindingReviewId = null;
   let completedCopilotReviewRounds = 0;
 
   for (const review of effectiveReviews) {
@@ -380,27 +390,19 @@ export function summarizeCopilotReviews(reviews: unknown, { headSha, draftGateRe
 
     if (SUBMITTED_REVIEW_STATES.has(state)) {
       hasSubmittedReviewOnCurrentHead = true;
-      const submittedAt = typeof review?.submittedAt === "string"
-        ? review.submittedAt
-        : (typeof review?.submitted_at === "string" ? review.submitted_at : null);
-      const reviewId = review?.id !== null && review?.id !== undefined ? String(review.id) : null;
-      if (submittedAt !== null && (latestSubmittedReviewOnCurrentHeadAt === null || submittedAt > latestSubmittedReviewOnCurrentHeadAt)) {
-        latestSubmittedReviewOnCurrentHeadAt = submittedAt;
-        hasBodyFindingOnCurrentHead = copilotReviewBodySignalsChanges(state, review?.body);
-        bodyFindingReviewId = hasBodyFindingOnCurrentHead ? reviewId : null;
-      } else if (submittedAt === latestSubmittedReviewOnCurrentHeadAt) {
-        // Equal-timestamp (or both-null) tie on the same head: fail toward
-        // surfacing so array order never silently drops a finding. When two
-        // tied reviews both signal, no single review owns the finding, so
-        // bodyFindingReviewId is null and no disposition record can clear it.
-        const tieSignals = copilotReviewBodySignalsChanges(state, review?.body);
-        if (tieSignals) {
-          bodyFindingReviewId = hasBodyFindingOnCurrentHead ? null : reviewId;
-        }
-        hasBodyFindingOnCurrentHead = hasBodyFindingOnCurrentHead || tieSignals;
-      }
+      submittedOnCurrentHead.push(review);
     }
   }
+
+  // A tie on the latest submittedAt fails toward surfacing, so array order never drops a finding.
+  // When two tied reviews signal, no single review owns the finding and no disposition record can clear it.
+  const latest = selectLatestReviews(submittedOnCurrentHead);
+  const latestSubmittedReviewOnCurrentHeadAt = reviewSubmittedAt(latest[0]);
+  const signaling = latest.filter((review) => copilotReviewBodySignalsChanges(String(review.state).toUpperCase(), review.body));
+  const hasBodyFindingOnCurrentHead = signaling.length > 0;
+  const bodyFindingReviewId = signaling.length === 1 && signaling[0].id !== null && signaling[0].id !== undefined
+    ? String(signaling[0].id)
+    : null;
 
   return {
     copilotReviews,

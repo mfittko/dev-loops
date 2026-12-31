@@ -294,6 +294,7 @@ mindmap
       no_changes_since_last_review
       suppressed_post_convergence
       suppressed_draft
+      suppressed_internal_only
       round_cap_reached
       copilot_unavailable
     Blocked
