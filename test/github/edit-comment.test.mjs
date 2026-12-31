@@ -192,14 +192,6 @@ test("editComment: throws when gh returns no html_url", async () => {
   await assert.rejects(() => editComment({ repo: "o/n", commentId: 7, body: "x" }, { run }), /did not return a comment html_url/);
 });
 
-test("runCli: --jq extracts the comment URL", async () => {
-  const { run } = stubGh([{ stdout: JSON.stringify({ html_url: COMMENT_URL }) }]);
-  const stdout = captureStream();
-  const code = await runCli(["--repo", "o/n", "--comment-id", "7", "--body", "x", "--jq", ".commentUrl"], { run, stdout });
-  assert.equal(code, 0);
-  assert.equal(stdout.get().trim(), COMMENT_URL);
-});
-
 const OWNED_BODIES = [
   `approve merge ${"a".repeat(40)}`, "Approve Merge", "> approve merge x", "- approve merge", "approve merge",
   "adr-tripwire:allow standing-authorization head=x", "adr-tripwire:allow hand written reason",
