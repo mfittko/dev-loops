@@ -110,7 +110,6 @@
     "./loop/steering": "./src/loop/steering.mts",
     "./loop/timeout-policy": "./src/loop/timeout-policy.mts",
     "./loop/validation-classify": "./src/loop/validation-classify.mts",
-    "./loop/validation-record": "./src/loop/validation-record.mts",
     "./loop/tracker-pr-state": "./src/loop/tracker-pr-state.mts",
     "./loop/watcher-exclusivity": "./src/loop/watcher-exclusivity.mts",
     "./loop/ui-e2e-scoping": "./src/loop/ui-e2e-scoping.mts",

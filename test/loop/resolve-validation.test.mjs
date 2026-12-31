@@ -1581,3 +1581,35 @@ test("local pre_approval_gate records currentHeadCi only for green CI at the hea
     assert.equal(failed.artifact.currentHeadCi, "success");
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
 });
+
+// The present answer and recovery of `gate resolve-validation` per tree state. A recovery is part of
+// the `reason` text; the separate `recovery` field stays unset for these states.
+const artifactOf = (repoRoot, headSha, gate) => path.join(repoRoot, buildValidationResultsPath({ repo: "owner/repo", pr: 1, gate, headSha, tmpRoot: "tmp" }));
+const writeUnreadable = async (file) => { await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, "{not json"); };
+const accepted = { ok: true, status: "complete", reason: /^$/ };
+const refused = (reason) => ({ ok: false, status: "incomplete", reason });
+
+for (const [name, arrange, expected, pinned] of [
+  ["a clean tree", async () => {}, accepted],
+  ["untracked files", (repoRoot) => writeFile(path.join(repoRoot, "stray.txt"), "x\n"), refused(/^validation requires a clean worktree at the requested head$/)],
+  ["a stale base", advanceOrigin, refused(/^base_stale_integrate_first: head [0-9a-f]{40} does not contain origin\/main; newer commits: [0-9a-f]+ newer base commit\..*Merge origin\/main into the branch via scripts\/loop\/resolve-pr-conflicts\.mjs\. Never rebase a pushed branch\. Never force-push\./s)],
+  ["another toolchain", async () => {}, refused(new RegExp(`^installed bun@${bunVersion.replaceAll(".", "\\.")} differs from bun@0\\.0\\.0$`)), "0.0.0"],
+  ["an unreadable artifact of this gate", (repoRoot, headSha) => writeUnreadable(artifactOf(repoRoot, headSha, "pre_approval_gate")), accepted],
+  ["an unreadable artifact of the other gate", (repoRoot, headSha) => writeUnreadable(artifactOf(repoRoot, headSha, "draft_gate")), accepted],
+]) {
+  test(`recorded answer for ${name}`, async () => {
+    const { repoRoot, headSha } = await fixture({}, pinned);
+    try {
+      await arrange(repoRoot, headSha);
+      const options = parseResolveValidationArgs(args(headSha, "full-repository", "pre_approval_gate"));
+      const result = await resolveValidation(options, { repoRoot, readPrTitle: async () => "feat: x", readCi: ciReader(headSha, "SUCCESS") });
+      assert.equal(result.ok, expected.ok, result.reason);
+      assert.equal(result.status, expected.status);
+      assert.match(result.reason ?? "", expected.reason);
+      assert.equal(result.recovery, undefined);
+      assert.equal(result.artifact?.reusedFrom, undefined);
+      const written = JSON.parse(await readFile(path.join(repoRoot, result.artifactPath), "utf8"));
+      assert.equal(written.allPassed, expected.ok);
+    } finally { await rm(repoRoot, { recursive: true, force: true }); }
+  });
+}
