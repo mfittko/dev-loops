@@ -94,6 +94,12 @@ test("a merge needs a permission, which ends with a withdrawal, another base or 
   assert.deepEqual([calls, store.mergePermissions()], [[], []]);
 
   store.grantMerge(PR, { base: "main", approvedBy: "human" });
+  store.grantMerge(PR, { base: "main", approvedBy: "human" });
+  const issue = { repo: "o/r", issue: 5 };
+  assert.equal(store.withdrawMerge(issue).error, "not_a_pull_request");
+  for (const act of [store.endPermission, store.releaseWrites]) assert.throws(() => act(issue), (error) => /pull request number/.test(error.recovery));
+  assert.equal(store.mergePermissions().length, 1, "an issue target withdraws nothing and says so");
+
   assert.equal(store.drop(PR).ok, true);
   assert.deepEqual(store.mergePermissions(), [], "the permission leaves with the claim");
 });
@@ -203,6 +209,16 @@ test("a base refresh that needs a content decision starts one coordinator run, a
   assert.equal((await order.pass())[0].name, "coordinator_required");
   assert.equal((await order.pass())[0].name, "coordinator_required");
   assert.equal(starts, 2, "a refused start is tried again, and a started run is not repeated");
+
+  const after = checkout();
+  manage(after.store, PR);
+  manage(after.store, OTHER);
+  const pushed = stubbed(after.store, {
+    readState: async ({ pr }) => (pr === 7 ? stale : { nextAction: "declare_merge_ready" }),
+    commands: { refreshBase: async () => ({ ok: true, action: "coordinator_required", reason: "verdict_not_current", pushed: true }) },
+  });
+  await pushed.order.pass();
+  assert.deepEqual(pushed.calls, [], "a pushed refresh holds its base: no merge of 8");
 });
 
 test("a merge without an answer blocks its base and is repeated only while GitHub does not show it", async () => {
@@ -218,10 +234,13 @@ test("a merge without an answer blocks its base and is repeated only while GitHu
   };
   let sent = HEAD;
   const { order, gh } = stubbed(store, { commands: { merge } });
-  assert.deepEqual(names(await order.pass()), ["7 merge_unknown"]);
+  const [first] = await order.pass();
+  assert.equal(first.name, "merge_unknown");
+  assert.match(first.recovery, /the merge is repeated while it keeps its permission/);
   assert.equal(store.withdrawMerge(PR).error, "merge_sent");
   sent = "b".repeat(40);
-  await order.pass();
+  const [again] = await order.pass();
+  assert.deepEqual([again.detail, again.recovery], [first.detail, first.recovery], "one state, one recovery");
   assert.deepEqual(store.openWrites().map((row) => row.head), [sent], "a row that is used again names the present head");
   gh.headRefOid = sent;
   // The repeat is refused by the check: the first call can still merge, so the base stays blocked.
@@ -237,6 +256,16 @@ test("a merge without an answer blocks its base and is repeated only while GitHu
   assert.deepEqual(rows(store), [["after_merge", "unknown"]]);
   store.releaseWrites(PR);
   assert.deepEqual(store.openWrites(), []);
+
+  const released = checkout();
+  manage(released.store, PR);
+  const during = async (_options, runtime) => {
+    send(runtime);
+    released.store.releaseWrites(PR);
+    throw lost();
+  };
+  await stubbed(released.store, { commands: { merge: during } }).order.pass();
+  assert.deepEqual(rows(released.store), [["merge", "unknown"]], "a release during the call keeps its result");
 });
 
 test("a changed base or a closed pull request ends the permission while the merge has no result", async () => {
@@ -282,6 +311,15 @@ test("a repository action without a result after the merge stops with a question
   const { order } = stubbed(store, { commands: { merge } });
   const [wait] = await order.pass();
   assert.deepEqual([wait.name, wait.detail, rows(store)], ["after_merge_unproven", "no answer", [["after_merge", "unknown"]]]);
+
+  const site = checkout();
+  manage(site.store, PR);
+  const missed = { ok: true, results: [{ target: 7, ok: true, skipped: true, reason: "no board answer" }] };
+  let merges = 0;
+  const board = stubbed(site.store, { commands: { merge: async (_options, runtime) => (send(runtime), (merges += 1), { merged: true, postMerge: { board: missed } }) } });
+  assert.deepEqual(await board.order.pass(), []);
+  await board.order.pass();
+  assert.deepEqual([merges, rows(site.store), site.store.mergePermissions()], [1, [], []], "a missed board move leaves a confirmed merge");
 });
 
 test("a crash during the steps after the merge leaves the later row, and nothing of them is repeated", async () => {
@@ -329,14 +367,16 @@ test("a push row that the remote refuses or that lost its target ends without a 
 });
 
 test("an open push holds its base", async () => {
-  const { store } = checkout();
-  manage(store, PR);
-  manage(store, OTHER);
-  store.beginWrite({ ...PR, base: "main", kind: "push", head: "b".repeat(40) });
-  const runChild = async () => ({ code: 1, stdout: "", stderr: "connection reset" });
-  const { order, calls } = stubbed(store, { runChild });
-  assert.deepEqual(names(await order.pass()), ["7 push_unknown"]);
-  assert.deepEqual(calls, [], "no merge of 8");
+  for (const target of [PR, OTHER]) {
+    const { store } = checkout();
+    manage(store, PR);
+    manage(store, OTHER);
+    store.beginWrite({ ...target, base: "main", kind: "push", head: "b".repeat(40) });
+    const runChild = async () => ({ code: 1, stdout: "", stderr: "connection reset" });
+    const { order, calls } = stubbed(store, { runChild });
+    assert.deepEqual(names(await order.pass()), [`${target.pr} push_unknown`]);
+    assert.deepEqual(calls, [], "the other pull request does not merge");
+  }
 });
 
 test("no push goes out without a full commit SHA, which would delete the branch", async () => {
@@ -396,11 +436,33 @@ test("a rerun of the gate evidence check without an answer is repeated", async (
   assert.deepEqual(store.openWrites().map((row) => [row.kind, row.state]), [["rerun", "unknown"]]);
   await order.pass();
   assert.deepEqual([reruns, store.openWrites()], [2, []]);
+
+  // The refresh pushes and then fails, so it never calls the reconcile.
+  const site = checkout();
+  manage(site.store, PR);
+  let state = stale;
+  const failed = stubbed(site.store, {
+    readState: async () => state,
+    runChild: async (_command, args) => ({ code: 0, stdout: args[0] === "rev-parse" ? HEAD : "", stderr: "" }),
+    commands: {
+      refreshBase: async (_target, seams) => {
+        await seams.runChild("git", ["push", "origin", "feature"], seams.env);
+        return { ok: false, error: "the state read failed" };
+      },
+    },
+  });
+  await failed.order.pass();
+  assert.deepEqual(rows(site.store), [["rerun", "sent"]]);
+  state = { nextAction: "wait_for_ci", preApprovalGate: { currentHeadClean: true } };
+  await failed.order.pass();
+  await failed.order.pass();
+  assert.deepEqual([failed.calls, rows(site.store)], [[["rerun"]], []]);
 });
 
 test("a push of the base refresh without an answer pushes the same commit again", async () => {
   const site = checkout();
   manage(site.store, PR);
+  manage(site.store, OTHER);
   site.git("checkout", "-qb", "feature");
   const head = site.git("rev-parse", "HEAD");
   const merged = site.git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "base merge");

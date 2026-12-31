@@ -24,7 +24,7 @@ export type MergeOrderOptions = {
   commands: {
     refreshBase: (target: PrTarget, seams: { cwd: string; env: NodeJS.ProcessEnv; readState: (target: PrTarget) => Promise<State>; runChild: RunChild; reconcile: (target: PrTarget, seams?: object) => Promise<unknown> }) => Promise<Refresh>;
     merge: (options: { repo: string; pr: number; humanApprovedBy: string; method: "squash"; lightweight: boolean }, runtime: { cwd: string; env: NodeJS.ProcessEnv; postMergeComment: (input: any) => Promise<void>; checkOperatorPathCommits: (input: any) => any }) => Promise<any>;
-    /** `resolveOperatorPathRefusal`, the last check of the v1 merge that can be wrapped. */
+    /** `resolveOperatorPathRefusal`, the last wrappable check of the v1 merge that returns its own reason and recovery. */
     checkOperatorPathCommits: (input: any) => { reason: string; recovery?: string } | null;
     postMergeComment: (input: any) => Promise<void>;
     /** One read of the CI of the head, without a wait. */
@@ -53,6 +53,9 @@ type Turn = "next" | "hold";
 const CI_TIMEOUT_MS = 30 * 60_000;
 const CHILD_TIMEOUT_MS = 120_000;
 const RELEASE = "operator: check the pull request on GitHub, do what is missing, then release the wait.";
+/** A merge without a result: one detail and one recovery, in the pass that loses it and in every later one. */
+const MERGE_UNKNOWN = "The merge is sent and GitHub does not show it. No other pull request merges into this base until the result is clear.";
+const MERGE_UNKNOWN_RECOVERY = "operator: wait; the merge is repeated while it keeps its permission. Otherwise check GitHub and release the wait.";
 const MERGE_READY: string[] = [PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL, PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY];
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -127,7 +130,7 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
             // A late first request names the old head, so it merges nothing.
             store.endWrite(row.id, "rejected", "the head moved");
           } else {
-            report(row, "merge_unknown", "The merge is sent and GitHub does not show it. No other pull request merges into this base until the result is clear.", "operator: wait; the merge is repeated while it keeps its permission. Otherwise check GitHub and release the wait.");
+            report(row, "merge_unknown", MERGE_UNKNOWN, MERGE_UNKNOWN_RECOVERY);
           }
           continue;
         }
@@ -157,6 +160,8 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
     const { repo, pr, base } = permission;
     const row = (kind: "push" | "rerun", head: string) => store.beginWrite({ repo, pr, base, kind, head });
     let pushedHead = view.headRefOid;
+    let wrote = false;
+    let owed: number | null = null;
     const recorded: RunChild = async (command, args, childEnv, stdin, spawnOptions) => {
       const call = () => runChild(command, args, childEnv, stdin, spawnOptions);
       if (command !== "git" || args[0] !== "push") return call();
@@ -165,10 +170,15 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
       // No row, no push.
       if (parsed.code !== 0 || !FULL_HEAD_SHA_RE.test(head)) return { code: 1, stdout: "", stderr: `git rev-parse HEAD gave no full commit SHA: ${parsed.stderr.trim()}` };
       const id = row("push", head);
+      wrote = true;
       const pushed = await call().catch((error: Error) => ({ code: 1, stdout: "", stderr: error.message }));
       const present = pushed.code === 0 || (await options.readPr(permission).catch(() => null))?.headRefOid === head;
+      if (present) {
+        pushedHead = head;
+        // The owed evidence check has its row before the push is confirmed, so a failure or a crash keeps it.
+        owed = row("rerun", head);
+      }
       store.endWrite(id, present ? "confirmed" : "unknown", present ? null : pushed.stderr.trim());
-      if (present) pushedHead = head;
       return present ? { ...pushed, code: 0 } : pushed;
     };
     const result = await commands.refreshBase({ repo, pr }, {
@@ -177,7 +187,8 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
       readState: (target) => options.readState(target, worktree),
       runChild: recorded,
       reconcile: async (target, seams) => {
-        const id = row("rerun", pushedHead);
+        const id = owed ?? row("rerun", pushedHead);
+        owed = null;
         try {
           const answer = await commands.reconcile(target, seams);
           store.endWrite(id, "confirmed");
@@ -190,7 +201,8 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
     });
     if (!result.ok) {
       report(permission, "refresh_refused", result.error ?? "The base refresh was refused.", result.recovery);
-      return "next";
+      // A pushed or open refresh holds its base for the rest of the pass.
+      return wrote || result.pushed ? "hold" : "next";
     }
     if (result.action === "verdict_current") {
       turns.set(baseOf(permission), { pr, deadline: now() + ciTimeoutMs });
@@ -207,7 +219,7 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
         report(permission, started.error ?? "coordinator_not_started", started.message ?? "The coordinator run for the base refresh did not start.", started.recovery);
       }
     }
-    return "next";
+    return wrote || result.pushed ? "hold" : "next";
   }
 
   async function merge(permission: MergePermission, view: PrView): Promise<Turn> {
@@ -258,7 +270,7 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
         return "hold";
       } else if (failure?.merged === null) {
         if (id !== null) store.endWrite(id, "unknown", messageOf(error));
-        report(permission, "merge_unknown", messageOf(error), failure.recovery);
+        report(permission, "merge_unknown", MERGE_UNKNOWN, MERGE_UNKNOWN_RECOVERY);
         return "hold";
       }
       // Every other error of the merge means that this call sent nothing.
@@ -272,6 +284,7 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
       return "next";
     }
     const row = confirm();
+    // `postMerge.board` is left out: a missed board move is safe to repeat, and the startup self-heal or `queue reconcile` repairs it.
     const failed = [commentFailed, ...[result.postMerge?.deferralFollowUp, result.postMerge?.actions].filter((step) => step?.ok === false).map((step) => step.reason ?? "a repository action failed")].filter(Boolean);
     store.endWrite(row, failed.length ? "unknown" : "confirmed", failed.join("; ") || null);
     store.endPermission({ repo, pr });
@@ -344,7 +357,8 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
     const bases = Map.groupBy(store.mergePermissions(), baseOf);
     for (const key of turns.keys()) if (!bases.get(key)?.some((entry) => entry.pr === turns.get(key)!.pr)) turns.delete(key);
     for (const [key, entries] of bases) {
-      const sent = store.openWrites().find((row) => row.kind === "merge" && baseOf(row) === key);
+      // An open merge or push holds its base for its own pull request, whatever the order.
+      const sent = store.openWrites().find((row) => (row.kind === "merge" || row.kind === "push") && baseOf(row) === key);
       let order: MergePermission[];
       try {
         order = await ordered(entries);

@@ -145,6 +145,15 @@ function normalizeTarget({ repo, issue, pr }: Target): Target {
   return { repo: slug, ...(pr === undefined ? { issue } : { pr }) };
 }
 
+const NAME_PR = "Name the pull request number.";
+
+/** Permissions and writes belong to a pull request. An issue target would match no row and report nothing. */
+function pullRequest(target: Target): { repo: string; pr: number } {
+  const { repo, pr } = normalizeTarget(target);
+  if (pr === undefined) throw operatorRefusal(`A permission and a write belong to a pull request, got an issue of ${repo}.`, NAME_PR);
+  return { repo, pr };
+}
+
 function find(db: DatabaseSync, file: string, { repo, issue, pr }: Target): Row | null {
   const column = pr === undefined ? "issue" : "pr";
   const row = db.prepare(`SELECT id, issue, pr, kind, active_run, previous_run FROM claims WHERE repo = ? AND ${column} = ?`)
@@ -226,18 +235,19 @@ export function openClaimStore(cwd: string = process.cwd()) {
     /** Refused once the merge is sent. */
     withdrawMerge: (target: Target): Result => {
       const { repo, pr } = normalizeTarget(target);
+      if (pr === undefined) return { ok: false, error: "not_a_pull_request", message: `A merge permission belongs to a pull request, got an issue of ${repo}.`, recovery: `operator: ${NAME_PR}` };
       return withDatabase(file, (db): Result => {
-        if (db.prepare(`SELECT 1 FROM writes WHERE repo = ? AND pr = ? AND kind = 'merge' AND ${OPEN_WRITE}`).get(repo, pr ?? 0)) {
+        if (db.prepare(`SELECT 1 FROM writes WHERE repo = ? AND pr = ? AND kind = 'merge' AND ${OPEN_WRITE}`).get(repo, pr)) {
           return { ok: false, error: "merge_sent", message: `The merge of PR ${repo}#${pr} is sent.`, recovery: "operator: run `status` to see its result." };
         }
-        db.prepare("DELETE FROM permissions WHERE repo = ? AND pr = ?").run(repo, pr ?? 0);
+        db.prepare("DELETE FROM permissions WHERE repo = ? AND pr = ?").run(repo, pr);
         return { ok: true };
       });
     },
     /** Ends the permission also while a merge row is open: the pull request ended, changed its base or is merged. */
     endPermission: (target: Target): void => {
-      const { repo, pr } = normalizeTarget(target);
-      withDatabase(file, (db) => void db.prepare("DELETE FROM permissions WHERE repo = ? AND pr = ?").run(repo, pr ?? 0));
+      const { repo, pr } = pullRequest(target);
+      withDatabase(file, (db) => void db.prepare("DELETE FROM permissions WHERE repo = ? AND pr = ?").run(repo, pr));
     },
     /**
      * The permission check and the row of the merge in one transaction, so a withdrawal is either before the send or
@@ -257,10 +267,13 @@ export function openClaimStore(cwd: string = process.cwd()) {
     endWrite: (id: number, state: "sent" | "confirmed" | "already satisfied" | "rejected" | "partial" | "unknown", detail: string | null = null): void => withDatabase(file, (db) =>
       void db.prepare("UPDATE writes SET state = ?, detail = ? WHERE id = ?").run(state, detail, id)),
     openWrites: (): Write[] => withDatabase(file, (db) => (db.prepare(`SELECT id, repo, pr, base, kind, head, state, detail FROM writes WHERE ${OPEN_WRITE} ORDER BY id`).all() as Write[]).map((row) => ({ ...row })), "DEFERRED"),
-    /** The operator answered a stopped pull request: its open writes end, and nothing is repeated. */
+    /**
+     * The operator answered a stopped pull request: its open writes end, and nothing is repeated. The rows stay, so a
+     * call that is still in flight ends its own row, and an unknown result opens it again.
+     */
     releaseWrites: (target: Target): void => {
-      const { repo, pr } = normalizeTarget(target);
-      withDatabase(file, (db) => void db.prepare(`DELETE FROM writes WHERE repo = ? AND pr = ? AND ${OPEN_WRITE}`).run(repo, pr ?? 0));
+      const { repo, pr } = pullRequest(target);
+      withDatabase(file, (db) => void db.prepare(`UPDATE writes SET state = 'rejected', detail = 'released by the operator' WHERE repo = ? AND pr = ? AND ${OPEN_WRITE}`).run(repo, pr));
     },
     /** The pull request that the run of an issue claim opened. */
     bindPr: (issue: Target, pr: number, options: Options): Result => update(issue, options, (db, row, request) => {
@@ -313,7 +326,7 @@ export function openClaimStore(cwd: string = process.cwd()) {
       const normalized = normalizeTarget(target);
       return blockerOf(db, normalized, find(db, file, normalized), { dir: realpathSync(worktree), linkedIssue }) !== undefined;
     }, "DEFERRED"),
-    recordProcessGroup:(runId: string, pgid: number): void => withDatabase(file, (db) => void db.prepare("UPDATE runs SET pgid = ? WHERE run_id = ?").run(pgid, runId)),
+    recordProcessGroup: (runId: string, pgid: number): void => withDatabase(file, (db) => void db.prepare("UPDATE runs SET pgid = ? WHERE run_id = ?").run(pgid, runId)),
     /** `unconfirm` names the resumed run of a start that failed: its confirmation was not used. */
     endRun: (runId: string, result: RunResult, unconfirm?: string): void => withDatabase(file, (db) => {
       db.prepare("UPDATE runs SET ended_at = ?, result = ? WHERE run_id = ? AND ended_at IS NULL").run(new Date().toISOString(), result, runId);
