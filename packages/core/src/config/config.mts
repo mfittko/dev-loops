@@ -638,7 +638,7 @@ const SizeConfig = z.strictObject({
 const GatesConfig = z.strictObject({
   draft: DraftGateConfig.optional(),
   // Fail-closed PR size/tier budget (active by default); computation lives in
-  // scripts/loop/check-size-budget.mjs.
+  // loop/size-budget.mts.
   size: SizeConfig.optional(),
   // requireCi mirrors the draft gate: false ignores the CI verdict entirely at
   // this boundary, including a real failure (not merely "green optional").

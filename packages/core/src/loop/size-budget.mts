@@ -126,8 +126,8 @@ export function parseNumstatZ(output: unknown) {
 // comment-only churn of a code file scores its full line count as logic. This
 // walks the unified diff body (already captured for the ambiguity classifier)
 // and counts, per file, the CHANGED lines (`+` added and `-` removed) that the
-// comment-discipline guard's own lexical `isCommentLine` recognizes as
-// comments. computeSizeBudget subtracts that count from a code file's logic
+// caller's `isCommentLine` recognizes as comments (the command passes the
+// comment-discipline guard's detector). computeSizeBudget subtracts that count from a code file's logic
 // contribution, so a comments-only diff scores ~0 logic and a diff with real
 // code lines is counted exactly as today.
 //
@@ -211,6 +211,8 @@ const UNCLASSIFIED_BLOCK_RATIO = 0.5;
  * @param {{ testDiscount?: number, deletionDiscount?: number, absoluteHardLoc?: number, tiers?: { default?: object, t1?: object, t3?: object } }} [input.sizeConfig]
  * @param {Array<unknown>} [input.configErrors] — `loadDevLoopConfig` errors; non-empty blocks
  * @param {import("@dev-loops/core/analysis/diff-analyzer").ClassifyRules|null} [input.rules] — repository `classify` rules from resolveClassifyRules
+ * @param {readonly string[]} input.excludedPaths — paths that contribute 0 logic LOC
+ * @param {(text: string, filePath: string) => boolean} input.isCommentLine — true only for a line that is confidently a comment
  */
 export function computeSizeBudget({
   nameStatusOutput = "",
