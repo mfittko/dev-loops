@@ -430,7 +430,7 @@ function rowIsSemantic(criterion, evidence) {
 function resolveMatrixColumns(headerCells, underHeading) {
   const criterionCol = headerCells.findIndex((h) => MATRIX_CRITERION_HEADER.test(h ?? ""));
   const evidenceCol = headerCells.findIndex((h) => MATRIX_EVIDENCE_HEADER.test(h ?? ""));
-  // The optional `Slice` column names the slice that owns each row; an empty cell is a whole-issue row.
+  // The optional `Slice` column names the slices that own each row; an empty cell is a whole-issue row.
   const sliceCol = headerCells.findIndex((h) => /^slice$/iu.test(h ?? ""));
   // The typed shape (`Item`, `Type (AC/DoD/Non-goal)`, `Evidence`) names one `Type` column that matches both header families, so read it by name.
   const typeCol = underHeading ? headerCells.findIndex((h) => /^type\b/iu.test(h ?? "")) : -1;
@@ -627,9 +627,10 @@ function selectSliceRows(rows, slice) {
     if (slice.keyword === "Refs") throw sliceRefusal(`the PR names slice "${slice.sliceId}" but the issue matrix has no Slice column`);
     return rows;
   }
-  const own = rows.filter((r) => r.slice === slice.sliceId);
+  const names = (r) => (r.slice ?? "").split(",").some((id) => id.trim() === slice.sliceId);
+  const own = rows.filter(names);
   if (own.length === 0) throw sliceRefusal(`no Slice cell of the issue matrix names slice "${slice.sliceId}"`);
-  return slice.keyword === "Closes" ? rows.filter((r) => r.slice === slice.sliceId || r.slice === "") : own;
+  return slice.keyword === "Closes" ? rows.filter((r) => names(r) || r.slice === "") : own;
 }
 
 const checklistSection = (heading, items, ticked = new Set()) =>
