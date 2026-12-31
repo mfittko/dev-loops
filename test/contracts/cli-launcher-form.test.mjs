@@ -92,7 +92,7 @@ test("no AGENTS.md, skill, agent or Claude asset doc names the bare `dev-loops <
 const MAINTENANCE_DIRS = ["scripts/claude/", "scripts/docs/", "scripts/pages/", "scripts/release/"];
 const MAINTENANCE_FILES = new Set(["scripts/generate-config-schema.mts"]);
 const isMaintenanceFile = (file) => MAINTENANCE_FILES.has(file) || MAINTENANCE_DIRS.some((dir) => file.startsWith(dir));
-const BARE_NODE_SCRIPTS_RE = /\bnode\s+(scripts\/(?:[a-z0-9-]+\/)+[A-Za-z0-9._-]+\.m[tj]s)\b/g;
+const BARE_NODE_SCRIPTS_RE = /\bnode\s+(scripts\/(?:[a-z0-9-]+\/)*[A-Za-z0-9._-]+\.m[tj]s)\b/g;
 // Block comments become same-length blank text (line numbers stay accurate); a `//`-led line is blanked too.
 const stripComments = (source) =>
   source.replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, " "))
@@ -132,5 +132,12 @@ test("the scan refuses a maintenance command's `node scripts/<path>` text when t
   withFiles({ "scripts/release/new-tool.mts": "const USAGE = \"Usage: node scripts/release/missing-tool.mjs\";\n" }, (root) => {
     const violation = bareNodeScriptsViolation(["scripts/release/new-tool.mts"], root);
     assert.match(violation, /scripts\/release\/new-tool\.mts:1:/);
+    assert.match(violation, /does not exist in the source tree/);
+  }));
+
+test("the scan refuses a top-level maintenance file's `node scripts/<path>` text when the named file is missing, naming the file and the line", () =>
+  withFiles({ "scripts/generate-config-schema.mts": "const USAGE = \"Usage: node scripts/missing.mjs\";\n" }, (root) => {
+    const violation = bareNodeScriptsViolation(["scripts/generate-config-schema.mts"], root);
+    assert.match(violation, /scripts\/generate-config-schema\.mts:1:/);
     assert.match(violation, /does not exist in the source tree/);
   }));
