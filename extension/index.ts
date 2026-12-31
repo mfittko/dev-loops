@@ -155,9 +155,9 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
   // read-only roles; Pi honours `{ block, reason }` from `tool_call`.
   adapter.on('tool_call', async (event, ctx) => {
     const { toolName, input } = event as { toolName?: string; input?: { command?: unknown; path?: unknown } };
-    const launch = ctx.cwd ? readSubagentLaunch(toolName, input) : null;
+    const launch = ctx.cwd ? readSubagentLaunch(toolName, input, process.env[NATIVE_PI_CHILD_MARKER] === '1') : null;
     if (launch) {
-      if (launch.fresh && process.env[NATIVE_PI_CHILD_MARKER] !== '1' && launch.agent === 'dev-loop') {
+      if (launch.depthCheck) {
         const reason = await devLoopDepthRefusal(pi);
         if (reason) return { block: true, reason };
       }

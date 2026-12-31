@@ -1139,8 +1139,10 @@ test("gh pr ready intercept does not affect gh pr merge or other commands", asyn
       truncated: false,
     },
   });
-  assert.equal(calls.length, 1);
+  // The second call reads the remotes of the checkout.
+  assert.equal(calls.length, 2);
   assert.equal(calls[0].command, "gh pr merge 373 --squash --delete-branch");
+  assert.match(calls[1].command, /^git config --get-regexp /);
 });
 
 // --- managed-repo identity resolved dynamically (fail closed, #2194) ---
@@ -1159,6 +1161,9 @@ test("AC1: gh pr ready is gated and gh pr merge is intercepted in a managed cons
       }
       if (command === "gh pr merge 42 --squash --delete-branch") {
         return { code: 0, stdout: "Merged", stderr: "", killed: false };
+      }
+      if (command.startsWith("git config --get-regexp ")) {
+        return { code: 0, stdout: "remote.origin.url git@github.com:acme/widgets.git\n", stderr: "", killed: false };
       }
       return { code: 0, stdout: "ok", stderr: "", killed: false };
     },
@@ -1181,7 +1186,7 @@ test("AC1: gh pr ready is gated and gh pr merge is intercepted in a managed cons
   assert.deepEqual(mergeResult, {
     result: { output: "Merged", exitCode: 0, cancelled: false, truncated: false },
   });
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
   assert.equal(calls[0].command, "gh pr merge 42 --squash --delete-branch");
   // The queued later steps read the merged PR at agent_end.
   useGhBridge(async () => ({ code: 0, stdout: JSON.stringify({ state: "OPEN", headRefName: "f", headRefOid: "a".repeat(40), closingIssuesReferences: [] }), stderr: "" }));

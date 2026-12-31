@@ -2,7 +2,7 @@
 import { test, afterAll } from "bun:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -13,6 +13,11 @@ import { useGhBridge } from "./_helpers.mjs";
 
 const root = mkdtempSync(path.join(os.tmpdir(), "pi-entry-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+// The hook reads GH_REPO, so the shell that starts the tests must not set it.
+const shellRepo = process.env.GH_REPO;
+delete process.env.GH_REPO;
+afterAll(() => { if (shellRepo !== undefined) process.env.GH_REPO = shellRepo; });
 
 // The later steps run only when the origin of the main checkout names the merged repository.
 const managed = path.join(root, "managed");
@@ -45,10 +50,15 @@ test.each([
     assert.equal(answer.block, true);
     assert.ok(answer.reason.includes(rule), answer.reason);
   } else assert.deepEqual(answer, { block: false });
-  assert.equal(unusable ? 0 : grantCount(dir), grants);
+  if (unusable) assert.equal(readFileSync(dir, "utf8"), "a file, not a directory");
+  else assert.equal(grantCount(dir), grants);
 });
 
-function typedHook({ fail = () => null, postMergeSteps } = {}) {
+const REMOTES = "git config --get-regexp '^remote\\..*\\.(url|gh-resolved)$'";
+const ORIGIN = "remote.origin.url git@github.com:o/n.git\n";
+const UPSTREAM = `${ORIGIN}remote.upstream.url git@github.com:u/n.git\n`;
+
+function typedHook({ fail = () => null, postMergeSteps, remotes = ORIGIN } = {}) {
   const commands = [];
   const notes = [];
   const exec = async (command) => {
@@ -57,7 +67,8 @@ function typedHook({ fail = () => null, postMergeSteps } = {}) {
     if (failed) return failed;
     const stdout = command === "git rev-parse --show-toplevel" ? `${managed}\n`
       : command === "git config --get remote.origin.url" ? "git@github.com:o/n.git\n"
-        : command === "git worktree list" ? `${managed}  deadbeef [main]\n`
+        : command === REMOTES ? remotes
+        :command === "git worktree list" ? `${managed}  deadbeef [main]\n`
           : command.endsWith("rev-parse --symbolic-full-name HEAD") ? "refs/heads/main\n" : "";
     return { code: 0, stdout, stderr: "", killed: false };
   };
@@ -67,7 +78,7 @@ function typedHook({ fail = () => null, postMergeSteps } = {}) {
 const RESOLVE = ["git rev-parse --show-toplevel", "git config --get remote.origin.url"];
 
 test.each([
-  ["readable: a typed merge runs and gives its exit code", "gh pr merge 5", () => null, 0, [...RESOLVE, "gh pr merge 5"]],
+  ["readable: a typed merge runs and gives its exit code", "gh pr merge 5", () => null, 0, [...RESOLVE, "gh pr merge 5", REMOTES]],
   ["refused: a failed merge gives its exit code and queues nothing", "gh pr merge 5", (c) => c.startsWith("gh pr merge") && { code: 1, stderr: "not mergeable" }, 1, [...RESOLVE, "gh pr merge 5"]],
   ["unreadable: no origin still runs the typed merge", "gh pr merge 5", (c) => c.startsWith("git config") && { code: 1 }, 0, [...RESOLVE, "gh pr merge 5"]],
   ["refused: a ready flip without a number", "gh pr ready", () => null, 1, RESOLVE],
@@ -116,7 +127,7 @@ test("after a typed merge, agent_end runs the later steps of the merge command i
   const { steps, ran, contexts } = recordingSteps();
   const session = typedHook({ postMergeSteps: steps });
   await typedMerge(session);
-  assert.deepEqual(session.commands, [...RESOLVE, "gh pr merge 5", "git worktree list"]);
+  assert.deepEqual(session.commands, [...RESOLVE, "gh pr merge 5", REMOTES, "git worktree list"]);
   assert.deepEqual(ran, STEPS);
   const { mainCheckout, repo, pr, branch, headSha, closingIssues } = contexts[0];
   assert.deepEqual({ mainCheckout, repo, pr, branch, headSha, closingIssues },
@@ -132,7 +143,7 @@ test.each(STEPS)("a failed %s step warns, and a second typed merge repeats only 
   assert.deepEqual(ran, STEPS);
   const [level, message] = session.notes.at(-1);
   assert.equal(level, "warning");
-  assert.ok(message.includes(`${failing}: ${failing} broke`) && message.includes("Run `gh pr merge 5` again"), message);
+  assert.ok(message.includes(`${failing}: ${failing} broke`) && message.includes("Run `gh pr merge 5 --repo o/n` again"), message);
   heal();
   ran.length = 0;
   await typedMerge(session);
@@ -145,15 +156,28 @@ test.each(STEPS)("a failed %s step warns, and a second typed merge repeats only 
 test.each([
   ["an open PR (merge queued with --auto)", { ...MERGED, state: "OPEN" }, "not merged"],
   ["an unreadable PR", null, "skipped"],
-])("after a typed merge, %s runs no later step and names the recovery", async (_name, view, text) => {
+])("after a typed merge, %s runs no later step, names the recovery and keeps another merge's actions", async (_name, view, text) => {
   fakePr(view);
   const { steps, ran } = recordingSteps();
   const session = typedHook({ postMergeSteps: steps });
+  await session.hook.onUserBash({ command: "git merge feature", cwd: managed }, session.ctx);
   await typedMerge(session);
   assert.deepEqual(ran, []);
+  assert.ok(session.commands.some((command) => command.includes("run-post-merge-actions")), session.commands.join("\n"));
   const [level, message] = session.notes.at(-1);
   assert.equal(level, "warning");
-  assert.ok(message.includes(text) && message.includes("gh pr merge 5"), message);
+  assert.ok(message.includes(text) && message.includes("gh pr merge 5 --repo o/n"), message);
+});
+
+test("the actions step of a typed merge runs the runner with node and reads its failed result", async () => {
+  fakePr(MERGED);
+  const { steps: { actions: _default, ...steps } } = recordingSteps();
+  const failed = JSON.stringify({ ok: false, results: [{ name: "deploy", status: "failed", detail: "boom" }] });
+  const session = typedHook({ postMergeSteps: steps, fail: (c) => c.startsWith("node ") && { code: 1, stdout: failed } });
+  await typedMerge(session);
+  const command = session.commands.at(-1);
+  assert.match(command, /^node .*run-post-merge-actions\.mts.* --repo-root .* --pr 5$/);
+  assert.match(session.notes.at(-1)[1], /actions: deploy: boom/);
 });
 
 test("a finished deferral step that needs a manual step shows it", async () => {
@@ -178,7 +202,13 @@ test.each([
   ["an origin skip of the cleanup", "worktreeCleanup", cleanup(originSkip), "worktreeCleanup: skipped: the main checkout"],
   ["an origin skip of the deferral step", "deferralFollowUp", { ok: true, releaseIssue: null, comment: null, reason: originSkip, recovery: null }, "deferralFollowUp: skipped: the main checkout"],
   ["an origin skip of the board", "board", { ok: true, results: [], reason: originSkip }, "board: skipped: the main checkout"],
-  ["a failed action", "actions", { ok: false, results: [{ name: "a", status: "skipped", detail: "no change" }, { name: "deploy", status: "failed", detail: "run failed: exit code 2" }] }, "actions: deploy: run failed: exit code 2"],
+  ...[
+    "git could not delete refs/heads/feat (lock); recovery: run `git update-ref -d refs/heads/feat abc` from the main checkout",
+    "skipped: cannot list worktrees (error)",
+  ].map((reason) => [`a branch left by a failure: ${reason}`, "worktreeCleanup", { ok: true, removed: "/w", branch: { deleted: false, reason } }, `worktreeCleanup: ${reason}`]),
+  ...["deleted", "skipped: no local branch feat", "kept: refs/heads/feat is at abc, not the merged head def", "kept: /w has feat checked out"]
+    .map((reason) => [`a finished branch result: ${reason}`, "worktreeCleanup", { ok: true, removed: "/w", branch: { deleted: reason === "deleted", reason } }, null]),
+  ["a failed action", "actions",{ ok: false, results: [{ name: "a", status: "skipped", detail: "no change" }, { name: "deploy", status: "failed", detail: "run failed: exit code 2" }] }, "actions: deploy: run failed: exit code 2"],
 ])("after a typed merge, %s", async (_name, step, result, warning) => {
   fakePr(MERGED);
   const { steps } = recordingSteps();
@@ -195,16 +225,33 @@ test.each([
   ["another repository in the attached -R form", "gh pr merge 5 -Rx/y", false],
   ["another repository in GH_REPO", "export GH_REPO=x/y; gh pr merge 5", false],
   ["a preceding cd", "cd ../other && gh pr merge 5", false],
-])("a typed merge with %s queues the later steps: %s", async (_name, command, queued) => {
+  ["GH_REPO of another repository in the environment", "gh pr merge 5", false, { env: "x/y" }],
+  ["an upstream remote", "gh pr merge 5", false, { remotes: UPSTREAM }],
+  ["an upstream remote and origin marked base", "gh pr merge 5", true, { remotes: `${UPSTREAM}remote.origin.gh-resolved base\n` }],
+  ["upstream marked base", "gh pr merge 5", false, { remotes: `${UPSTREAM}remote.upstream.gh-resolved base\n` }],
+  ["origin marked with another repository", "gh pr merge 5", false, { remotes: `${ORIGIN}remote.origin.gh-resolved x/y\n` }],
+  ["unreadable remotes", "gh pr merge 5", false, { fail: (c) => c === REMOTES && { code: 1 } }],
+  ["an upstream remote and the origin slug", "gh pr merge 5 --repo o/n", true, { remotes: UPSTREAM }],
+  ["a numeric subject after the number", "gh pr merge 5 -t 2026", true],
+  ["a numeric subject before the number", "gh pr merge -t 2026 5", true],
+  ["a quoted subject", 'gh pr merge --subject "Release 2026" 5', true],
+  ["a numeric body", "gh pr merge --squash --body 7 5", true],
+  ["a numeric subject and no number", "gh pr merge -t 2026", false],
+])("a typed merge with %s queues the later steps: %s", async (_name, command, queued, { env, ...facts } = {}) => {
   fakePr(MERGED);
-  const { steps, ran } = recordingSteps();
-  const session = typedHook({ postMergeSteps: steps });
-  await session.hook.onUserBash({ command, cwd: managed }, session.ctx);
-  // A provably foreign target passes through to Pi and gives no note.
+  const { steps, ran, contexts } = recordingSteps();
+  const session = typedHook({ postMergeSteps: steps, ...facts });
+  if (env) process.env.GH_REPO = env;
+  try {
+    await session.hook.onUserBash({ command, cwd: managed }, session.ctx);
+  } finally {
+    delete process.env.GH_REPO;
+  }
   const notes = [...session.notes];
   await session.hook.onAgentEnd({}, session.ctx);
   assert.deepEqual(ran, queued ? STEPS : []);
-  if (!queued && notes.length) assert.match(notes.at(-1)[1], /Run `gh pr merge <number>` again/);
+  if (queued) assert.equal(contexts[0].pr, 5);
+  else assert.match(notes.at(-1)[1], /For a pull request of o\/n, run `gh pr merge <number> --repo o\/n` again/);
 });
 
 test("a second typed merge of one command is named as not handled", async () => {
@@ -213,8 +260,11 @@ test("a second typed merge of one command is named as not handled", async () => 
   assert.match(session.notes.at(-1)[1], /not run for `gh pr merge 6`/);
 });
 
-test("a typed merge without a PR number names the recovery", async () => {
-  const session = typedHook();
+test.each([
+  ["a readable origin", () => null, /run `gh pr merge <number> --repo o\/n` again/],
+  ["an unreadable origin", (c) => c.startsWith("git config") && { code: 1 }, /Repair remote\.origin\.url first, then run `gh pr merge <number> --repo <owner\/name>` again/],
+])("a typed merge without a PR number and with %s names the recovery", async (_name, fail, recovery) => {
+  const session = typedHook({ fail });
   await session.hook.onUserBash({ command: "gh pr merge --squash", cwd: managed }, session.ctx);
-  assert.match(session.notes.at(-1)[1], /Run `gh pr merge <number>` again/);
+  assert.match(session.notes.at(-1)[1], recovery);
 });

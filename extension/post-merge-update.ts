@@ -12,7 +12,6 @@ import {
   isGhPrReadyCommand,
   extractPrNumberFromGhPrReady,
   extractRepoFlagFromGhPrReady,
-  extractPrNumberFromGhPrMergeAnywhere,
   extractRepoFlagFromGhPrMergeAnywhere,
   extractRepoFlagsFromGhPrMergeSegments,
   commandContainsGhPrMerge,
@@ -23,7 +22,7 @@ import { viewPr } from '@dev-loops/core/github/pr-reads';
 import { parseMainWorktreePath } from '@dev-loops/core/loop/worktree-guard';
 import { runPostMergeSteps, type PostMergeSteps } from '../scripts/github/_merge-post-steps.mts';
 import { cleanupWorktree } from '../scripts/loop/cleanup-worktree.mts';
-import { passesThrough, readyGateRefusal, readyTargetRefusal, typedMergeTargetsRepo, unfinishedSteps } from './tool-call-policy.ts';
+import { passesThrough, readActionsResult, readyGateRefusal, readyTargetRefusal, typedMergePrNumber, typedMergeTargetsRepo, unfinishedSteps, unqueuedMergeWarning } from './tool-call-policy.ts';
 import {
   buildWorktreeCleanupCommand,
   buildPostMergeActionsCommand,
@@ -50,6 +49,8 @@ type UserBashResultLike = {
 export const POST_MERGE_UPDATE_COMMAND = 'pi update git:github.com/mfittko/dev-loops';
 // The toolchain path comes from this module, not the guarded repo's cwd, which may hold no scripts/.
 export const PRE_PR_READY_GATE_SCRIPT = `node ${shellQuote(fileURLToPath(new URL('../scripts/loop/pre-pr-ready-gate.mts', import.meta.url)))}`;
+
+const POST_MERGE_ACTIONS_SCRIPT = fileURLToPath(new URL('../scripts/loop/run-post-merge-actions.mts', import.meta.url));
 
 const MERGE_COMMAND_TIMEOUT_MS = 15 * 60 * 1000;
 const POST_MERGE_UPDATE_TIMEOUT_MS = 10 * 60 * 1000;
@@ -172,6 +173,23 @@ async function defaultRunCommand(exec: ExtensionHarnessAdapter['exec'], args: Ru
   });
 }
 
+// The remote facts for `typedMergeTargetsRepo`; `null` when they cannot be read.
+async function readRemoteConfig(
+  runCommand: (args: RunCommandArgs) => Promise<RunCommandResult>,
+  repoRoot: string,
+): Promise<string | null> {
+  try {
+    const result = await runCommand({
+      command: "git config --get-regexp '^remote\\..*\\.(url|gh-resolved)$'",
+      cwd: repoRoot,
+      timeout: REPO_RESOLUTION_TIMEOUT_MS,
+    });
+    return result.code === 0 && !result.killed ? result.stdout ?? '' : null;
+  } catch {
+    return null;
+  }
+}
+
 function markPendingUpdate(state: PostMergeUpdateHookState, command: string, repoContext: RepoContext): void {
   if (!repoContext.repoRoot || repoContext.repoSlug !== TARGET_REPO_SLUG) {
     return;
@@ -265,15 +283,22 @@ function notifyNotOnMain(ctx: Pick<HarnessContext, 'hasUI' | 'ui'>, message: str
 /**
  * The later steps of a merge the operator typed: the steps of the merge command
  * (`_merge-post-steps`). A second typed merge of the same PR repeats only the
- * steps that did not finish.
+ * steps that did not finish. Returns the steps that ran in this call.
  */
 async function runTypedMergeSteps(
   runCommand: (args: RunCommandArgs) => Promise<RunCommandResult>,
   merge: TypedMerge,
   overrides: Partial<PostMergeSteps>,
   ctx: Pick<HarnessContext, 'cwd' | 'hasUI' | 'ui'>,
-): Promise<void> {
-  const rerun = `Run \`gh pr merge ${merge.pr}\` again to run the missing steps.`;
+): Promise<Set<string>> {
+  const rerun = `Run \`gh pr merge ${merge.pr} --repo ${merge.repo}\` again to run the missing steps.`;
+  let ran = new Set<string>();
+  // The default step starts `process.execPath`, which is Pi itself in a compiled Bun binary.
+  const actions: PostMergeSteps['actions'] = async ({ mainCheckout, pr }) => readActionsResult(await runCommand({
+    command: `node ${shellQuote(POST_MERGE_ACTIONS_SCRIPT)} --repo-root ${shellQuote(mainCheckout)} --pr ${pr}`,
+    cwd: mainCheckout,
+    timeout: POST_MERGE_ACTIONS_TIMEOUT_MS,
+  }));
   try {
     const main = await resolveMainCheckout(runCommand, merge.repoRoot);
     const view = (await viewPr(
@@ -283,13 +308,14 @@ async function runTypedMergeSteps(
     // `gh pr merge --auto` exits 0 before the merge.
     if (view?.state !== 'MERGED') {
       notify(ctx, `Post-merge steps of PR #${merge.pr} not run: the PR is not merged. After the merge: ${rerun}`, 'warning');
-      return;
+      return ran;
     }
     const closingIssues: number[] = (keepSameRepoClosingRefs(view, merge.repo)?.closingIssuesReferences ?? [])
       .map((ref: { number?: unknown }) => ref?.number)
       .filter(Number.isInteger);
     const skipDone = Object.fromEntries([...merge.done].map((name) => [name, () => ({ ok: true, status: 'fast_forwarded' })]));
     notify(ctx, `Post-merge steps running for PR #${merge.pr}`, 'info');
+    const done = new Set<string>(merge.done);
     const results = await runPostMergeSteps({
       mainCheckout: main.path,
       cwd: ctx.cwd,
@@ -300,7 +326,8 @@ async function runTypedMergeSteps(
       closingIssues,
       env: process.env,
       cleanupWorktree,
-    }, { ...overrides, ...skipDone });
+    }, { actions, ...overrides, ...skipDone });
+    ran = new Set(Object.keys(results).filter((name) => !done.has(name)));
     const unfinished = unfinishedSteps(results);
     for (const name of Object.keys(results) as (keyof PostMergeSteps)[]) {
       if (!unfinished.some((step) => step.name === name)) merge.done.add(name);
@@ -317,7 +344,7 @@ async function runTypedMergeSteps(
     }
     if (unfinished.length === 0) {
       notify(ctx, `Post-merge steps completed for PR #${merge.pr}`, 'info');
-      return;
+      return ran;
     }
     const detail = unfinished.map((step) => `${step.name}: ${step.reason}${step.recovery ? ` (${step.recovery})` : ''}`).join('; ');
     notify(ctx, `Post-merge steps of PR #${merge.pr} did not finish (warning only): ${detail}. ${rerun}`, 'warning');
@@ -325,6 +352,7 @@ async function runTypedMergeSteps(
     const detail = error instanceof Error ? error.message : String(error);
     notify(ctx, `Post-merge steps of PR #${merge.pr} skipped (warning only): ${detail}. ${rerun}`, 'warning');
   }
+  return ran;
 }
 
 /**
@@ -539,7 +567,7 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
       // by both the dev-loops update pipeline and postMerge.actions (#1457).
       const pending = await queueIfEligible(state, resolveRepoContext, command, ctx.cwd);
       if (pending) {
-        const pr = extractPrNumberFromGhPrMergeAnywhere(command);
+        const pr = typedMergePrNumber(command);
         if (pr !== null) state.pendingPrNumber = pr;
       }
     },
@@ -648,22 +676,26 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
 
         if (result.code === 0 && !result.killed) {
           markPendingUpdate(state, event.command, repoContext);
-          const pr = extractPrNumberFromGhPrMergeAnywhere(event.command);
-          if (pr !== null && repoContext.repoSlug && typedMergeTargetsRepo(event.command, repoContext.repoSlug, process.env.GH_REPO)) {
-            queueTypedMerge(repoContext.repoSlug, pr, repoContext.repoRoot);
+          const pr = typedMergePrNumber(event.command);
+          // The slug reaches a printed command, so only a clean `owner/name` counts.
+          const slug = repoContext.repoSlug && isCleanRepoSlug(repoContext.repoSlug) ? repoContext.repoSlug : null;
+          const remotes = slug && pr !== null && extractRepoFlagFromGhPrMergeAnywhere(event.command) === null
+            ? await readRemoteConfig(runCommand, repoContext.repoRoot) : null;
+          if (slug && pr !== null && typedMergeTargetsRepo(event.command, slug, process.env.GH_REPO, remotes)) {
+            queueTypedMerge(slug, pr, repoContext.repoRoot);
           } else {
             // A `git merge`, or a merge whose PR or target repository is not certain.
             markPendingPostMergeActions(state, repoContext);
             if (pr !== null) state.pendingPrNumber = pr;
             if (ctx && commandContainsGhPrMerge(event.command)) {
-              notify(ctx, 'Post-merge steps (deferred findings, board card) need the PR number and the origin repository. Run `gh pr merge <number>` again.', 'warning');
+              notify(ctx, unqueuedMergeWarning(slug), 'warning');
             }
           }
           // Only the first `gh pr merge` of a command is handled.
           const others = extractRepoFlagsFromGhPrMergeSegments(event.command).slice(1);
           if (ctx && others.length > 0) {
             const names = others.map(({ segment }) => `\`${segment}\``).join(', ');
-            notify(ctx, `Post-merge steps not run for ${names}: one command runs them for its first merge only. Run \`gh pr merge <number>\` again for each.`, 'warning');
+            notify(ctx, `Post-merge steps not run for ${names}: one command runs them for its first merge only. Run each of them again on its own, as typed.`, 'warning');
           }
         }
 
@@ -728,27 +760,32 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
       }
 
       try {
+        // The repositories where a shared step ran in this call, per step.
+        const covered = new Set<string>();
         for (const merge of typed) {
           merge.queued = false;
-          await runTypedMergeSteps(runCommand, merge, options.postMergeSteps ?? {}, ctx);
+          const ran = await runTypedMergeSteps(runCommand, merge, options.postMergeSteps ?? {}, ctx);
+          for (const name of ran) covered.add(`${name}:${merge.repoRoot}`);
         }
-        // The shared steps of a typed merge already cover the fast-forward, the cleanup and the actions.
-        if (shouldRunUpdate && typed.length === 0) {
+        if (shouldRunUpdate) {
           // Best-effort main-checkout fast-forward (#1596): the dev-loop merges remotely
           // but never fast-forwarded the main checkout's local main, so read-only gate
           // scripts ran stale code. Never throw out of onAgentEnd; reset() must still run.
-          await fastForwardMainCheckout(runCommand, pendingRoot, ctx).catch((error) => {
-            const detail = error instanceof Error ? error.message : String(error);
-            notify(ctx, `Post-merge main-checkout fast-forward skipped (warning only): ${detail}`, 'warning');
-          });
+          if (!covered.has(`fastForward:${pendingRoot}`)) {
+            await fastForwardMainCheckout(runCommand, pendingRoot, ctx).catch((error) => {
+              const detail = error instanceof Error ? error.message : String(error);
+              notify(ctx, `Post-merge main-checkout fast-forward skipped (warning only): ${detail}`, 'warning');
+            });
+          }
           // Post-merge worktree removal (#1627): remove the merged branch's worktree from
-          // the main checkout, non-fatal (never throws out of onAgentEnd).
+          // the main checkout, non-fatal (never throws out of onAgentEnd). The pending PR
+          // number is never that of a queued typed merge, so no shared step covers it.
           await removeMergedWorktree(runCommand, pendingRoot, state.pendingPrNumber, ctx).catch((error) => {
             const detail = error instanceof Error ? error.message : String(error);
             notify(ctx, `Post-merge worktree cleanup skipped (warning only): ${detail}`, 'warning');
           });
         }
-        if (actionsRoot && !typed.some((merge) => merge.repoRoot === actionsRoot)) {
+        if (actionsRoot && !covered.has(`actions:${actionsRoot}`)) {
           // postMerge.actions (#1457): runs for the repo that merged regardless of
           // slug, independently of the dev-loops-only update/FF/cleanup pipeline above.
           await runPostMergeActionsForRepo(runCommand, actionsRoot, state.pendingPrNumber, ctx).catch((error) => {

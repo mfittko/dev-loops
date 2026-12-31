@@ -4,7 +4,7 @@
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { commandContainsGhApiMerge, commandContainsGhPrMerge, explicitRepoProvenForeign, deriveInManagedRepo,extractRepoFlagFromGhPrMergeAnywhere, trimToNull, waitUntilProbeCommands } from '@dev-loops/core/loop/bash-command-classify';
+import { commandContainsGhApiMerge, commandContainsGhPrMerge, explicitRepoProvenForeign, deriveInManagedRepo, extractPrNumberFromGhPrMergeAnywhere, extractRepoFlagFromGhPrMergeAnywhere, trimToNull, waitUntilProbeCommands } from '@dev-loops/core/loop/bash-command-classify';
 import { withHookMarker } from '@dev-loops/core/loop/bash-gate-decisions';
 
 export type PiDenial = { block: true; reason: string };
@@ -96,7 +96,7 @@ function subagentString(value: unknown, direct: boolean): string | undefined {
 }
 
 /** What one subagent tool call asks to start. Null for a call of another tool. */
-export function readSubagentLaunch(toolName: string | undefined, input: unknown) {
+export function readSubagentLaunch(toolName: string | undefined, input: unknown, nativeChild: boolean) {
   const direct = toolName === 'subagent' || toolName === 'subagent_resume' || toolName === 'subagent_workflow';
   if (!direct && toolName !== 'subagent_launch') return null;
   type Sub = {
@@ -110,8 +110,7 @@ export function readSubagentLaunch(toolName: string | undefined, input: unknown)
   const agentScope = subagentString(sub.options?.agentScope, direct) ?? subagentString(sub.agentScope, direct);
   return {
     direct,
-    agent,
-    fresh,
+    depthCheck: fresh && !nativeChild && agent === 'dev-loop',
     checked: direct || Boolean(fresh && agent),
     launchCwd: subagentString(sub.options?.cwd, direct) || subagentString(sub.cwd, direct),
     // With explicit machine placement, cwd belongs to the destination; Pi discovers agents from the session cwd.
@@ -181,35 +180,85 @@ export function readyGateRefusal(stderr: string | undefined, prNumber: number): 
   return `gh pr ready blocked: the readiness checks did not pass for PR #${prNumber}. Run \`dev-loops-run --repo-root <checkout> scripts/loop/pre-pr-ready-gate.mjs --repo <owner/name> --pr ${prNumber}\` to print the refusal.`;
 }
 
+// Each `gh pr merge` flag that takes a value, with its value. `-R`/`--repo` stay: the shared reader skips them.
+const MERGE_VALUE_FLAG = /(?<=\s)(?:-[dmrs]*[AbFt]|--(?:author-email|body|body-file|match-head-commit|subject))(?:=|\s+)(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s;&|]+)/g;
+
+/** The PR number of a `gh pr merge` the Pi hook saw, where the value of another flag is no PR number. */
+export function typedMergePrNumber(command: string): number | null {
+  return extractPrNumberFromGhPrMergeAnywhere(command.replace(MERGE_VALUE_FLAG, ''));
+}
+
+// `gh` takes its default repository from a `gh repo set-default` marker, else from `upstream` before `origin`.
+function ghSelectsOrigin(remoteConfig: string, repoSlug: string): boolean {
+  const remotes = new Map<string, string | undefined>();
+  for (const [, name, key, value] of remoteConfig.matchAll(/^remote\.(.+)\.(url|gh-resolved) (.*)$/gm)) {
+    remotes.set(name, key === 'gh-resolved' ? value.trim() : remotes.get(name));
+  }
+  const marked = [...remotes].filter(([, marker]) => marker !== undefined);
+  if (marked.length === 0) return remotes.size === 1 && remotes.has('origin');
+  const [[name, marker]] = marked;
+  return marked.length === 1 && name === 'origin'
+    && (marker === 'base' || (remotes.size === 1 && marker!.toLowerCase() === repoSlug.toLowerCase()));
+}
+
 /**
  * True when a typed `gh pr merge` surely targets `repoSlug`. Any repo flag (also attached `-R`), `GH_REPO`
  * or a preceding `cd` can point elsewhere, so then only a readable explicit slug equal to `repoSlug` counts.
+ * Without an explicit slug, the git remote config (`null` when unreadable) must show that `gh` selects origin.
  */
-export function typedMergeTargetsRepo(command: string, repoSlug: string, envRepo: string | undefined): boolean {
+export function typedMergeTargetsRepo(command: string, repoSlug: string, envRepo: string | undefined, remoteConfig: string | null): boolean {
   const explicit = extractRepoFlagFromGhPrMergeAnywhere(command);
   if (explicit !== null) return explicit.toLowerCase() === repoSlug.toLowerCase();
   const before = command.slice(0, Math.max(0, command.search(/\bgh\s+pr\s+merge\b/)));
   const elsewhere = /(?:^|[\s"'])(?:--repo|-[A-Za-z]*R)|GH_REPO/.test(command) || /(?:^|[\s;&|({"'])(?:cd|pushd)\s/.test(before);
-  return !elsewhere && (!envRepo || envRepo.toLowerCase() === repoSlug.toLowerCase());
+  if (elsewhere) return false;
+  if (envRepo) return envRepo.toLowerCase() === repoSlug.toLowerCase();
+  return remoteConfig !== null && ghSelectsOrigin(remoteConfig, repoSlug);
+}
+
+/** The warning after a typed merge that gets no later steps: a command that the check above accepts. */
+export function unqueuedMergeWarning(repoSlug: string | null): string {
+  const recovery = repoSlug
+    ? `For a pull request of ${repoSlug}, run \`gh pr merge <number> --repo ${repoSlug}\` again.`
+    : 'Repair remote.origin.url first, then run `gh pr merge <number> --repo <owner/name>` again.';
+  return `Post-merge steps (deferred findings, board card) need the PR number and proof that the merge targets the origin repository. ${recovery}`;
+}
+
+/** The result of the actions runner, read as the default `actions` step of the merge command reads it. */
+export function readActionsResult({ code, killed, stdout, stderr }: { code?: number; killed?: boolean; stdout?: string; stderr?: string }): unknown {
+  const output = trimToNull(stdout);
+  if (!output) {
+    return code === 0 && !killed ? { ok: true, results: [] }
+      : { ok: false, results: [], reason: trimToNull(stderr) ?? (killed ? 'command was killed before completing' : `exit code ${code}`) };
+  }
+  try {
+    return JSON.parse(output);
+  } catch {
+    return { ok: false, results: [], reason: `unreadable post-merge actions output: ${output.slice(0, 200)}` };
+  }
 }
 
 type StepRow = { ok?: boolean; skipped?: boolean; name?: string; status?: string; reason?: string | null; detail?: string | null };
-type StepResult = { ok?: boolean; status?: string; removed?: string | null; reason?: string | null; recovery?: string | null; results?: StepRow[] };
+type StepResult = { ok?: boolean; status?: string; removed?: string | null; reason?: string | null; recovery?: string | null; results?: StepRow[]; branch?: { reason?: string } };
 
 // The skips of `_merge-post-steps` when the origin of the main checkout cannot be read or names another repository.
 const ORIGIN_SKIP = /^skipped: (?:test mode and )?the main checkout /;
 // The two board skips that leave nothing to do: no board, or the item is not on it.
 const BENIGN_BOARD_SKIP = /^board not configured$|^Item #\d+ not found in project /;
 
+// The `branch.reason` of `cleanupWorktree` when the merged branch is left behind by a failure.
+const BRANCH_FAILURE = /^git could not delete |^skipped: cannot list worktrees /;
+
 /** The later steps that did not finish, so a second run repeats them and nothing else. */
 export function unfinishedSteps(results: Record<string, unknown>): { name: string; reason: string; recovery: string | null }[] {
   return Object.entries(results as Record<string, StepResult>).flatMap(([name, step]) => {
     const badRows = (step.results ?? []).filter((row) => row.ok === false || row.status === 'failed'
       || (row.skipped === true && !BENIGN_BOARD_SKIP.test(row.reason ?? '')));
+    const branchFailure = BRANCH_FAILURE.test(step.branch?.reason ?? '') ? step.branch!.reason : undefined;
     const finished = name === 'fastForward' ? step.status === 'fast_forwarded'
-      : step.ok !== false && badRows.length === 0 && !ORIGIN_SKIP.test(step.reason ?? '')
+      : step.ok !== false && badRows.length === 0 && !branchFailure && !ORIGIN_SKIP.test(step.reason ?? '')
         && !(step.removed === null && !step.reason?.startsWith('skipped: no linked worktree '));
     const rowReason = badRows.map((row) => (row.name ? `${row.name}: ${row.detail}` : row.reason)).join(', ');
-    return finished ? [] : [{ name, reason: rowReason || (step.reason ?? step.status ?? 'failed'), recovery: step.recovery ?? null }];
+    return finished ? [] : [{ name, reason: rowReason || (branchFailure ?? step.reason ?? step.status ?? 'failed'), recovery: step.recovery ?? null }];
   });
 }
