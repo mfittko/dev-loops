@@ -230,6 +230,8 @@ export async function specContextExtract(
   // cast: parseRepoSlug refuses a missing slug.
   const { owner, name } = parseRepoSlug(options.repo as string);
   const repo = `${owner}/${name}`;
+  // Loaded for every source before the --spec-out and --identity-out writes; an injected tracker needs no settings.
+  const config = tracker ? undefined : (await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) })).config;
   let resolved: Source;
   try {
     let readSource: () => Promise<Source>;
@@ -259,10 +261,8 @@ export async function specContextExtract(
         return { repo, pr: pr.number, body: pr.body };
       };
     } else {
-      const resolvedTracker = tracker ?? await (async () => {
-        const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
-        return resolveTrackerAdapter(config, { env, ghCommand });
-      })();
+      // cast: the config is loaded whenever no tracker was injected.
+      const resolvedTracker = tracker ?? resolveTrackerAdapter(config!, { env, ghCommand });
       readSource = () => resolveTrackerLocalSpec(
         // cast: exactly one source is set, so this branch has the issue.
         { repo, issue: options.issue as number }, { env, ghCommand, tracker: resolvedTracker },

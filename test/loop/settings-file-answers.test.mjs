@@ -30,7 +30,10 @@ const BOARD = ["--repo", "o/r", "--project", "1"];
 const COMMANDS = [
   ["github/comment-issue", ["--repo", "o/r", "--issue", "1", "--body", "## 🔬 Grill / refinement results"]],
   ["github/create-issue", ["--repo", "o/r", "--title", "t", "--body", "b"]],
-  ["loop/spec-context", ["--repo", "o/r", "--issue", "1", "--content-file", "content.md"]],
+  // `--pr` needs no tracker from the settings, and they still refuse.
+  ["loop/spec-context", ["--repo", "o/r", "--pr", "1", "--content-file", "content.md"]],
+  // An inline round reads no setting for its verdict, and they still refuse before the ledger write.
+  ["github/write-gate-findings-log", ["--repo", "o/r", "--pr", "1", "--gate", "draft_gate", "--head-sha", SHA, "--verdict", "clean", "--findings", "[]"]],
   ["loop/ui-review-drive", ["--repo-root", ".", "--app-url", "http://127.0.0.1:1", "--output-dir", "tmp/out"]],
   ["loop/visual-grill-capture", ["--repo-root", ".", "--app-url", "http://127.0.0.1:1", "--output-dir", "tmp/out", "--descriptor", "{\"name\":\"s\",\"steps\":[{\"action\":\"goto\",\"url\":\"http://127.0.0.1:1/\"}]}"]],
   ["loop/emit-worker-work-order", ["--role", "developer", "--harness", "claude", "--repo", "o/r", "--issue", "1", "--instruction-file", "instruction.json"]],
@@ -45,7 +48,8 @@ const COMMANDS = [
   ["loop/outer-loop", ["--repo", "o/r", "--pr", "1"]],
   ["loop/resolve-human-merge-only", []],
   ["loop/print-gates", []],
-  ["github/offer-human-handoff", ["--repo", "o/r", "--pr", "1"]],
+  // The apply path writes to the PR and reads no setting for it.
+  ["github/offer-human-handoff", ["--repo", "o/r", "--pr", "1", "--assign", "alice"]],
   ["github/resolve-handoff-candidates", ["--repo", "o/r", "--pr", "1"]],
   ["github/resolve-tracker-local-spec", ["--repo", "o/r", "--issue", "1"]],
   ["github/post-gate-findings", ["--repo", "o/r", "--pr", "1", "--gate", "draft_gate", "--head-sha", SHA, "--findings", "[]"]],
@@ -115,8 +119,9 @@ const EXPECTED = {
   "github/comment-issue": "1R 1R 1R 1g 1R",
   "github/create-issue": "1R 1R 1R 1 1R",
   "github/create-pr": "1R 1R 1R 1 1R",
-  "github/offer-human-handoff": "1R 1R 1R 0 1R",
+  "github/offer-human-handoff": "1R 1R 1R 1g 1R",
   "github/post-gate-findings": "1R 1R 1R 0 1R",
+  "github/write-gate-findings-log": "1R 1R 1R 0 1R",
   "github/resolve-handoff-candidates": "1R 1R 1R 0 1R",
   "github/resolve-tracker-local-spec": "1R 1R 1R 1g 1R",
   "loop/detect-change-scope": "1R 1R 1R 0 1R",

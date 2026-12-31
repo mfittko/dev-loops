@@ -1057,7 +1057,10 @@ async function resolveAngleLayerConfig({ policyConfig, repoRoot, pr, headSha, he
   // The settings come from the head commit, so a local repair is read only after a push.
   const assertHeadConfig = (errors: ConfigLoadError[]) => {
     const failure = configLoadFailure({ ...loaded, errors });
-    if (failure) throw new ConfigLoadFailedError(failure, "fix the head .devloops, push, then rerun the gate round");
+    // Unknown keys alone can mean a correct head file whose declared-keys list is missing or expired.
+    if (failure) throw new ConfigLoadFailedError(failure, errors.every((e) => e.unknownKeysOnly)
+      ? "when the head schema declares the key, rerun the head's pull_request Gate evidence run (gh run rerun <run-id>) or push a new commit, then call merge-pr again; otherwise remove the key from the head .devloops and push"
+      : "fix the head .devloops, push, then rerun the gate round");
   };
   const headErrors = (loaded.errors ?? []).filter(headAttributable);
   // A PR that adds a config key only its own (newer) schema knows is rejected by

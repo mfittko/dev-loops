@@ -107,6 +107,8 @@ export async function applyHandoff({ repo, pr, assign, requestReview }: Handoff,
 type Seams = Pick<HandoffDeps, "config" | "repoRoot" | "run" | "readFile">;
 
 async function operate(options: OfferOptions, { env, ghCommand, cwd, repoRoot = cwd ?? process.cwd(), run = (cmd, args, childEnv = env) => runChild(cmd, args, childEnv), config, readFile }: CommandContext & Seams) { // spawn-timeout:allow the starts of this command are unchanged
+  // Loaded before the apply branch, so a broken file refuses the write too.
+  const settings = config !== undefined ? config : (await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) })).config;
   // Apply mode: operator confirmed an assignee/reviewer.
   if (options.assign.length > 0 || options.requestReview.length > 0) {
     return applyHandoff(
@@ -118,7 +120,7 @@ async function operate(options: OfferOptions, { env, ghCommand, cwd, repoRoot = 
   // Offer mode: resolve + print candidates, assign nobody.
   const offer = await resolveHandoffCandidates(
     { repo: options.repo, pr: options.pr, changedFiles: options.changedFiles, prAuthor: options.prAuthor ?? null },
-    { config: config !== undefined ? config : (await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) })).config, repoRoot, run, ghCommand, readFile },
+    { config: settings, repoRoot, run, ghCommand, readFile },
   );
   return { ...offer, mode: "offer" };
 }

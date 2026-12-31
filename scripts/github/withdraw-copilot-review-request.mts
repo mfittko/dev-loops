@@ -233,6 +233,8 @@ async function collectState(args: Args, { env, runChild }: { env: NodeJS.Process
 }
 
 async function main(args: Args, { env = process.env, runChild = defaultRunChild, checkpointDir, delayImpl = delay, repoRoot = process.cwd() }: MainDeps = {}): Promise<Result> {
+  // Loaded before any write, so a broken file refuses on the current-head path too.
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
   const state = await collectState(args, { env, runChild });
 
   if (!state.copilotRequested) {
@@ -277,7 +279,7 @@ async function main(args: Args, { env = process.env, runChild = defaultRunChild,
       };
     }
     deltaClassification = await classifyDeltaSinceLastReview(
-      { repo: args.repo, base: lastReviewedHeadSha, head: state.currentHeadSha, rules: resolveClassifyRules((await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) })).config) },
+      { repo: args.repo, base: lastReviewedHeadSha, head: state.currentHeadSha, rules: resolveClassifyRules(config) },
       { env, runChild },
     );
     if (!deltaClassification.carryForward) {

@@ -1009,6 +1009,8 @@ async function amendFindingText(options: LogOptions, repoRoot: string) {
 }
 
 export async function writeGateFindingsLog(options: LogOptions, { repoRoot = process.cwd() } = {}): Promise<{ ok: boolean; path: string; log: Json; originalPath?: string; warning?: string; retainedRound?: string }> {
+  // Loaded before any write: an inline round reaches the ledger without another load.
+  await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
   if (options.amendText !== undefined) return amendFindingText(options, repoRoot);
   // The ledger write resolves against repoRoot (process.cwd() on the CLI), so the guard does too.
   if (options.tmpRoot) assertTmpRootOutsideLinkedWorktree(path.resolve(repoRoot, options.tmpRoot), repoRoot);

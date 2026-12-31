@@ -562,6 +562,21 @@ describe("withdraw-copilot-review-request", () => {
       });
     });
 
+    it("refuses a broken settings file before the removal when the review is on the current head", async () => {
+      const repoRoot = await mkdtemp(path.join(os.tmpdir(), "withdraw-broken-"));
+      try {
+        await writeFile(path.join(repoRoot, ".devloops"), "gates: [", "utf8");
+        const gh = ghStub({ copilotRequested: true, reviews: SUBMITTED_COPILOT_REVIEW, threads: [] });
+        await assert.rejects(
+          main({ repo: "o/n", pr: 10 }, { env: {}, repoRoot, runChild: gh.runChild }),
+          (error) => error.code === "config_load_failed",
+        );
+        assert.ok(!gh.calls.some((argv) => argv.includes("DELETE")), "must not remove the reviewer");
+      } finally {
+        await rm(repoRoot, { recursive: true, force: true });
+      }
+    });
+
     it("withdraws when the target repo's classify config maps the changed extension to docs", async () => {
       await withTempCheckpointDir(async (checkpointDir) => {
         const repoRoot = await mkdtemp(path.join(os.tmpdir(), "withdraw-classify-"));
