@@ -1,7 +1,5 @@
-// Canonical gate vocabulary — the single source of truth for gate names shared
-// across the gate-review tooling. Imported by write-gate-context.mjs (artifact
-// gate validation) and verify-briefing-prefixes.mjs (wrong-gate scope check) so
-// the two can never drift.
+// Script-side gate name, verdict and head SHA normalizers, and the gate
+// constants derived from the gate table (@dev-loops/core/loop/gates).
 //
 // The vocabulary is TIERED, not flat, so "gate" implies gating. The
 // discriminator is one question: DOES IT BLOCK A LIFECYCLE TRANSITION?

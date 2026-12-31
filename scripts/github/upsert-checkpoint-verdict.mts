@@ -2263,7 +2263,6 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
   let coordination: any = null;
   let canonicalHeadSha: string = options.headSha;
   let draftGateConfig: any = null;
-  let preApprovalCap = 0;
   let preApprovalGateConfig: any = null;
   // The post-time fan-out enforcement descriptor (buildFanoutEnforcement's
   // result) captured from enforcePostTimeFanoutMode, so the durable-ledger
@@ -2430,7 +2429,6 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
       canonicalHeadSha = options.headSha;
     }
     draftGateConfig = resolveGateConfig(config, "draft");
-    preApprovalCap = resolveGateConfig(config, "preApproval").maxReviewRounds;
     if (!convergedInput) {
       canonicalHeadSha = resolveRequestedHeadSha(options.headSha, evidence.currentHeadSha);
     }

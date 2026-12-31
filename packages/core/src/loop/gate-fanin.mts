@@ -44,7 +44,7 @@ import {
   resolveFindingFile,
 } from "./finding.mts";
 import type { Finding } from "./finding.mts";
-import { GATES, LIFECYCLE_GATES, gateRow, type LifecycleGate } from "./gates.mts";
+import { GATES, GATE_VERDICTS, LIFECYCLE_GATES, gateRow, type LifecycleGate } from "./gates.mts";
 
 // Findings are parsed agent JSON, so every field is optional and checked where it is read.
 type FindingRecord = Partial<Finding> & { reportedSeverity?: string; angle?: string; line?: number };
@@ -1380,11 +1380,11 @@ export function isFullyJudged(findings: unknown) {
  * judge disposition. A round with no judged finding or a partly judged ledger
  * keeps the fan-in verdict unless an act item is open (fail closed: an unjudged
  * finding never drops out), and `blocked` is never lowered.
- * @param {"clean"|"findings_present"|"blocked"} overallVerdict
+ * @param {(typeof GATE_VERDICTS)[number]} overallVerdict
  * @param {unknown} findings
- * @returns {"clean"|"findings_present"|"blocked"}
+ * @returns {(typeof GATE_VERDICTS)[number]}
  */
-export function composeReviewVerdict(overallVerdict: "clean" | "findings_present" | "blocked", findings: unknown) {
+export function composeReviewVerdict(overallVerdict: (typeof GATE_VERDICTS)[number], findings: unknown) {
   const list = Array.isArray(findings) ? findings : [];
   if (overallVerdict === "blocked") return overallVerdict;
   if (listOpenActItems(list).length > 0) return "findings_present";

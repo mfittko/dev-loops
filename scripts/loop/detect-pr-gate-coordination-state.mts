@@ -2012,7 +2012,7 @@ export async function detectPrGateCoordinationState(options: DetectTarget, baseR
   const isDraft = context.prData?.isDraft;
   const gate = isDraft ? "draft_gate" : "pre_approval_gate";
   const review = { repo: context.repo, pr: context.pr, gate, headSha: context.currentHeadSha, operatorFocusFile };
-  const cap = (isDraft ? draftGateConfig : preApprovalGateConfig).maxReviewRounds ?? 0;
+  const cap = resolveGateConfig(config, gatePolicyKey(gate)).maxReviewRounds ?? 0;
   let capBrakesError: any = null;
   let capBrakesUnread = false;
   // With no boolean isDraft the gate is unknown, so the round facts are not read.

@@ -27,7 +27,7 @@
 import { resolveReviewerRole, resolveRoleModel } from "../config/role-routing.mts";
 import { resolveGateAngleContract, resolveGateAngles } from "./gate-dispatch-policy.mts";
 import { GATE_CONFIG_KEY } from "./gate-fanin.mts";
-import { GATE_NAMES, type GateName } from "./gates.mts";
+import { GATE_NAMES, LIFECYCLE_SETTINGS_KEYS, type GateName } from "./gates.mts";
 
 type DevLoopConfig = Parameters<typeof resolveGateAngles>[0];
 
@@ -62,10 +62,7 @@ export function resolveOperationAnglePool(config: DevLoopConfig | undefined, ope
     throw new Error(`Unknown review operation: ${JSON.stringify(operation)} (expected one of ${REVIEW_OPERATIONS.join(", ")})`);
   }
   if (operation === "review") {
-    return [...new Set([
-      ...(resolveGateAngles(config, "draft") ?? []),
-      ...(resolveGateAngles(config, "preApproval") ?? []),
-    ])];
+    return [...new Set(LIFECYCLE_SETTINGS_KEYS.flatMap((key) => resolveGateAngles(config, key) ?? []))];
   }
   // REVIEW_OPERATIONS is checked above, and "review" returned.
   return resolveGateAngleContract(config, OPERATION_GATE_KEY[operation as keyof typeof OPERATION_GATE_KEY]).pool ?? [];

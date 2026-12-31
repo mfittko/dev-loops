@@ -96,8 +96,7 @@ test("buildFindingMarker / parseFindingMarker round-trip: a legacy-spelled sever
 });
 
 // #1846: the explicit operator-visibility signal round-trips through the
-// marker's `ov=1` field — absent/false renders no field at all (the
-// conservative default `isDeferredAtRound` treats as NOT operator visible).
+// marker's `ov=1` field — absent/false renders no field at all.
 test("buildFindingMarker / parseFindingMarker round-trip: operatorVisible", () => {
   const visible = buildFindingMarker({ fp: "0123456789abcdef", severity: "low", angle: "naming", round: 1, operatorVisible: true });
   assert.match(visible, / ov=1( |-->)/);
