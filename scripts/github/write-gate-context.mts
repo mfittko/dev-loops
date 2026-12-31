@@ -2448,7 +2448,7 @@ async function writeGateContextBody(options: GateContextOptions, { repoRoot = pr
   // idempotent same-bytes rerun never reaches the byte-differ branch. An
   // unreadable existing prefix (bytes cannot be compared) stays ADVISORY
   // (warn) rather than refused, since it cannot be proven to differ.
-  const retireCommand = `node scripts/github/retire-gate-round.mts --gate ${options.gate} --head-sha <full sha> --reason "<why>" [--findings-dir <round artifacts dir>] [--repo <owner/name> --pr <N> | --no-findings-artifacts]`;
+  const retireCommand = `dev-loops-run --repo-root <checkout> scripts/github/retire-gate-round.mjs --gate ${options.gate} --head-sha <full sha> --reason "<why>" [--findings-dir <round artifacts dir>] [--repo <owner/name> --pr <N> | --no-findings-artifacts]`;
   let existingBytes = null as Buffer | null;
   let readError = null as ErrorLike | null;
   try {

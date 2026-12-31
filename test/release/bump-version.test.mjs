@@ -755,7 +755,7 @@ test("bump-version CLI: a missing version exits 2 with the usage line, and a wro
   const script = fileURLToPath(new URL("../../scripts/release/bump-version.mts", import.meta.url));
   const none = spawnSync(process.execPath, [script], { encoding: "utf8" });
   assert.equal(none.status, 2);
-  assert.match(none.stderr, /Usage: node scripts\/release\/bump-version\.mjs/);
+  assert.match(none.stderr, /Usage: node scripts\/release\/bump-version\.mts/);
   // An empty root: a run that reaches the bump exits 1 on the missing CHANGELOG.
   const root = mkdtempSync(path.join(tmpdir(), "bump-jq-"));
   try {

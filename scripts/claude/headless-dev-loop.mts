@@ -36,7 +36,7 @@ import {
 } from "@dev-loops/core/claude/headless-entry";
 import { releaseRunClaimsOnExit } from "../loop/_pr-runner-coordination.mts";
 
-const USAGE = "node scripts/claude/headless-dev-loop.mjs [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]";
+const USAGE = "node scripts/claude/headless-dev-loop.mts [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]";
 
 interface Args extends OutputOptions {
   dryRun: boolean;

@@ -436,7 +436,7 @@ export function bumpVersion({ repoRoot, version, stage = true, silent = false, r
   return { ok: true, version, surfaces, staged: stagedPaths };
 }
 
-const USAGE = "Usage: node scripts/release/bump-version.mjs <target-version> [--repo-root <path>] [--jq <filter>] [--silent]";
+const USAGE = "Usage: node scripts/release/bump-version.mts <target-version> [--repo-root <path>] [--jq <filter>] [--silent]";
 
 interface Args extends OutputOptions {
   version: string;

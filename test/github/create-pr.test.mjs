@@ -1386,6 +1386,7 @@ test("create-pr --help documents draft-only behavior, default self-assign, and -
   assert.match(result.stdout, /rejects `--ready` before invoking `gh`/i);
   assert.match(result.stdout, /Run `scripts\/github\/ready-for-review\.mjs` later to leave draft state/);
   assert.match(result.stdout, /preserves the underlying `gh pr create` stdout, stderr, and exit code/i);
+  assert.match(result.stdout, /dev-loops-run --repo-root <checkout> scripts\/github\/create-pr\.mjs --repo owner\/repo/);
 });
 
 test("create-pr forwards args in order and preserves gh stdout on success", async () => {

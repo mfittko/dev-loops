@@ -298,7 +298,7 @@ test("bash-gate hook denies a raw gh pr create in the target repo (e2e)", () => 
   assert.equal(code, 0);
   assert.ok(json, "expected a structured decision");
   assert.equal(json.hookSpecificOutput.permissionDecision, "deny");
-  assert.match(json.hookSpecificOutput.permissionDecisionReason, /create-pr\.mjs/);
+  assert.match(json.hookSpecificOutput.permissionDecisionReason, /dev-loops-run --repo-root <checkout> cli\/index\.mjs pr create/);
 });
 
 test("bash-gate hook allows the create-pr.mjs wrapper (e2e)", () => {
