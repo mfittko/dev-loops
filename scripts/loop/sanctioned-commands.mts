@@ -110,7 +110,8 @@ export const SANCTIONED_COMMANDS = Object.freeze({
 // array of row objects, not path maps.
 const PATH_GROUP_KEYS = Object.freeze(
   Object.keys(SANCTIONED_COMMANDS).filter(
-    (k) => !Array.isArray(SANCTIONED_COMMANDS[k]),
+    // cast: `k` comes from Object.keys of the same map.
+    (k) => !Array.isArray(SANCTIONED_COMMANDS[k as keyof typeof SANCTIONED_COMMANDS]),
   ),
 );
 
@@ -125,9 +126,10 @@ const PATH_GROUP_KEYS = Object.freeze(
  * @returns {unknown[]} wrapper-path values (strings for a well-formed map)
  */
 export function listSanctionedWrapperPaths() {
-  const out = SANCTIONED_COMMANDS.rawGh.map((row) => row.wrapper);
+  const out: unknown[] = SANCTIONED_COMMANDS.rawGh.map((row: { wrapper: string }) => row.wrapper);
   for (const key of PATH_GROUP_KEYS) {
-    for (const value of Object.values(SANCTIONED_COMMANDS[key])) {
+    // cast: PATH_GROUP_KEYS holds keys of the map only.
+    for (const value of Object.values(SANCTIONED_COMMANDS[key as keyof typeof SANCTIONED_COMMANDS])) {
       out.push(value);
     }
   }

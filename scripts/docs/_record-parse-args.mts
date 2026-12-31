@@ -5,7 +5,8 @@ import util from "node:util";
 
 const { parseArgs } = util;
 util.parseArgs = (config) => {
-  appendFileSync(process.env.PARSE_ARGS_LOG, Object.keys(config?.options ?? {}).map((name) => `${name}\n`).join(""));
+  // cast: lint-command-usage sets PARSE_ARGS_LOG on every child that preloads this file.
+  appendFileSync(process.env.PARSE_ARGS_LOG!, Object.keys(config?.options ?? {}).map((name) => `${name}\n`).join(""));
   return parseArgs(config);
 };
 syncBuiltinESMExports();

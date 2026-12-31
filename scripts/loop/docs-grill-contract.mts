@@ -33,15 +33,13 @@ export const DOCS_GRILL_DISPOSITIONS = Object.freeze([
  * A coerced/invalid finding returns a structured invalid result rather than
  * throwing (the module's contract is a structured result, never an exception).
  *
- * @param {object} finding
- * @param {string} finding.kind - one of DOCS_GRILL_FINDING_KINDS
- * @param {boolean} [finding.docOnly] - true when only docs (no code/behavior) diverge
- * @param {boolean} [finding.fixableHere] - true when a doc-only fix is small enough for this branch
- * @returns {{ ok: boolean, disposition?: string, status: string, reason: string, invalid?: string[] }}
+ * `kind` is one of DOCS_GRILL_FINDING_KINDS, `docOnly` is true when only docs (no code/behavior) diverge,
+ * and `fixableHere` is true when a doc-only fix is small enough for this branch.
  */
-export function classifyDocsGrillFinding(finding = {}) {
+export function classifyDocsGrillFinding(finding: { kind?: unknown; docOnly?: unknown; fixableHere?: unknown } = {}) {
   if (!finding || typeof finding !== 'object') finding = {};
-  if (!DOCS_GRILL_FINDING_KINDS.includes(finding.kind)) {
+  // cast: a kind that is not one of the strings is in no list, so it is invalid here.
+  if (!DOCS_GRILL_FINDING_KINDS.includes(finding.kind as string)) {
     return {
       ok: false,
       status: 'invalid_finding',
