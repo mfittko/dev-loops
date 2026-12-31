@@ -62,6 +62,26 @@ test("copilot-first unassigned issue stops for clarification when readiness is m
   assert.equal(result.nextAction, "Issue #86 is not ready yet; ask focused clarification questions and stop.");
 });
 
+test("a ready issue with needs_confirmation asks for start confirmation when Copilot does not own it", () => {
+  const result = resolveBundle({
+    intent: DEV_LOOP_PUBLIC_INTENT.START_ON_ISSUE,
+    issue: 86,
+    currentState: {
+      target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86 },
+      ownership: DEV_LOOP_ACTOR.USER,
+      nextActor: DEV_LOOP_ACTOR.USER,
+      status: DEV_LOOP_STATUS.ACTIVE,
+      authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
+    },
+    issueLinkageResolution: "resolved_no_open_pr",
+    issueReadiness: DEV_LOOP_ISSUE_READINESS.READY,
+    targetPreference: DEV_LOOP_TARGET_PREFERENCE.PREFER_GITHUB_FIRST,
+  });
+
+  assert.equal(result.selectedGate, DEV_LOOP_GATE.ISSUE_INTAKE);
+  assert.equal(result.nextAction, "Authorize the next mutation: start the implementation of issue #86 now?");
+});
+
 test("clarification stops emit blocked contract trace classification", () => {
   const result = resolveBundle({
     intent: DEV_LOOP_PUBLIC_INTENT.START_ON_ISSUE,

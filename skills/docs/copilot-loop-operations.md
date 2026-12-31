@@ -83,15 +83,16 @@ If the work item is phase-like, ambiguous, or likely to shape more than one down
 
 If the issue text is too vague, stop and ask a short clarification question rather than guessing.
 
-### Step 3: Decide whether Copilot or Pi should act next
+### Step 3: Decide the next action
 
 Use this heuristic:
 
-#### Prefer Copilot when
+#### Start the implementation in this session when
 - there is a ready implementation issue with clear acceptance criteria
 - no PR exists yet for that issue
-- the user wants the repository's normal GitHub/Copilot path
 - the next step is “start work” rather than “finish this already-open PR right now”
+
+Follow Phase 4 of the [Issue Intake Procedure](issue-intake-procedure.md).
 
 #### Prefer Pi follow-up when
 - a PR already exists
@@ -115,7 +116,7 @@ Implement the issue as [Issue Intake Procedure](issue-intake-procedure.md) Phase
 
 ## PR description contract
 
-This section governs tracker-backed (Copilot-handoff) PRs; issue-less/plan-file-backed PRs are governed by merge precondition 7 in merge-preconditions.md instead.
+This section governs tracker-backed PRs; issue-less/plan-file-backed PRs are governed by merge precondition 7 in merge-preconditions.md instead.
 
 Author a detailed structured description ([Agent Instructions](../../AGENTS.md) when present, otherwise the [PR Body Skeleton](../dev-loop/templates/pr-body.md)). At minimum include change summary, scope/context, explicit acceptance criteria, explicit definition of done (`pr create` renders both sections from the issue matrix), explicit non-goals, and `Closes #N` (or `Fixes #N`, or a `Refs #N [slice: <id>]` line for a slice PR) for the linked issue.
 

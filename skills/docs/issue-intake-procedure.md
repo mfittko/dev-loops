@@ -111,6 +111,9 @@ Preflight verdicts:
 - detect an existing linked PR with the deterministic linked-PR helper:
   `node <dev-loops-package-root>/scripts/github/detect-linked-issue-pr.mjs --repo <resolved-repo> --issue <number>`
 - treat the helper output as authoritative for linked-PR detection/selection
+- on `issue_intake`, ask the operator before implementation starts in these two situations (on `local_implementation`, startup continues as usual):
+  - The issue is assigned to Copilot and has no linked PR: ask the operator to remove the assignment, or to start again when the PR exists.
+  - An earlier linked PR was closed without a merge (`hasPriorClosedUnmergedPr` of `detect-linked-issue-pr.mjs`): ask the operator before new work starts.
 - <!-- rule: INTAKE-LINKED-PR-HELPER-DELEGATION --> `INTAKE-LINKED-PR-HELPER-DELEGATION`: Agents MUST NOT re-implement linked-event query behavior, pagination, repo filtering, or tie-break logic, and MUST NOT rely only on PR title/body containing a literal issue number.
 - treat an open linked PR as the active implementation for this issue
 - once an open linked PR exists, attach follow-up work to it per `FACADE-LINKED-PR-SINGLE-ARTIFACT` (owned in [Public Dev Loop Contract](public-dev-loop-contract.md)) for the `issue_intake` strategy
@@ -201,8 +204,3 @@ node <dev-loops-package-root>/scripts/github/merge-pr.mjs --repo <resolved-repo>
 ```
 
 Pass the operator focus file of the PR's gate rounds, when one exists, to both the `--check` run and the merge. The deferral follow-up then skips each finding the operator rejected (ADR 4242).
-
-Ask the operator in these two situations on `issue_intake`. On `local_implementation`, startup continues as usual.
-
-- The issue is assigned to Copilot and has no linked PR: ask the operator to remove the assignment, or to start again when the PR exists.
-- An earlier linked PR was closed without a merge (`hasPriorClosedUnmergedPr` of `detect-linked-issue-pr.mjs`): ask the operator before new work starts.

@@ -522,22 +522,21 @@ function isCopilotFirstIssueFlow(canonicalState: CanonicalState) {
   return canonicalState.target.kind === DEV_LOOP_TARGET_KIND.ISSUE && canonicalState.ownership === DEV_LOOP_ACTOR.COPILOT;
 }
 
-/** The route kind and next action of an issue without a linked PR; only a Copilot-owned issue reads readiness and authorization. */
+/** The route kind and next action of an issue without a linked PR; only a Copilot-owned issue stops for clarification. */
 function resolveIssueIntakeStep(canonicalState: CanonicalState, issueReadiness: string | null) {
   const { issue } = canonicalState.target;
-  if (isCopilotFirstIssueFlow(canonicalState)) {
-    if (issueReadiness === DEV_LOOP_ISSUE_READINESS.NEEDS_CLARIFICATION) {
+  if (issueReadiness === DEV_LOOP_ISSUE_READINESS.NEEDS_CLARIFICATION) {
+    if (isCopilotFirstIssueFlow(canonicalState)) {
       return {
         routeKind: DEV_LOOP_ROUTE_KIND.STOP,
         nextAction: `Issue #${issue} is not ready yet; ask focused clarification questions and stop.`,
       };
     }
-    if (canonicalState.authorization === DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION) {
-      return {
-        routeKind: DEV_LOOP_ROUTE_KIND.ROUTE,
-        nextAction: `Authorize the next mutation: start the implementation of issue #${issue} now?`,
-      };
-    }
+  } else if (canonicalState.authorization === DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION) {
+    return {
+      routeKind: DEV_LOOP_ROUTE_KIND.ROUTE,
+      nextAction: `Authorize the next mutation: start the implementation of issue #${issue} now?`,
+    };
   }
   return {
     routeKind: DEV_LOOP_ROUTE_KIND.ROUTE,

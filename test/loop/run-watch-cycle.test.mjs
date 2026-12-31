@@ -565,10 +565,17 @@ test("runWatchCycle starts the review wait and reads no run while a coding agent
     }],
   });
 
-  const result = await runWatchCycle(
-    { repo: "owner/repo", pr: 17 },
-    {
+  let stdout = "";
+  const exitCodeBefore = process.exitCode;
+  const cwdBefore = process.cwd();
+  try {
+    // runCli passes no cwd seam, so the lease lands under the process cwd.
+    process.chdir(isolatedCheckout);
+    await runCli(["--repo", "owner/repo", "--pr", "17"], {
       env,
+      stdout: { write(chunk) { stdout += chunk; } },
+      stderr: { write() {} },
+      loadTrustConfig: () => ({}),
       runChild,
       runHandoffImpl: capPinnedHandoff,
       watchCopilotReviewImpl: async (options) => {
@@ -584,8 +591,12 @@ test("runWatchCycle starts the review wait and reads no run while a coding agent
           newIssueComments: [],
         };
       },
-    },
-  );
+    });
+  } finally {
+    process.chdir(cwdBefore);
+    process.exitCode = exitCodeBefore ?? 0;
+  }
+  const result = JSON.parse(stdout);
 
   assert.equal(result.handoffAction, "watch");
   assert.equal("sessionActivity" in result, false);

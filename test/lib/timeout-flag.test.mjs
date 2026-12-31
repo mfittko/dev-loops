@@ -9,7 +9,8 @@ describe("removed --timeout-ms alias", () => {
     "probe-ci-status.mjs": ["scripts/github/probe-ci-status.mjs", ["--repo", "o/r", "--pr", "1"]],
     "probe-copilot-review.mjs": ["scripts/github/probe-copilot-review.mjs", ["--repo", "o/r", "--pr", "1"]],
     "wait-pr-checks.mjs": ["scripts/github/wait-pr-checks.mjs", ["--repo", "o/r", "--pr", "1"]],
-    "wait-for-gate-units.mjs": ["scripts/loop/wait-for-gate-units.mjs", ["--emit-plan", "a", "--tmp-root", "t"]],  };
+    "wait-for-gate-units.mjs": ["scripts/loop/wait-for-gate-units.mjs", ["--emit-plan", "a", "--tmp-root", "t"]],
+  };
   for (const [name, [script, base]] of Object.entries(scripts)) {
     test(`${name} rejects --timeout-ms as an unknown argument`, () => {
       const result = spawnSync(process.execPath, [path.resolve(script), ...base, "--timeout-ms", "1000"], { encoding: "utf8" });

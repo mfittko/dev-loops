@@ -14,7 +14,7 @@ A dev loop takes a GitHub issue through seven lifecycle phases — from intake t
 |---|---|
 | `issue_intake` | Normalize the issue, confirm scope, detect linked PRs |
 | `refinement` | Elaborate the spec, run a bounded audit, harden acceptance criteria |
-| `implementation` | Build the accepted scope on a feature branch or via Copilot |
+| `implementation` | Build the accepted scope on a feature branch and open a draft PR |
 | `draft_gate` | Gate review at the draft→ready boundary before marking the PR ready |
 | `feedback_resolution` | Fix, reply to, and resolve review threads on GitHub |
 | `pre_approval_gate` | Final gate review: verify evidence, CI, and unresolved threads |
