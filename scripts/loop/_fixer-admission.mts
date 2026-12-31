@@ -69,6 +69,7 @@ export async function admitFixerSources<A extends { parsed: Json }, R>(
   const badCluster = guardFile ? guardParsed.find((f: Json) => f.clusterSeverities !== undefined && !(Array.isArray(f.clusterSeverities) && f.clusterSeverities.length > 0 && f.clusterSeverities.every((s: Json) => VALID_SEVERITIES.has(s)))) : undefined;
   if (badCluster) throw new WorkOrderRefusal("invalid_cluster_severities", `invalid_cluster_severities: act item ${JSON.stringify(badCluster.summary)} has clusterSeverities that is not a non-empty array of known severities; re-run judge-pass to regenerate the act list`);
   const actSeverities: Json[] = guardFile ? guardParsed.flatMap((f: Json) => (Array.isArray(f.clusterSeverities) && f.clusterSeverities.length > 0 ? f.clusterSeverities : [f.severity])) : [];
+  // cast: isActItem admits only string severities, and each clusterSeverities member is checked against VALID_SEVERITIES.
   const lowNitOnly = actSeverities.every((s) => ["low", "nit"].includes(normalizeSeverity(s) as string));
   return { guardFile, guardParsed, actSeverities, lowNitOnly, ciActRead, ciActParsed };
 }
