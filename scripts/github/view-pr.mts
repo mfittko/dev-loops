@@ -23,7 +23,7 @@ Required:
 Optional:
   --json <fields>               Comma-separated gh pr view field list
                                 (default: ${DEFAULT_FIELDS})
-                                Any other field is refused with the list of the available ones.
+                                A field that the command cannot read is refused with the list of the available ones.
 Output (stdout, JSON):
   { "ok": true, "pr": { <requested fields> } }
 Error output (stderr, JSON):

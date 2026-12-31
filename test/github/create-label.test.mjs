@@ -10,6 +10,7 @@ test("parseCreateLabelCliArgs defaults the color to d73a4a when --color is absen
   assert.equal(parseCreateLabelCliArgs(["--repo", "o/n", "--name", "x"]).color, "d73a4a");
   assert.equal(parseCreateLabelCliArgs(["--repo", "o/n", "--name", "x", "--color", "  "]).color, "d73a4a");
   assert.equal(parseCreateLabelCliArgs(["--repo", "o/n", "--name", "x", "--color", "00ff00"]).color, "00ff00");
+  assert.equal(parseCreateLabelCliArgs(["--repo", "o/n", "--name", "x", "--color", "#00ff00"]).color, "00ff00");
 });
 
 // #3796: --name is restricted to workflow.labelAllowlist.

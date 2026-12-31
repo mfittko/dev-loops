@@ -8,7 +8,7 @@ import { allNodes, type RepoTarget } from "./rest-reads.ts";
 const ROLLUP = "statusCheckRollup";
 
 /** True for a field that `getPullRequest` reads. */
-export const isPrViewField = (name: string): boolean =>
+const isPrViewField = (name: string): boolean =>
   name === ROLLUP || Object.hasOwn(PR_FIELDS, name) || Object.hasOwn(PAGED_FIELDS, name);
 
 function refuseUnknownFields(fields: string[]): void {

@@ -67,7 +67,7 @@ export function parseCreateLabelCliArgs(argv: string[]): LabelOptions {
   } catch (error) {
     throw parseError(error instanceof Error ? error.message : String(error));
   }
-  const color = values.color?.trim() || "d73a4a";
+  const color = values.color?.trim().replace(/^#/, "") || "d73a4a";
   const description = values.description || undefined;
   return {
     help: false,

@@ -201,6 +201,16 @@ test("a lost answer of the request counts as requested only when the read-back l
   assert.equal(result.status, "requested");
   assert.equal(calls.filter(isCopilotRequestCall).length, 1);
   await assert.rejects(() => lost("[]"), /Something went wrong\. Read the requested reviewers of owner\/repo#17 before a retry/);
+
+  // An error review that was on the head before the request is no proof of the request.
+  const oldReview = { nodes: [{ author: { login: "copilot-pull-request-reviewer" }, commit: { oid: "newsha" } }] };
+  await assert.rejects(() => runInProcess(["--repo", "owner/repo", "--pr", "17"], [
+    { assertArgs: REQUESTED_REVIEWERS_ARGS, stdout: '{"users":[],"teams":[]}\n' },
+    { assertArgs: PR_VIEW_ARGS, stdout: `{"headRefOid":"newsha","reviews":[${lingeringErrorReview}]}\n` },
+    { assertArgs: REQUEST_COPILOT_ARGS, exitCode: 1, stderr: "Something went wrong\n" },
+    { assertArgs: REQUESTED_REVIEWERS_ARGS, stdout: '{"users":[],"teams":[]}\n' },
+    { assertArgs: ["api", "graphql"], stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewRequests: { nodes: [] }, reviews: oldReview } } } }) },
+  ]), /Something went wrong\. Read the requested reviewers of owner\/repo#17 before a retry/);
 });
 
 test("a lost answer of the request counts as requested when a review request is only observable via GraphQL", async () => {
