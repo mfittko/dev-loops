@@ -17,6 +17,8 @@ import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { resolveCopilotReviewRequestStatus } from "./_copilot-review-request-status.mts";
 import { readRequestNotObservable } from "./_unobservable-review-request-record.mts";
 import { resolveCurrentHeadBodyFeedback } from "../github/_copilot-body-disposition.mts";
+import { resolveDraftGateResetMs } from "../github/_round-ledger.mts";
+import { NOT_READ } from "@dev-loops/core/loop/pr-gate-coordination";
 
 interface Target {
   repo: string;
@@ -98,6 +100,7 @@ async function fetchCurrentHeadCiEvidence({ repo, headSha, prVisibleCheckNames }
   }).overallStatus;
   return {
     status: mergedStatus,
+    readFailed: !checkRuns.ok || !statuses.ok,
     observedZeroSuitesAndStatuses: checkRunsCount === 0 && statusesCount === 0,
     failureDetails: checkRunsSignal?.failureDetails ?? [],
     excludedFailureDetails: [
@@ -135,6 +138,111 @@ function normalizeMergeEnum(value: unknown) {
   return normalized.length > 0 ? normalized : null;
 }
 
+interface FactsTarget extends Target {
+  /** The pull request payload of the caller: head, state, reviews and check rollup. */
+  prData: any;
+  /** Round reset that the caller resolved (null: none); absent, it is resolved here. */
+  draftGateResetAtMs?: number | null;
+  /** Threads that the caller already read; absent, they are read here. */
+  parsedThreads?: ReturnType<typeof parseReviewThreads>;
+  /** A requested-reviewers answer that the caller already read. */
+  copilotRequested?: boolean;
+}
+
+interface OptionalReads {
+  /** "keep_rollup": a second CI read that fails or throws counts as not read. */
+  currentHeadCi?: boolean | "keep_rollup";
+  requestNotObservable?: { repoRoot: string; checkpointDir?: string; baseOnlyMerge?: unknown };
+}
+
+/** The Copilot facts of one PR head, as the input of buildSnapshotFromPrFacts. */
+export async function readCopilotFacts(
+  { repo, pr, prData, draftGateResetAtMs, parsedThreads, copilotRequested }: FactsTarget,
+  reads: OptionalReads,
+  runtime: Partial<Seams> & { cwd?: string },
+) {
+  const headSha = typeof prData?.headRefOid === "string" && prData.headRefOid.trim().length > 0
+    ? prData.headRefOid.trim()
+    : null;
+  let reviewSummary = summarizeCopilotReviews(prData?.reviews, { headSha, draftGateResetAtMs });
+  // A draft_gate that passed again on another head resets every review fact. A failed gate read is no reset.
+  if (draftGateResetAtMs === undefined && reviewSummary.copilotReviewPresent) {
+    // cast: the gate-comment reader uses env, ghCommand and runChild only.
+    const resetAtMs = await resolveDraftGateResetMs({ repo, pr, currentHeadSha: headSha }, runtime as Parameters<typeof resolveDraftGateResetMs>[1]);
+    if (resetAtMs != null) reviewSummary = summarizeCopilotReviews(prData.reviews, { headSha, draftGateResetAtMs: resetAtMs });
+  }
+  const copilotReviewRequestStatus = await resolveCopilotReviewRequestStatus(
+    { repo, pr, reviewSummary, copilotRequested },
+    runtime,
+  );
+  let threads = parsedThreads;
+  if (!threads) {
+    try {
+      threads = parseReviewThreads(await fetchGithubReviewThreadsPayload({ repo, pr }, runtime));
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`Could not determine review-thread state: ${detail}`);
+    }
+  }
+  // Without a second read, buildSnapshotFromPrFacts derives CI from the rollup of the payload.
+  let currentHeadCi: { ciStatus?: string; failureDetails?: string[]; excludedFailureDetails?: string[] } = {};
+  if (reads.currentHeadCi && headSha !== null
+    // The loop's own gate-evidence check is excluded from the rollup status.
+    && deriveLoopCiStatusFromRollup(prData.statusCheckRollup).status === "success"
+    && hasSubmittedCopilotReviewOffCurrentHead(reviewSummary, headSha)) {
+    const keepRollup = reads.currentHeadCi === "keep_rollup";
+    let refreshed: Awaited<ReturnType<typeof fetchCurrentHeadCiEvidence>> = null;
+    try {
+      refreshed = await fetchCurrentHeadCiEvidence(
+        { repo, headSha, prVisibleCheckNames: extractPrVisibleCheckNames(prData.statusCheckRollup) },
+        // cast: the CI reader uses env and runChild only.
+        runtime as Seams,
+      );
+    } catch (error) {
+      if (!keepRollup) throw error;
+    }
+    // A failed provider with no status from the other one is no read; a status that the other one reports stands.
+    if (!keepRollup || (refreshed && !(refreshed.readFailed && refreshed.status === "none"))) {
+      currentHeadCi = {
+        ciStatus: refreshed?.status ?? "none",
+        failureDetails: refreshed?.failureDetails ?? [],
+        excludedFailureDetails: refreshed?.excludedFailureDetails ?? [],
+      };
+    }
+  }
+  // A trusted copilot-body-disposition record clears the body finding.
+  const bodyFeedback = await resolveCurrentHeadBodyFeedback(
+    // cast: a payload without a head gives null, which the resolver refuses or ignores.
+    { repo, pr, headSha: headSha as string, reviewSummary, reviewThreads: threads.threads },
+    runtime,
+  );
+  const unobservable = reads.requestNotObservable;
+  const baseRefName = typeof prData?.baseRefName === "string" ? prData.baseRefName.trim() : "";
+  const facts = {
+    prData,
+    prNumber: pr,
+    copilotReviewRequestStatus,
+    copilotReviewPresent: reviewSummary.copilotReviewPresent,
+    copilotReviewOnCurrentHead: reviewSummary.hasSubmittedReviewOnCurrentHead,
+    unresolvedThreadCount: threads.summary.unresolvedThreads,
+    actionableThreadCount: threads.summary.actionableThreads,
+    copilotReviewRoundCount: reviewSummary.completedCopilotReviewRounds,
+    copilotErrorReviewCountOnCurrentHead: reviewSummary.errorReviewCountOnCurrentHead,
+    lastCopilotRoundMaxSignal: classifyReviewThreadsSignal(threads, isCopilotLogin),
+    ...currentHeadCi,
+    copilotBodyFeedbackUnresolved: bodyFeedback.copilotBodyFeedbackUnresolved,
+    copilotPriorHeadBodyFeedbackUnresolved: bodyFeedback.copilotPriorHeadBodyFeedbackUnresolved,
+    copilotRequestNotObservable: unobservable
+      ? await readRequestNotObservable(
+        { repo, pr, headSha, baseRef: baseRefName ? `origin/${baseRefName}` : null, repoRoot: unobservable.repoRoot },
+        // cast: the record reader is untyped; its defaults alone do not name these keys.
+        { checkpointDir: unobservable.checkpointDir, ...(unobservable.baseOnlyMerge ? { baseOnlyMerge: unobservable.baseOnlyMerge } : {}) } as Parameters<typeof readRequestNotObservable>[1],
+      )
+      : NOT_READ,
+  };
+  return { facts, reviewSummary, skippedUntrusted: threads.skippedUntrusted, bodyFeedback };
+}
+
 export async function autoDetectSnapshot(
   { repo, pr, draftGateResetAtMs, checkpointDir }: Target & { draftGateResetAtMs?: number | null; checkpointDir?: string },
   { env = process.env, ghCommand = "gh", runChild = defaultRunChild, cwd }: Partial<Seams> & { cwd?: string } = {},
@@ -157,76 +265,12 @@ export async function autoDetectSnapshot(
   const prHeadSha = typeof prData.headRefOid === "string" && prData.headRefOid.trim().length > 0
     ? prData.headRefOid.trim()
     : null;
-  const reviewSummary = summarizeCopilotReviews(prData.reviews, { headSha: prHeadSha, draftGateResetAtMs });
-  // Exclude the loop's own gate-evidence check: its conclusion is derived
-  // from the loop's own progress, so it must never block the pre_approval step
-  // that would turn it green.
-  const fallbackDerivation = deriveLoopCiStatusFromRollup(prData.statusCheckRollup);
-  const fallbackCiStatus = fallbackDerivation.status;
-  const copilotReviewRequestStatus = await resolveCopilotReviewRequestStatus(
-    { repo, pr, reviewSummary },
-    { env, runChild },
+  const { facts, skippedUntrusted } = await readCopilotFacts(
+    { repo, pr, prData, draftGateResetAtMs },
+    { currentHeadCi: true, requestNotObservable: { repoRoot: cwd ?? resolveRepoRoot(process.cwd()), checkpointDir } },
+    { env, ghCommand, runChild, cwd },
   );
-  let unresolvedThreadCount = 0;
-  let actionableThreadCount = 0;
-  let lastCopilotRoundMaxSignal = null;
-  let reviewThreads = [];
-  let skippedUntrusted = [];
-  try {
-    const threadsPayload = await fetchGithubReviewThreadsPayload({ repo, pr }, { env, ghCommand, runChild });
-    const parsed = parseReviewThreads(threadsPayload);
-    unresolvedThreadCount = parsed.summary.unresolvedThreads;
-    actionableThreadCount = parsed.summary.actionableThreads;
-    reviewThreads = parsed.threads;
-    skippedUntrusted = parsed.skippedUntrusted;
-    lastCopilotRoundMaxSignal = classifyReviewThreadsSignal(parsed, isCopilotLogin);
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(`Could not determine review-thread state: ${detail}`);
-  }
-  const shouldRefreshCurrentHeadCi =
-    prHeadSha !== null
-    && fallbackCiStatus === "success"
-    && hasSubmittedCopilotReviewOffCurrentHead(reviewSummary, prHeadSha);
-  const prVisibleCheckNames = extractPrVisibleCheckNames(prData.statusCheckRollup);
-  let currentHeadCiStatus = fallbackCiStatus;
-  let failureDetails: NonNullable<Awaited<ReturnType<typeof fetchCurrentHeadCiEvidence>>>["failureDetails"] = [];
-  let excludedFailureDetails = fallbackDerivation.excludedFailureDetails;
-  if (shouldRefreshCurrentHeadCi) {
-    const refreshed = await fetchCurrentHeadCiEvidence({ repo, headSha: prHeadSha, prVisibleCheckNames }, { env, ghCommand, runChild });
-    currentHeadCiStatus = refreshed?.status ?? "none";
-    failureDetails = refreshed?.failureDetails ?? [];
-    excludedFailureDetails = refreshed?.excludedFailureDetails ?? [];
-  }
-  // Shared with detect-pr-gate-coordination-state.mjs and the request tool: a
-  // trusted copilot-body-disposition record clears the body finding.
-  const bodyFeedback = await resolveCurrentHeadBodyFeedback(
-    // cast: a payload without a head gives null, which the resolver refuses or ignores as before.
-    { repo, pr, headSha: prHeadSha as string, reviewSummary, reviewThreads },
-    { env, runChild, cwd },
-  );
-  const snapshot = buildSnapshotFromPrFacts({
-    prData,
-    prNumber: pr,
-    copilotReviewRequestStatus,
-    copilotReviewPresent: reviewSummary.copilotReviewPresent,
-    copilotReviewOnCurrentHead: reviewSummary.hasSubmittedReviewOnCurrentHead,
-    unresolvedThreadCount,
-    actionableThreadCount,
-    copilotReviewRoundCount: reviewSummary.completedCopilotReviewRounds,
-    copilotErrorReviewCountOnCurrentHead: reviewSummary.errorReviewCountOnCurrentHead,
-    lastCopilotRoundMaxSignal,
-    ciStatus: currentHeadCiStatus,
-    failureDetails,
-    excludedFailureDetails,
-    copilotBodyFeedbackUnresolved: bodyFeedback.copilotBodyFeedbackUnresolved,
-    copilotPriorHeadBodyFeedbackUnresolved: bodyFeedback.copilotPriorHeadBodyFeedbackUnresolved,
-    copilotRequestNotObservable: await readRequestNotObservable(
-      { repo, pr, headSha: prHeadSha, baseRef: typeof prData.baseRefName === "string" && prData.baseRefName.trim() ? `origin/${prData.baseRefName.trim()}` : null, repoRoot: cwd ?? resolveRepoRoot(process.cwd()) },
-      // cast: the record reader is untyped; its defaults alone do not name checkpointDir.
-      { checkpointDir } as Parameters<typeof readRequestNotObservable>[1],
-    ),
-  });
+  const snapshot = buildSnapshotFromPrFacts(facts);
   // Merge-state facts drive the base-integration preflight (never CI-wait on a
   // CONFLICTING/DIRTY branch — GitHub cannot dispatch CI there). Carried as
   // passthrough fields the loop interpreter ignores; only the pickup preflight

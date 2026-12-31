@@ -44,8 +44,8 @@ Error output (stderr, JSON):
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
-  1  Argument error or gh failure
-  2  Invalid --jq filter`.trim();
+  1  Argument error, refused body write, temporary body file error or gh failure
+  2  Wrong --jq or --fields selector`.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);
 
 interface TickOptions extends OutputOptions {

@@ -21,7 +21,7 @@
  */
 
 import { isSanctionedCopilotReviewerLogin } from "../github/comment-trust.mts";
-import { isCopilotLogin, classifyCopilotReviewBodyDisposition, COPILOT_DISPOSITION, SUBMITTED_REVIEW_STATES, extractReviewCommitSha } from "../github/copilot-helpers.mts";
+import { isCopilotLogin, classifyCopilotReviewBodyDisposition, COPILOT_DISPOSITION, SUBMITTED_REVIEW_STATES, extractReviewCommitSha, reviewSubmittedAt, selectLatestReviews } from "../github/copilot-helpers.mts";
 import { findBlockingTitleMarkers } from "./pr-title-markers.mts";
 import { classifyMergeability } from "./copilot-loop-state.mts";
 import { resolveSizeBudgetHumanApprovalRequired, signedSizeApprovalBlocker } from "./size-budget-merge-gate.mts";
@@ -281,22 +281,11 @@ export function evaluateCopilotConvergence({ currentHeadSha = null, reviews = []
   if (head.length === 0) return { ok: false, state: null, disposition: null, reason: "current head SHA is unknown; cannot pin a Copilot review to it" };
 
   // Mirror summarizeCopilotReviews' current-head finding selection BYTE-FOR-BYTE
-  // so the merge gate and the loop can never diverge (they already share
-  // classifyCopilotReviewBodyDisposition at the detection layer). Use the SAME
-  // comparison the loop uses — the RAW submittedAt string (a non-string is null),
-  // compared with `>`/`===`, NOT a parsed timestamp: parsing would diverge on a
-  // malformed/mixed-offset submittedAt (an invalid-timestamp 🟡 that the loop
-  // keeps as latest could otherwise be superseded here — a fail-open). Consider
-  // only SUBMITTED current-head reviews, skip PENDING drafts (a PENDING never
-  // sets the finding), pick the latest by submittedAt string, and on an
-  // equal-string tie (or both-null) fold toward the most-blocking disposition so
-  // array order never silently drops a finding.
-  let latestDisposition: string | null = null;
-  let latestAt: string | null = null;
-  // The id of the review that owns latestDisposition: the review a
-  // copilot-body-disposition record must name to clear a finding. Null when two
-  // tied reviews both block, so no single record can clear the tie.
-  let latestReviewId: string | null = null;
+  // so the merge gate and the loop can never diverge: both take the latest reviews from
+  // selectLatestReviews. Consider only SUBMITTED current-head reviews, skip PENDING drafts
+  // (a PENDING never sets the finding), and fold a tie toward the most-blocking disposition
+  // so array order never silently drops a finding.
+  const candidates: Array<TiedReview & { submittedAt: string | null }> = [];
   for (const entry of Array.isArray(reviews) ? reviews : []) {
     // Shape-tolerant Copilot-login + commit extraction: the merge gate feeds
     // REST-shaped reviews (user.login/commit_id) while the gate-ENTRY detector
@@ -315,22 +304,12 @@ export function evaluateCopilotConvergence({ currentHeadSha = null, reviews = []
     const disposition = classifyCopilotReviewBodyDisposition(state, entry?.body);
     if (disposition === COPILOT_DISPOSITION.REVIEW_ERROR) continue; // an error review is no review (ADR 0114)
     const reviewId = entry?.id !== null && entry?.id !== undefined ? String(entry.id) : null;
-    const submittedAt = typeof entry?.submittedAt === "string"
-      ? entry.submittedAt
-      : (typeof entry?.submitted_at === "string" ? entry.submitted_at : null);
-    if (submittedAt !== null && (latestAt === null || submittedAt > latestAt)) {
-      latestDisposition = disposition; // a lexicographically-later submittedAt supersedes (matches summarize)
-      latestReviewId = reviewId;
-      latestAt = submittedAt;
-    } else if (submittedAt === latestAt) {
-      // Equal-string tie, or both null.
-      ({ disposition: latestDisposition, reviewId: latestReviewId } = foldTiedReview(
-        { disposition: latestDisposition, reviewId: latestReviewId },
-        { disposition, reviewId },
-      ));
-    }
-    // a null submittedAt once a non-null latest exists is ignored (mirrors summarize)
+    candidates.push({ disposition, reviewId, submittedAt: reviewSubmittedAt(entry) });
   }
+  // reviewId names the review that a copilot-body-disposition record must name to clear a
+  // finding. It is null when two tied reviews both block, so no single record can clear the tie.
+  const { disposition: latestDisposition, reviewId: latestReviewId } = selectLatestReviews(candidates)
+    .reduce<TiedReview>(foldTiedReview, { disposition: null, reviewId: null });
   if (latestDisposition === null) {
     const absent = COPILOT_CONVERGENCE_STATE.NO_CURRENT_HEAD_REVIEW;
     const kind = absentReviewDisposition?.kind;

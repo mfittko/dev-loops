@@ -2,8 +2,8 @@
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import "../_cli-primitives.mts"; // loads config/gh-settings for the gh throttle
 import { viewPr } from "@dev-loops/core/github/pr-reads";
-import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli, type CommandShell } from "../lib/jq-output.mts";
-import { parseViewCliArgs } from "./view-issue.mts";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell } from "../lib/jq-output.mts";
+import { parseViewCliArgs, type ViewOptions } from "./view-issue.mts";
 
 // Default PR facts a follow-up run reads: the fields loop info surfaces plus the
 // head SHA. Callers needing a different set pass --json <fields> (a comma list,
@@ -33,23 +33,22 @@ ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
   1  Argument error or GitHub failure
-  2  Invalid --jq filter, or a --jq path that matches no field`.trim();
-const parseError = buildParseError(USAGE);
-
-type ViewPrOptions = Parameters<typeof viewPr>[0] & { help: boolean; jq?: string; silent: boolean };
+  2  Wrong --jq or --fields selector, or a --jq path that matches no field`.trim();
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
 export function parseViewPrCliArgs(argv: string[]) {
-  // Unchecked cast: parseViewCliArgs is untyped; the noun "pr" sets the `pr` key.
-  return parseViewCliArgs(argv, "pr", DEFAULT_FIELDS, parseError) as unknown as ViewPrOptions;
+  return parseViewCliArgs(argv, "pr", DEFAULT_FIELDS, parseError);
 }
 
 export { viewPr };
 
-export async function runCli(argv = process.argv.slice(2), io = {}) {
-  // Unchecked cast: the context types `run` as unknown; a caller injects a runChild-shaped `run`.
-  return runCommandCli({ parse: parseViewPrCliArgs, operate: viewPr as CommandShell<ViewPrOptions, Awaited<ReturnType<typeof viewPr>>>["operate"], usage: `${USAGE}\n`, jqRootKey: "pr" }, argv, io);
+/** The runner passes an injected `run` through to viewPr. */
+type Seams = Pick<NonNullable<Parameters<typeof viewPr>[1]>, "run">;
+
+const SHELL: CommandShell<ViewOptions<"pr">, Awaited<ReturnType<typeof viewPr>>, Seams> = { parse: parseViewPrCliArgs, operate: viewPr, usage: `${USAGE}\n`, jqRootKey: "pr" };
+
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  runCli().then((code) => { process.exitCode = code; });
-}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

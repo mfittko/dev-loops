@@ -113,7 +113,7 @@ Notes:
   - The linked-PR duplicate guard runs for any closing keyword/\`--issue\` and fails closed on ambiguity when the probe cannot run.
 Exit codes:
   0  \`gh pr create\` succeeded
-  1  wrapper validation failed or \`gh\` could not be spawned
+  1  argument error, wrapper refusal, unreadable body file, git or GitHub read failure, \`gh\` could not be spawned, or an unconfirmed create after a \`Something went wrong\` error
   2  unsupported option or positional argument
   N  same non-zero exit code returned by \`gh pr create\``.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);
@@ -859,7 +859,8 @@ export async function createPr(argv: string[], runtime: CreateRuntime) {
   // The operator's second-model request on the issue carries to its new PR (ADR 4177).
   if (issue !== null) {
     try {
-      const { issue: view } = await viewIssue({ repo: sources.repo, issue, fields: "labels" }, { env: runtime.env, signal: AbortSignal.timeout(ISSUE_LABEL_READ_TIMEOUT_MS) });
+      // A null repo makes the read throw, and the warning below reports it.
+      const { issue: view } = await viewIssue({ repo: sources.repo as string, issue, fields: "labels" },{ env: runtime.env, signal: AbortSignal.timeout(ISSUE_LABEL_READ_TIMEOUT_MS) });
       if (view.labels.some((label: { name?: string }) => label.name === SECOND_MODEL_LABEL)) ghArgs = [...ghArgs, "--label", SECOND_MODEL_LABEL];
     } catch (error) {
       warnings.push(`could not read the labels of issue ${issue} (${(error as Error).message}); creating the PR without ${SECOND_MODEL_LABEL}. Only the operator adds that label.`);

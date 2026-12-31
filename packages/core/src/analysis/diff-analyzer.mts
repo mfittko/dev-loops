@@ -57,6 +57,9 @@ const ASSET_EXTENSIONS = new Set([
 // Basename-only source files (no discriminating extension).
 const CODE_BASENAMES = new Set(["Rakefile"]);
 
+/** Every kind that {@link classifyFile} returns. */
+export const FILE_KINDS = Object.freeze(["code", "docs", "config", "test", "ci", "asset", "unknown"] as const);
+
 // Data/config/manifest extensions. `.ru` (rackup) and `.gemspec` are Ruby
 // packaging surface. `.lock` covers every lockfile (Gemfile.lock, Cargo.lock,
 // poetry.lock, yarn.lock, …).

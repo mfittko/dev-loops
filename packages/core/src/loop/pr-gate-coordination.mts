@@ -18,7 +18,7 @@ export { BLOCKED_ON, PR_CHECKPOINT_ACTION };
 type Json = Record<string, any>;
 
 /** The value of a fact that the caller did not read. The evaluator treats it as absent. */
-export const NOT_READ = "not read";
+export const NOT_READ = "not read" as const;
 type Fact<T> = T | typeof NOT_READ;
 
 /**
@@ -650,6 +650,35 @@ interface GuardFacts {
   postConvergenceSignificantChange?: boolean;
   postConvergenceReviewSuppressed?: boolean;
   copilotUnavailable?: boolean;
+  reviewMode?: string | null;
+}
+
+/**
+ * The one list of cases where no Copilot request is due. The formal-request guard and the unsettled-review
+ * entry guard both read it; each keeps only its own trigger.
+ */
+export function copilotReviewExempt({
+  maxCopilotRounds = null,
+  reviewMode = null,
+  copilotUnavailable = false,
+  postConvergenceReviewSuppressed = false,
+  copilotReviewRequestStatus,
+  copilotReviewRoundCount = 0,
+  sameHeadCleanConverged = false,
+  roundCapCleanFallback = false,
+  postConvergenceSignificantChange = false,
+}: GuardFacts) {
+  const outstandingRequest = copilotReviewRequestStatus === "requested" || copilotReviewRequestStatus === "already-requested";
+  // maxCopilotRounds 0 disables the external review; internal-only files need none.
+  return maxCopilotRounds === 0
+    || (typeof reviewMode === "string" && reviewMode.trim().toLowerCase() === "internal_only")
+    || copilotUnavailable === true
+    // A carried convergence settles this head; the request tool would suppress a forced request.
+    || (postConvergenceReviewSuppressed === true && !outstandingRequest)
+    // At the cap a clean head needs no further round, unless a significant change opens a new cycle.
+    || (isCopilotRoundCapReached({ copilotReviewRoundCount, maxCopilotRounds })
+      && (sameHeadCleanConverged || roundCapCleanFallback)
+      && !postConvergenceSignificantChange);
 }
 
 /**
@@ -658,81 +687,21 @@ interface GuardFacts {
  * Returns true when the pre-approval gate should be blocked and the
  * caller must run request-copilot-review.mjs first.
  *
- * Exception: round-cap clean fallback (rounds exhausted + clean converged)
- * does not require a formal re-request.
+ * Exceptions: the cases of copilotReviewExempt, an existing request, and a past formal request.
  *
  * @param {object} params
  * @param {string} params.copilotReviewRequestStatus - "none"|"requested"|"already-requested"|"unavailable"|"failed"
  * @param {boolean} [params.copilotReviewEverFormallyRequested=false] - whether Copilot was ever formally requested via GitHub review_requested mechanism
- * @param {boolean} [params.copilotUnavailable=false] - the interpreter resolved copilot_unavailable
- * @param {number} params.copilotReviewRoundCount
- * @param {number|null} params.maxCopilotRounds
- * @param {boolean} params.sameHeadCleanConverged
- * @param {boolean} [params.roundCapCleanFallback=false] - interpreter resolved the
- *   round-cap clean fallback: rounds exhausted + clean threads + green CI on
- *   the current head, including a post-cap head Copilot has not (and will not)
- *   re-review. No further Copilot round is permitted, so the formal-request guard
- *   must not fire — the pre_approval_gate reviews the post-cap head.
- * @param {boolean} [params.postConvergenceSignificantChange=false] - significant
- *   post-convergence changes on a newer head start a new review cycle and must
- *   not be treated as round-cap clean-fallback suppression.
- * @param {boolean} [params.postConvergenceReviewSuppressed=false] - the caller
- *   verified a carried convergence for this head, so no further Copilot request
- *   is due (mirrors applyUnsettledCopilotReviewEntryGuard).
  * @param {string} params.gateBoundary - current gate boundary
  * @returns {boolean}
  */
-export function shouldGuardCopilotReviewRequest({
-  copilotReviewRequestStatus,
-  copilotReviewRoundCount = 0,
-  copilotReviewEverFormallyRequested = false,
-  maxCopilotRounds = null,
-  sameHeadCleanConverged = false,
-  roundCapCleanFallback = false,
-  postConvergenceSignificantChange = false,
-  postConvergenceReviewSuppressed = false,
-  copilotUnavailable = false,
-  gateBoundary,
-}: GuardFacts & { gateBoundary: string }) {
-  if (!PRE_APPROVAL_BOUNDARIES.includes(gateBoundary)) {
-    return false;
-  }
-  // Copilot review disabled for the repo (maxCopilotRounds: 0): never force a
-  // formal request — the loop runs draft_gate → pre_approval with the local
-  // harness only. See evaluatePrGateCoordination (internal_only routing).
-  if (maxCopilotRounds === 0) {
-    return false;
-  }
-  if (copilotReviewRequestStatus !== "none" || copilotUnavailable === true) {
-    return false;
-  }
-  // A carried convergence settles this head without a new Copilot round; the
-  // request tool would return a suppressed status, so a forced request livelocks.
-  if (postConvergenceReviewSuppressed === true) {
-    return false;
-  }
-  // Durable signal: if Copilot was ever formally requested as a reviewer,
-  // the current "none" status is from a fulfilled request (normal cycle),
-  // not from a missing request. Do not guard the happy path.
-  if (copilotReviewEverFormallyRequested) {
-    return false;
-  }
-  // Round-cap clean fallback: exhausted rounds + clean converged does not require
-  // a formal re-request. This covers two shapes of "clean at the cap":
-  //  - sameHeadCleanConverged: the current head itself carries a clean Copilot review;
-  //  - roundCapCleanFallback: the head is clean (zero unresolved threads + green
-  //    CI) but Copilot has NOT reviewed THIS head (e.g. a post-cap commit). No further
-  //    Copilot round is permitted, so forcing a formal request would dead-end the loop;
-  //    the pre_approval_gate reviews the post-cap head instead.
-  const roundCapReached = isCopilotRoundCapReached({ copilotReviewRoundCount, maxCopilotRounds });
-  if (
-    roundCapReached
-    && (sameHeadCleanConverged || roundCapCleanFallback)
-    && !postConvergenceSignificantChange
-  ) {
-    return false;
-  }
-  return true;
+export function shouldGuardCopilotReviewRequest(facts: GuardFacts & { gateBoundary: string }) {
+  // Durable signal: a past formal request means the current "none" status is from a fulfilled
+  // request (normal cycle), not from a missing request. Do not guard the happy path.
+  return PRE_APPROVAL_BOUNDARIES.includes(facts.gateBoundary)
+    && facts.copilotReviewRequestStatus === "none"
+    && !facts.copilotReviewEverFormallyRequested
+    && !copilotReviewExempt(facts);
 }
 
 /** Rewrites an evaluator result to request_copilot_review when shouldGuardCopilotReviewRequest holds. */
@@ -808,23 +777,12 @@ function applyUnsettledCopilotReviewEntryGuard(input: ReadFacts, result: GateRes
   if (!result || typeof result !== "object" || !PRE_APPROVAL_BOUNDARIES.includes(result.gateBoundary)) {
     return null;
   }
-  if (input.maxCopilotRounds === 0) {
-    return null;
-  }
-  const reviewMode = typeof input.reviewMode === "string" ? input.reviewMode.trim().toLowerCase() : null;
-  if (reviewMode === "internal_only") {
-    return null;
-  }
   const copilotReviewRequestStatus = typeof input.copilotReviewRequestStatus === "string"
     ? input.copilotReviewRequestStatus.trim().toLowerCase()
     : "none";
   const sameHeadCleanConverged = input.sameHeadCleanConverged === true;
   const copilotReviewRoundCount = normalizeNonNegativeInteger(input.copilotReviewRoundCount);
   const copilotReviewOnCurrentHead = input.copilotReviewOnCurrentHead === true;
-  // Copilot is unavailable: no request or wait can ever settle, so entry is not refused.
-  if (input.copilotRequestNotObservable === true && copilotReviewRequestStatus === "none" && !copilotReviewOnCurrentHead) {
-    return null;
-  }
   const outstandingRequest = copilotReviewRequestStatus === "requested"
     || copilotReviewRequestStatus === "already-requested";
   const roundCapReached = isCopilotRoundCapReached({
@@ -853,15 +811,8 @@ function applyUnsettledCopilotReviewEntryGuard(input: ReadFacts, result: GateRes
   //     pre_approval_gate reviews the post-cap head. The core only reaches a
   //     grant boundary here after gating CI/threads, and a significant
   //     post-convergence change routes to a rerequest (a new cycle) before this
-  //     guard runs, so this exemption cannot mask a genuinely-unreviewed change;
-  //   - postConvergenceReviewSuppressed: the caller verified a carried
-  //     convergence (or an operator suppression marker) for this head: no
-  //     outstanding request, zero unresolved threads, and a converged latest
-  //     Copilot review on an earlier head. By default that review carries
-  //     whatever the delta (converged-once); under the strict setting only a
-  //     provably docs-only or integrate-only delta carries. The prior converged
-  //     review then stands for this head (never derived here from other
-  //     snapshot facts).
+  //     guard runs, so this exemption cannot mask a genuinely-unreviewed change.
+  // A carried convergence (postConvergenceReviewSuppressed) is exempt through copilotReviewExempt.
   // Fail closed on ANY non-outstanding status, not only the literal "none":
   // this is the independent gate-ENTRY re-check, so it must not trust the
   // caller's status string. A non-canonical/unknown value ("", "unavailable",
@@ -875,13 +826,11 @@ function applyUnsettledCopilotReviewEntryGuard(input: ReadFacts, result: GateRes
   const absentNeverDriven = !outstandingRequest
     && !copilotReviewOnCurrentHead
     && !sameHeadCleanConverged
-    && !roundCapReached
-    && input.postConvergenceReviewSuppressed !== true;
+    && !roundCapReached;
   if (!outstandingRequest && !absentNeverDriven) {
     return null;
   }
-  // Round-cap exemption (mirrors shouldGuardCopilotReviewRequest):
-  // past the cap a lingering requested/already-requested status is for a review
+  // Round-cap exemption: past the cap a lingering requested/already-requested status is for a review
   // that can never come (no further round is permitted), so treating it as
   // "unsettled" here would re-introduce the infinite-wait dead-end the
   // ROUND_CAP_CLEAN_FALLBACK routing exists to prevent. When the cap is reached
@@ -895,11 +844,18 @@ function applyUnsettledCopilotReviewEntryGuard(input: ReadFacts, result: GateRes
   // never-arriving-review dead-end the round-cap exemption exists to prevent.
   const roundCapCleanFallback = lifecycleState === STATE.ROUND_CAP_CLEAN_FALLBACK
     || isRoundCapReachedCleanGrant(result);
-  if (
-    roundCapReached
-    && (input.sameHeadCleanConverged === true || roundCapCleanFallback)
-    && input.postConvergenceSignificantChange !== true
-  ) {
+  if (copilotReviewExempt({
+    maxCopilotRounds: input.maxCopilotRounds,
+    reviewMode: input.reviewMode,
+    // Copilot is unavailable: no request or wait can ever settle, so entry is not refused.
+    copilotUnavailable: input.copilotRequestNotObservable === true && copilotReviewRequestStatus === "none" && !copilotReviewOnCurrentHead,
+    postConvergenceReviewSuppressed: input.postConvergenceReviewSuppressed === true,
+    copilotReviewRequestStatus,
+    copilotReviewRoundCount,
+    sameHeadCleanConverged,
+    roundCapCleanFallback,
+    postConvergenceSignificantChange: input.postConvergenceSignificantChange === true,
+  })) {
     return null;
   }
 

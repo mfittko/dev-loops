@@ -101,30 +101,6 @@ test("parsePreFlightGateCliArgs: no flags", () => {
   assert.equal(opts.checkSubagents, false);
 });
 
-test("parsePreFlightGateCliArgs: --help", () => {
-  const opts = parsePreFlightGateCliArgs(["--help"]);
-  assert.equal(opts.help, true);
-});
-
-test("parsePreFlightGateCliArgs: -h", () => {
-  const opts = parsePreFlightGateCliArgs(["-h"]);
-  assert.equal(opts.help, true);
-});
-
-test("parsePreFlightGateCliArgs: rejects unknown argument", () => {
-  assert.throws(
-    () => parsePreFlightGateCliArgs(["--unknown"]),
-    /Unknown argument: --unknown/i,
-  );
-});
-
-test("parsePreFlightGateCliArgs: rejects --expected-branch with missing value", () => {
-  assert.throws(
-    () => parsePreFlightGateCliArgs(["--expected-branch"]),
-    /Missing value for --expected-branch/i,
-  );
-});
-
 // ---------------------------------------------------------------------------
 // Bypass
 // ---------------------------------------------------------------------------
@@ -527,32 +503,6 @@ test("failure output is valid JSON on stderr with error + guidance + checks", as
     assert.equal(typeof payload.checks, "object");
     assert.equal(payload.checks.worktree, false);
     assert.ok(Array.isArray(payload.errors));
-  } finally {
-    rmSync(tempDir, { recursive: true, force: true });
-  }
-});
-
-// ---------------------------------------------------------------------------
-// --help
-// ---------------------------------------------------------------------------
-
-test("gate prints usage with --help", async () => {
-  const tempDir = mkdtempSync(path.join(tmpdir(), "preflight-help-"));
-  try {
-    const result = await runGate(["--help"], { cwd: tempDir });
-    assert.equal(result.exitCode, 0);
-    assert.ok(result.stdout.includes("Usage"), "stdout should contain usage text");
-  } finally {
-    rmSync(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("gate prints usage with -h", async () => {
-  const tempDir = mkdtempSync(path.join(tmpdir(), "preflight-h-"));
-  try {
-    const result = await runGate(["-h"], { cwd: tempDir });
-    assert.equal(result.exitCode, 0);
-    assert.ok(result.stdout.includes("Usage"), "stdout should contain usage text");
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }

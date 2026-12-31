@@ -100,10 +100,8 @@ Contract:
 ### `scripts/github/detect-linked-issue-pr.mjs`
 
 Detect whether an issue already has an open linked PR in the same repository.
-
-Required:
-- `--repo <owner/name>`
-- `--issue <number>`
+`--help` lists the inputs, the output shape and the error form.
+Malformed arguments and failed GitHub calls exit non-zero.
 
 Contract:
 - queries issue timeline linked-PR events (`CONNECTED_EVENT`, `CROSS_REFERENCED_EVENT`)
@@ -115,13 +113,6 @@ Contract:
   2. then choose newest linked-event `createdAt`
   3. then stable fallback by PR number/url
 - returns a machine-readable selection payload for skills/workflows; callers should not re-implement query/pagination/tie-break logic in markdown policy text
-
-Success output shape:
-- when `hasOpenLinkedPr: true`: `{ "ok": true, "repo": "owner/name", "issue": 85, "hasOpenLinkedPr": true, "prNumber": 90, "prUrl": "...", "selection": { "eventType": "...", "eventCreatedAt": "..." } }`
-- when `hasOpenLinkedPr: false`: `{ "ok": true, "repo": "owner/name", "issue": 85, "hasOpenLinkedPr": false, "prNumber": null, "prUrl": null, "hasPriorClosedUnmergedPr": true|false, "priorClosedUnmergedPrNumber": 149|null, "priorClosedUnmergedPrUrl": "..."|null }`
-
-Failure behavior:
-- malformed arguments and unexpected `gh` failures emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
 
 ### `scripts/github/resolve-tracker-local-spec.mjs`
 
@@ -529,30 +520,12 @@ Failure behavior:
 
 Runs one deterministic bounded refinement audit over explicit repo paths and emits one machine-readable planning artifact.
 Use this before refiner fan-out when a local phase or GitHub issue would benefit from scoped slop-risk discovery.
+`--help` lists the options, the output shape and the failure behavior.
 
-Required:
-- exactly one of:
-  - `--paths <comma-separated path list>`
-  - `--paths-file <file>`
-
-Optional:
-- `--root <path>` — override the repo root (defaults to `git rev-parse --show-toplevel`)
-- `--max-lines <n>` — oversized-file threshold (default `1000`)
-- `--duplicate-window-lines <n>` — duplicate-block window size (default `4`)
-- `--branch-threshold <n>` — branching-hotspot threshold (default `25` control-flow tokens)
-- `--thin-wrapper-max-lines <n>` — thin-wrapper threshold (default `40`)
-- `--output <path>` — writes the same success JSON emitted on stdout
-
-Success output shape:
-- `{ "ok": true, "repoRoot": "/repo", "paths": ["AGENTS.md"], "auditedFiles": [...], "findings": [...], "highestValueFollowUpCandidates": [...], "scopeBoundary": { "mode": "bounded_paths_only", "fullRepoScan": false } }`
+Output fields:
 - `auditedFiles[]` reports per-file line count, branch-token count, duplicate-block match count, thin-wrapper classification, and deterministic skip notes for binary/unreadable files
 - `findings[]` uses bounded heuristic ids: `oversized_file`, `duplicate_block_candidate`, `branching_hotspot`, `thin_wrapper_candidate`
 - `highestValueFollowUpCandidates[]` is the concise planning handoff surface for refiner fan-out/fan-in; findings are planning inputs, not auto-authorized rewrites
-
-Failure behavior:
-- malformed arguments, blank paths, invalid thresholds, unreadable `--paths-file` input, or zero auditable files after tracked-file expansion emit `{ "ok": false, "error": "...", ... }` on stderr and exit non-zero
-- findings do **not** fail the process; findings return exit `0`
-- `--paths*` is required; the helper never silently scans the whole repo
 
 ### `scripts/loop/detect-pr-gate-coordination-state.mjs`
 

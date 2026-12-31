@@ -129,11 +129,16 @@ const DIFFERENCES = {
   "scripts/loop/ask-second-refiner.mjs --no-such-option": unknown("--no-such-option"),
   "scripts/loop/run-second-model-review.mjs --no-such-option": unknown("--no-such-option"),
   "scripts/loop/pi-intercom-listener.mjs --no-such-option": { stdout: unknown("--no-such-option") },
+  // These two keep the strict parser and its texts; only the unknown option has the shared text.
+  "scripts/loop/spec-lint.mjs --no-such-option": unknown("--no-such-option", HELP, { hint: USAGE_HINT }),
+  "scripts/loop/validate-coordinator-handback.mjs --no-such-option": { stdout: unknown("--no-such-option") },
   // The record ignored the inline value; the command now refuses it.
   ...Object.fromEntries(["assert", "claim", "handoff", "release", "status", "takeover"].map((sub) =>
     [`scripts/loop/pr-runner-coordination.mjs ${sub} --require-existing=false`, unknown("--require-existing=false", HELP, { hint: USAGE_HINT })])),
   ...Object.fromEntries(["verdict", "disposition", "rationale-file", "base", "body-file", "issue", "jq", "fields"].map((name) =>
     [`scripts/loop/record-pre-pr-review.mjs --${name}`, `${JSON.stringify({ ok: false, error: `Missing value for --${name}` })}\n`])),
+  // The label command named no help in its recovery; it now has the shared unknown-option text.
+  "scripts/github/create-label.mjs --no-such-option": unknown("--no-such-option", HELP, { hint: USAGE_HINT }),
   ...Object.fromEntries(["--no-such-option", "--merge-authorized=false", "--parallel=false"].map((arg) => [`scripts/loop/run-queue.mjs ${arg}`, unknown(arg)])),
   ...Object.fromEntries(["repo", "max-parallel", "redispatch-max-retries"].map((name) =>
     [`scripts/loop/run-queue.mjs --${name}`, `${JSON.stringify({ ok: false, error: `Missing value for --${name}` })}\n`])),
@@ -152,6 +157,7 @@ const DIFFERENCES = {
   // manage-sub-issues also names the `recovery` key of a failed write.
   ...Object.fromEntries([
     ["resolve-tracker-local-spec", ["--help"], (help) => help],
+    ["detect-linked-issue-pr", ["--help"], (help) => help],
     ["manage-sub-issues", ["--help", "list --help", "add --help", "reorder --help", "verify --help"],
       (help) => help.replace('gh/runtime failures:\n    { "ok": false, "error": "..." }', 'gh/runtime failures:\n    { "ok": false, "error": "...", "recovery"?: "..." }')],
   ].flatMap(([script, calls, runtime]) => calls.map((args) => [`scripts/github/${script}.mjs ${args}`, {
@@ -165,11 +171,38 @@ const DIFFERENCES = {
 // The help texts that differ from the record. The probe refuses a wrong output filter before it polls, so it lists exit 2.
 // Withdraw writes the suppression marker before the removal and deletes it when nothing was withdrawn.
 // A withdrawal failure of the request command names the next command in "recovery".
+// The hand-back usage names the recovery of an unknown option.
+// The exit-code lines of the view and handoff commands name each cause.
+const SELECTOR = "Wrong --jq or --fields selector";
+const selectorExit = (help) => help.replace("2  Invalid --jq filter", `2  ${SELECTOR}`);
 const HELP_CHANGES = {
+  "scripts/github/create-pr.mjs": (help) => help.replace("1  wrapper validation failed or `gh` could not be spawned", "1  argument error, wrapper refusal, unreadable body file, git or GitHub read failure, `gh` could not be spawned, or an unconfirmed create after a `Something went wrong` error"),
+  "scripts/github/edit-pr.mjs": (help) => selectorExit(help).replace("1  Argument error or gh failure", "1  Argument error, unreadable body file, refused body (empty, `null` or a body guard), failed checklist render or gh failure"),
+  "scripts/github/close-pr.mjs": selectorExit,
+  "scripts/github/stage-reviewer-draft.mjs": (help) => selectorExit(help).replace("1   Error\n  2   Invalid --jq filter", `1   Argument error, unreadable or invalid review file, refused review text (bare issue/PR id or operator-owned line), gh failure, incomplete draft review answer or unreadable or unwritable local state file\n  2   ${SELECTOR}`),
+  "scripts/github/tick-verified-checkboxes.mjs": (help) => selectorExit(help).replace("1  Argument error or gh failure", "1  Argument error, refused body write, temporary body file error or gh failure"),
+  "scripts/github/view-pr.mjs": selectorExit,
+  "scripts/github/view-issue.mjs": selectorExit,
+  "scripts/github/list-issues.mjs": selectorExit,
+  "scripts/github/create-label.mjs": selectorExit,
+  "scripts/github/offer-human-handoff.mjs": selectorExit,
+  // The record also names a `usage` key that an argument error does not print.
+  "scripts/github/convert-to-draft.mjs": (help) => selectorExit(help).replace('"error": "...", "usage": "..."', '"error": "...", "recovery"?: "...", "hint"?: "..."'),
+  "scripts/github/edit-comment.mjs": (help) => selectorExit(help).replace("1  Argument error or gh failure", "1  Argument error, unreadable body file, refused body (empty, `null`, issue/PR id or operator-owned line) or gh failure"),
+  "scripts/github/restore-ready.mjs": (help) => selectorExit(help).replace("Argument error, gh failure, or", "Argument error, config load failure, gh or git failure, or"),
+  "scripts/github/resolve-handoff-candidates.mjs": (help) => selectorExit(help).replace("1  Argument error", "1  Argument error or a failed operation"),
+  "scripts/loop/validate-coordinator-handback.mjs": (help) => help.replace("or {ok:false, error} for a usage error", "or {ok:false, error[, recovery on an unknown option or argument]} for a usage error"),
+  "scripts/loop/info.mjs": (help) => help.replace("(--jq/--silent only apply together with --json; the default text output is unaffected.)", "(A valid filter and --silent change only the --json output. A wrong --jq or --fields exits 2 with or without --json.)"),
   "scripts/github/probe-copilot-review.mjs": (help) => help.replace("\n  3  Comment trust", "\n  2  Invalid --jq filter\n  3  Comment trust"),
-  "scripts/github/request-copilot-review.mjs": (help) => help.replace('{ "ok": false, "error": "..." }', '{ "ok": false, "error": "...", "recovery"?: "..." }'),
+  // The request command also has the status for internal-only files (issue 4625).
+  "scripts/github/request-copilot-review.mjs": (help) => help.replace('{ "ok": false, "error": "..." }', '{ "ok": false, "error": "...", "recovery"?: "..." }')
+    .replace('|"suppressed_draft",', '|"suppressed_draft"|"suppressed_internal_only",')
+    .replace("marked ready for review\n", "marked ready for review\n  suppressed_internal_only      Every changed file matches internalPathPatterns; no request is made. Run pre_approval_gate.\n                                --force-rerequest-review still requests\n")
+    .replace("suppressed_draft. Without", "suppressed_draft/suppressed_internal_only. Without"),
   "scripts/github/withdraw-copilot-review-request.mjs": (help) => help.replace("On success\nthis also writes", "Before the\nremoval this writes")
     .replace("invalidates the marker.", "invalidates the marker. When the request is still\nthere afterwards, the marker is deleted. When it is not readable, the marker\nstays."),
+  "scripts/loop/emit-coordinator-work-order.mjs": (help) => help.replace("A failure ignores --fields and --jq.", "A malformed or conflicting --fields/--jq selector exits 2 before the command runs. A failure ignores a well-formed selector.")
+    .replace("usage on success output.", "usage (before the command runs, or on success output)."),
 };
 for (const name of Object.keys(HELP_CHANGES)) DIFFERENCES[`${name} --help`] = { stdout: "<help>\n" };
 
@@ -183,7 +216,11 @@ const CODES = {
 };
 
 // The changed lines of a recorded help text. `loop startup` (issue 4625) describes the read-only form and writes the assignee after every refusal and the PR runner claim.
+// The freshness guard help gained the --branch refusals on the base after the record.
 const HELP_DIFFERENCES = {
+  "scripts/loop/pre-write-remote-freshness-guard.mjs": [
+    ["or non-origin remote ref).", "or non-origin remote ref). --branch exits nonzero with remote_ahead, or with remote_branch_missing and a recovery when origin has no such branch."],
+  ],
   "scripts/loop/resolve-dev-loop-startup.mjs": [
     [
       "                 assign the current user (the only GitHub write of --claim itself; open targets only; it also writes the local run-context file), then start. The board claim",
@@ -217,7 +254,7 @@ function converted({ code, stdout, stderr }, difference, help) {
   return {
     code,
     // A help text that ends a JSON string, before its own newline, is escaped as the rest of the string.
-    stdout: (changed.stdout ?? stdout).replaceAll("<help>\\n\"", () => `${JSON.stringify(help).slice(1, -1)}\\n"`).replaceAll("<help>", () => help),
+    stdout: (changed.stdout ?? stdout).replaceAll("<help>\\n\"", () => `${JSON.stringify(help).slice(1, -1)}\\n"`).replaceAll('"<help>"', () => JSON.stringify(help)).replaceAll("<help>", () => help),
     // A recorded "Unknown argument" that already names its recovery stays as it is.
     stderr: (changed.stderr ?? stderr.replace(/"error":"Unknown (?:flag|argument): ((?:[^"\\]|\\.)*)"(?!,"recovery")/u, (_match, flag) =>
       `"error":"Unknown argument: ${flag}","recovery":"Rerun without ${flag} and any value given with it; ${HELP}."`))

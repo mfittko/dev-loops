@@ -236,6 +236,18 @@ export async function withoutClaudeCode(fn) {
   }
 }
 
+/** Answers the second CI read of a head green, outside the call order, unless an entry declares a check run. */
+export function answerCurrentHeadCi(runChild, entries) {
+  if (entries.some((entry) => (entry.assertArgs ?? []).some((arg) => arg.includes("check-runs")))) return runChild;
+  return async (cmd, args = [], ...rest) => {
+    const read = args.find((arg) => /\/commits\/[^/]+\/(check-runs|status)\?per_page=100$/.test(arg));
+    if (cmd !== "gh" || !read) return runChild(cmd, args, ...rest);
+    // A run without a name passes the filter for PR-visible check names, whatever the rollup lists.
+    const body = read.includes("check-runs") ? { check_runs: [{ status: "completed", conclusion: "success" }] } : { statuses: [] };
+    return { code: 0, stdout: JSON.stringify([body]), stderr: "" };
+  };
+}
+
 // In-process replacement for the PATH-installed gh stub (buildGhStubScript /
 // writeGhStub). Returns `{ runChild, calls }` where `runChild(command, args, env,
 // stdinText)` replays the SAME sequential semantics the PATH stub implements, but
@@ -335,12 +347,14 @@ export function makeGhMock(entries = [], {
   return { runChild, calls };
 }
 
-// The exit code that a runner command sets; its output goes where the caller's io or stream capture puts it.
+// The exit code that a runner command sets (0 when it sets none); the caller's own code stays.
+// Its output goes where the caller's io or stream capture puts it.
 export async function runForCode(runCli, argv, io) {
   const previous = process.exitCode;
+  process.exitCode = 0;
   try {
     await runCli(argv, io);
-    return process.exitCode;
+    return process.exitCode ?? 0;
   } finally {
     process.exitCode = previous ?? 0;
   }
@@ -374,15 +388,19 @@ export async function runMain(main, argv, runtime = {}) {
 }
 
 // Answers, for a fixture that does not declare them, the two reads a review request makes:
-// the PR comment check (no comments) and internal-only detection (no changed files).
+// the PR comment check (no comments), internal-only detection (no changed files) and the gate-comment read
+// of the round reset (no gate comment).
 export function withReviewRequestDefaults(entries, runChild) {
   const declares = (...wanted) => entries.some((entry) => wanted.every((arg) => entry.assertArgs?.includes(arg)));
   return useGhBridge(async (cmd, args = [], ...rest) => {
     const comments = args[0] === "api" && /\/issues\/\d+\/comments$/u.test(args[1] ?? "") && args.at(-1) === ".[]";
-    const files = args[0] === "pr" && args.includes("files") && args.at(-1) === ".files[].path";
-    if (cmd === "gh" && ((comments && !declares(args[1], ".[]")) || (files && !declares("files")))) {
+    // Internal-only detection reads the files with the paged read (`pr diff` here).
+    const files = args[0] === "pr" && args[1] === "diff" && !declares("diff");
+    if (cmd === "gh" && ((comments && !declares(args[1], ".[]")) || files)) {
       return { code: 0, stdout: "", stderr: "" };
     }
+    const gateRead = args.find((arg) => /\/(issues\/\d+\/comments|pulls\/\d+\/reviews)\?per_page=100$/u.test(arg));
+    if (cmd === "gh" && gateRead && !declares(gateRead)) return { code: 0, stdout: "[[]]\n", stderr: "" };
     return runChild(cmd, args, ...rest);
   });
 }
@@ -396,13 +414,8 @@ export function captureStream() {
   return { write: (s) => { data += s; }, get: () => data };
 }
 
-// The exit code that a `runCli` of the command runner leaves on the process, which is reset afterwards.
-export const exitCodeOf = (runCli) => async (argv, io) => {
-  await runCli(argv, io);
-  const code = process.exitCode;
-  process.exitCode = 0;
-  return code;
-};
+// `runForCode` with the command bound first.
+export const exitCodeOf = (runCli) => (argv, io) => runForCode(runCli, argv, io);
 
 // In-memory `run(cmd, args)` stub for scripts/github/*.mjs unit tests that
 // inject a two-arg `run` (not makeGhMock's four-arg `runChild`, and without

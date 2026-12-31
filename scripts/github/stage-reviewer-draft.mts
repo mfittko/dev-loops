@@ -22,8 +22,8 @@ ${JQ_OUTPUT_USAGE}
 
 Exit codes:
   0   Success
-  1   Error
-  2   Invalid --jq filter
+  1   Argument error, unreadable or invalid review file, refused review text (bare issue/PR id or operator-owned line), gh failure, incomplete draft review answer or unreadable or unwritable local state file
+  2   Wrong --jq or --fields selector
 `;
 interface StageDraftOptions {
   repo?: string;

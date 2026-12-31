@@ -18,7 +18,7 @@ import { extractSection } from "@dev-loops/core/loop/markdown-sections";
 import { extractRuleDefinitions } from "../lib/rule-text.mts";
 import { TOOLCHAIN_ROOT } from "../loop/_repo-root-resolver.mts";
 import { CONTRACT_PINS, GATE_DOCS } from "../loop/gate-runbook.mts";
-import { SPEC_LINT_FINDING_KINDS } from "../loop/spec-lint.mts";
+import { SPEC_LINT_FINDING_KINDS } from "../lib/spec-lint-finding-kinds.mts";
 import { EMITTED_WORKER_ROLES, REVIEWER_WORK_ORDER_MAX_BYTES, SECTION_CLOSE, SECTION_OPEN, TEMPLATE_WORKER_RULES, WorkOrderRefusal, filterTemplateSections, materializationHash, pointerRoot } from "./_work-order-protocol.mts";
 
 const RULE_ID_PATTERN = /\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){2,}\b/g;

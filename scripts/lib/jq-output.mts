@@ -382,6 +382,12 @@ export function emitResult(
   return ok ? 0 : 1;
 }
 
+// The exit code that emitResult gives for a result, with no output: a command refuses its output selector before it writes state.
+export function outputStatus(result: unknown, { jq, silent, fields }: OutputOptions) {
+  const sink = { write: () => {} };
+  return emitResult(result, { jq, silent, fields, stdout: sink, stderr: sink });
+}
+
 // The options every command on runCommandCli has: `--help=<value>` is refused, `--silent=<value>` still means silent.
 export const COMMAND_OPTIONS: {
   help: { type: "boolean"; short: string; inline: "refuse" };
@@ -392,6 +398,15 @@ export const COMMAND_OPTIONS: {
   help: { type: "boolean", short: "h", inline: "refuse" },
   ...JQ_OUTPUT_PARSE_OPTIONS,
   silent: { ...JQ_OUTPUT_PARSE_OPTIONS.silent, inline: "ignore" },
+};
+
+// --jq and --fields of a command that accepts a value with one leading dash.
+export const ONE_DASH_OUTPUT_OPTIONS: {
+  jq: { type: "string"; flagPattern: RegExp };
+  fields: { type: "string"; flagPattern: RegExp };
+} = {
+  jq: { type: "string", flagPattern: /^--/u },
+  fields: { type: "string", flagPattern: /^--/u },
 };
 
 // The error envelope with the error code, which the queue commands print for a failed operation.
@@ -446,17 +461,17 @@ export async function runCommandCli<O extends OutputOptions, R, S extends object
   }
   const refused = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr }) ?? preflightJqFilter(options.jq, { stderr });
   if (refused !== undefined) return refused;
-  let result;
+  let result, text;
   // The rest of `io` holds the seams of the command.
   const context = { env, ghCommand, run, stderr, stdout, ...seams } as CommandContext & S;
   try {
     if (loadTrust) context.trust = await loadTrust(options, context);
     result = await operate(options, context);
+    text = render?.(result, options);
   } catch (error) {
     stderr.write(`${formatError ? formatError(error) : JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
     return errorExit ? errorExit(error) : 1;
   }
-  const text = render?.(result, options);
   if (text !== undefined) {
     (outputToStderr?.(result) ? stderr : stdout).write(text);
     return exitCode ? exitCode(result, options, 0) : 0;
