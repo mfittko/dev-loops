@@ -14,7 +14,7 @@ ADR 0170 planned a head-pinned validation record with a `local` and a `ci` produ
 
 1. The command `loop validation-record`, the core module `loop/validation-record`, its package export and the rule `VALIDATE-LOCAL-RECORD-PRODUCER` are deleted. Nothing replaces the file.
 2. `gate resolve-validation` validates a tree. The pure function `selectValidationRun` in that command chooses the run. The checks for tree and toolchain stay inside the command.
-3. The amendments that ADR 0170 made to ADR 0105, ADR 0137 and ADR 0163 lapse: the gate command runs validation, and it reuses a passing artifact across lifecycle gates.
+3. The amendments that ADR 0170 made to ADR 0105, ADR 0137 and ADR 0163 lapse: the gate command runs validation, and it reuses a passing artifact across lifecycle gates. `gate resolve-validation` is again the only launcher of a local full-repository run (ADR 0105). The clauses of ADR 0192, ADR 0284 and ADR 4466 about `loop validation-record` have no subject any more.
 
 ## Consequences
 
