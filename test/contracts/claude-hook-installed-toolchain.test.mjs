@@ -97,6 +97,7 @@ const state = JSON.parse(fs.readFileSync(root + '/state.json'));
 let result;
 if (args[1] === 'graphql') result = {data:{repository:{pullRequest:key.includes('reviewThreads') ? {reviewThreads:{nodes:[],pageInfo:{hasNextPage:false}}} : state.pr}}};
 else if (args[1] === 'user') result = {login:'owner'};
+else if (args[1] === 'checks') result = [{bucket:'pass'}];
 else if (key.includes('/comments')) result = [state.surface === 'comment' ? [state.evidence] : []];
 else if (key.includes('/reviews')) result = [state.surface === 'review' ? [state.evidence] : []];
 else throw new Error('Unexpected transport: ' + key);
