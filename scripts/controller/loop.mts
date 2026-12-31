@@ -1,6 +1,7 @@
 // The controller loop (record 2996, sections 4 and 6): per managed target, read the state, run one action, and read
-// again at the next pass. It stores no phase and no next action. A wait that it must not retry is held in memory;
-// a failed read and a start that another run blocks are tried again.
+// again at the next pass. It stores no phase and no next action. A wait that it must not retry is held in memory,
+// and a held pull request is read only to see its end. A failed read, a refused drop, several closing issues and a
+// start that another run blocks are tried again.
 import { keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import { PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/gate-actions";
 import { ROUTINE_NEXT_ACTIONS } from "../loop/_coordinator-handback.mts";
@@ -15,7 +16,7 @@ type PrTarget = { repo: string; pr: number };
 export type Wait = { repo: string; issue: number | null; pr: number | null; name: string; detail: string; recovery?: string };
 export type LoopOptions = Pick<Options, "commands" | "claudeBin" | "env"> & {
   /** The next-action read. It must run in this process: the gate command releases the claim at a terminal action. */
-  readState: (target: PrTarget, worktree: string) => Promise<{ nextAction?: string }>;
+  readState: (target: PrTarget, worktree: string) => Promise<{ nextAction?: string; reason?: string; recovery?: string | null }>;
   /** The GitHub read of a pull request, with `closingIssuesReferences` and `body`. */
   readPr: (target: PrTarget) => Promise<unknown>;
   worktreeOf: (target: Target) => string | Promise<string>;
@@ -47,10 +48,29 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
     running.set(key, { run, settled });
   }
 
+  /** Drops the claim of an ended pull request. A refusal is not held, so the next pass tries again. */
+  function drop(claim: Managed, target: PrTarget): Wait | null {
+    const dropped = store.drop(target);
+    return dropped.ok ? null : waitOf(claim, dropped.error as string, dropped.message as string, dropped.recovery);
+  }
+
+  /** A held target starts nothing. Its pull request can still end, and then the claim is dropped. */
+  async function recheck(claim: Managed, kept: Wait): Promise<Wait | null> {
+    const wait = { ...kept, issue: claim.issue, pr: claim.pr };
+    if (claim.pr === null || claim.active) return wait;
+    const target = { repo: claim.repo, pr: claim.pr };
+    try {
+      const { nextAction } = await options.readState(target, await options.worktreeOf(target));
+      return nextAction === PR_CHECKPOINT_ACTION.REPORT_DONE ? drop(claim, target) : wait;
+    } catch {
+      return wait;
+    }
+  }
+
   /** One action for an idle target. Returns why it waits, or null when it started a run or left the controller. */
   async function act(key: string, claim: Managed): Promise<Wait | null> {
-    const hold = (name: string, detail: string, recovery?: string): Wait => {
-      const wait = waitOf(claim, name, detail, recovery);
+    const hold = (name: string, detail: string): Wait => {
+      const wait = waitOf(claim, name, detail);
       held.set(key, wait);
       return wait;
     };
@@ -62,20 +82,17 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
       // An issue without a pull request has no gate state: its action is a coordinator.
       if (claim.pr !== null) {
         const prTarget = { repo: claim.repo, pr: claim.pr };
-        const { nextAction } = await options.readState(prTarget, worktree);
+        const { nextAction, reason, recovery } = await options.readState(prTarget, worktree);
         if (!nextAction) return waitOf(claim, "read_failed", "The state read named no next action.");
-        if (nextAction === PR_CHECKPOINT_ACTION.REPORT_DONE) {
-          const dropped = store.drop(prTarget);
-          return dropped.ok ? null : hold(dropped.error as string, dropped.message as string, dropped.recovery);
-        }
+        if (nextAction === PR_CHECKPOINT_ACTION.REPORT_DONE) return drop(claim, prTarget);
         if (nextAction === PR_CHECKPOINT_ACTION.WAIT_FOR_CI || !(ROUTINE_NEXT_ACTIONS as readonly string[]).includes(nextAction)) {
-          return waitOf(claim, nextAction, `The next action is ${nextAction}.`);
+          return waitOf(claim, nextAction, reason || `The next action is ${nextAction}.`, recovery ?? undefined);
         }
         const facts = keepSameRepoClosingRefs(await options.readPr(prTarget), claim.repo);
         try {
           linkedIssue = selectPrClosingIssue(facts, claim.issue ?? undefined) ?? null;
         } catch (error) {
-          return hold("several_closing_issues", (error as Error).message, (error as { recovery?: string }).recovery);
+          return waitOf(claim, "several_closing_issues", (error as Error).message, "operator: leave one closing reference on the pull request on GitHub; the next pass reads it again.");
         }
       }
     } catch (error) {
@@ -111,8 +128,8 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
       if (busy.has(key)) continue;
       const pending = unconfirmed.find((run) => run.repo === claim.repo && ((claim.pr !== null && run.pr === claim.pr) || (claim.issue !== null && run.issue === claim.issue)));
       const kept = held.get(key);
-      const wait = pending ? waitOf(claim, "unconfirmed_run", pending.message)
-        : kept ? { ...kept, issue: claim.issue, pr: claim.pr }
+      const wait = pending ? waitOf(claim, "unconfirmed_run", pending.message, pending.recovery)
+        : kept ? await recheck(claim, kept)
           : claim.active ? waitOf(claim, "run_active", "A run that this loop did not start holds the claim.") : await act(key, claim);
       if (wait) waits.push(wait);
     }
