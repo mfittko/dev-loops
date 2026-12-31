@@ -1121,7 +1121,10 @@ export function parseUpsertCheckpointVerdictCliArgs(argv: readonly string[]) {
     throw parseError("upsert-checkpoint-verdict requires --repo, --pr, --head-sha, --verdict (or --findings-ledger carrying the consolidator's overallVerdict), --findings-summary (or --findings-file or --findings-json, or --findings-ledger on any gate), and --next-action (except on --gate review or with --findings-ledger)");
   }
   if (options.convergedJson && (options.gate !== "draft_gate" || !["clean", undefined].includes(options.verdict))) {
-    throw parseError("--converged-json requires --gate draft_gate and --verdict clean (or omitted)");
+    const focusFlag = `--operator-focus-file ${options.operatorFocusFile === undefined ? "<path>" : shellQuote(options.operatorFocusFile)}`;
+    throw Object.assign(parseError("--converged-json requires --gate draft_gate and --verdict clean (or omitted)"), options.gate === "pre_approval_gate"
+      ? { recovery: `edit the PR body with scripts/github/edit-pr.mjs, then run \`loop gate-coordination --repo ${options.repo} --pr ${options.pr} ${focusFlag}\` and follow its \`nextAction\`` }
+      : {});
   }
   // Contract (skills/copilot-pr-followup/SKILL.md): inline runs MUST pass
   // --inline-reason. Inline is the default mode, so a complete call that resolves

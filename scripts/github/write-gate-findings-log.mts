@@ -1101,6 +1101,7 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
   const priorOptions = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot };
   // The round and execution identity stamped on this ledger: the emit-plan round id and the judge execution directory (`.../<j-id>/judge-verdict.json`), `null` when absent.
   let planRoundId = null;
+  let planBodyOnlyRerun = false;
   if (hasEmitPlan) {
     let plan: Json = {};
     try {
@@ -1109,6 +1110,7 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
       if (error?.code !== "ENOENT") throw parseError(`the emit plan ${emitPlanPath} could not be read/parsed: ${error instanceof Error ? error.message : String(error)}`);
     }
     planRoundId = typeof plan?.roundId === "string" && plan.roundId.length > 0 ? plan.roundId : null;
+    planBodyOnlyRerun = plan?.bodyOnlyRerun === true;
   }
   const roundIdentity = {
     roundId: planRoundId,
@@ -1119,7 +1121,7 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
     throw Object.assign(new Error(`ledger_out_execution_mismatch: the findings input is stamped with judge execution ${inputJudgeExecution}, and --judge-verdict belongs to ${roundIdentity.judgeExecution}; no findings log is written`), { recovery: "pass the --ledger-out that judge-pass wrote for this verdict, or rerun judge-pass for it" });
   }
   let roundCap;
-  const roundCapState = async () => (roundCap ??= await resolveDraftRoundCap({ ...priorOptions, roundIdentity, tmpRoot: options.tmpRoot || resolveGateArtifactTmpRoot(repoRoot) }, { repoRoot, includeLiveCurrentHead: options.rejudgeSameRound !== true, contextTmpRoot: options.contextTmpRoot }));
+  const roundCapState = async () => (roundCap ??= await resolveDraftRoundCap({ ...priorOptions, roundIdentity, bodyOnlyRerun: planBodyOnlyRerun,tmpRoot: options.tmpRoot || resolveGateArtifactTmpRoot(repoRoot) }, { repoRoot, includeLiveCurrentHead: options.rejudgeSameRound !== true, contextTmpRoot: options.contextTmpRoot }));
   // A judged round must be written with its verdict: a write without --judge-verdict while a judge execution's verdict sits on disk would persist the unjudged severity verdict.
   // A rejudge keeps the live judged fields and takes no judge verdict, so the precheck cannot apply (GATE-LEDGER-REJUDGE-SAME-ROUND).
   if (!options.judgeVerdict && options.gate !== "review" && options.rejudgeSameRound !== true) {
@@ -1425,6 +1427,8 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
     headSha: options.headSha,
     verdict: persistedVerdict,
     roundCause,
+    // GATE-EXEC-BODY-ONLY-RERUN: the emit plan's stamp; a stamped ledger with an earlier ledger of its head is no cap round.
+    ...(planBodyOnlyRerun ? { bodyOnlyRerun: true } : {}),
     loggedAt: new Date().toISOString(),
     ...(typeof prBodyDigest === "string" && /^[0-9a-f]{64}$/.test(prBodyDigest) ? { prBodySha256: prBodyDigest } : {}),
     // Record the round's real execution mode: a fanout_fanin verdict
@@ -1463,9 +1467,11 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
     log.verifiedItems = verifiedItems;
   }
   if (artifactDigests !== undefined) log.artifactDigests = artifactDigests;
-  // The earlier items of a `review` round and their status (tolerant: no priorItems content refuses a write).
-  const priorItems = normalizePriorItems(rawPriorItems);
-  if (options.gate === "review" && priorItems.length > 0) log.priorItems = priorItems;
+  // The earlier items of a round and their status (tolerant: no priorItems content refuses a write). A `review` round keeps all of them.
+  // An inline lifecycle-gate round keeps the checked threads with evidence, which the fixed-act close reads; a fan-out round keeps none.
+  const priorItems = normalizePriorItems(rawPriorItems).filter((item) => options.gate === "review"
+    || (executionMode === "inline_single_agent" && item.status !== "not_checked" && item.evidence));
+  if (priorItems.length > 0) log.priorItems = priorItems;
   if (options.gate === "review" && typeof followUpFromHead === "string" && /^[0-9a-f]{7,64}$/i.test(followUpFromHead.trim())) log.followUpFromHead = followUpFromHead.trim().toLowerCase();
   // The judge's scope-drift verdict on the PR as a whole (GATE-EXEC-JUDGE-PHASE); optional
   // and additive.

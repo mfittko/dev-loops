@@ -864,6 +864,18 @@ test("custom emission root refuses a non-system directory alias", async () => {
   });
 });
 
+test("a threads order for a captured gate act thread emits after a clean inline round at the head", async () => {
+  await withFixture(async ({ root, head, files, emit }) => {
+    const capture = CAPTURE();
+    const priorItems = [{ id: capture.threads[0].threadId, status: "not_addressed", evidence: "the stale text is still there" }];
+    await writeCurrentLog(path.join(root, "tmp"), head, [], { verdict: "clean", executionMode: "inline_single_agent", priorItems });
+    const body = `<!-- dev-loops:finding ${"a".repeat(16)} severity=medium angle=docs round=1 -->\n**medium** (\`docs\`): stale`;
+    await writeFile(files.threads, JSON.stringify({ ...capture, threads: [{ ...capture.threads[0], bodies: [body] }] }));
+    const unit = await emit({ ...threadsOnly, threadsFile: files.threads });
+    assert.equal(unit.workOrder.source, "threads");
+  });
+});
+
 test("a three-thread Copilot fix emits in the full phase", async () => {
   await withFixture(async ({ files, emit }) => {
     await writeFile(files.threads, JSON.stringify(THREE));
@@ -873,10 +885,10 @@ test("a three-thread Copilot fix emits in the full phase", async () => {
 });
 
 // The cap round reads the current-head findings log and refuses when it is absent.
-async function writeCurrentLog(tmpRoot, head, findings = []) {
+async function writeCurrentLog(tmpRoot, head, findings = [], extra = {}) {
   const file = path.join(tmpRoot, "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${head}.json`);
   await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, verdict: "findings_present", findings }));
+  await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, verdict: "findings_present", findings, ...extra }));
 }
 
 test("issue 3056: a threads emission pins a copy without the thread of a pending finding", async () => {
@@ -1040,6 +1052,24 @@ test("ADR 0188: the round count comes from the --tmp-root the ledger writer uses
     // Round 5 is past the repo ceiling 4 and below the default cap 4's ceiling 6, so only a repo-cap read refuses.
     for (const sha of ["e", "f", "1"]) await writeFile(path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${sha.repeat(40)}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: sha.repeat(40), verdict: "findings_present", findings: [] }));
     await assert.rejects(emit({ cwd: sub }), (e) => e.refusal === "round_cap_reached");
+  });
+});
+
+test("4819: a fixer order for a code item that a stamped body-only rerun at the ceiling found is accepted", async () => {
+  await withFixture(async ({ root, wt, head, files, emit }) => {
+    for (const dir of [wt, root]) await writeFile(path.join(dir, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: 2 } } }));
+    const act = { ...ACT[0], severity: "medium", judgeFix: "guard the deref", judgeDisposition: "act" };
+    await writeFile(files.actList, JSON.stringify([withFp(act)]));
+    const ledgers = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`);
+    await mkdir(ledgers, { recursive: true });
+    const write = (name, headSha, extra = {}) => writeFile(path.join(ledgers, name), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha, verdict: "findings_present", findings: [], ...extra }));
+    // Three earlier heads and the superseded round at this head are the four rounds up to the ceiling.
+    for (const sha of ["d", "e", "f"]) await write(`draft_gate-${sha.repeat(40)}.json`, sha.repeat(40), { loggedAt: "2026-11-01T00:00:00.000Z" });
+    await write(`draft_gate-${head}.round-1.json`, head, { loggedAt: "2026-11-02T00:00:00.000Z" });
+    await write(`draft_gate-${head}.json`, head, { loggedAt: "2026-11-03T00:00:00.000Z", findings: [act] });
+    await assert.rejects(emit({ phase: "full" }), (e) => e.refusal === "round_cap_reached");
+    await write(`draft_gate-${head}.json`, head, { loggedAt: "2026-11-03T00:00:00.000Z", findings: [act], bodyOnlyRerun: true });
+    assert.equal((await emit({ phase: "full" })).workOrder.source, "act-list");
   });
 });
 

@@ -38,6 +38,7 @@ import { buildPlanFilePromotionMarker, buildPromotionPrBody } from "@dev-loops/c
 import { pullReceiptPath, templateReceiptPath, workOrderDigest } from "../../scripts/github/_work-order-protocol.mts";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
+import { renderPrChecklistSections } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { writeFixerDelivery } from "../_fixer-delivery.mjs";
 
@@ -4530,26 +4531,27 @@ async function seedCapFixedRepo(repoRoot, { headSha }) {
 // threads: -1 seeds one gate thread whose login lookup fails, so the gate thread count is unreadable (-1).
 const FIXTURE_PR_BODY = "## Objective\n\nShip.\n\n## In scope\n\n- x\n\n## Explicit non-goals\n\n- y\n\n## Acceptance criteria\n\n- [ ] x\n\n## Definition of done\n\n- [ ] tests pass\n\n## Open questions/risks\n\n- none\n";
 
-async function capFixedDetectorEnv(tempDir, { isDraft, headSha, draftGateBody, files, threads = 0, resolvedThreads = [], threadFp, threadExtraFp, reviews = [], linkedIssueBody, failedLaterIssue = false, ci = { status: "COMPLETED", conclusion: "SUCCESS" } }) {
-  const threadNodes = Array.from({ length: Math.abs(threads) }, (_, i) => ({ id: `PRRT_${i}`, isResolved: false, isOutdated: false, path: "src/scope.mjs", line: 4, comments: { nodes: [{ id: `PRRC_${i}`, databaseId: 9000 + i, body: `${buildFindingMarker({ fp: threadFp ?? String(i).repeat(16), severity: "question", angle: "scope", round: 1 })}\n**question** (\`scope\`): why?${threadExtraFp ? `\n${buildFindingMarker({ fp: threadExtraFp, severity: "question", angle: "scope", round: 1 })}` : ""}`, author: { login: "dev-loops-gate[bot]", __typename: "Bot" } }] } }));
+async function capFixedDetectorEnv(tempDir, { isDraft, headSha, draftGateBody, files, threads = 0, resolvedThreads = [], threadFp, threadExtraFp, threadLogin = "dev-loops-gate[bot]", reviews = [], linkedIssueBody, failedLaterIssue = false, laterIssueBody, prBody = FIXTURE_PR_BODY, ci = { status: "COMPLETED", conclusion: "SUCCESS" } }) {
+  const hasLaterIssue = failedLaterIssue || laterIssueBody !== undefined;
+  const threadNodes = Array.from({ length: Math.abs(threads) }, (_, i) => ({ id: `PRRT_${i}`, isResolved: false, isOutdated: false, path: "src/scope.mjs", line: 4, comments: { nodes: [{ id: `PRRC_${i}`, databaseId: 9000 + i, body: `${buildFindingMarker({ fp: threadFp ?? String(i).repeat(16), severity: "question", angle: "scope", round: 1 })}\n**question** (\`scope\`): why?${threadExtraFp ? `\n${buildFindingMarker({ fp: threadExtraFp, severity: "question", angle: "scope", round: 1 })}` : ""}`, authorAssociation: "OWNER", author: { login: threadLogin, __typename: threadLogin.endsWith("[bot]") ? "Bot" : "User" } }] } }));
   return writeGhStub(tempDir, [
     {
       stdout: JSON.stringify({
         number: 10, state: "OPEN", isDraft, headRefOid: headSha, baseRefName: "main", mergeStateStatus: "CLEAN", ...(files ? { files: files.map((p) => ({ path: p })) } : {}),
-        body: FIXTURE_PR_BODY,
-        closingIssuesReferences: linkedIssueBody === undefined ? [] : [{ number: 900 }, ...(failedLaterIssue ? [{ number: 901 }] : [])], reviews, statusCheckRollup: [{ __typename: "CheckRun", ...ci }],
+        body: prBody,
+        closingIssuesReferences: linkedIssueBody === undefined ? [] : [{ number: 900 }, ...(hasLaterIssue ? [{ number: 901 }] : [])], reviews, statusCheckRollup: [{ __typename: "CheckRun", ...ci }],
       }) + "\n",
     },
     { stdout: "{\"users\":[]}\n" },
     { stdout: jsonLine({ data: { repository: { pullRequest: { reviewThreads: { nodes: [...threadNodes, ...resolvedThreads], pageInfo: { hasNextPage: false } } } } } }) },
-    ...(threads ? [threads < 0 ? { assertArgs: ["api", "user"], stdout: "", exitCode: 1, stderr: "HTTP 500" } : { assertArgs: ["api", "user"], stdout: jsonLine({ login: "dev-loops-gate[bot]" }) }] : []),
+    ...(threads ? [threads < 0 ? { assertArgs: ["api", "user"], stdout: "", exitCode: 1, stderr: "HTTP 500" } : { assertArgs: ["api", "user"], stdout: jsonLine({ login: threadLogin }) }] : []),
     { stdout: jsonLine({ headRefOid: headSha }) },
     { stdout: jsonLine([[draftGateBody].flat().map((body, i) => ({ id: 11 + i, body, html_url: `https://example.test/comment/${11 + i}`, updated_at: "2026-05-31T20:00:00Z" }))]) },
     { stdout: "[]\n" },
     { assertArgContains: ["api", "--paginate", "--jq", 'event == "review_requested"'], stdout: "\n" },
     // The detector reads the review-request status before the linked issue body.
     ...(linkedIssueBody === undefined ? [] : [{ assertArgs: ["issue", "view", "900", "--repo", "owner/repo", "--json", "body"], ...(linkedIssueBody === null ? { stdout: "", exitCode: 1, stderr: "HTTP 502" } : { stdout: JSON.stringify({ body: linkedIssueBody }) + "\n" }) }]),
-    ...(failedLaterIssue ? [{ assertArgs: ["issue", "view", "901", "--repo", "owner/repo", "--json", "body"], stdout: "", exitCode: 1, stderr: "HTTP 502" }] : []),
+    ...(hasLaterIssue ? [{ assertArgs: ["issue", "view", "901", "--repo", "owner/repo", "--json", "body"], ...(failedLaterIssue ? { stdout: "", exitCode: 1, stderr: "HTTP 502" } : { stdout: JSON.stringify({ body: laterIssueBody }) + "\n" }) }] : []),
     // The decline-closed set resolves the gate login last, once the context holds a resolved marker thread.
     ...(resolvedThreads.length > 0 ? [{ assertArgs: ["api", "user"], stdout: jsonLine({ login: "dev-loops-gate[bot]" }) }] : []),
   ]);
@@ -4770,13 +4772,73 @@ test("3056: a failed linked-issue read keeps the pending human decision on the o
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
-test("3056: an edited linked issue releases the operator route while the PR description keeps the old copy", async () => {
-  const specDigest = specDigestFromBody(FIXTURE_PR_BODY, { prDescription: true });
-  const fixture = await actListFixture({ "": { findings: [BODY_ACT, PENDING], specAuthority: { specDigest } } });
+// A linked issue whose formal spec differs from the FIXTURE_PR_BODY spec.
+const OTHER_ISSUE_BODY = "## Acceptance criteria\n\n- [ ] y\n\n## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| y holds | tests pass |\n\n## Non-goals\n\n- y\n";
+const PR_SPEC_DIGEST = specDigestFromBody(FIXTURE_PR_BODY, { prDescription: true });
+const editNonGoals = (body) => body.replace("- y\n", "- y\n- z\n");
+const pendingFixture = (findings = [PENDING], gate = "draft_gate", specDigest = PR_SPEC_DIGEST) => actListFixture({ "": { findings, specAuthority: { specDigest } } }, { ledgerGate: gate });
+const assertAsksOperator = (result) => {
+  assert.equal(result.nextAction, "report_blocked", result.reason);
+  assert.equal(result.blockedOn, "operator_decision", result.reason);
+};
+
+for (const [gate, isDraft] of [["draft_gate", true], ["pre_approval_gate", false]]) {
+  test(`4832 ${gate}: an unchanged description spec keeps the decision open beside a linked issue with another spec`, async () => {
+    const fixture = await pendingFixture([PENDING], gate);
+    try {
+      const posted = (name, verdict) => renderGateReviewCommentBody({ gate: name, headSha: fixture.headSha, verdict, findingsSummary: verdict, nextAction: "next" });
+      const draftGateBody = isDraft ? posted(gate, "findings_present") : [posted("draft_gate", "clean"), posted(gate, "findings_present")];
+      const result = await fixture.detect({}, { linkedIssueBody: OTHER_ISSUE_BODY, isDraft, draftGateBody });
+      assertAsksOperator(result);
+      assert.ok(result.reason.includes("operator: answer the decision"), result.reason);
+    } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+  });
+}
+
+test("4832: a non-goals edit of the description answers the decision when the linked issue does not hold the recorded spec", async () => {
+  const fixture = await pendingFixture();
   try {
-    const editedIssue = "## Acceptance criteria\n\n- [ ] y\n\n## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| y holds | tests pass |\n\n## Non-goals\n\n- y\n";
-    const result = await fixture.detect({}, { linkedIssueBody: editedIssue });
+    const result = await fixture.detect({}, { linkedIssueBody: OTHER_ISSUE_BODY, prBody: editNonGoals(FIXTURE_PR_BODY) });
     assert.equal(result.nextAction, "run_draft_gate", result.reason);
+  } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+});
+
+test("4832: with one spec in both texts, the decision stays open until the issue has the same non-goals edit", async () => {
+  // One spec in both texts; the issue also holds the matrix that the refinement floor asks for.
+  const copy = FIXTURE_PR_BODY.replace("- [ ] x", "- [ ] the route holds");
+  const issueBody = `${copy}\n## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the route holds | tests pass |\n`;
+  const specDigest = specDigestFromBody(copy, { prDescription: true });
+  assert.equal(specDigestFromBody(issueBody), specDigest);
+  const fixture = await pendingFixture([PENDING], "draft_gate", specDigest);
+  try {
+    const prBody = editNonGoals(copy);
+    assertAsksOperator(await fixture.detect({}, { linkedIssueBody: issueBody, prBody }));
+    const result = await fixture.detect({}, { linkedIssueBody: editNonGoals(issueBody), prBody });
+    assert.equal(result.nextAction, "run_draft_gate", result.reason);
+  } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+});
+
+test("4832: an edited linked issue keeps the operator route until the description copy is updated", async () => {
+  const fixture = await pendingFixture([BODY_ACT, PENDING]);
+  try {
+    const stale = await fixture.detect({}, { linkedIssueBody: OTHER_ISSUE_BODY });
+    assertAsksOperator(stale);
+    for (const step of ["the agent", "`dev-loops-run --repo-root <checkout> scripts/github/edit-pr.mjs --repo owner/repo --pr 10 --sync-checklists`", "the same edit in the issue and in the description", "gate coordination again"]) {
+      assert.ok(stale.reason.includes(step), `${step}: ${stale.reason}`);
+    }
+    const prBody = renderPrChecklistSections({ prBody: FIXTURE_PR_BODY, issueBody: OTHER_ISSUE_BODY, issue: 900 });
+    const result = await fixture.detect({}, { linkedIssueBody: OTHER_ISSUE_BODY, prBody });
+    assert.equal(result.nextAction, "run_draft_gate", result.reason);
+  } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+});
+
+test("4832: two linked issues keep the decision open", async () => {
+  const fixture = await pendingFixture();
+  try {
+    const envExtra = { linkedIssueBody: OTHER_ISSUE_BODY, laterIssueBody: OTHER_ISSUE_BODY, prBody: editNonGoals(FIXTURE_PR_BODY) };
+    const result = await fixture.detect({}, envExtra);
+    assertAsksOperator(result);
+    assert.ok(result.reason.includes("operator: answer the decision"), result.reason);
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
@@ -6074,6 +6136,72 @@ test("resolveBodyOnlyRetire reads the gate of the PR state, the live and the ret
     await rm(tempDir, { recursive: true, force: true });
   }
 });
+
+// Issue 4819: a ready PR at its pre_approval_gate cap with a posted ledger of `items` that read an older PR body; `decisions` is the operator focus file (null: none).
+async function detectMixedAtCap(items, decisions, openThreadItem = null, { retainedOnly = false } = {}) {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "body-only-mixed-"));
+  try {
+    initGitFixture(tempDir, { branch: "main" });
+    await writeFile(path.join(tempDir, ".devloops.json"), JSON.stringify({ version: 1, refinement: { maxCopilotRounds: 0 }, gates: { preApproval: { maxReviewRounds: 1 } } }));
+    const headSha = "abc1234567".repeat(4);
+    const ledger = path.join(tempDir, "tmp", "gate-findings", "owner-repo", "pr-10", `pre_approval_gate-${headSha}.json`);
+    await mkdir(path.dirname(ledger), { recursive: true });
+    await writeFile(retainedOnly ? ledger.replace(".json", ".round-1.json") : ledger, JSON.stringify({ repo: "owner/repo", pr: 10, gate: "pre_approval_gate", headSha, verdict: "findings_present", loggedAt: "2026-11-16T00:00:00.000Z", prBodySha256: "a".repeat(64), findings: items }), "utf8");
+    // Two earlier rounds put the posted round at the ceiling (cap 1 and its two scoped rounds).
+    for (const [i, prior] of ["1", "2"].entries()) {
+      await writeFile(ledger.replace(headSha, prior.repeat(40)), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "pre_approval_gate", headSha: prior.repeat(40), verdict: "findings_present", loggedAt: `2026-11-1${i}T00:00:00.000Z`, findings: [] }), "utf8");
+    }
+    const context = path.join(tempDir, buildGateContextPath({ repo: "owner/repo", pr: 10, gate: "pre_approval_gate", headSha, tmpRoot: "tmp" }));
+    await mkdir(path.dirname(context), { recursive: true });
+    await writeFile(context, JSON.stringify({ resolvedAngles: ["pr-description"] }), "utf8");
+    const bodies = [["draft_gate", "clean"], ["pre_approval_gate", "findings_present"]].map(([gate, verdict]) => renderGateReviewCommentBody({ gate, headSha, verdict, findingsSummary: "findings", nextAction: "fix" }));
+    // A non-bot gate login makes the open thread trusted and actionable, as the real gate login's threads are.
+    const thread = openThreadItem ? { threads: 1, threadFp: fingerprintFinding(openThreadItem), threadLogin: "gate-user" } : {};
+    const env = await capFixedDetectorEnv(tempDir, { isDraft: false, headSha, draftGateBody: bodies, ...thread });
+    let operatorFocusFile;
+    if (decisions) {
+      operatorFocusFile = path.join(tempDir, "focus.json");
+      await writeFile(operatorFocusFile, JSON.stringify({ items: decisions.map(([item, decision]) => ({ fingerprint: fingerprintFinding(item), decision })) }), "utf8");
+    }
+    return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10, operatorFocusFile }, buildMockRuntime(env, { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness: async () => ({ ok: true }) }));
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+}
+
+const MIXED_BODY = { ...BODY_ACT, angle: "pr-description" };
+const MIXED_CODE = { ...ACT, angle: "correctness" };
+
+for (const decision of ["defer", "reject: not a defect"]) {
+  test(`4819: at the cap an operator ${decision.split(":")[0]} of the code item returns the pre_approval_gate round at the same head`, async () => {
+    const without = await detectMixedAtCap([MIXED_BODY, MIXED_CODE], null);
+    assert.notEqual(without.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, without.reason);
+    const result = await detectMixedAtCap([MIXED_BODY, MIXED_CODE], [[MIXED_CODE, decision]]);
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, result.reason);
+  });
+
+  test(`4819: the open thread of the ${decision.split(":")[0]} code item does not block the mixed-list rerun, an open PR-body thread does`, async () => {
+    const closed = await detectMixedAtCap([MIXED_BODY, MIXED_CODE], [[MIXED_CODE, decision]], MIXED_CODE);
+    assert.equal(closed.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, closed.reason);
+    const open = await detectMixedAtCap([MIXED_BODY, MIXED_CODE], [[MIXED_CODE, decision]], MIXED_BODY);
+    assert.equal(open.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, open.reason);
+  });
+
+  test(`4819: with only the retained ledger the open thread of the ${decision.split(":")[0]} code item does not block the rerun, an open PR-body thread does`, async () => {
+    const closed = await detectMixedAtCap([MIXED_BODY, MIXED_CODE], [[MIXED_CODE, decision]], MIXED_CODE, { retainedOnly: true });
+    assert.equal(closed.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, closed.reason);
+    const open = await detectMixedAtCap([MIXED_BODY, MIXED_CODE], [[MIXED_CODE, decision]], MIXED_BODY, { retainedOnly: true });
+    assert.equal(open.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, open.reason);
+  });
+}
+
+for (const [label, item] of [["high", { ...MIXED_CODE, severity: "high" }], ["fail-open", { ...MIXED_CODE, failOpen: true }]]) {
+  test(`4819: past the cap a mixed list with a ${label} item the operator closed with every other item keeps the clean post`, async () => {
+    const result = await detectMixedAtCap([MIXED_BODY, item], [[MIXED_BODY, "defer"], [item, "defer"]]);
+    assert.notEqual(result.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, result.reason);
+    assert.match(result.reason, /Post the clean pre_approval_gate verdict/);
+  });
+}
 
 // Issue 3667: the writer keeps the context under the tmp of the linked worktree it ran in, while the ledger is main-anchored.
 test("resolveBodyOnlyRetire reads the context from a linked worktree tmp while the ledger lives in the main tmp", async () => {

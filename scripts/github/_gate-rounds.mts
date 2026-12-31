@@ -17,11 +17,11 @@ import { runGitCommand } from "../lib/git-delta.mts";
 
 type RoundIdentity = { roundId?: unknown; judgeExecution?: unknown; completed?: unknown };
 /** The round being asked about; `headSha` may be abbreviated. */
-export type RoundQuery = { repo: string; pr: number | string; gate: string; headSha: string; tmpRoot?: string; roundIdentity?: RoundIdentity; prBody?: string | null };
+export type RoundQuery = { repo: string; pr: number | string; gate: string; headSha: string; tmpRoot?: string; roundIdentity?: RoundIdentity; prBody?: string | null; bodyOnlyRerun?: boolean };
 /** The fields this module and the cap rule read of a ledger finding; the core helpers read more. */
 type Finding = { clusterId?: unknown; judgeDisposition?: unknown; judgeTitle?: unknown; summary?: unknown; angle?: unknown; severity?: unknown; judgeRationale?: unknown; line?: unknown; remedyKind?: unknown; file?: unknown; files?: unknown; capClosed?: unknown };
 /** The fields this module and the cap rule read of a closed round's ledger; the file holds more. */
-export type RoundLog = { headSha: string; verdict?: unknown; loggedAt?: unknown; roundCause?: unknown; prBodySha256?: unknown; roundIdentity?: RoundIdentity; findings?: Finding[] };
+export type RoundLog = { headSha: string; verdict?: unknown; loggedAt?: unknown; roundCause?: unknown; prBodySha256?: unknown; bodyOnlyRerun?: unknown; roundIdentity?: RoundIdentity; findings?: Finding[] };
 type ReadOptions = { repoRoot: string; onUnreadable?: (name: string) => void; onOutOfBand?: (name: string) => void; onDirUnreadable?: () => void; includeRetainedCurrentHead?: boolean; includeLiveCurrentHead?: boolean; withPaths?: boolean };
 export type Counting = { repoRoot: string; includeLiveCurrentHead?: boolean };
 
@@ -146,13 +146,32 @@ export async function readClosedPriorRoundLogs(options: RoundQuery, { repoRoot, 
   return rounds.map((round) => (withPaths ? { log: round.log, ledgerPath: round.ledgerPath } : round.log));
 }
 
-/** Closed rounds plus the current round. Unreadable ledgers count conservatively. */
+const logHead = (log: RoundLog) => String(log.headSha).trim().toLowerCase();
+const sameHead = (log: RoundLog, head: string) => logHead(log).startsWith(head) || head.startsWith(logHead(log));
+// GATE-EXEC-BODY-ONLY-RERUN: a rerun is no cap round; the superseded round itself counts. A rerun is a ledger the emitter stamped `bodyOnlyRerun` that has an earlier
+// ledger of its head, or an unstamped ledger right after a same-head round whose open act items are all PR-body items. The count never reads the operator focus file.
+export const isStampedRerun = (logs: RoundLog[], i: number) => logs[i].bodyOnlyRerun === true && logs.slice(0, i).some((prior) => logHead(prior) === logHead(logs[i]));
+const isRerunRound = (logs: RoundLog[], i: number) => isStampedRerun(logs, i) || (i > 0 && logHead(logs[i - 1]) === logHead(logs[i]) && bodyOnlySupersededDigest(logs[i - 1], logs[i].prBodySha256) !== null);
+
+/** Every round of the gate, live ledgers included, and the index of the live ledger of `options.headSha` (-1: none). */
+export async function readWithLiveRound(options: RoundQuery, repoRoot: string) {
+  const rounds = await readClosedPriorRoundLogs({ ...options, roundIdentity: undefined }, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead: true, withPaths: true });
+  const head = String(options.headSha).trim().toLowerCase();
+  return { logs: rounds.map((round) => round.log), live: rounds.findIndex((round) => !/\.round-\d+\.json$/.test(round.ledgerPath) && sameHead(round.log, head)) };
+}
+
+/** Closed rounds plus the current round. Unreadable ledgers count conservatively. `options.bodyOnlyRerun` is the emit-plan stamp of a current round that has no ledger yet. */
 export async function completedRoundState(options: RoundQuery, { repoRoot, includeLiveCurrentHead = false }: Counting) {
   let unreadable = 0;
   const closed = await readClosedPriorRoundLogs(options, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead, onUnreadable: () => { unreadable += 1; } });
-  // GATE-EXEC-BODY-ONLY-RERUN: a ledger written at the same head right after a body-only superseded round is that round's rerun, no cap round; the superseded round itself counts.
-  const isBodyOnlyRerunLog = (log: RoundLog, i: number) => i > 0 && String(closed[i - 1].headSha).trim().toLowerCase() === String(log.headSha).trim().toLowerCase() && bodyOnlySupersededDigest(closed[i - 1], log.prBodySha256) !== null;
-  const count = effectiveRounds(closed.filter((log, i) => !isBodyOnlyRerunLog(log, i))).length + unreadable + 1;
+  // A caller counts the current round as the `+ 1`, unless that round is a rerun: its plan carries the stamp, or (for a caller that reads no live ledgers) its live ledger is one.
+  const head = String(options.headSha).trim().toLowerCase();
+  let current = options.bodyOnlyRerun === true && closed.some((log) => sameHead(log, head)) ? 0 : 1;
+  if (current === 1 && !includeLiveCurrentHead) {
+    const { logs, live } = await readWithLiveRound(options, repoRoot);
+    if (live !== -1 && isRerunRound(logs, live)) current = 0;
+  }
+  const count = effectiveRounds(closed.filter((_, i) => !isRerunRound(closed, i))).length + unreadable + current;
   return { count, fromHead: closed.at(-1)?.headSha?.trim().toLowerCase() };
 }
 
@@ -229,12 +248,12 @@ export async function latestActFingerprints(options: RoundQuery, { repoRoot, inc
  * Whether the head's latest ledger (live, or retained once the automatic retirement moved it) is a round of PR-body act items that read a PR body other than `bodySha256` (default: `options.prBody`'s digest; GATE-EXEC-BODY-ONLY-RERUN).
  * With a `config` (issue 3667) it also requires a body-reading angle in the head's gate context `resolvedAngles`, read from the writer's checkout tmp or the ledger tmp root; a missing or unreadable context, or a non-array `resolvedAngles`, gives false. A false after a context that exists but is unreadable also calls `onUnread`.
  */
-export async function isBodyOnlyRerun(options: RoundQuery, { repoRoot, bodySha256 = prBodySha256(options.prBody), includeLiveCurrentHead = true, config = null, onUnread }: Counting & { bodySha256?: string | null; config?: ConfigInput; onUnread?: () => void }): Promise<boolean> {
+export async function isBodyOnlyRerun(options: RoundQuery, { repoRoot, bodySha256 = prBodySha256(options.prBody), includeLiveCurrentHead = true, config = null, operatorClosed = new Set<string>(), onUnread }: Counting & { bodySha256?: string | null; config?: ConfigInput; operatorClosed?: Set<string>; onUnread?: () => void }): Promise<boolean> {
   if (typeof bodySha256 !== "string") return false;
   const head = String(options.headSha).trim().toLowerCase();
   const closed = await readClosedPriorRoundLogs(options, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead });
   const latest = closed.filter((log) => String(log.headSha).trim().toLowerCase().startsWith(head)).at(-1);
-  if (!latest || bodyOnlySupersededDigest(latest, bodySha256) === null) return false;
+  if (!latest || bodyOnlySupersededDigest(latest, bodySha256, operatorClosed) === null) return false;
   if (config === null) return true;
   // The emitter retires only when a unit holds a body-reading angle (issue 3667); a missing or unreadable context keeps the earlier routing.
   // shortcut: reads the context's resolvedAngles, not the pending units after carry; upgrade if carried-only rounds matter.
@@ -340,7 +359,8 @@ export async function listPriorFindingsLogHeads({ repo, pr, gate, headSha, tmpRo
   }
   for (const entry of entries) {
     if (!entry.startsWith(prefix) || !entry.endsWith(".json")) continue;
-    const sha = entry.slice(prefix.length, -".json".length).toLowerCase();
+    // A retained `<gate>-<sha>.round-<n>.json` counts too: a stop after a retirement leaves only that copy.
+    const sha = entry.slice(prefix.length, -".json".length).replace(/\.round-\d+$/, "").toLowerCase();
     if (!/^[0-9a-f]{7,64}$/.test(sha) || sha === want) continue;
     // Do NOT trust the filename alone: a stale or arbitrary `<gate>-<sha>.json`
     // in this directory must not count as a real prior round (that would let a

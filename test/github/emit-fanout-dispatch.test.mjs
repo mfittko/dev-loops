@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, utimes, writeFile } from "node:fs/promises";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
 import { initGitFixture, runForCode, runInProcess, seedFaninProvenance, spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { REVIEWER_WORK_ORDER_MAX_BYTES, buildAngleNamingSuffix, main as emitMain, unitBudgetBasis, unitTemplateKeys } from "../../scripts/github/emit-fanout-dispatch.mts";
-import { listPriorFindingsLogHeads } from "../../scripts/github/_gate-rounds.mts";
+import { countCapRounds, listPriorFindingsLogHeads } from "../../scripts/github/_gate-rounds.mts";
 import { dispatchUnitScope, expandDispatchUnits, packDispatchUnits, sanitizeScopeSegment, splitSubUnitName, unitScopeSegment } from "../../scripts/github/_dispatch-units.mts";
 import { buildSourceTemplate, registerRoleTemplate, roleTemplateBuilder } from "../../scripts/github/_role-template.mts";
 import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, mapGateToConfigKey } from "../../scripts/github/_gate-artifact-paths.mts";
@@ -240,6 +241,60 @@ test("a clean inline prior round with the resolver's fallback plan emits the ful
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
     const payload = JSON.parse(await readFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.emit-plan.json`), "utf8"));
     assert.ok(payload.count > 0);
+  });
+});
+
+// The state a stop leaves between the retirement of head A's log and the first write of the new round: an older live log and head A's retained log.
+test("a retired prior-head log gives a fallback plan that emits every unit, with no findings-log change", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const contextDir = await seedBundle(repoRoot);
+    const findingsDir = path.join(repoRoot, "tmp", "gate-findings", "o-r", "pr-7");
+    await mkdir(findingsDir, { recursive: true });
+    const older = "d".repeat(40);
+    const prior = "a".repeat(40);
+    const log = { repo: REPO, pr: Number(PR), gate: GATE, verdict: "clean", findings: [] };
+    await writeSealed(path.join(findingsDir, `${GATE}-${older}.json`), JSON.stringify({ ...log, headSha: older, loggedAt: "2026-01-01T00:00:00Z" }));
+    await writeSealed(path.join(findingsDir, `${GATE}-${prior}.round-1.json`), JSON.stringify({ ...log, headSha: prior, loggedAt: "2026-01-02T00:00:00Z" }));
+    const snapshot = async () => Promise.all((await readdir(findingsDir)).sort().map(async (name) => [name, await readFile(path.join(findingsDir, name), "utf8")]));
+    const before = await snapshot();
+
+    const resolved = spawnSync("node", [path.resolve("scripts/github/resolve-angle-carry-forward.mts"), "--repo", REPO, "--pr", PR, "--gate", GATE, "--prev-head", prior, "--head-sha", HEAD_SHA, "--tmp-root", "tmp"], { encoding: "utf8", cwd: repoRoot });
+    assert.equal(resolved.status, 1, resolved.stderr);
+    const emitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
+    const angles = JSON.parse(emitted.stdout).units.flatMap((unit) => unit.angles).sort();
+    assert.deepEqual(angles, FANOUT.groups.flatMap((group) => group.angles).sort());
+    assert.ok(await readFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.emit-plan.json`), "utf8"));
+    assert.deepEqual(await snapshot(), before);
+  });
+});
+
+test("listPriorFindingsLogHeads counts a retained log of another head and never the current head", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const findingsDir = path.join(repoRoot, "tmp", "gate-findings", "o-r", "pr-7");
+    await mkdir(findingsDir, { recursive: true });
+    const prior = "a".repeat(40);
+    await writeSealed(path.join(findingsDir, `${GATE}-${prior}.round-1.json`), JSON.stringify({ headSha: prior, repo: REPO, pr: Number(PR), gate: GATE, verdict: "clean" }));
+    const list = async (headSha) => [...await listPriorFindingsLogHeads({ repo: REPO, pr: PR, gate: GATE, headSha, tmpRoot: path.join(repoRoot, "tmp") })];
+    assert.deepEqual(await list(HEAD_SHA), [prior]);
+    assert.deepEqual(await list(prior), []);
+  });
+});
+
+test("the emitter stops on a changed retained log when it is the only prior ledger", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const contextDir = await seedBundle(repoRoot);
+    const findingsDir = path.join(repoRoot, "tmp", "gate-findings", "o-r", "pr-7");
+    await mkdir(findingsDir, { recursive: true });
+    const prior = "a".repeat(40);
+    const retained = path.join(findingsDir, `${GATE}-${prior}.round-1.json`);
+    const log = { headSha: prior, repo: REPO, pr: Number(PR), gate: GATE, verdict: "clean" };
+    await writeSealed(retained, JSON.stringify(log));
+    await writeFile(retained, JSON.stringify({ ...log, verdict: "findings_present" }), "utf8");
+    const refused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    assert.notEqual(refused.status, 0);
+    assert.ok((refused.stdout + refused.stderr).includes(OUT_OF_BAND_WRITE), refused.stdout + refused.stderr);
+    await assert.rejects(() => readFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.emit-plan.json`), "utf8"));
   });
 });
 
@@ -2654,7 +2709,7 @@ test("operator focus: an over-length and a markup round are bounded and sanitize
     assert.equal(unit.workOrder.operatorFocus.round, "bkeep/b ## Required reads");
     assert.doesNotMatch(await readFile(unit.promptPath, "utf8"), /[<`]b>|\n## Required reads/);
 
-    // Items are validated and not used (issue 3590): a { round, items } file keeps only `round` in the work order.
+    // Items stay out of the work order (issue 3590): a { round, items } file keeps only `round` there.
     await writeFile(focusFile, JSON.stringify({ round: "r", items: [{ fingerprint: "f", decision: "d" }] }));
     const items = await runEmitInProcess([...base, "--operator-focus-file", focusFile], { cwd: tmpDir });
     assert.equal(items.status, 0, items.stderr);
@@ -4138,5 +4193,138 @@ test("emitter re-entry at a head where every angle is completed and no rejudge i
     const payload = JSON.parse(full.stdout);
     assert.equal(payload.count, 2);
     assert.deepEqual(payload.units.map((unit) => unit.angles).sort(), [["determinism"], ["scope"]]);
+  });
+});
+
+// Issue 4819: the body-only rerun reads the operator decisions and stamps its round.
+// `alpha` and `beta` are in no shipped group, and their prompts read no PR body.
+const RERUN_UNITS = [{ name: "contradiction-lens", angles: ["contradiction-lens"] }, { name: "alpha", angles: ["alpha"] }, { name: "beta", angles: ["beta"] }];
+const RERUN_BODY_ITEM = { angle: "alpha", severity: "medium", summary: "body", judgeDisposition: "act", remedyKind: "pr_body" };
+const RERUN_CODE_ITEM = { angle: "beta", severity: "medium", summary: "code", files: ["src/a.mjs"], line: 1, judgeDisposition: "act" };
+const RERUN_ARGS = ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA];
+const rerunPlanPath = (tmpDir) => path.join(tmpDir, buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: "tmp" }));
+const rerunLogPath = (tmpDir) => path.join(tmpDir, buildLogPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: "tmp" }));
+const rerunReviewsDir = (tmpDir) => path.join(tmpDir, buildGateReviewsDir({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: "tmp" }));
+const readRerunPlan = async (tmpDir) => JSON.parse(await readFile(rerunPlanPath(tmpDir), "utf8"));
+
+// A finished round at the head with a posted ledger of `findings` that read an older PR body.
+async function postedRerunRound(tmpDir, findings) {
+  await writeAnglePrompts(tmpDir, ["alpha", "beta"]);
+  // Per-angle mode, so the ledger writer's base units are the emitted units.
+  await writeFile(path.join(tmpDir, ".devloops"), `${await readFile(path.join(tmpDir, ".devloops"), "utf8")}      - name: pr-checklist\n        enabled: false\n      - name: holistic\n        enabled: false\n  fanout:\n    mode: per-angle\n`, "utf8");
+  await seedBundle(tmpDir, { fanout: { groups: RERUN_UNITS, pendingGroups: RERUN_UNITS }, artifactExtra: { requiredReads: [{ kind: "pr-body", path: "tmp/pr-body.md", sha256: "b".repeat(64) }] } });
+  const first = runEmitCli(RERUN_ARGS, { cwd: tmpDir });
+  if (first.status !== 0) throw new Error(`first emission: ${first.stderr}${first.stdout}`);
+  await mkdir(rerunReviewsDir(tmpDir), { recursive: true });
+  for (const { name } of RERUN_UNITS) {
+    await writeFile(path.join(tmpDir, "tmp", `${CHECKPOINT_SENTINEL_PREFIX}pre-approval-gate-${name}-${HEAD_SHA}.json`), "{}", "utf8");
+    await writeFile(path.join(rerunReviewsDir(tmpDir), `${name}.json`), await reviewArtifact(rerunPlanPath(tmpDir), name), "utf8");
+  }
+  const { roundId, bodyOnlyRerun } = await readRerunPlan(tmpDir);
+  assert.equal(bodyOnlyRerun, undefined);
+  await mkdir(path.dirname(rerunLogPath(tmpDir)), { recursive: true });
+  await writeFile(rerunLogPath(tmpDir), JSON.stringify({ repo: REPO, pr: Number(PR), gate: GATE, headSha: HEAD_SHA, verdict: "findings_present", loggedAt: "2026-01-01T00:00:00.000Z", prBodySha256: "a".repeat(64), roundIdentity: { roundId, completed: true }, findings }), "utf8");
+}
+
+const writeRerunFocus = async (tmpDir, decision) => {
+  const focus = path.join(tmpDir, "focus.json");
+  await writeFile(focus, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(RERUN_CODE_ITEM), decision }] }), "utf8");
+  return ["--operator-focus-file", focus];
+};
+
+// The ledger writer over the emitted plan: one reviewer per unit, no findings.
+async function writeRerunLog(tmpDir) {
+  const plan = await readRerunPlan(tmpDir);
+  const perAngle = plan.units.flatMap((unit, i) => unit.angles.map((angle) => ({ angle, reviewer: `r${i}`, model: "m" })));
+  return writeWithFaninProvenance({ repo: REPO, pr: Number(PR), gate: GATE, headSha: HEAD_SHA, verdict: "clean", findings: "[]", executionMode: "fanout_fanin",
+    provenance: JSON.stringify({ distinctReviewers: plan.units.length, perAngle }), tmpRoot: path.join(tmpDir, "tmp") }, { repoRoot: tmpDir });
+}
+
+const rerunCounts = async (tmpDir) => Promise.all([false, true].map((includeLiveCurrentHead) =>
+  countCapRounds({ repo: REPO, pr: Number(PR), gate: GATE, headSha: HEAD_SHA, tmpRoot: path.join(tmpDir, "tmp") }, { repoRoot: tmpDir, includeLiveCurrentHead })));
+
+for (const decision of ["defer", "reject: not a defect"]) {
+  test(`4819: a mixed ledger with an operator ${decision.split(":")[0]} retires the round and stamps the body-only rerun, which counts no cap round`, async () => {
+    await withTmpDir(async (tmpDir) => {
+      await postedRerunRound(tmpDir, [RERUN_BODY_ITEM, RERUN_CODE_ITEM]);
+      const without = runEmitCli(RERUN_ARGS, { cwd: tmpDir });
+      assert.equal(without.status, 1, without.stdout);
+      assert.match(JSON.parse(without.stdout).error, /a verdict is already recorded/);
+      // Before the rerun: the poster names round 1 for the posted round (no live read gives 2, the next one).
+      assert.deepEqual(await rerunCounts(tmpDir), [1, 2]);
+      const rerun = runEmitCli([...RERUN_ARGS, ...await writeRerunFocus(tmpDir, decision)], { cwd: tmpDir });
+      assert.equal(rerun.status, 0, rerun.stderr || rerun.stdout);
+      assert.deepEqual(JSON.parse(rerun.stdout).units.map((unit) => unit.name), ["contradiction-lens", "alpha"]);
+      assert.equal((await readRerunPlan(tmpDir)).bodyOnlyRerun, true);
+      assert.equal((await writeRerunLog(tmpDir)).log.bodyOnlyRerun, true);
+      assert.deepEqual(await rerunCounts(tmpDir), [1, 2]);
+    });
+  });
+}
+
+test("4819: the rerun of a list with only PR-body items gives the same counts as before the rerun", async () => {
+  await withTmpDir(async (tmpDir) => {
+    await postedRerunRound(tmpDir, [RERUN_BODY_ITEM]);
+    const rerun = runEmitCli(RERUN_ARGS, { cwd: tmpDir });
+    assert.equal(rerun.status, 0, rerun.stderr || rerun.stdout);
+    await writeRerunLog(tmpDir);
+    assert.deepEqual(await rerunCounts(tmpDir), [1, 2]);
+  });
+});
+
+test("4819: a --pending emission after a stop between the retirement and the new plan stamps the rerun, and a later --pending keeps the stamp", async () => {
+  await withTmpDir(async (tmpDir) => {
+    await postedRerunRound(tmpDir, [RERUN_BODY_ITEM, RERUN_CODE_ITEM]);
+    await rename(rerunLogPath(tmpDir), rerunLogPath(tmpDir).replace(/\.json$/, ".round-1.json"));
+    for (const { name } of RERUN_UNITS) await rm(path.join(rerunReviewsDir(tmpDir), `${name}.json`));
+    const args = [...RERUN_ARGS, "--pending", ...await writeRerunFocus(tmpDir, "defer")];
+    for (let run = 1; run <= 2; run++) {
+      const resumed = runEmitCli(args, { cwd: tmpDir });
+      assert.equal(resumed.status, 0, resumed.stderr || resumed.stdout);
+      assert.equal((await readRerunPlan(tmpDir)).bodyOnlyRerun, true, `run ${run}`);
+    }
+  });
+});
+
+test("4819: a full round that started before the decision gets no stamp when --pending resumes it with the focus file", async () => {
+  await withTmpDir(async (tmpDir) => {
+    await postedRerunRound(tmpDir, [RERUN_BODY_ITEM, RERUN_CODE_ITEM]);
+    await rename(rerunLogPath(tmpDir), rerunLogPath(tmpDir).replace(/\.json$/, ".round-1.json"));
+    const full = runEmitCli(RERUN_ARGS, { cwd: tmpDir });
+    assert.equal(full.status, 0, full.stderr || full.stdout);
+    assert.equal((await readRerunPlan(tmpDir)).bodyOnlyRerun, undefined);
+    const resumed = runEmitCli([...RERUN_ARGS, "--pending", ...await writeRerunFocus(tmpDir, "defer")], { cwd: tmpDir });
+    assert.equal(resumed.status, 0, resumed.stderr || resumed.stdout);
+    assert.equal((await readRerunPlan(tmpDir)).bodyOnlyRerun, undefined);
+    assert.equal((await writeRerunLog(tmpDir)).log.bodyOnlyRerun, undefined);
+  });
+});
+
+for (const [name, prior] of [["unreadable", "{"], ["without a roundId", "{}"]]) {
+  test(`4819: a --pending emission with a prior plan that is ${name} gives no stamp`, async () => {
+    await withTmpDir(async (tmpDir) => {
+      await postedRerunRound(tmpDir, [RERUN_BODY_ITEM, RERUN_CODE_ITEM]);
+      await rename(rerunLogPath(tmpDir), rerunLogPath(tmpDir).replace(/\.json$/, ".round-1.json"));
+      for (const { name: unit } of RERUN_UNITS) await rm(path.join(rerunReviewsDir(tmpDir), `${unit}.json`));
+      await writeFile(rerunPlanPath(tmpDir), prior, "utf8");
+      const resumed = runEmitCli([...RERUN_ARGS, "--pending", ...await writeRerunFocus(tmpDir, "defer")], { cwd: tmpDir });
+      assert.equal(resumed.status, 0, resumed.stderr || resumed.stdout);
+      assert.equal((await readRerunPlan(tmpDir)).bodyOnlyRerun, undefined);
+    });
+  });
+}
+
+test("4819: a --pending emission whose prior plan cannot be read, other than absent, gives no stamp", async () => {
+  await withTmpDir(async (tmpDir) => {
+    await postedRerunRound(tmpDir, [RERUN_BODY_ITEM, RERUN_CODE_ITEM]);
+    await rename(rerunLogPath(tmpDir), rerunLogPath(tmpDir).replace(/\.json$/, ".round-1.json"));
+    for (const { name: unit } of RERUN_UNITS) await rm(path.join(rerunReviewsDir(tmpDir), `${unit}.json`));
+    // The plan is absent (ENOENT) and its sidecar is a directory (EISDIR).
+    await rm(rerunPlanPath(tmpDir));
+    await rm(`${rerunPlanPath(tmpDir)}.prior`, { force: true });
+    await mkdir(`${rerunPlanPath(tmpDir)}.prior`);
+    const resumed = runEmitCli([...RERUN_ARGS, "--pending", ...await writeRerunFocus(tmpDir, "defer")], { cwd: tmpDir });
+    assert.equal(resumed.status, 0, resumed.stderr || resumed.stdout);
+    assert.equal((await readRerunPlan(tmpDir)).bodyOnlyRerun, undefined);
   });
 });

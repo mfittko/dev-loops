@@ -378,6 +378,19 @@ const PARSE_REFUSALS = [
     { name: `--interactive-confirm=${JSON.stringify(value)}`, argv: [...REVIEW_ARGS, "--submit", "approve", `--interactive-confirm=${value}`], error: NEEDS_CONFIRM }
   )),
 ];
+test("4819: --converged-json on pre_approval_gate is refused with a recovery that names the PR body edit and gate coordination with the focus file", () => {
+  const base = ["--repo", "owner/repo", "--pr", "7", "--head-sha", "a".repeat(40), "--verdict", "clean", "--findings-summary", "none", "--next-action", "n", "--inline-reason", "test", "--converged-json", "c.json"];
+  for (const [extra, focus] of [[[], "<path>"], [["--operator-focus-file", "my focus.json"], "'my focus.json'"]]) {
+    assert.throws(() => parseUpsertCheckpointVerdictCliArgs([...base, "--gate", "pre_approval_gate", ...extra]), (error) => {
+      assert.match(error.message, /--converged-json requires --gate draft_gate/);
+      assert.equal(error.recovery, `edit the PR body with scripts/github/edit-pr.mjs, then run \`loop gate-coordination --repo owner/repo --pr 7 --operator-focus-file ${focus}\` and follow its \`nextAction\``);
+      return true;
+    });
+  }
+  // Every other refusal of the flag keeps no recovery.
+  assert.throws(() => parseUpsertCheckpointVerdictCliArgs([...base, "--gate", "review"]), (error) => error.recovery === undefined);
+});
+
 test("parseUpsertCheckpointVerdictCliArgs refuses every row of PARSE_REFUSALS", () => {
   for (const { name, argv, error, usage } of PARSE_REFUSALS) {
     let thrown;

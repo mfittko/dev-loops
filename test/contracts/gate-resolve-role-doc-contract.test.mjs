@@ -10,6 +10,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { loadDevLoopConfig, resolveGateConfig } from "@dev-loops/core/config";
+
 import { collectGeneratedAssets } from "../../scripts/claude/generate-claude-assets.mts";
 import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mts";
 import { run } from "../../scripts/loop/print-gates.mts";
@@ -104,6 +106,23 @@ test("`dev-loops gates` lists a repository-added pre-approval angle", async () =
     assert.ok(angles.includes("repo-added-angle"), `repo-added-angle is missing from: ${angles.join(", ")}`);
   } finally {
     fs.rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+test("`dev-loops gates` prints the requireCi value that the runtime uses", async () => {
+  for (const preApproval of ["", "gates:\n  preApproval:\n    requireCi: false\n"]) {
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "print-gates-"));
+    try {
+      fs.writeFileSync(path.join(fixture, ".devloops"), `version: 1\n${preApproval}`);
+      let output = "";
+      await run({ repoRoot: fixture, stdout: { write: (chunk) => { output += chunk; } } });
+      const { config } = await loadDevLoopConfig({ repoRoot: fixture });
+      const printed = [...output.matchAll(/^ {2}requireCi: (.*)$/gm)].map((match) => match[1]);
+      assert.deepEqual(printed, ["draft", "preApproval"].map((name) => String(resolveGateConfig(config, name).requireCi)));
+      if (preApproval) assert.equal(printed[1], "false");
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
   }
 });
 
