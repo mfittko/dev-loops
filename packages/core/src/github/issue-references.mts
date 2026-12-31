@@ -53,7 +53,8 @@ export function stripFencesAndCodeSpans(body: string) {
 }
 
 // The newline before a blank line, a heading or a list item, and the one after a heading.
-const BLOCK_BORDER = /\n(?=[ \t\r]*$| {0,3}(?:#{1,6}|[-*+]|1[.)])[ \t])|(?<=^ {0,3}#{1,6}[ \t][^\n]*)\n/mu;
+const BLOCK_BORDER =
+  /\n(?=[ \t\r]*$| {0,3}#{1,6}[ \t]|[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t])|(?<=^ {0,3}#{1,6}[ \t][^\n]*)\n/mu;
 
 const SLICE_REF_LINE = /^[ \t]*(Refs|Closes)[ \t]+#(\d+)[ \t]+\[slice:[ \t]*([^\]\s][^\]\n]*?)[ \t]*\]/gimu;
 
