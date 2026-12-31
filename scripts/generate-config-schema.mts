@@ -75,9 +75,7 @@ export function generateConfigJsonSchema(): Record<string, unknown> {
   const generated = z.toJSONSchema(FileConfigSchema, {
     target: "draft-2020-12",
     io: "input",
-    // Cast: zod does not know "defs" and writes the shared parts inline, as for "inline".
-    // Issue #4757 holds this defect. comment-discipline:allow
-    reused: "defs" as "inline",
+    reused: "inline",
   });
   stripSafeIntegerBounds(generated);
   restoreBareStringAngleSugar(generated);
