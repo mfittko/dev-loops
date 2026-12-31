@@ -1051,7 +1051,7 @@ describe("resolveAffectedCriteria (AC7, issue 2008)", () => {
   });
 
   test("fails closed on malformed input", () => {
-    assert.throws(() => resolveAffectedCriteria({ changedPaths: "not-an-array",criterionCoverage: coverage }), /changedPaths must be an array/);
+    assert.throws(() => resolveAffectedCriteria({ changedPaths: "not-an-array", criterionCoverage: coverage }), /changedPaths must be an array/);
     assert.throws(() => resolveAffectedCriteria({ changedPaths: [""], criterionCoverage: coverage }), /changedPaths\[0\] must be a non-empty string/);
     assert.throws(() => resolveAffectedCriteria({ changedPaths: ["a"], criterionCoverage: null }), /criterionCoverage must be an object/);
     assert.throws(() => resolveAffectedCriteria({ changedPaths: ["a"], criterionCoverage: { "ac:0": "not-an-array" } }), /criterionCoverage\["ac:0"\] must be an array/);

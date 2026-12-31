@@ -52,8 +52,8 @@ type Fence = { char: string; len: number } | null;
  *
  * CommonMark: an N-marker fence (``` or ~~~) closes only on a line of >= N
  * markers of the SAME char with no info string. This is the single source of
- * truth for the fence readers in this module and in
- * issue-refinement-artifact.mts, so their anti-spoof layers cannot drift.
+ * truth for the fence readers in this module, issue-refinement-artifact.mts
+ * and pr-body-spec.mts, so their anti-spoof layers cannot drift.
  */
 export function stepFence(fence: Fence, line: string): { fence: Fence; insideFence: boolean } {
   const openMatch = /^\s*(`{3,}|~{3,})/u.exec(line);

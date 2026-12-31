@@ -7,8 +7,8 @@
  *
  * Thin CLI wrapper (parallel to detect-issue-refinement-artifact.mjs): fetches
  * the PR body via `gh pr view <n> --json body` and runs the shared pure
- * validator `validatePrBodySpec` (reuses issue-refinement-artifact markdown
- * logic — no parallel validator). Fails closed (non-zero + per-section reason)
+ * validator `validatePrBodySpec` (reuses the markdown-sections
+ * parser — no parallel validator). Fails closed (non-zero + per-section reason)
  * when any invariant is missing.
  */
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";

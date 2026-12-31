@@ -465,9 +465,9 @@ export function resolveLinkedIssuesFromPr(prData) {
   }
   const body = typeof prData.body === "string" ? prData.body : "";
   if (body.length === 0) return [];
-  // A Refs slice body with no real closing reference (code-span quotes do not count) resolves its slice issue, like the PR-body checks.
   const closingFromBody = extractClosingIssueNumbers(body, { bareOnly: true });
   if (closingFromBody.length > 0) return closingFromBody;
+  // A Refs slice body with no real closing reference (code-span quotes do not count) resolves its slice issue, like the PR-body checks.
   const slice = extractSliceRef(body);
   return slice?.keyword === "Refs" ? [slice.issue] : [];
 }
