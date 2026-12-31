@@ -141,7 +141,7 @@ Before invoking `resolve-dev-loop-startup.mjs --pr <number>` to continue an exte
 
 Inspect: PR body/title (must satisfy [PR description contract](../docs/copilot-loop-operations.md)), closing reference (operator-controlled; subagents must NOT modify), author, review summaries, unresolved comments, latest commits, CI results.
 
-At the issue-assignment seam, use `detect-initial-copilot-pr-state.mjs` and keep waiting when `waiting_for_initial_copilot_implementation`.
+While a PR that Copilot opened is assigned to Copilot, startup gives no `draftStart` and no `readyStart`, so the follow-up stops. When the coding agent has finished, the operator lets the session remove the assignment with `node <dev-loops-package-root>/scripts/github/edit-pr.mjs --repo <owner/name> --pr <number> --remove-assignee copilot-swe-agent`. Then `loop startup --pr <number> --claim` gives `draftStart` for a draft and `readyStart` for a ready PR.
 
 <!-- rule: COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY -->
 `COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY`: Copilot review requests MUST go through `request-copilot-review.mjs` (see [Operational cookbook](#operational-cookbook)); the agent MUST NOT request Copilot by posting literal `/copilot` or `/copilot re-review` PR comments, and MUST NOT rely solely on `gh pr view --json reviewRequests` to confirm a request. After draft→ready or fix push, explicitly decide whether another pass is desired; if yes, ensure green/credibly green posture first. The helper requirement covers Copilot only: a human reviewer is requested through `gate offer-human-handoff --request-review <login>`, which the orchestrator runs after operator confirmation, and a raw `requested_reviewers` write stays denied for every login.
@@ -246,7 +246,7 @@ Every async dev-loop dispatch task body must include this clause verbatim so fre
 > Before reporting merge-ready or stopping at the human approval checkpoint, you must complete the pre_approval_gate procedure and verify that a visible clean checkpoint verdict comment exists on the PR for the current head SHA. Do not stop or report completion without this evidence.
 
 Key rules:
-- helper-owned sleep inside `node <dev-loops-package-root>/cli/index.mjs loop watch-cycle`, `node <dev-loops-package-root>/cli/index.mjs gate probe-copilot`, or `node <dev-loops-package-root>/cli/index.mjs loop watch-initial` is allowed
+- helper-owned sleep inside `node <dev-loops-package-root>/cli/index.mjs loop watch-cycle` or `node <dev-loops-package-root>/cli/index.mjs gate probe-copilot` is allowed
 - agent-authored shell polling is forbidden: do not use `nohup`, detached shell jobs, `tmux`, `screen`, or ad hoc `for i in $(seq ...)`, `while true`, `until ...; do sleep ...; done`, or `sleep`-retry bash loops (the one exception is the bounded local loop of `COPILOT-FOLLOWUP-WAIT-TOOLS`)
 - do not wrap repeated `gh pr view`, `gh pr checks`, `gh api`, or `detect-copilot-loop-state.mjs` calls inside shell polling loops, and do not bypass session-based async notifications with detached shell automation
 - if the designated async follow-up skill is not appropriate or available, stop and report rather than improvising a shell watcher

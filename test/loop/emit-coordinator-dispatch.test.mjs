@@ -78,7 +78,7 @@ test("tracker-local startup survives canonical coordinator emission for every ha
           status: "active", authorization: "needs_confirmation",
         },
         issueLinkageResolution: "resolved_no_open_pr", issueReadiness: "ready",
-        issueAssignmentState: "assigned_to_copilot", artifactState: "not_applicable", loopState: "awaiting_triage",
+        artifactState: "not_applicable", loopState: "awaiting_triage",
       });
       assert.equal(bundle.bundleKind, "resolved");
       const startup = JSON.stringify({ ok: true, bundle });

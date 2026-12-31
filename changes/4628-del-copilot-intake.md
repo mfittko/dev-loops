@@ -1,0 +1,6 @@
+- `loop watch-initial` is removed with the intake for the Copilot coding agent; use `loop startup --issue <n>` (#4628)
+- Startup and the router no longer assign an issue to Copilot; a ready issue is implemented by the session (#4628)
+- `loop watch-cycle` no longer waits for a coding agent run; `sessionActivity` and `workflowRunWatch` are gone from its output (#4628)
+- Startup output drops `issueAssignmentState`; router results drop `issueAssignmentSeam` (#4628)
+- Removed exports: `DEV_LOOP_ISSUE_ASSIGNMENT_STATE`, `DEV_LOOP_ISSUE_ASSIGNMENT_SEAM`, `watchWorkflowRun` (#4628)
+- Removed exports: `COPILOT_FIRST_DURABLE_WAIT_TIMEOUT_MS`, `enforcePersistentInternalWaitTimeout`, and the wait kind `workflow_run` (#4628)

@@ -29,6 +29,8 @@ The machine maps observable PR/GitHub/worktree facts (the **snapshot**) to exact
 
 The round-cap/low-signal heuristics in `copilot-loop-state.mts` (`NEXT_ACTIONS`/`isCopilotRoundCapReached`) own three more terminal states and their entry conditions: `low_signal_converged`, `round_cap_reached`, `round_cap_clean_fallback`.
 
+A draft or ready PR that is assigned to Copilot gets no `draftStart` and no `readyStart` from startup, so the follow-up stops. When the coding agent has finished, the operator lets the session remove the assignment with `node <dev-loops-package-root>/scripts/github/edit-pr.mjs --repo <owner/name> --pr <number> --remove-assignee copilot-swe-agent`. Then `loop startup --pr <number> --claim` gives `draftStart` for a draft and `readyStart` for a ready PR.
+
 ## Required transitions
 
 Terminal states with no outgoing transitions: `no_pr`, `review_request_unavailable`,

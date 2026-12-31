@@ -234,28 +234,6 @@ Contract:
 
 Wait for a new comment of a trusted author on a GitHub issue (the `discussion` role). `--help` lists the flags and the output shape.
 
-### `scripts/loop/detect-initial-copilot-pr-state.mjs`
-
-Detect the post-assignment issue-to-linked-PR seam for Copilot handoff.
-
-Contract:
-- uses `scripts/github/detect-linked-issue-pr.mjs` as the authoritative linked-PR selector
-- returns exactly one deterministic state
-- uses `scripts/loop/detect-copilot-session-activity.mjs` on the linked PR head branch for Copilot-authored draft PRs
-- while `activity=active`, emits `copilot_session_active` regardless of commit/file-count heuristics
-- approval-gated `action_required` Copilot/Actions runs are treated as observational (non-active) for this bootstrap seam
-- for non-bootstrap linked PRs, falls back to the existing substantive PR heuristics when session activity is `idle` or `concluded`
-- if the session-activity check itself fails, the helper fails closed instead of pretending session state was unavailable
-- classifies `prior_linked_pr_closed_unmerged` when there is no open linked PR but a same-repo linked PR was previously closed without merging; this is a terminal non-wait state requiring human reconciliation
-- classifies `waiting_for_initial_copilot_implementation` only for the bounded bootstrap-only draft shape:
-  - open same-repo linked PR
-  - draft
-  - Copilot-authored (`Copilot`, `copilot-swe-agent`, `app/copilot-swe-agent`, or `copilot-swe-agent[bot]`)
-  - exactly 1 commit
-  - sole commit headline exactly `Initial plan`
-  - exactly 0 changed files
-- fails closed with explicit error output when required PR facts cannot be fetched
-
 ### `scripts/loop/conductor-monitor.mjs`
 
 Aggregate the current Copilot-loop status for every open PR in one repository.
@@ -266,15 +244,6 @@ Contract:
 - reports one queue-level summary with per-PR loop state, next action, and whether human follow-up is needed now
 - reports `queue_complete` when the open-PR queue is empty
 - keeps the current implementation human-in-the-loop; fully autonomous monitor ownership is a follow-up slice
-
-### `scripts/loop/detect-copilot-session-activity.mjs`
-
-Detect deterministic Copilot workflow session activity on a branch.
-
-Contract:
-- uses `gh run list --branch <branch>` as the primary signal
-- pattern-matches known Copilot run names (`Copilot coding for issue`, `Addressing comment on PR`, `Addressing review on PR`)
-- an approval-gated (`action_required`) run keeps the raw `runStatus` / `runConclusion` strings in the payload for debugging
 
 ### `scripts/loop/copilot-pr-handoff.mjs`
 
@@ -402,8 +371,6 @@ Deterministic handoff → watch helper for one Copilot wait-cycle boundary. Run 
 
 Contract:
 - runs `copilot-pr-handoff.mjs` first and preserves its current state / next action / watch args
-- when handoff stays in watch mode, checks Copilot session activity on the PR head branch via `detect-copilot-session-activity.mjs`
-- when activity is `active`, blocks on `gh run watch <run-id>` and then continues with the same emitted persistent watch budget instead of silently degrading to a zero-timeout probe
 - when handoff returns `action: "watch"`, runs `probe-copilot-review.mjs` with the emitted `watchArgs`
 - treats `waiting_for_copilot_review` as a persistence boundary, not a completion boundary
 - for explicit async loop entry/continuation, `cycleDisposition: "pending"` with `terminal: false` means stay attached and run another watch boundary rather than exiting as clean success
