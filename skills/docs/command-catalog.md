@@ -44,7 +44,7 @@ Output filtering:
 - `scripts/github/convert-to-draft.mjs` (`pr convert-to-draft`: Convert a ready PR to draft (idempotent)): ` Usage: convert-to-draft.mjs --repo <owner/name> --pr <number> `
 - `scripts/github/create-issue.mjs` (`issue create`: Create an issue): ` Usage: create-issue.mjs --repo <owner/name> --title <t> (--body <b> | --body-file <path>) [--milestone <m>] [--label <l>...] [--assignee <u>...] `
 - `scripts/github/create-label.mjs`: ` Usage: create-label.mjs --repo <owner/name> --name <label> [--color <hex>] [--description <text>] [--force] `
-- `scripts/github/create-pr.mjs` (`pr create`: Create PR (always draft, self-assigned by default)): ` Usage: create-pr.mjs [gh pr create args...] `
+- `scripts/github/create-pr.mjs` (`pr create`: Create PR (always draft, self-assigned by default)): ` Usage: create-pr.mjs [options] `
 - `scripts/github/detect-checkpoint-evidence.mjs` (`gate detect-evidence`: Check merge preconditions): ` Usage: detect-checkpoint-evidence.mjs --repo <owner/name> --pr <number> `
 - `scripts/github/detect-linked-issue-pr.mjs` (`loop linked-issue-pr`: Detect linked issue ↔ PR): ` Usage: detect-linked-issue-pr.mjs --repo <owner/name> --issue <number> `
 - `scripts/github/edit-comment.mjs`: ` Usage: edit-comment.mjs --repo <owner/name> --comment-id <number> (--body <text> | --body-file <path>) `

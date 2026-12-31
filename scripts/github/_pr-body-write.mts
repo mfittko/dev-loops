@@ -131,6 +131,7 @@ export async function writePrEdit(
   { env = process.env, ghCommand = "gh", run = runChild, fetchPrContext = defaultFetchPrContext, currentBody, allowTick = false, syncBody }: PrEditRuntime & { syncBody?: (options: PrEditOptions, readPrContext: () => Promise<PrContext | null>) => Promise<string> } = {},
 ) {
   assertGithubWriteStubbedInTestMode(run, "pr edit/close", { env });
+  if (options.bodyFile !== undefined) throw new Error("writePrEdit does not read bodyFile: read the file first and pass its text as body");
   // ADR-TRIPWIRE-STANDING-WAIVER: a body edit may not add, change or remove an
   // `adr-tripwire:allow` line. `currentBody` lets a caller
   // that just read the body (checkbox ticking) skip the baseline fetch.
@@ -145,11 +146,9 @@ export async function writePrEdit(
   // issue the PR is expected to close (resolved from its branch slug, else its
   // closingIssuesReferences) so a swapped body cannot silently re-point the PR
   // at the wrong issue. A body with no closing reference, a PR with no
-  // resolvable issue (issue-less), and --allow-cross-issue all pass. Resolving
-  // the body here also consumes `--body-file -` (stdin) once; it is forwarded
-  // inline so the grill check and the write never re-read the exhausted fd 0.
+  // resolvable issue (issue-less), and --allow-cross-issue all pass.
   let guardBody: string | undefined;
-  if (options.body !== undefined || options.bodyFile !== undefined) {
+  if (options.body !== undefined) {
     guardBody = await resolveBody(options);
     const baseline = typeof currentBody === "string" ? currentBody : (await readPrContext())?.body;
     // ADR 0293: the spike marker guard applies to every PR body write.
