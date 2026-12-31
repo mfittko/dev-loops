@@ -855,7 +855,7 @@ test("cwd: real tracker-local routing retains sanctioned issue acquisition ident
         status: "active", authorization: "needs_confirmation",
       },
       issueLinkageResolution: "resolved_no_open_pr", issueReadiness: "ready",
-      issueAssignmentState: "assigned_to_copilot", artifactState: "not_applicable", loopState: "awaiting_triage",
+      artifactState: "not_applicable", loopState: "awaiting_triage",
     });
     assert.equal(bundle.bundleKind, "resolved");
     assert.equal(bundle.selectedStrategy, "local_implementation");
@@ -1129,7 +1129,7 @@ test("unitBoundaries: a routed local target receives the draft-PR boundary from 
       status: "active", authorization: "authorized",
     },
     issueLinkageResolution: "resolved_no_open_pr", issueReadiness: "ready",
-    issueAssignmentState: "not_applicable", artifactState: "not_applicable", loopState: "idle",
+    artifactState: "not_applicable", loopState: "idle",
   });
   assert.equal(bundle.bundleKind, "resolved", bundle.reason);
   assert.equal(bundle.activeArtifact.kind, DEV_LOOP_TARGET_KIND.LOCAL_PHASE, "the routed local target is a phase unit");
@@ -1154,7 +1154,7 @@ test("unitBoundaries: an issue target carrying a bound PR is never a routed shap
       status: "active", authorization: "needs_confirmation",
     },
     issueLinkageResolution: "no_pr", issueReadiness: "ready",
-    issueAssignmentState: "assigned_to_copilot", artifactState: "open", loopState: "awaiting_triage",
+    artifactState: "open", loopState: "awaiting_triage",
   });
   assert.equal(bundle.bundleKind, "needs_reconcile", bundle.reason);
 });
@@ -1172,7 +1172,7 @@ test("unitBoundaries: an issue with a linked PR routes to the PR unit, never a d
       status: "active", authorization: "needs_confirmation",
     },
     issueLinkageResolution: "resolved_linked_pr", issueReadiness: "ready",
-    issueAssignmentState: "assigned_to_copilot", artifactState: "open", loopState: "awaiting_triage",
+    artifactState: "open", loopState: "awaiting_triage",
   });
   assert.equal(bundle.bundleKind, "resolved", bundle.reason);
   assert.equal(bundle.activeArtifact.kind, "pr", "the linked PR stays the canonical artifact");

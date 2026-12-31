@@ -15,12 +15,6 @@ export const EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY = Object.freeze({
   defaultTimeoutMs: 1_800_000,
 });
 
-interface TimeoutPolicy {
-  classification: string;
-  minimumTimeoutMs: number;
-  defaultTimeoutMs: number;
-}
-
 interface TimeoutRequest {
   timeoutMs?: number;
   explicitProbe?: boolean;
@@ -28,19 +22,12 @@ interface TimeoutRequest {
   contractLabel?: string;
 }
 
-function formatTimeoutDuration(timeoutMs: number) {
-  if (timeoutMs === 3_600_000) {
-    return "1 hour";
-  }
-
-  if (timeoutMs === 1_800_000) {
-    return "30 minutes";
-  }
-
-  return `${timeoutMs} ms`;
-}
-
-function enforceTimeoutPolicy(policy: TimeoutPolicy, { timeoutMs = policy.defaultTimeoutMs, explicitProbe = false, contextLabel, contractLabel }: TimeoutRequest) {
+export function enforceExternalHealthyWaitTimeout({
+  timeoutMs = EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY.defaultTimeoutMs,
+  explicitProbe = false,
+  contextLabel = "External healthy wait",
+  contractLabel = "external healthy",
+}: TimeoutRequest = {}) {
   if (!Number.isInteger(timeoutMs) || timeoutMs < 0) {
     throw new Error(`${contextLabel} timeout must be a non-negative integer`);
   }
@@ -53,31 +40,10 @@ function enforceTimeoutPolicy(policy: TimeoutPolicy, { timeoutMs = policy.defaul
     throw new Error(`${contextLabel} uses the ${contractLabel} timeout contract; use an explicit probe/status path instead of timeout 0.`);
   }
 
-  if (timeoutMs < policy.minimumTimeoutMs) {
-    throw new Error(`${contextLabel} requires at least ${policy.minimumTimeoutMs} ms (${formatTimeoutDuration(policy.minimumTimeoutMs)}) for ${contractLabel} waits; received ${timeoutMs}.`);
+  const { minimumTimeoutMs } = EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY;
+  if (timeoutMs < minimumTimeoutMs) {
+    throw new Error(`${contextLabel} requires at least ${minimumTimeoutMs} ms (30 minutes) for ${contractLabel} waits; received ${timeoutMs}.`);
   }
 
   return timeoutMs;
-}
-
-export function enforcePersistentInternalWaitTimeout(options: TimeoutRequest = {}) {
-  return enforceTimeoutPolicy(
-    PERSISTENT_INTERNAL_WAIT_TIMEOUT_POLICY,
-    {
-      contextLabel: "Persistent internal wait",
-      contractLabel: "persistent internal",
-      ...options,
-    },
-  );
-}
-
-export function enforceExternalHealthyWaitTimeout(options: TimeoutRequest = {}) {
-  return enforceTimeoutPolicy(
-    EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY,
-    {
-      contextLabel: "External healthy wait",
-      contractLabel: "external healthy",
-      ...options,
-    },
-  );
 }

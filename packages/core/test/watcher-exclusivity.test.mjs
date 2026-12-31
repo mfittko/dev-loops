@@ -300,7 +300,7 @@ describe("resolveWatchOwnership returned objects are frozen", () => {
 
 describe("WATCH_KINDS", () => {
   test("names the recognized wait kinds", () => {
-    assert.deepEqual(WATCH_KINDS, ["copilot_review", "ci", "workflow_run", "approval"]);
+    assert.deepEqual(WATCH_KINDS, ["copilot_review", "ci", "approval"]);
   });
 });
 

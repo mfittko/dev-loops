@@ -8,7 +8,7 @@
  * malformed transition.
  *
  * The whole point of this primitive: the coordinator never becomes a SECOND
- * observer of an in-flight external wait (Copilot review, CI, workflow run).
+ * observer of an in-flight external wait (Copilot review, CI, approval).
  * `secondObserverAuthorized` is `false` in every branch of
  * `resolveWatchOwnership` — there is no verdict shape that authorizes the
  * caller to start its own competing watch/probe loop. The owner and
@@ -35,7 +35,7 @@ import { EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY } from "./timeout-policy.mts";
 import { deepFreeze, isNonEmptyString } from "./normalize.mts";
 
 /** Wait kinds this primitive recognizes. */
-export const WATCH_KINDS = Object.freeze(["copilot_review", "ci", "workflow_run", "approval"]);
+export const WATCH_KINDS = Object.freeze(["copilot_review", "ci", "approval"]);
 
 /**
  * Coordinator operation kinds that are always prohibited under watcher
@@ -156,7 +156,7 @@ function sameNormalized(a: string, b: string) {
  * own competing watch/probe loop.
  *
  * @param {object} options
- * @param {{target:string, head:string, waitKind:"copilot_review"|"ci"|"workflow_run"|"approval"}} options.boundary
+ * @param {{target:string, head:string, waitKind:"copilot_review"|"ci"|"approval"}} options.boundary
  * @param {{owner: object|null, transition?: object|null}} options.evidence
  * @param {number} options.now non-negative integer ms epoch.
  * @param {number} options.staleAfterMs positive integer.

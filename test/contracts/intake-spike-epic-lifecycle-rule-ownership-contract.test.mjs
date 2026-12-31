@@ -57,7 +57,6 @@ test("intake/spike/epic/lifecycle cluster owns each rule ID exactly once (single
 test("issue-intake-procedure references facade/stop-condition rules by ID instead of restating them", () => {
   const referencedElsewhereOwnedRules = [
     "FACADE-LINKED-PR-SINGLE-ARTIFACT",
-    "FACADE-BOOTSTRAP-WATCH-ROUTE",
     "FACADE-BOOTSTRAP-ISOLATED-WORKTREE-CONTINUATION",
   ];
   for (const id of referencedElsewhereOwnedRules) {

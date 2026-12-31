@@ -123,7 +123,7 @@ const row = (routerClass: string, safePoint: string, lifecyclePhase: string, nex
  * - lifecyclePhase: lifecycle-state.mts
  */
 export const STATE_TABLE = Object.freeze({
-  [STATE.NO_PR]: row("no_pr", "terminal", "implementation", "Create a PR or hand work to Copilot"),
+  [STATE.NO_PR]: row("no_pr", "terminal", "implementation", "Open a draft PR from your own branch"),
   [STATE.PR_DRAFT]: row("draft", "next_point", "implementation", "Move the PR from draft to ready-for-review"),
   [STATE.PR_READY_NO_FEEDBACK]: row("weak_active", "immediate", "draft_gate", "Request Copilot review via scripts/github/request-copilot-review.mjs"),
   [STATE.WAITING_FOR_COPILOT_REVIEW]: row("review_wait", "immediate", "feedback_resolution", "Wait for Copilot review via scripts/github/probe-copilot-review.mjs"),
