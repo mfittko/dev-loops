@@ -3990,6 +3990,7 @@ describe("touchesRiskPath (risk-path denylist floor)", () => {
 
   test("a gate-tree path trips the floor", () => {
     assert.equal(touchesRiskPath(["scripts/loop/check-size-budget.mjs"]), true);
+    assert.equal(touchesRiskPath(["packages/core/src/loop/size-budget.mts"]), true);
   });
 
   test("a review-tree path trips the floor", () => {
