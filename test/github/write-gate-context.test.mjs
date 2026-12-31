@@ -55,7 +55,7 @@ import { parseChangedFiles } from "../../scripts/lib/git-delta.mts";
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mts";
 import { resolveBodyOnlyRetire, writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { retireGateRound } from "../../scripts/github/_stale-round-retirement.mts";
-import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
 import { workOrderDigest } from "../../packages/core/src/loop/work-order-digest.mjs";
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { dispatchUnitScope, expandDispatchUnits, packedUnitName } from "../../scripts/github/_dispatch-units.mts";

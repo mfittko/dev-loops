@@ -8,6 +8,7 @@ import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { matchGateReviewCommentHeader, summarizeGateReviewCommentMarkers, summarizeGateReviewComments } from "@dev-loops/core/github/gate-verdict-comment";
 import { JUDGE_DISPOSITIONS, VALID_SEVERITIES, normalizeSeverity } from "@dev-loops/core/loop/gate-fanin";
+import { EXECUTION_MODES } from "@dev-loops/core/loop/gates";
 import { flattenPaginatedSlurp, ghJson } from "@dev-loops/core/github/gh";
 import { listIssueComments, listRestPrReviews, prReviewsApiArgs } from "@dev-loops/core/github/pr-reads";
 import { runChild as defaultRunChild } from "../_cli-primitives.mts";
@@ -225,7 +226,7 @@ export async function readGateFindingsLedger(ledgerPath: string, { errorFactory 
     throw fail(`Gate findings ledger "${ledgerPath}" "verifiedItems" must be an array of non-empty strings`);
   }
   // The writer emits only these modes; a drifted value would silently skip the fan-out judge-coverage refusal.
-  if (parsed.executionMode !== undefined && parsed.executionMode !== "inline_single_agent" && parsed.executionMode !== "fanout_fanin") {
+  if (parsed.executionMode !== undefined && !(EXECUTION_MODES as readonly unknown[]).includes(parsed.executionMode)) {
     throw fail(`Gate findings ledger "${ledgerPath}" "executionMode" must be "inline_single_agent" or "fanout_fanin"`);
   }
   return {

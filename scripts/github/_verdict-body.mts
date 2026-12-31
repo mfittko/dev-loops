@@ -204,7 +204,7 @@ export function buildReviewHeaderMarker({ gate, headSha, round }: Loose): string
 // The invisible marker of a body-filed finding. The
 // marker's fingerprint+disposition=deferred stamp is still load-bearing for
 // GATE-EXEC-FINDING-THREADS (collectSuppressedFingerprints, and
-// isFileableDeferral/isDeferredAtRound's follow-up-issue tracking, all read
+// isDeferredAtRound's follow-up-issue tracking, all read
 // it back off the posted review body) — removing the now-redundant
 // human-readable duplicate must never also drop this marker.
 export function buildNonLocatableFindingMarker(finding: Loose, { round, issue }: Loose): string {
@@ -1048,7 +1048,7 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
   // visible text, which the body-only bulleted list above already carries in
   // full. GATE-EXEC-FINDING-THREADS's cross-round fingerprint suppression
   // (collectSuppressedFingerprints) and disposition=deferred tracking
-  // (isFileableDeferral/isDeferredAtRound, follow-up-issue filing) all read
+  // (isDeferredAtRound, follow-up-issue filing) all read
   // this exact marker back off the posted review body; dropping it would
   // silently re-surface the same finding as "new" every round with no
   // durable disposition — a semantics change the display-only regrouping

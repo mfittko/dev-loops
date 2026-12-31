@@ -10,7 +10,7 @@ import { prBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
 import { actFingerprintSet } from "../../scripts/github/_gate-rounds.mts";
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mts";
-import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 
