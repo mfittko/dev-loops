@@ -416,11 +416,11 @@ test("runCli: with P1 renamed, a grill-clean prio:1 issue makes no board call", 
   assert.equal(r.stderr, "");
 });
 
-test("runCli: a malformed priorities key writes the promotion-failed line and exits 0", async () => {
+test("runCli: a malformed priorities key refuses before the comment is posted", async () => {
   const r = await postGrillResults({ labels: ["prio:0"], extraConfig: "priorities: prio\n" });
-  assert.equal(r.code, 0);
-  assert.equal(r.board.size, 0);
-  assert.match(r.stderr, /^board: grill-clean promotion failed: invalid \.devloops: priorities:/);
+  assert.equal(r.code, 1);
+  assert.equal(r.calls.length, 0);
+  assert.match(r.stderr, /\.devloops: Schema validation failed: priorities/);
 });
 
 test("runCli: a board failure writes one stderr line and the post still exits 0 with its output", async () => {

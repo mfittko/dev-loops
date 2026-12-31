@@ -346,19 +346,19 @@ describe("sync-item-status", () => {
       }
     });
 
-    it("surfaces a config read/parse error the same best-effort way under --logical-column", async () => {
-      // loadStateColumnMap must not throw on a broken .devloops: it falls back
-      // to the default column names and syncBoardStatus reports the skip.
+    it("skips a broken settings file with the file and the repair, without a board call", async () => {
       const tempDir = mkdtempSync(path.join(tmpdir(), "sync-item-status-badcfg-"));
       try {
         writeFileSync(path.join(tempDir, ".devloops"), "not: [valid: yaml", "utf8");
-        const result = await main(
-          { repo: "mfittko/dev-loops", pr: "10", logicalColumn: "done" },
-          { runChild: failingRunChild(), cwd: tempDir, env: {} },
+        const stdout = collectingStream();
+        await runCli(
+          ["--repo", "mfittko/dev-loops", "--pr", "10", "--logical-column", "done"],
+          { stdout, stderr: collectingStream(), env: {}, cwd: tempDir, syncBoardStatus: async () => assert.fail("synced the board") },
         );
+        const result = JSON.parse(stdout.text());
         assert.equal(result.ok, true);
         assert.equal(result.skipped, true);
-        assert.match(result.reason, /config read\/parse error/);
+        assert.match(result.reason, /\.devloops.*Fix or remove/su);
       } finally {
         rmSync(tempDir, { recursive: true, force: true });
       }

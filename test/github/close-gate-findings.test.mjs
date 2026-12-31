@@ -2199,18 +2199,15 @@ async function withGhStubAndConfig(entries, config, fn) {
   }
 }
 
-test("a config load error keeps the default inlineSeverityFloor and a null trackerProvider", async () => {
-  // Configured floor "nit" would keep the low inline; the error falls back to
-  // "medium" and a null tracker provider, so the low folds and the PR is the
-  // target. A PR target posts no comment, so the stub list has no comment entry.
+test("a config load error refuses the disposition pass before any write", async () => {
+  // The stub holds reads only, so a write would overflow it.
   const finding = { severity: "low", angle: "naming", summary: "casing nit in a local constant", operatorVisible: true, judgeDisposition: "defer" };
   await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [finding] }), (ledgerPath) => withGhStubAndConfig(
     [...roundEntries({ threads: [] })],
     { version: 1, futureKnob: true, tracker: { provider: "linear" }, gates: { draft: { inlineSeverityFloor: "nit" } } },
     async ({ env, ghCommand, runChild, repoRoot }) => {
-      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
-      assert.equal(result.foldedFiled, 1);
-      assert.equal(result.followUpIssueNumber, 42);
+      await assert.rejects(closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot }), { code: "config_load_failed" });
+      await assert.rejects(closeGateFindings({ verifyPreApproval: true, repo: REPO, pr: PR, headSha: "b".repeat(40) }, { env, ghCommand, runChild, repoRoot }), { code: "config_load_failed" });
     },
   ));
 });

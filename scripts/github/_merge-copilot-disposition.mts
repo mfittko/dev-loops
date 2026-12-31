@@ -113,7 +113,7 @@ async function hasSignificantChangeSinceLastReview({ repo, pr, currentHeadSha }:
 // internalPathPatterns of the config merge-pr loaded for its own repo root.
 // A disagreement, no patterns, an invalid pattern, no files, or a detection
 // error fails closed.
-async function isInternalOnlyPr({ repo, pr }: PrRead, patterns: string[] | undefined, { env, detectInternalOnlyPr }: DispositionRuntime) {
+async function isInternalOnlyPr({ repo, pr }: PrRead, patterns: string[] | undefined, { env, detectInternalOnlyPr, recoveries }: DispositionRuntime) {
   if (!Array.isArray(patterns) || patterns.length === 0) return false;
   try {
     const matchers = patterns.map((p) => new RegExp(p));
@@ -121,7 +121,9 @@ async function isInternalOnlyPr({ repo, pr }: PrRead, patterns: string[] | undef
     if (result?.ok !== true || result.internalOnly !== true) return false;
     const files = Array.isArray(result.files) ? result.files : [];
     return files.length > 0 && files.every((f: string) => matchers.some((r) => r.test(f)));
-  } catch {
+  } catch (error) {
+    // The refusal must name the broken settings file and its repair; the message holds both.
+    if ((error as { code?: string }).code === "config_load_failed") recoveries.add((error as Error).message);
     return false;
   }
 }

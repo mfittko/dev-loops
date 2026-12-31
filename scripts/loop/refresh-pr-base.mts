@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { fileURLToPath } from "node:url";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 
 import { isDirectCliRun } from "../_core-helpers.mts";
@@ -8,7 +9,7 @@ import { reconcileGateEvidenceStatus } from "../github/reconcile-gate-evidence-s
 import { viewPr } from "../github/view-pr.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
-import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
+import { gitEnvNoDirOverrides, resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { resolvePrConflicts } from "./resolve-pr-conflicts.mts";
 
 const USAGE = `Usage: refresh-pr-base.mjs --repo <owner/name> --pr <number>
@@ -77,6 +78,8 @@ export async function refreshPrBase({ repo, pr }: { repo?: string; pr?: string |
 }
 
 async function runBaseRefresh({ repo, pr }: { repo: string; pr: number }, { cwd, env, runChild, resolve, reconcile, readState }: Required<Seams> & Pick<RefreshOptions, "readState">) {
+  // A broken settings file refuses before the merge and the push.
+  await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(cwd) });
   // The children of this script and of reconcile get the lane cwd and a timeout.
   // The children of resolvePrConflicts keep the bounds of resolve-pr-conflicts.mjs.
   const child: typeof defaultRunChild = (command, args, childEnv = env, stdinText, options) =>

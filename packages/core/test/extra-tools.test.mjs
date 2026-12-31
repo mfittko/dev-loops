@@ -329,7 +329,7 @@ process.exit(3);
       writeFileSync(path.join(dir, ".devloops"), "version: 1\nextraTools:\n  judge: [mcp__a]\n");
       const res = run("scripts/claude/headless-dev-loop.mts", ["--issue", "1", "--dry-run"], dir);
       assert.equal(res.status, 1);
-      assert.match(res.stderr, /invalid .devloops config: .*hook-guarded/);
+      assert.match(res.stderr, /invalid dev-loops config: \.devloops: .*hook-guarded.*Fix or remove/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

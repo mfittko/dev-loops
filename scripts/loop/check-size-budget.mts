@@ -22,7 +22,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { assertPlausibleRef, parseCommandArgs } from "../_cli-primitives.mts";
 import { readHeadDevloopsSource } from "../github/_devloops-source.mts";
 import { DIFF_ISOLATION_FLAGS } from "../lib/git-delta.mts";
-import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
+import { gitEnvNoDirOverrides, resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
@@ -129,7 +129,7 @@ async function loadBaseSizeConfig({ base, repoRoot }: { base: string; repoRoot: 
     errors.push({ message: `${baseName} could not be read` });
     return { raw: null };
   };
-  const loaded = await loadDevLoopConfig({ repoRoot, devloopsOverride: layer(".devloops"), defaultsOverride: layer(".pi/dev-loop/defaults") });
+  const loaded = await loadDevLoopConfig({ repoRoot: resolveRepoRoot(repoRoot), devloopsOverride: layer(".devloops"), defaultsOverride: layer(".pi/dev-loop/defaults") });
   errors.push(...loaded.errors);
   const branch = normalizeBaseBranch(base);
   let followUp = "";

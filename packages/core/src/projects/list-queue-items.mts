@@ -52,6 +52,7 @@ async function main(args: ListQueueItemsRequest, { env = process.env, cwd = null
   const client = await openBoard({ env });
   const project = await resolveBoardProject({ owner, selector, client });
   const settings = cwd ? loadStateColumnMap(cwd) : undefined;
+  // A broken file keeps only the exact column name here: each command loads the settings first and refuses it.
   const columnNames = settings?.error ? null : settings?.columnNames;
   const { statusField, columnRef } = await resolveStatusColumn({ project, column: args.column || null, columnNames, client });
 

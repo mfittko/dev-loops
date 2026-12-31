@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict, readValidationPaths } from "@dev-loops/core/config";
 import { resolveRoleDispatch, resolveRoleModel } from "@dev-loops/core/config/role-routing";
 import { GATE_FULL_LABEL } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { isTrustedGraphqlComment } from "@dev-loops/core/github/comment-trust";
@@ -12,7 +12,7 @@ import { CommentTrustConfigError, TRUST_REFUSAL, loadCommentTrustConfig } from "
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { IDENTITY_ROLES } from "@dev-loops/core/loop/work-order-digest";
 import { resolveSpecFromBody } from "@dev-loops/core/loop/spec-authority";
-import { classifyValidationCommand, readValidationPaths } from "@dev-loops/core/loop/validation-classify";
+import { classifyValidationCommand } from "@dev-loops/core/loop/validation-classify";
 import { OperatorFocusRefusal, instructionDigestEntry, normalizeWorkerInstruction } from "./_operator-focus.mts";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseIssueNumber, parsePrNumber } from "../_cli-primitives.mts";

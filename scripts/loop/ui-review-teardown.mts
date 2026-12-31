@@ -17,7 +17,7 @@
  */
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, runChild, shellQuote } from "../_cli-primitives.mts";
-import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { loadSettingsForReport } from "@dev-loops/core/config";
 import { resolveUiReviewRunRecipe } from "@dev-loops/core/config/ui-review-recipes";
 import { teardown } from "@dev-loops/core/loop/ui-review-teardown";
 import { cleanupWorktree } from "./cleanup-worktree.mts";
@@ -264,7 +264,8 @@ async function dropRows({ rows }: { rows: ManifestRow[] }, { deleteCommand, cwd,
 /** Resolve the project's row-teardown recipe from the (worktree) config. */
 async function resolveRowTeardown(repoRoot: string | null) {
   // cast: a null root stays as before; dropRows refuses a null cwd.
-  const { config } = await loadDevLoopConfig({ repoRoot: repoRoot as string });
+  // Report read: cleanup of a booted app must run while the reviewed branch's settings are broken.
+  const { config } = await loadSettingsForReport({ repoRoot: repoRoot as string });
   return resolveUiReviewRunRecipe(config)?.rowTeardown ?? null;
 }
 

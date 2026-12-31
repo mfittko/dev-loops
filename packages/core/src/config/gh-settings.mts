@@ -4,6 +4,7 @@ import { configureGhThrottle } from "../github/gh-throttle.mts";
 
 configureGhThrottle({
   // config.mts stays lazy: a load failure reaches the throttle's fallback and warning.
-  loadIntervalMs: async (root) => (await (await import("./config.mts")).loadDevLoopConfig({ repoRoot: root })).config?.queue?.ghMinIntervalMs,
+  // Report read: it runs inside every gh call, the ones that repair a broken file included.
+  loadIntervalMs: async (root) => (await (await import("./config.mts")).loadSettingsForReport({ repoRoot: root })).config?.queue?.ghMinIntervalMs,
   settingsModule: import.meta.url,
 });

@@ -1339,6 +1339,24 @@ test("judgePassCli writes the open human-decision record at the stop and replace
   assert.deepEqual(await readdir(dir), [`pre_approval_gate-${HEAD}.json`]);
 });
 
+test("a broken settings file refuses a spec_cannot_decide pre_approval pass before the human-decision record", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "judge-pass-broken-settings-"));
+  const { contentDigest, body } = await specVerdictFor(SPEC_FIXTURE, "spec_cannot_decide");
+  await writeFile(path.join(root, "ledger.json"), JSON.stringify({ overallVerdict: "findings_present", findings: [finding()] }));
+  await writeFile(path.join(root, "spec.json"), JSON.stringify(SPEC_FIXTURE));
+  const sources = await seedJudgeSources(root, { repo: "mfittko/dev-loops", pr: 2000, gate: "pre_approval_gate", headSha: HEAD, findingsFile: "ledger.json", specFile: "spec.json", contentDigest });
+  const { plan, receiptTmpRoot } = await deliverJudge(root, sources);
+  const [judgeVerdict, specAuthorityVerdict] = plan.workOrder.outputRefs;
+  await writeVerdictAfterPull(judgeVerdict, JSON.stringify(verdict()));
+  await writeVerdictAfterPull(specAuthorityVerdict, body);
+  await writeFile(path.join(root, ".devloops"), "gates: [\n");
+  await assert.rejects(
+    judgePassCliRaw({ repo: "mfittko/dev-loops", pr: "2000", gate: "pre_approval_gate", headSha: HEAD, findingsFile: "./ledger.json", judgeVerdict, judgePlan: plan.planPath, specFile: "./spec.json", contentDigest, specAuthorityVerdict, tmpRoot: "./ledger-root" }, { repoRoot: root, receiptTmpRoot }),
+    /\.devloops/,
+  );
+  assert.equal(existsSync(path.join(root, "ledger-root", "gate-human-decisions")), false);
+});
+
 // One spec-authority decision per outcome, over distinct findings judged `act`; the CLI writes --out and --ledger-out.
 async function runMixedOutcomes(outcomes) {
   const { computeSpecDigest, computeContentDigest, specCriterionIds } = await import("@dev-loops/core/loop/spec-authority");

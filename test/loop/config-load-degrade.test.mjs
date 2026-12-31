@@ -7,9 +7,8 @@ import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
 import { afterAll, beforeAll, describe, test } from "bun:test";
 
-// Scripts that keep a listed default on a config load error because the default
-// cannot relax a gate. provision-worktree, post-gate-findings, refine-plan-file,
-// close-gate-findings pin theirs next to their own suites.
+// Scripts on a config load error: the report read keeps its answer, the command refuses.
+// provision-worktree, post-gate-findings and close-gate-findings pin theirs next to their own suites.
 let fixture;
 beforeAll(() => {
   fixture = mkdtempSync(path.join(os.tmpdir(), "config-degrade-"));
@@ -22,18 +21,16 @@ afterAll(() => rmSync(fixture, { recursive: true, force: true }));
 const run = (script, args = []) =>
   spawnSync("node", [resolveScriptPath(script), ...args], { cwd: fixture, encoding: "utf8" });
 
-describe("a config load error keeps the listed default", () => {
+describe("a config load error", () => {
   test("resolve-human-merge-only prints true", () => {
     const r = run("scripts/loop/resolve-human-merge-only.mjs");
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stdout.trim(), "true");
   });
 
-  test("detect-change-scope reports eligibleForLightMode false", () => {
+  test("detect-change-scope refuses with config_load_failed", () => {
     const r = run("scripts/loop/detect-change-scope.mjs");
-    assert.equal(r.status, 0, r.stderr);
-    const out = JSON.parse(r.stdout);
-    assert.equal(out.eligibleForLightMode, false);
-    assert.deepEqual(out.threshold, { maxFiles: 3, maxLines: 200 });
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /config_load_failed/);
   });
 });

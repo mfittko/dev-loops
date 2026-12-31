@@ -1,6 +1,11 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { classifyValidationCommand, resolveTargetedValidation, selectAutoValidation } from "../src/loop/validation-classify.mts";
+import { fileURLToPath } from "node:url";
+import { readValidationPaths } from "../src/config/config.mts";
+import { classifyValidationCommand, resolveTargetedValidation as resolveWithRules, selectAutoValidation } from "../src/loop/validation-classify.mts";
+
+const repoRules = readValidationPaths(fileURLToPath(new URL("../../../", import.meta.url)));
+const resolveTargetedValidation = (paths, rules = repoRules) => resolveWithRules(paths, rules);
 
 test("validation commands have one shared classification", () => {
   const cases = [
@@ -129,7 +134,6 @@ test("readValidationPaths probes the .devloops family and parses .json as JSON",
   const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  const { readValidationPaths } = await import("../src/loop/validation-classify.mts");
   const rule = { match: "spec/**", surface: "models", commands: ["bundle exec rspec {path}"] };
   for (const [name, body] of [[".devloops.yaml", "validation:\n  paths:\n    - match: spec/**\n      surface: models\n      commands: [\"bundle exec rspec {path}\"]\n"], [".devloops.json", JSON.stringify({ validation: { paths: [rule] } })]]) {
     const dir = mkdtempSync(join(tmpdir(), "vc-family-"));

@@ -68,6 +68,16 @@ test("an unparsable default-branch .devloops is malformed, an absent one is miss
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+  for (const source of ["", "# only a comment\n", "text\n", "- item\n"]) {
+    const refused = readDefaultBranchConfig({ repoRoot: ".", defaultBranch: "main", git: fakeGit({ files: { ".devloops": source } }), fetchOrigin: noFetch });
+    assert.equal(refused.state, "malformed", JSON.stringify(source));
+    assert.match(refused.detail, /^\.devloops on origin\/main is not a mapping/);
+  }
+  // The forms the loader accepts, the JSON retry of a bare file included.
+  for (const source of ["version: 1\n", "{\"version\":1,\"queue\":{},\"queue\":{}}"]) {
+    const read = readDefaultBranchConfig({ repoRoot: ".", defaultBranch: "main", git: fakeGit({ files: { ".devloops": source } }), fetchOrigin: noFetch });
+    assert.deepEqual([read.ok, read.parsed?.version], [true, 1], JSON.stringify(source));
+  }
 });
 
 test("a failed fetch refuses with fetch_failed and never reads the local ref", () => {

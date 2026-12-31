@@ -66,7 +66,7 @@ import { declineClosedActFps, resolveLinkedIssuesFromPr, loadPrGateCoordinationC
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { buildCarryForwardPlanPath, buildGateArtifactPath, buildGateBriefingEvidencePath, buildGateBriefingPrefixPath, buildGateBriefingScopePath, buildGateBriefingVolatilePath, buildGateContextPath, buildGateDiffPath, buildGateEmitPlanPath, buildGateRequestPlanPath, buildGateReviewsDir, buildLogPath, buildPrBodyBaselinePath, buildPreApprovalVerificationPath, buildValidationResultsPath, mapGateToConfigKey, prBodyReadSuffix } from "./_gate-artifact-paths.mts";
 import { dropBodyReadingCarriedAngles, prBodySha256, readCompletedAnglesForHead, readGateContext, readPrBodyBaselineSha256, readPriorPrBodySha256, readsPrBody, renderPrBodyRead, renderRequiredReadLine } from "./_gate-context-reader.mts";
-import { resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mts";
+import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { CAP_STOP_RECOVERY, emptyClosureDeltaRecovery, resolveCapRound, resolveScopedFinalRound } from "./_gate-round-cap.mts";
 import { isCleanCapRound, readClosedPriorRoundLogs, isBaseMergeRound } from "./_gate-rounds.mts";
 import { fingerprintFinding, listPrReviews, normalizePriorItems } from "./_gate-finding-surface.mts";
@@ -3428,7 +3428,7 @@ export async function main(
     // (resolveRoleModel(kind:"angle"), inside writeGateContext). A config load
     // error throws config_load_failed: the angle set, mandatory list and tiers
     // never fall back to defaults.
-    const { config } = await loadDevLoopConfigStrict({ repoRoot });
+    const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
     options.config = config;
     // AC6 (issue 2885): every dispatch runs the freshness check against the PR's own base branch (baseRefName),
     // whatever --base is (absent, SHA, revision, remote ref). pre_approval_gate refuses (no artifact) on anything but base_current; draft_gate records base_stale_integrate_first and continues; the review gate records any status and continues; base_unresolved refuses on every gate.

@@ -24,6 +24,8 @@ function collectKeyPaths(value: unknown, prefix: string, out: string[]) {
 export async function reportHeadDeclaredKeys(headRoot: string) {
   try {
     const root = path.resolve(headRoot);
+    // Report read: a broken file declares no key, and the trusted detector then reports the load error.
+    // The file list and parser below are local, because an older HEAD exports neither.
     // The HEAD's own schema decides what it declares; no export added by this fix is required.
     // Built from the extensions so that rename-to-ts.mjs does not rewrite the .mjs candidate.
     const [mjs, mts] = ["mjs", "mts"].map((ext) => path.join(root, `packages/core/src/config/config.${ext}`));

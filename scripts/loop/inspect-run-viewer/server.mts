@@ -38,7 +38,7 @@ import type { ExecFileImpl } from "./snapshot-loader.mts";
 import type { HandoffEnvelope } from "./handoff-envelope-renderer.mts";
 import type { LoopIterations, ViewerSnapshot, ViewerTarget } from "./shared.mts";
 import { dedupeRepoSlugOptions, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
-import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { loadSettingsForReport } from "@dev-loops/core/config";
 
 const execFile = promisify(execFileCallback);
 
@@ -371,7 +371,8 @@ export function createInspectRunViewerServer(options: ViewerServerOptions, deps:
   // point per run, unbounded wall time), and nothing can assert that the page
   // render does NOT spawn the resolver.
   const runResolverForTargetImpl = deps.runResolverForTargetImpl ?? runResolverForTarget;
-  const loadDevLoopConfigImpl = deps.loadDevLoopConfigImpl ?? loadDevLoopConfig;
+  // Report read: the read-only viewer must start while settings are broken.
+  const loadDevLoopConfigImpl = deps.loadDevLoopConfigImpl ?? loadSettingsForReport;
   const readRateLimitResetMsImpl = deps.readRateLimitResetMsImpl ?? readRateLimitResetMs;
   const fixedRepo = options.repo === undefined ? null : normalizeCliRepoOption(options.repo);
   const fallbackTarget = options.pr === undefined || options.pr === null || fixedRepo === null

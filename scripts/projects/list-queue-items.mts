@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { applyDevloopsBoard } from "./_resolve-project.mts";
+import { resolveRepoRoot } from "../lib/repo-root.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseCommandArgs } from "../_cli-primitives.mts";
@@ -61,7 +62,7 @@ ${JQ_OUTPUT_USAGE}
 Exit codes:
   0 — success
   1 — usage or argument error
-  2 — GitHub API error / invalid --jq filter
+  2 — GitHub API error / invalid --jq filter / malformed .devloops (CONFIG_ERROR)
   3 — project, field, or column not found
 `.trim();
 
@@ -143,10 +144,11 @@ async function operate(args: Args, { env, cwd = process.cwd() }: CommandContext 
   }
 
   // Resolve the board from .devloops when --project is absent.
-  applyDevloopsBoard(args, cwd, undefined);
+  const root = resolveRepoRoot(cwd);
+  await applyDevloopsBoard(args, root, undefined);
 
   // `repo` is set above.
-  return main({ ...args, repo: args.repo! }, { env, cwd });
+  return main({ ...args, repo: args.repo! }, { env, cwd: root });
 }
 
 const SHELL: CommandShell<Args, Awaited<ReturnType<typeof main>>, Seams> = {

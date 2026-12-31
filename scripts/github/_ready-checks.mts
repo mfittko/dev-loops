@@ -12,6 +12,7 @@ import { extractSliceRef } from "@dev-loops/core/github/issue-references";
 import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/pr-body-spec";
 import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mts";
 import { buildDecisionHandoff } from "./_signed-decision-handoff.mts";
+import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 
 export const HANDOFF_RECOVERY = "Follow the instructions in approvalHandoff.text, then retry the ready preflight.";
 
@@ -283,7 +284,8 @@ const READY_CHECKS: readonly ReadyCheck[] = [draftState, spikeMarker, titleMarke
 
 /** Reads the PR and runs the checks up to the first refusal. Writes nothing. */
 export async function runReadyChecks({ repo, pr }: { repo: string; pr: number }, { env = process.env, ghCommand = "gh", repoRoot = process.cwd(), runChild: runChildImpl, evaluatePrSizeBudget, evaluateAdrTripwire = realEvaluateAdrTripwire, verifyPolicyChangeApproval = realVerifyPolicyChangeApproval, evaluateCommentDiscipline, skipCiPrecondition = false }: ReadySeams & Required<Pick<ReadySeams, "runChild" | "evaluatePrSizeBudget" | "evaluateCommentDiscipline">>) {
-  const { config } = await loadDevLoopConfigStrict({ repoRoot });
+  // The settings are those of the repository root, also for a run from a subdirectory.
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
   const gh = { env, ghCommand, runChild: runChildImpl };
   const prState = await fetchPrState({ repo, pr }, gh);
   const headSha = prState.headRefOid;

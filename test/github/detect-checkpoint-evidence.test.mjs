@@ -3494,7 +3494,7 @@ test("buildFanoutEnforcement (#1972, AC4): angle-layer config fails closed with 
         draftGateMarker: { visible: false }, preApprovalGateMarker: marker,
         config, cwd: dir, hasFullLabel: false,
       }),
-      (error) => error.code === "config_load_failed",
+      (error) => error.code === "config_load_failed" && error.recovery === "fix the head .devloops, push, then rerun the gate round",
     );
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -3860,7 +3860,8 @@ async function withFloorRepo({ base, head, invoking, baseDefaults }, run) {
 const missesSec = (result) => result.failures.some((f) => f.includes("missing mandatory angle(s): sec;"));
 const baseRefused = (ref) => (error) => error.code === "config_load_failed"
   && error.message.includes(`origin/${ref}`)
-  && error.message.includes(`run \`git fetch origin ${ref}\` or fix the base .devloops or .pi/dev-loop/defaults, then call merge-pr again`);
+  && error.recovery === `run \`git fetch origin ${ref}\` or fix the base .devloops or .pi/dev-loop/defaults, then call merge-pr again`
+  && error.message.endsWith(error.recovery);
 
 test("base floor: a head that disables a base mandatory angle fails coverage", async () => {
   const head = floorDevloops("      - name: sec", "        enabled: false");
@@ -3947,7 +3948,8 @@ test("base defaults: a schema-invalid disk defaults file fails the head angle lo
     await writeDefaults(dir, "version: 1\ngates:\n  requireFanoutEvidence: notabool\n");
     await assert.rejects(enforce(["dry", "sec", "pr-checklist"]), (error) => error.code === "config_load_failed"
       && error.message.includes("defaults.yaml")
-      && error.message.includes("fix .pi/dev-loop/defaults in the invoking checkout, then call merge-pr again")
+      && error.recovery === "fix .pi/dev-loop/defaults in the invoking checkout, then call merge-pr again"
+      && error.message.endsWith(error.recovery)
       && !error.message.includes("base config at"));
   });
 });
@@ -5642,7 +5644,7 @@ for (const [label, base, head] of [
   });
 }
 
-const headUnreadable = (recovery) => (error) => error.code === "config_load_failed" && error.message.includes(recovery);
+const headUnreadable = (recovery) => (error) => error.code === "config_load_failed" && error.recovery === recovery && error.message.endsWith(recovery);
 const FETCH_HEAD = "fetch the PR head with `git fetch origin pull/4113/head`, then call merge-pr again";
 
 // Direct call: the detector itself refuses an empty head SHA before enforcement.

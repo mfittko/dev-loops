@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createExtensionCoreRuntime } from './checks.ts';
 import { createPostMergeUpdateHook } from './post-merge-update.ts';
 import { createPiExtensionAdapter, type ExtensionAPI } from './pi-extension-adapter.ts';
-import { loadDevLoopConfig } from '@dev-loops/core/config';
+import { loadSettingsForReport } from '@dev-loops/core/config';
 import { resolveRoleModel } from '@dev-loops/core/config/role-routing';
 import { NATIVE_PI_CHILD_MARKER } from '@dev-loops/core/loop/run-context';
 import { commandContainsGhApiMerge, commandContainsGhPrMerge, commandNamesMergeScript, DEVLOOPS_CONFIG_VARIANTS, waitUntilProbeCommands } from '@dev-loops/core/loop/bash-command-classify';
@@ -189,7 +189,8 @@ export default function (pi: ExtensionAPI, runtimeOverrides: ExtensionRuntimeOve
       // A fresh dev-loops clone has no `.pi/agents`; render it from the checkout's own agents/ (decision record 0173).
       if (projectRoot && devLoopsCheckout) {
         // Same pinned-model resolution as provisioning; an invalid config pins nothing; children inherit.
-        const { config, errors } = await loadDevLoopConfig({ repoRoot: projectRoot });
+        // Report read: a broken settings file must not stop the session that repairs it.
+        const { config, errors } = await loadSettingsForReport({ repoRoot: projectRoot });
         const safeConfig = errors && errors.length > 0 ? null : config;
         renderProjectAgents(projectRoot, path.join(projectRoot, 'agents'), (role: string) => resolveRoleModel(safeConfig, { role, harness: 'pi' }));
       }

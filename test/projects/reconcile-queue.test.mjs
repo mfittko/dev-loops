@@ -1,5 +1,6 @@
 import { afterAll, describe, it } from "bun:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -54,8 +55,8 @@ describe("reconcile-queue without a board", () => {
 
   it.each([
     ["no settings file", null],
-    ["no tracker section", "queue: {}"],
-    ["no board entry", "tracker: {}"],
+    ["no tracker section", "version: 1\nqueue: {}"],
+    ["no board entry", "version: 1\ntracker: {}"],
   ])("returns an empty result without calling GitHub with %s", async (_name, settings) => {
     const cwd = tmp();
     if (settings !== null) writeFileSync(path.join(cwd, ".devloops"), settings);
@@ -93,14 +94,14 @@ describe("reconcile-queue without a board", () => {
   });
 
   it.each([
-    ["malformed YAML", "tracker: [", /config read\/parse error/],
-    ["scalar settings", "broken", /settings must be an object/],
-    ["sequence settings", "[]", /settings must be an object/],
-    ["scalar tracker", "tracker: broken", /tracker must be an object/],
-    ["sequence tracker", "tracker: []", /tracker must be an object/],
-    ["unreadable settings", mkdirSync, /config read\/parse error/],
-    ["dangling settings symlink", (file) => symlinkSync("missing-settings", file), /config read\/parse error.*ENOENT/],
-    ["invalid board selector", "tracker:\n  board:\n    number: 0\n", /--project is required/],
+    ["malformed YAML", "tracker: [", /Invalid config file/],
+    ["scalar settings", "broken", /must be an object/],
+    ["sequence settings", "[]", /must be an object/],
+    ["scalar tracker", "version: 1\ntracker: broken", /tracker: Invalid input/],
+    ["sequence tracker", "version: 1\ntracker: []", /tracker: Invalid input/],
+    ["unreadable settings", mkdirSync, /Cannot read config file/],
+    ["dangling settings symlink", (file) => symlinkSync("missing-settings", file), /broken symlink/],
+    ["invalid board selector", "version: 1\ntracker:\n  board:\n    number: 0\n", /tracker\.board\.number/],
   ])("rejects %s when there is no explicit target", async (_name, settings, message) => {
     const cwd = tmp();
     const file = path.join(cwd, ".devloops");
@@ -109,20 +110,19 @@ describe("reconcile-queue without a board", () => {
     const calls = [];
     const runChild = async (...args) => { calls.push(args); throw new Error("unexpected gh call"); };
     const result = await captureCli(repoArgs, { cwd, env: {}, runChild });
-    assert.equal(result.exitCode, 1);
+    assert.equal(result.exitCode, 2);
     assert.equal(result.stdout, "");
     const error = JSON.parse(result.stderr);
-    assert.equal(error.code, "INVALID_PROJECT");
+    assert.equal(error.code, "CONFIG_ERROR");
     assert.match(error.error, message);
     assert.deepEqual(calls, []);
   });
 });
 
 it.each([
-  ["tracker:\n  board:\n    number: 7\n", undefined, "7"],
-  ["tracker:\n  board:\n    title: Configured Board\n", "9", "9"],
+  ["version: 1\ntracker:\n  board:\n    number: 7\n", undefined, "7"],
+  ["version: 1\ntracker:\n  board:\n    title: Configured Board\n", "9", "9"],
   [null, "9", "9"],
-  ["tracker: [", "9", "9"],
 ])("resolves the board for settings %j and explicit project %s", async (settings, project, expected) => {
   const cwd = tmp();
   if (settings !== null) writeFileSync(path.join(cwd, ".devloops"), settings);
@@ -134,10 +134,28 @@ it.each([
   assert.deepEqual(listArgs, [{ repo: "o/r", project: expected, projectTitle: undefined }]);
 });
 
-it("uses configured destination columns with an explicit project and malformed tracker settings", async () => {
+it("refuses a broken settings file with an explicit project, before any read", async () => {
+  const cwd = tmp();
+  for (const broken of ["tracker: [", "tracker: broken"]) {
+    writeFileSync(path.join(cwd, ".devloops"), broken);
+    await assert.rejects(main({ repo: "o/r", project: "9" }, { cwd, listItems: async () => assert.fail("read the board") }), { code: "CONFIG_ERROR" });
+  }
+});
+
+it("refuses a broken root settings file from a subdirectory", async () => {
+  const root = tmp();
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  execFileSync("git", ["init", "-q"], { cwd: root, env, timeout: 30_000 });
+  writeFileSync(path.join(root, ".devloops"), "tracker: [");
+  const cwd = path.join(root, "sub");
+  mkdirSync(cwd);
+  await assert.rejects(main({ repo: "o/r", project: "9" }, { cwd, listItems: async () => assert.fail("read the board") }), { code: "CONFIG_ERROR" });
+});
+
+it("uses configured destination columns with an explicit project", async () => {
   const cwd = tmp();
   writeFileSync(path.join(cwd, ".devloops"), `
-tracker: broken
+version: 1
 queue:
   nonSuccessStatus: Blocked
   statusColumns:
@@ -442,7 +460,7 @@ describe("reconcile-queue main (#1069)", () => {
   it("resolves .devloops boardTitle when --project is omitted and forwards projectTitle to list/move", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "reconcile-board-"));
     try {
-      writeFileSync(path.join(dir, ".devloops"), 'tracker:\n  board:\n    title: "My Board"\n');
+      writeFileSync(path.join(dir, ".devloops"), 'version: 1\ntracker:\n  board:\n    title: "My Board"\n');
 
       const listArgs = [];
       const moveCalls = [];

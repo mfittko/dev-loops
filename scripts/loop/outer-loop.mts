@@ -11,7 +11,7 @@ import {
 } from "./_checkpoint-paths.mts";
 import { readExistingCheckpoint } from "./_checkpoint-io.mts";
 import { loadCopilotEvidence, loadReviewerEvidence } from "./_loop-evidence.mts";
-import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
+import { gitEnvNoDirOverrides, resolveRepoRoot } from "./_repo-root-resolver.mts";
 import {
   buildPrLocalIdentityStopRouting,
   evaluateConductorRouting,
@@ -23,7 +23,7 @@ import {
   validateAsyncStartContext,
   resolveEffectiveAsyncStartMode,
 } from "@dev-loops/core/loop/async-start-contract";
-import { loadDevLoopConfig, resolveAutonomyStopAt, resolveWorkflowConfig } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict, resolveAutonomyStopAt, resolveWorkflowConfig } from "@dev-loops/core/config";
 import { resolveConductorModel } from "@dev-loops/core/config/role-routing";
 import { resolveNativeCodexContext, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
@@ -90,7 +90,7 @@ Error output (stderr, JSON):
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
-  1  Argument error, gh/git failure, or indeterminate state
+  1  Argument error, config load failure, gh/git failure, or indeterminate state
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 interface Options extends OutputOptions {
@@ -218,10 +218,7 @@ export async function runOuterLoop(options: Options, { env = process.env, ghComm
   const isSnapshotMode = copilotInputPath !== undefined && reviewerInputPath !== undefined;
   let devLoopConfig = null;
   if (!isSnapshotMode) {
-    const loaded = await loadDevLoopConfig();
-    if (loaded.errors.length === 0) {
-      devLoopConfig = loaded.config;
-    }
+    devLoopConfig = (await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(process.cwd()) })).config;
   }
   const configuredAsyncStartMode = devLoopConfig === null
     ? "required"

@@ -260,7 +260,7 @@ const ADR = "+gate=true/0,size:pass,adrTripwire";
 const ROWS = [
   [[], READY_OK, PREPR_OK],
   [["trust"], "3 trust +state", "3 trust +state"],
-  [["config"], "1 config +code,configError", "1 config +code,configError,hint"], // today: prepr `1 size-config +gate=true/0,size:block`
+  [["config"], "1 config >Fix or remove the named settings file, then run the command again. +code,configError", "1 config >Fix or remove the named settings file, then run the command again. +code,configError,hint"], // today: prepr `1 size-config +gate=true/0,size:block`
   [["prRead"], "1 gh-read", "1 gh-read +hint"],
   [["prNull"], "1 pr-missing", "1 pr-missing +hint"],
   [["noHead"], "1 no-head", "1 no-head +hint"], // today: prepr said "Could not resolve PR head SHA"
@@ -304,7 +304,7 @@ const ROWS = [
   [["bodyGood"], "0 ok +gate=true/0,action,size:pass,adrTripwire,body:true", "0 ok +gate=true/0,size:pass,adrTripwire,body:true"],
   // Two and three failing checks.
   [["config", "trust"], "3 trust +state", "3 trust +state"],
-  [["config", "prRead"], "1 config +code,configError", "1 config +code,configError,hint"], // today: prepr `1 gh-read +hint`
+  [["config", "prRead"], "1 config >Fix or remove the named settings file, then run the command again. +code,configError", "1 config >Fix or remove the named settings file, then run the command again. +code,configError,hint"], // today: prepr `1 gh-read +hint`
   [["notDraft", "spike", "wip"], "1 not-draft", "1 not-draft"], // today: prepr `0 ok`
   [["spike", "wip"], "1 spike", "1 spike"], // today: prepr `0 ok`
   [["wip", "ciFail", "noVerdict"], "1 title", "1 title"], // today: prepr `1 no-evidence +gate=false/0`

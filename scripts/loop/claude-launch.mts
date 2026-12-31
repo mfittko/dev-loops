@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { ConfigLoadFailedError, configLoadFailure, loadDevLoopConfig } from "@dev-loops/core/config";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { buildClaudeLaunch, DEFAULT_CLAUDE_BIN } from "@dev-loops/core/claude/headless-entry";
 
@@ -22,7 +22,7 @@ const fail = (error: string) => {
   process.exit(1);
 };
 
-const USAGE = "Usage: dev-loops loop claude-launch [--dry-run] [--claude-bin <path>] [-- <claude args>]\n";
+const USAGE = "Usage: dev-loops loop claude-launch [--dry-run] [--claude-bin <path>] [-- <claude args>]\nA broken settings file exits 1.\n";
 let dryRun = false;
 let claudeBin = DEFAULT_CLAUDE_BIN;
 // Own flags come first; the first other token (or `--`, which a runtime may consume) starts the claude args.
@@ -42,7 +42,8 @@ const passthroughArgs = argv[i] === "--" ? argv.slice(i + 1) : argv.slice(i);
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const projectRoot = resolveRepoRoot(process.cwd());
 const result = await loadDevLoopConfig({ repoRoot: projectRoot });
-if (result.errors?.length > 0) fail(`invalid .devloops config: ${result.errors.map((e) => e.message ?? JSON.stringify(e)).join("; ")}`);
+const failure = configLoadFailure(result);
+if (failure) fail(new ConfigLoadFailedError(failure).message);
 const { command, args, env } = buildClaudeLaunch({ config: result.config ?? result, repoRoot, projectRoot, passthroughArgs, claudeBin });
 
 if (dryRun) {

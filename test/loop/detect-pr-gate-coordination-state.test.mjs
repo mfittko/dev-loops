@@ -223,6 +223,20 @@ test("loadPrGateCoordinationContext fails closed on the cap-edge stale result be
   );
 });
 
+// write-gate-context reads through this loader, which records carried heads and writes the judge file.
+test("loadPrGateCoordinationContext refuses a broken settings file before any gh call", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "coordination-broken-settings-"));
+  try {
+    await writeFile(path.join(repoRoot, ".devloops"), "gates: [\n", "utf8");
+    const calls = [];
+    const runChild = async (...args) => { calls.push(args); return { code: 1, stdout: "", stderr: "unexpected" }; };
+    await assert.rejects(loadPrGateCoordinationContext({ repo: "owner/repo", pr: 1 }, { runChild, repoRoot }), { code: "config_load_failed" });
+    assert.deepEqual(calls, []);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 test("fetchPrFactsWithSettledMergeable never exceeds 1 + maxPolls gh calls when the head keeps changing", async () => {
   const unknown = (head) => ({ headRefOid: head, mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" });
   for (const maxPolls of [1, 2, 3]) {

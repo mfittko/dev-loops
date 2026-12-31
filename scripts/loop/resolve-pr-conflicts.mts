@@ -548,7 +548,7 @@ async function afterResolve(result: Resolution, options: { verify?: boolean; pus
         if (base.reason) await failVerify(`Post-resolve verification refused: ${base.reason}`);
         // Only the base block runs; the checkout's own validation block is never read.
         // A full-repository profile (unmapped file) runs nothing here.
-        const selected = resolveTargetedValidation(result.resolvedFiles, base.validation!.paths);
+        const selected = resolveTargetedValidation(result.resolvedFiles, base.validation!.paths ?? []);
         if (selected.profile === "targeted") {
           for (const command of selected.commands) {
             const verify = await runVerification("sh", ["-c", command], { cwd, env: commandEnv(env) as Env });

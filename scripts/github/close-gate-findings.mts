@@ -28,8 +28,8 @@ import { FINDING_MARKER_RE, collectFingerprints, filterTrustedRoundInputs, fixed
 import { extractFindingSummary, parseRenderedJudgeDisposition } from "./_finding-rendering.mts";
 import { assertReplyTargetFromSnapshot, replyAndMaybeResolve, validateReplyTarget } from "./_review-thread-mutations.mts";
 import { resolveThread } from "@dev-loops/core/github/pr-writes";
-import { resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mts";
-import { loadDevLoopConfig, resolveGateConfig, resolveTrackerProvider } from "@dev-loops/core/config";
+import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
+import { loadDevLoopConfigStrict, resolveGateConfig, resolveTrackerProvider } from "@dev-loops/core/config";
 import { GATE_CONFIG_KEY, isOpenActItem, provenanceConsistencyError, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { isDeltaBodyItem, isLowOnlyActItem } from "@dev-loops/core/loop/fixer-disposition";
@@ -151,7 +151,7 @@ Output (stdout, JSON):
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
-  1  Argument error or gh failure
+  1  Argument error, config load failure or gh failure
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 
@@ -1179,6 +1179,8 @@ export function parseCloseGateFindingsCliArgs(argv: string[]) {
 
 export async function closeGateFindings(options: CloseOptions, { env = process.env, ghCommand = "gh", runChild, repoRoot = process.cwd() }: Gh & { repoRoot?: string } = {}) {
   const gh = { env, ghCommand, runChild };
+  // Loaded first: both forms write, so a broken file refuses before any read or write.
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
   // cast: the parser refuses --verify-pre-approval without --repo, --pr and --head-sha.
   if (options.verifyPreApproval) return verifyPreApprovalActs(options as VerifyOptions, gh, repoRoot);
   const ledger = await readGateFindingsLedger(options.ledgerPath!, { errorFactory: parseError }); // cast: the parser refuses a run without --ledger.
@@ -1208,22 +1210,16 @@ export async function closeGateFindings(options: CloseOptions, { env = process.e
   });
 
   // 3. Resolve this gate's per-gate medium fix window and inline severity
-  // floor (GATE-COMMENT-INLINE-SEVERITY-FLOOR) together. loadDevLoopConfig never throws; on
-  // schema-validation failure it returns the merged config with a non-empty
-  // errors array — fall back to the built-in defaults then, rather than trust
-  // an unvalidated value.
-  const { config, errors } = await loadDevLoopConfig({ repoRoot });
+  // floor (GATE-COMMENT-INLINE-SEVERITY-FLOOR) together.
   const gateConfigKey = GATE_CONFIG_KEY[gate as keyof typeof GATE_CONFIG_KEY] ?? gate; // cast: a gate without a config key falls back to its name.
-  const resolvedGateConfig = errors.length > 0 ? null : resolveGateConfig(config, gateConfigKey);
-  const inlineSeverityFloor = resolvedGateConfig?.inlineSeverityFloor ?? "medium";
+  const inlineSeverityFloor = resolveGateConfig(config, gateConfigKey)?.inlineSeverityFloor ?? "medium";
 
   // 4. Thread snapshot for the disposition pass. A carried-open thread from an
   // earlier round must be reconciled against THIS round regardless of whether
   // this round posted anything of its own.
   // Folded findings (GATE-COMMENT-INLINE-SEVERITY-FLOOR) never get a thread,
   // so their fileable subset joins the thread pass's batched deferral comment
-  // on a linked spec issue target only. A PR target, including the
-  // unvalidated-config fallback (no tracker named), posts no comment.
+  // on a linked spec issue target only. A PR target posts no comment.
   const { threads: allThreads, snapshot } = await fetchThreadsWithFullBodies({ repo, pr }, gh);
   // A marker that cannot be read never counts as a closed finding, so no pass replies to or resolves its thread.
   const unreadableFailures: Failure[] = [];
@@ -1240,7 +1236,7 @@ export async function closeGateFindings(options: CloseOptions, { env = process.e
     return false;
   });
   const foldedEntries = selectFoldedFileableEntries({ findings, floor: inlineSeverityFloor });
-  const trackerProvider = errors.length > 0 ? null : resolveTrackerProvider(config);
+  const trackerProvider = resolveTrackerProvider(config);
   const { deferredResolved, foldedFiled, followUpIssueNumber, closingRelationship, dispositionFailures } = await runDispositionPass(
     { repo, pr, gate, headSha, tmpRoot, repoRoot, round, threads, snapshot, login, findings, foldedEntries, trackerProvider, allowedRefs: options.allowedRefs ?? [] },
     gh,

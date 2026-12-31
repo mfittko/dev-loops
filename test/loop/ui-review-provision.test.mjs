@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { provisionAndBoot } from "@dev-loops/core/loop/ui-review-provision";
-import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { loadDevLoopConfig, loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { resolveUiReviewRunRecipe, DEFAULT_DESTRUCTIVE_MIGRATION_PATTERN } from "@dev-loops/core/config/ui-review-recipes";
 import { parseUiReviewProvisionCliArgs, ensureOwnNodeModules, inspectMigrations, assertNotPrimary, ensureWorktreeNoInstall, detectLockfile, detectDepDelta, installDeps, bootApp, tailLines, pinPrHead } from "../../scripts/loop/ui-review-provision.mts";
 import { INSTALL_ENV_HINT, installEnv } from "../../scripts/loop/_worktree-deps.mts";
@@ -422,6 +422,23 @@ test("no run recipe -> fail-closed stop before boot", async () => {
   assert.equal(result.stopped, true);
   assert.match(result.stopReason, /no run recipe/);
   assert.ok(result.findings.some((f) => f.kind === "run-recipe-missing"));
+});
+
+test("broken branch settings stop before the dependency install and report the worktree", async () => {
+  const root = makeFixture("gates: [");
+  const { seams } = baseSeams(root, {
+    resolveRunRecipe: async (wt) => resolveUiReviewRunRecipe((await loadDevLoopConfigStrict({ repoRoot: wt })).config),
+    detectDepDelta: async () => ({ changed: true, detail: "lock changed" }),
+    installDeps: async () => assert.fail("installed the branch dependencies"),
+  });
+
+  const result = await provisionAndBoot({ repoRoot: "/main", pr: 9 }, seams);
+
+  assert.equal(result.stopped, true);
+  assert.equal(result.worktreePath, root);
+  assert.match(result.findings[0].message, /\.devloops.*Fix or remove/);
+  assert.equal(result.findings[0].recovery, "Fix or remove the named settings file, then run the command again.");
+  assert.equal(result.recovery, result.findings[0].recovery);
 });
 
 test("destructive migration requires explicit ack (fail closed)", async () => {

@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, realpathSync, rmSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { parse as parseYaml } from "yaml";
-
-import { ValidationConfig, resolveValidationConfig } from "@dev-loops/core/config";
+import { ValidationConfig, chooseConfigFile, readDevloopsFile, resolveValidationConfig } from "@dev-loops/core/config";
 import { resolveTargetedValidation, selectAutoValidation } from "@dev-loops/core/loop/validation-classify";
 import { LOOP_DERIVED_CI_CHECK_NAMES, deriveLoopCiStatusFromRollup, partitionEntriesByCheckName } from "@dev-loops/core/loop/copilot-ci-status";
 
@@ -21,10 +19,9 @@ import { JQ_OUTPUT_USAGE, preflightFieldsSpec, preflightJqFilter, runCommandCli,
 import { buildValidationArtifact, classifyPackageSuites, defaultReadPrTitle, parseRunGateValidationCliArgs, readPackageScripts, stripAnsi } from "./run-gate-validation.mts";
 import { gitEnvNoDirOverrides, resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { staleBaseReason } from "./pre-write-remote-freshness-guard.mts";
-import { DEVLOOPS_CONFIG_PATHS } from "../lib/gate-config-sources.mts";
 import { readDefaultBranchConfig } from "./standing-authorization.mts";
 
-const USAGE = `Usage: dev-loops gate resolve-validation --profile <auto|targeted|full-repository> --repo <owner/name> --pr <number> --gate <gate> --head-sha <full SHA> [--suite <script>]... [--tmp-root <dir>] [--base <branch>]\nTargeted profile requires at least one explicit --suite. Profile auto selects the profile and suites from the changed paths and takes no --suite.\n--base names the PR base: the stale-base check and the changed-path diff use origin/<branch>. Without it they use origin/HEAD.\n${JQ_OUTPUT_USAGE}`;
+const USAGE = `Usage: dev-loops gate resolve-validation --profile <auto|targeted|full-repository> --repo <owner/name> --pr <number> --gate <gate> --head-sha <full SHA> [--suite <script>]... [--tmp-root <dir>] [--base <branch>]\nTargeted profile requires at least one explicit --suite. Profile auto selects the profile and suites from the changed paths and takes no --suite.\n--base names the PR base: the stale-base check and the changed-path diff use origin/<branch>. Without it they use origin/HEAD.\nA broken settings file exits 1.\n${JQ_OUTPUT_USAGE}`;
 
 interface Request {
   repo: string;
@@ -122,6 +119,8 @@ export async function defaultReadCi({ repo, pr }: { repo: string; pr: number }, 
   }
 }
 
+const validationIssues = (error: { issues: { path: PropertyKey[]; message: string }[] }) => error.issues.map((issue) => `${["validation", ...issue.path].map(String).join(".")}: ${issue.message}`).join("; ");
+
 // The validation block as the default branch declares it (ADR 0137): the only
 // trusted source of the command, mode and paths. The base is `origin/HEAD`, as
 // `readDefaultBranchConfig` reads it, never the checkout's `workflow.baseBranch`
@@ -130,11 +129,20 @@ export async function defaultReadCi({ repo, pr }: { repo: string; pr: number }, 
 // resolved block or a refusal reason.
 export function readBaseValidation(repoRoot: string) {
   const base = readDefaultBranchConfig({ repoRoot });
-  if (!base.ok && !base.noConfigFile) return { reason: `cannot read the base branch validation config: ${base.detail}`, state: base.state };
-  const doc = base.ok ? base.parsed : undefined;
-  if (doc != null && (typeof doc !== "object" || Array.isArray(doc))) return { reason: "base branch validation config is malformed" };
-  const parsed = ValidationConfig.optional().safeParse(doc?.validation);
-  if (!parsed.success) return { reason: "base branch validation config is malformed" };
+  if (!base.ok && !base.noConfigFile) {
+    const unread = "so that .devloops of the default branch can be read";
+    const repair = base.state === "malformed" ? `fix the file on ${base.defaultBranch}, run \`git fetch origin\``
+      : base.state === "default_branch_unresolved" ? `run \`git remote set-head origin --auto\` ${unread}`
+        : base.state === "fetch_failed" ? `make \`git fetch origin ${base.defaultBranch}\` succeed ${unread}`
+          : `run \`git fetch origin\` ${unread}`;
+    return { reason: `cannot read the base branch validation config: ${base.detail}; ${repair}, then run the command again`, state: base.state };
+  }
+  const parsed = ValidationConfig.optional().safeParse(base.ok ? (base.parsed as { validation?: unknown }).validation : undefined);
+  if (!parsed.success) {
+    // Only a read file fails: an absent block parses.
+    const { sourceName, defaultBranch } = base as { sourceName?: string; defaultBranch?: string | null };
+    return { reason: `base branch validation config is malformed: ${sourceName} on ${defaultBranch}: ${validationIssues(parsed.error)}; fix the file on ${defaultBranch}, run \`git fetch origin\`, then run the command again` };
+  }
   // `absent`: no validation key, or a block with no keys.
   const absent = parsed.data === undefined || Object.keys(parsed.data).length === 0;
   return { validation: resolveValidationConfig({ validation: parsed.data }), absent };
@@ -162,13 +170,12 @@ const NOT_CONFIGURED_WARNING = "validation not performed: no validation is confi
 // wins), so both sides of the comparison read the same layer: the merged loader
 // config also carries `.pi/dev-loop/defaults.*`, which the base side never sees.
 export function readCheckoutValidation(repoRoot: string) {
-  const name = DEVLOOPS_CONFIG_PATHS.find((candidate) => existsSync(path.join(repoRoot, candidate)));
   let raw;
   try {
-    raw = name ? ((name.endsWith(".json") ? JSON.parse : parseYaml) as (text: string) => { validation?: unknown } | null)(readFileSync(path.join(repoRoot, name), "utf8"))?.validation : undefined;
-  } catch { return { reason: `checkout ${name} does not parse` }; }
+    raw = readDevloopsFile(repoRoot)?.validation;
+  } catch (error) { return { reason: `checkout settings do not parse: ${(error as Error).message}` }; }
   const parsed = ValidationConfig.optional().safeParse(raw);
-  if (!parsed.success) return { reason: "checkout validation config is malformed" };
+  if (!parsed.success) return { reason: `checkout validation config is malformed: ${chooseConfigFile(path.join(repoRoot, ".devloops"))}: ${validationIssues(parsed.error)}; Fix or remove the named settings file, then run the command again.` };
   return { validation: resolveValidationConfig({ validation: parsed.data }) };
 }
 
@@ -285,8 +292,8 @@ export async function resolveValidation(options: Request, { repoRoot = resolveRe
         const changed = diff();
         // Under auto a deleted path (a rename counts as one under --no-renames) selects full-repository validation (ADR 0165); the explicit-targeted path keeps its behavior.
         selected = auto
-          ? selectAutoValidation({ changedPaths: changed, deletedPaths: diff("--diff-filter=D"), validationPaths: trusted.paths })
-          : resolveTargetedValidation(changed, trusted.paths);
+          ? selectAutoValidation({ changedPaths: changed, deletedPaths: diff("--diff-filter=D"), validationPaths: trusted.paths ?? [] })
+          : resolveTargetedValidation(changed, trusted.paths ?? []);
       } catch (error) {
         // ADR 0165: auto falls back to full validation when the diff is unresolvable (no origin/HEAD, no merge base).
         if (!auto) throw error;

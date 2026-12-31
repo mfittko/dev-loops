@@ -3,6 +3,7 @@ import { isDirectCliRun } from "../_core-helpers.mts";
 import { runChild as _runChild, parseCommandArgs } from "../_cli-primitives.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { resolveProjectSelector, applyDevloopsBoard } from "./_resolve-project.mts";
+import { resolveRepoRoot } from "../lib/repo-root.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { loadStateColumnMap, LOGICAL_COLUMN, nonSuccessBoardColumn } from "@dev-loops/core/loop/queue-board-sync";
 import { admitToNextUp, writeStatus, contentLabelNames } from "@dev-loops/core/projects/next-up-placement";
@@ -323,9 +324,10 @@ async function main(args: AddOptions, { env = process.env, runChild, cwd = proce
 const SHELL: CommandShell<AddOptions, unknown, Seams> = {
   usage: USAGE,
   parse: parseCliArgs,
-  operate: (args, { env, runChild, cwd = process.cwd() }) => {
+  operate: async (args, { env, runChild, cwd: start = process.cwd() }) => {
+    const cwd = resolveRepoRoot(start);
     // Resolve the board from .devloops when --project is absent.
-    applyDevloopsBoard(args, cwd);
+    await applyDevloopsBoard(args, cwd);
     return main(args, { env, runChild, cwd });
   },
   formatError: formatCodedError,

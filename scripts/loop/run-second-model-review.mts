@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
-import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
+import { ConfigLoadFailedError, loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { resolveRoleModel } from "@dev-loops/core/config/role-routing";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
@@ -158,9 +158,10 @@ interface ReviewSeams {
   timeoutMs?: number;
   prReadTimeoutMs?: number;
   readPr?: typeof viewPr;
+  stderr?: CommandContext["stderr"];
 }
 
-export async function runSecondModelReview({ repo, pr, headSha, diff, spec, operatorFocus }: ReviewInput, { env = process.env, cwd = process.cwd(), signal = new AbortController().signal, timeoutMs = TIMEOUT_MS, prReadTimeoutMs = PR_READ_TIMEOUT_MS, readPr = viewPr }: ReviewSeams = {}) {
+export async function runSecondModelReview({ repo, pr, headSha, diff, spec, operatorFocus }: ReviewInput, { env = process.env, cwd = process.cwd(), signal = new AbortController().signal, timeoutMs = TIMEOUT_MS, prReadTimeoutMs = PR_READ_TIMEOUT_MS, readPr = viewPr, stderr = process.stderr }: ReviewSeams = {}) {
   const answer = (status: string, reason: string | null, extra: { findings?: number; elapsedSeconds?: number | null; resultPath?: string | null } = {}) => ({ ok: true, status, reason, findings: 0, elapsedSeconds: null as number | null, resultPath: null as string | null, ...extra });
   let live;
   try {
@@ -205,8 +206,10 @@ export async function runSecondModelReview({ repo, pr, headSha, diff, spec, oper
     const findings = parseReviewerOutput(run.stdout);
     if (!findings) return await finish("failed", "malformed_output", { elapsedSeconds });
     return await finish("completed", null, { findings, elapsedSeconds });
-  } catch {
+  } catch (error) {
     // The review never blocks the gate, and the raw error stays out of the output.
+    // A settings load error is the exception: one line names the file and the repair.
+    if (error instanceof ConfigLoadFailedError) stderr.write(`${error.message.replace(/\s+/gu, " ")}\n`);
     return Promise.resolve(finish("failed", "internal_error")).catch(() => answer("failed", "internal_error"));
   }
 }
@@ -262,14 +265,14 @@ async function readInput(args: Args, cwd: string): Promise<ReviewInput> {
 
 type Seams = Omit<ReviewSeams, "env">;
 
-async function operate(args: Args, { env, cwd = process.cwd(), signal, timeoutMs, prReadTimeoutMs, readPr }: CommandContext & Seams) {
+async function operate(args: Args, { env, cwd = process.cwd(), signal, timeoutMs, prReadTimeoutMs, readPr, stderr }: CommandContext & Seams) {
   // Without an injected signal a termination signal aborts the model process.
   const controller = new AbortController();
   const abort = () => controller.abort();
   const signals = signal ? [] : ["SIGINT", "SIGTERM", "SIGHUP"];
   for (const name of signals) process.on(name, abort);
   try {
-    return await runSecondModelReview(await readInput(args, cwd), { cwd, env, signal: signal ?? controller.signal, timeoutMs, prReadTimeoutMs, readPr });
+    return await runSecondModelReview(await readInput(args, cwd), { cwd, env, signal: signal ?? controller.signal, timeoutMs, prReadTimeoutMs, readPr, stderr });
   } finally {
     for (const name of signals) process.off(name, abort);
   }

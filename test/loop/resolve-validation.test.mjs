@@ -571,7 +571,7 @@ test("a same-head ci-only rerun whose outcome changed rewrites the validation fi
 
 // An unconfigured base (no .devloops, no validation key, or an empty block) with a package.json and no Bun on PATH.
 async function unconfiguredFixture(kind) {
-  const { repoRoot } = await bareFixture(kind === "empty block" ? "version: 1\nvalidation: {}\n" : kind === "empty file" ? "" : "version: 1\n");
+  const { repoRoot } = await bareFixture(kind === "empty block" ? "version: 1\nvalidation: {}\n" : "version: 1\n");
   await writeFile(path.join(repoRoot, "package.json"), JSON.stringify({ name: "consumer", packageManager: `bun@${bunVersion}`, scripts: { verify: `touch ${path.join(repoRoot, "MARKER")}` } }));
   execFileSync("git", ["add", "package.json"], { cwd: repoRoot });
   if (kind === "no .devloops") execFileSync("git", ["rm", "-q", ".devloops"], { cwd: repoRoot });
@@ -583,7 +583,7 @@ async function unconfiguredFixture(kind) {
 
 test("an unconfigured repo with no CI checks resolves not_configured, runs no suite and needs no Bun", async () => {
   const loopOnly = async ({ headSha }) => ({ headSha, rollup: [{ name: "gate-evidence-runner", status: "COMPLETED", conclusion: "SUCCESS" }] });
-  for (const kind of ["no .devloops", "empty file", "no validation key", "empty block"]) {
+  for (const kind of ["no .devloops", "no validation key", "empty block"]) {
     for (const rollupKind of ["empty", "loop-derived only"]) {
       const { repoRoot, headSha } = await unconfiguredFixture(kind);
       try {
@@ -888,6 +888,21 @@ test("PR 2851's real base and head validation blocks are admitted and resolve co
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
 });
 
+test("an empty or dangling checkout settings file is refused with the file and the repair", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "resolve-validation-broken-"));
+  const refusal = /do not parse: .*\.devloops: .*Fix or remove the named settings file/;
+  try {
+    await writeFile(path.join(repoRoot, ".devloops"), "");
+    assert.match(readCheckoutValidation(repoRoot).reason, refusal);
+    await writeFile(path.join(repoRoot, ".devloops"), "version: 1\nvalidation:\n  mode: lokal\n");
+    assert.match(readCheckoutValidation(repoRoot).reason, /^checkout validation config is malformed: .*\.devloops: validation\.mode: .*Fix or remove the named settings file/);
+    await rm(path.join(repoRoot, ".devloops"));
+    await symlink(path.join(repoRoot, "gone"), path.join(repoRoot, ".devloops"));
+    await writeFile(path.join(repoRoot, ".devloops.yaml"), "version: 1\n");
+    assert.match(readCheckoutValidation(repoRoot).reason, refusal);
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
+});
+
 test("the declared command runs without GitHub tokens in its environment", async () => {
   const { repoRoot, headSha } = await bareFixture("version: 1\nvalidation:\n  mode: local\n  fullCommand: env\n");
   try {
@@ -914,14 +929,14 @@ test("DEV_LOOPS_INSTALL_ENV has no effect on a declared validation command", asy
 test("an unreadable or malformed base validation block resolves incomplete and runs nothing", async () => {
   const good = (marker) => `version: 1\nvalidation:\n  mode: local\n  fullCommand: touch ${marker}\n`;
   const cases = [
-    ["no origin base", /cannot read the base branch validation config/, async (repoRoot) => {
+    ["no origin base", /cannot read the base branch validation config: .*; run `git remote set-head origin --auto` so that \.devloops of the default branch can be read, then run the command again/, async (repoRoot) => {
       await writeFile(path.join(repoRoot, ".devloops"), good(path.join(repoRoot, "MARKER")));
     }, { origin: false }],
-    ["malformed base block", /base branch validation config is malformed/, async (repoRoot) => {
+    ["malformed base block", /base branch validation config is malformed: \.devloops on main: validation\.mode: .*git fetch origin/, async (repoRoot) => {
       await writeFile(path.join(repoRoot, ".devloops"), good(path.join(repoRoot, "MARKER")));
       execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qam", "valid block"], { cwd: repoRoot });
     }, { origin: true, base: "version: 1\nvalidation:\n  mode: sometimes\n" }],
-    ["non-object base file", /base branch validation config is malformed/, async (repoRoot) => {
+    ["non-object base file", /cannot read the base branch validation config: \.devloops on origin\/main is not a mapping; fix the file on main, run `git fetch origin`, then run the command again/, async (repoRoot) => {
       await writeFile(path.join(repoRoot, ".devloops"), good(path.join(repoRoot, "MARKER")));
       execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qam", "valid block"], { cwd: repoRoot });
     }, { origin: true, base: "- a\n- b\n" }],

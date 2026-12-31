@@ -29,7 +29,7 @@ import {
   AGENT_STALL_REASON,
   DEFAULT_AGENT_STALL_THRESHOLD_MS,
 } from "@dev-loops/core/loop/agent-stall";
-import { loadDevLoopConfig, resolveWorkflowConfig } from "@dev-loops/core/config";
+import { loadSettingsForReport, resolveWorkflowConfig } from "@dev-loops/core/config";
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
@@ -163,7 +163,8 @@ async function runDetectAgentStall(options: Options) {
   let stallEnabled = true;
   let configuredThresholdMs = null;
   try {
-    const { config } = await loadDevLoopConfig({ repoRoot: resolveRepoRoot(process.cwd()) });
+    // Report read: a stall must be detected while settings are broken.
+    const { config } = await loadSettingsForReport({ repoRoot: resolveRepoRoot(process.cwd()) });
     // cast: this key resolves to the stall settings and to no other member of the union.
     const stallDetection = resolveWorkflowConfig(config, "stallDetection") as { enabled: boolean; thresholdMinutes: number };
     stallEnabled = stallDetection.enabled !== false;

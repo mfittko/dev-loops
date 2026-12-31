@@ -1127,7 +1127,7 @@ describe("add-queue-item", () => {
     async function withTempCwd(contents, fn) {
       const dir = mkdtempSync(nodePath.join(tmpdir(), "add-queue-cfg-"));
       try {
-        if (contents !== null) writeFileSync(nodePath.join(dir, ".devloops"), contents, "utf-8");
+        if (contents !== null) writeFileSync(nodePath.join(dir, ".devloops"), `version: 1\n${contents}`, "utf-8");
         return await fn(dir);
       } finally {
         rmSync(dir, { recursive: true, force: true });

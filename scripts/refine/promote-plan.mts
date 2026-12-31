@@ -12,7 +12,7 @@ import { ACTION_SHELL, REFINE_OPTIONS, extractSection, isDirectCliRun, type Refi
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { PLAN_FILE_REFINEMENT_SECTIONS } from "@dev-loops/core/loop/plan-file-intake-contract";
 import { SIZE_ESTIMATE_HEADING } from "@dev-loops/core/loop/plan-file-refine-contract";
-import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { resolveBaseBranch } from "../lib/git-delta.mts";
 import {
   evaluatePromoteEligibility,
@@ -53,7 +53,7 @@ ${JQ_OUTPUT_USAGE}
 
 Exit codes:
   0  Promotion succeeded (or idempotent no-op for an already-linked plan)
-  1  Argument error, or fail-closed (plan not ready / git / PR-create failure); no issue ever created
+  1  Argument error, config load failure, or fail-closed (plan not ready / git / PR-create failure); no issue ever created
   2  Invalid --jq filter`.trim();
 
 const OPTIONS: Record<string, OptionSpec> = { ...REFINE_OPTIONS, "plan-file": { type: "string" }, base: { type: "string" }, branch: { type: "string" } };
@@ -164,8 +164,9 @@ async function operate(options: Args, { runChildFn = runChild, env: callerEnv }:
   // known (config-wins-else-auto-detect; unset config auto-detects exactly as
   // the prior hardcoded "main" default did in a main-default repo).
   let effectiveBase = options.base;
+  // Before the first write, with or without --base.
+  const { config } = await loadDevLoopConfigStrict({ repoRoot });
   if (effectiveBase === undefined) {
-    const { config } = await loadDevLoopConfig({ repoRoot });
     // The core signature names no `env`, but the resolver reads it.
     effectiveBase = resolveBaseBranch(config, { cwd: repoRoot, env } as { cwd: string });
   }

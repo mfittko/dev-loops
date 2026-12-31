@@ -33,7 +33,7 @@ import { SECOND_MODEL_ANGLE } from "./_second-model-review.mts";
 import { clusterFindings, clustersFromStampedIds, projectClusterDisposition } from "@dev-loops/core/loop/finding-cluster";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mts";
 import { HUMAN_DECISION_RECOVERY, SPEC_AUTHORITY_OUTCOMES, markPendingHumanDecisions, rejectFindingConflicts, validateSpecAuthorityVerdict } from "@dev-loops/core/loop/spec-authority";
-import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mts";
+import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { rejectClosingRefRemoval } from "../loop/_slice-linkage.mts";
 import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildHumanDecisionPath, buildLogPath } from "./_gate-artifact-paths.mts";
 import { GATE_NAMES, normalizeGate, normalizeVerdict } from "./_gate-names.mts";
@@ -498,7 +498,7 @@ export function parseProvenanceJson(raw: string, resolvedGroups: Json = null, di
  * @returns {Promise<{ warning: string|null }>}
  */
 export async function checkProvenanceAngleCoverage(provenance: Json, gate: string, { repoRoot = process.cwd() } = {}) {
-  const { config } = await loadDevLoopConfigStrict({ repoRoot });
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
   const gateKey = resolveGateAngleCatalogKey(gate);
   // Standalone review dispatches the draft + pre-approval union and has no mandatory floor of its own.
   const { mandatoryAngles, pool } = gate === "review"
@@ -1009,6 +1009,8 @@ async function amendFindingText(options: LogOptions, repoRoot: string) {
 }
 
 export async function writeGateFindingsLog(options: LogOptions, { repoRoot = process.cwd() } = {}): Promise<{ ok: boolean; path: string; log: Json; originalPath?: string; warning?: string; retainedRound?: string }> {
+  // Loaded before any write: an inline round reaches the ledger without another load.
+  await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
   if (options.amendText !== undefined) return amendFindingText(options, repoRoot);
   // The ledger write resolves against repoRoot (process.cwd() on the CLI), so the guard does too.
   if (options.tmpRoot) assertTmpRootOutsideLinkedWorktree(path.resolve(repoRoot, options.tmpRoot), repoRoot);
@@ -1338,7 +1340,7 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
   if (!persistedVerdict) throw parseError("the fan-in ledger carries no overallVerdict; pass --verdict");
   // An acted blocking Copilot body cluster raises a clean verdict, as judge-pass does for its --ledger-out (GATE-EXEC-COPILOT-BODY-TO-JUDGE).
   if (copilotActedSeverities.length > 0) {
-    const { config } = await loadDevLoopConfigStrict({ repoRoot });
+    const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
     // cast: a gate without a config key falls back to `preApproval`.
     const blocking = resolveGateConfig(config, GATE_CONFIG_KEY[options.gate as keyof typeof GATE_CONFIG_KEY] ?? "preApproval").blockCleanOnFindingSeverities;
     const severities = copilotActedSeverities;
@@ -1361,7 +1363,7 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
     let config = null;
     try {
       const rawPerAngle = JSON.parse(rawProvenanceJson)?.perAngle;
-      ({ config } = await loadDevLoopConfigStrict({ repoRoot }));
+      ({ config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) }));
       const configGate = resolveGateAngleCatalogKey(options.gate);
       const anglePool = resolveGateAngleContract(config, configGate).pool ?? [];
       resolvedGroups = resolveFanoutGroups(config, configGate, ledgerAngleNames(rawPerAngle, anglePool), { fullLabel: options.fullLabel === true });
@@ -1390,7 +1392,7 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
   // prove either way.
   if (executionMode === "fanout_fanin" && provenance === undefined) {
     const gateKey = resolveGateAngleCatalogKey(options.gate);
-    const { config } = await loadDevLoopConfigStrict({ repoRoot });
+    const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
     const mandatoryAngles = options.gate === "review" ? [] : resolveGateAngleContract(config, gateKey).mandatoryAngles;
     if (mandatoryAngles.length > 0) {
       throw parseError(

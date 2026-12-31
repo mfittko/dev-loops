@@ -21,7 +21,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { parseCliTokens } from "../_cli-primitives.mts";
 import { isDirectCliRun } from "../lib/direct-run.mts";
 import { runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
@@ -80,12 +80,10 @@ function argumentError(error: unknown) {
 async function operate(opts: Args, { env: baseEnv }: CommandContext): Promise<Report> {
   const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 
+  // Loads first: a broken settings file refuses before the run state file is written.
+  const loaded = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(process.cwd()) });
   // --dry-run is side-effect-free: mint a run id in-memory without persisting the state file.
   const { runId } = ensureRunId({ env: opts.dryRun ? {} : baseEnv, root: opts.dryRun ? undefined : repoRoot });
-  const loaded = await loadDevLoopConfig({ repoRoot: resolveRepoRoot(process.cwd()) });
-  if (loaded.errors?.length > 0) {
-    throw new Error(`invalid .devloops config: ${loaded.errors.map((e) => e.message ?? JSON.stringify(e)).join("; ")}`);
-  }
   const prompt = opts.prompt ?? buildDevLoopPrompt({ issue: opts.issue, pr: opts.pr });
   const { command, args, env } = buildHeadlessClaudeInvocation({
     prompt,

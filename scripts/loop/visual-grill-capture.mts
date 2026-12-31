@@ -22,7 +22,7 @@ import type { Browser } from "@playwright/test";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
-import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { assertConfigLoaded, loadDevLoopConfig } from "@dev-loops/core/config";
 import { resolveUiReviewDriveRecipe } from "@dev-loops/core/config/ui-review-recipes";
 import { authenticate, dismissInterstitials, makeRunStep } from "./_ui-review-helpers.mts";
 import { launchWebkit, toStopReason } from "./ui-review-capture.mts";
@@ -45,6 +45,7 @@ Optional:
 Output (stdout, JSON):
   { "ok": bool, "screenshotPath": string|null, "statePath": string|null, "stopReason": string|null }
 
+A broken settings file exits 1.
 ${JQ_OUTPUT_USAGE}`.trim();
 
 const parseError = (message: string) => buildParseError(USAGE)(message);
@@ -259,7 +260,7 @@ export async function captureDescriptorScreen(
     if (!nav.ok) {
       return { ok: false, screenshotPath: null, statePath: null, stopReason: nav.reason };
     }
-    const { config } = await loadConfig({ repoRoot });
+    const { config } = assertConfigLoaded(await loadConfig({ repoRoot }));
     const recipe = resolveUiReviewDriveRecipe(config);
     // Without a userDataDir the launcher returns a Browser.
     browser = await launchBrowser({ repoRoot }) as Browser;

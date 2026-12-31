@@ -915,6 +915,12 @@ test("an internal-only detection failure, a non-matching file, or no configured 
   await expectCopilotRefusal("detection failure", { ...INTERNAL_ONLY, prFiles: ["tools/x.mjs"], prFilesCode: 1 });
   await expectCopilotRefusal("file outside the configured patterns", { ...INTERNAL_ONLY, prFiles: ["tools/x.mjs", "scripts/x.mjs"] });
   await expectCopilotRefusal("no configured patterns", { maxCopilotRounds: 3, prFiles: ["tools/x.mjs"] });
+  // A settings load error of the detector reaches the refusal with its file and repair.
+  const { runtime } = makeRuntime({ ...INTERNAL_ONLY, prFiles: ["tools/x.mjs"] });
+  runtime.detectInternalOnlyPr = async () => { throw Object.assign(new Error("config_load_failed: .devloops: broken. Fix it."), { code: "config_load_failed" }); };
+  let broken = null;
+  try { await mergePr(baseOptions(), runtime); } catch (e) { broken = e; }
+  assert.match(reasonOf(broken), /config_load_failed: \.devloops: broken\. Fix it\./);
 });
 
 test("merge-pr refuses copilot_gate_disabled when its patterns match but the detector says not internal-only", async () => {
@@ -2821,9 +2827,12 @@ test("gate_evidence_run loads the merge policy again after a wait and refuses a 
   const bad = withRunReads([[RUN(2, "in_progress", null)], [RUN(2, "completed", "success")]]);
   let badLoads = 0;
   const badBase = bad.runtime.loadConfig;
-  bad.runtime.loadConfig = async (arg) => { badLoads += 1; return badLoads === 1 ? badBase(arg) : { config: {}, errors: ["broken"] }; };
+  bad.runtime.loadConfig = async (arg) => { badLoads += 1; return badLoads === 1 ? badBase(arg) : { config: {}, errors: [{ path: ".devloops", message: "gates: unknown key" }, { path: "<merged>", layer: "merged", message: "Config validation failed: x" }] }; };
   const badThrew = await mergePr(baseOptions(), bad.runtime).catch((e) => e);
   assert.equal(badThrew.mergePrFailure.configError, true);
+  assert.match(badThrew.message, /\.devloops: gates: unknown key/);
+  assert.match(badThrew.message, /\.devloops or \.pi\/dev-loop\/defaults: Config validation failed: x/);
+  assert.match(badThrew.message, /fix the named file on branch \S+, run `git fetch origin \S+`, then call merge-pr again/);
   assert.equal(mergeCalls(bad.calls).length, 0);
 });
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { onTestFinished, test } from "bun:test";
@@ -93,6 +93,15 @@ test("parsePrePrReadyGateCliArgs rejects invalid input", () => {
     [["--repo", "owner/repo", "--pr", "0"], /positive integer/],
     [["--repo", "invalid", "--pr", "1"], /must match.*owner.*name/i],
   ]) assert.throws(() => parsePrePrReadyGateCliArgs(args), error);
+});
+
+test("a run from a subdirectory reads the settings of the repository root", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "pre-pr-subdir-"));
+  onTestFinished(() => rm(tmpDir, { recursive: true, force: true }));
+  await initSizeBudgetFixtureRepo(tmpDir, { devloopsYaml: "gates: [\n" });
+  await mkdir(path.join(tmpDir, "sub"));
+
+  await assert.rejects(prePrReadyGate({ repo: "owner/repo", pr: 42 }, { repoRoot: path.join(tmpDir, "sub"), runChild: async () => assert.fail("no gh call") }), /\.devloops/);
 });
 
 // --- Shared test data ---

@@ -6,7 +6,7 @@
 import { mkdirSync, readdirSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { resolveUiReviewDriveRecipe } from "@dev-loops/core/config/ui-review-recipes";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { captureNamedUiState, defaultRunAxe, launchWebkit, normalizeViewportSegment } from "./ui-review-capture.mts";
@@ -145,6 +145,8 @@ export async function openUsabilityTester(
   normalizeViewportSegment(viewport);
   if (!outputDir) throw new Error("outputDir is required");
 
+  // Loaded before the profile directory and the browser, so a broken file refuses with nothing written.
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: worktreePath });
   let number = lastCaptureNumber(outputDir);
   const userDataDir = createProfileDir(provisionResult);
   // cast: with a userDataDir, launchWebkit returns a persistent context.
@@ -193,7 +195,6 @@ export async function openUsabilityTester(
     page,
     capture,
     async login() {
-      const { config } = await loadDevLoopConfig({ repoRoot: worktreePath });
       const recipe = resolveUiReviewDriveRecipe(config);
       if (!recipe) throw stop("no uiReview.login recipe in the target", "declare uiReview.login in the .devloops of the target");
       requireAppOrigin(recipe.login.loginUrl, readyUrl, "login URL", `set uiReview.login.loginUrl in the .devloops of the target to a URL on ${new URL(readyUrl).origin}, commit and push it, then provision again`);
