@@ -59,7 +59,7 @@ export {
   type CommitTarget,
 } from "./ci-reads.ts";
 export { getIssue, listIssues, type IssueFilter } from "./issue-reads.ts";
-export { getPullRequest, getPullRequestGateFacts, isPrViewField } from "./pr-reads.ts";
+export { getPullRequest, getPullRequestGateFacts } from "./pr-reads.ts";
 export {
   dedupeRepoSlugOptions,
   detectRepoSlug,
@@ -81,6 +81,7 @@ export {
   convertPullRequestToDraft,
   createIssue,
   createIssueComment,
+  createLabel,
   createMilestone,
   createPendingReview,
   createPullRequest,
@@ -88,9 +89,11 @@ export {
   editPullRequest,
   markPullRequestReady,
   mergePullRequest,
+  removeReviewers,
   removeSubIssue,
   reorderSubIssue,
   replyToReviewComment,
+  requestReviewers,
   rerunWorkflowRun,
   resolveReviewThread,
   setIssueState,
@@ -99,6 +102,7 @@ export {
   updateIssueComment,
   updateMilestone,
   type IssueFields,
+  type LabelFields,
   type MilestoneFields,
   type NewIssue,
   type PullRequestEdit,

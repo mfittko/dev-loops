@@ -100,7 +100,7 @@ const pagedRow = (row) => ({ author: null, authorAssociation: null, body: null, 
 function pullNode(view) {
   const node = { ...view };
   for (const name of ["author", "mergedBy"]) if (name in node) node[name] = actorNode(node[name]);
-  for (const name of ["labels", "assignees", "closingIssuesReferences"]) if (Array.isArray(node[name])) node[name] = pageOf(node[name]);
+  for (const name of ["labels", "assignees", "closingIssuesReferences", "files"]) if (Array.isArray(node[name])) node[name] = pageOf(node[name]);
   if (Array.isArray(node.comments)) node.comments = pageOf(node.comments.map(pagedRow));
   if (Array.isArray(node.reviews)) node.reviews = pageOf(node.reviews.map((review) => pagedRow({ commit: null, state: null, ...review })));
   return node;
@@ -295,8 +295,12 @@ function ghCommandOf(url, { query = "", variables = {} }) {
     };
   }
   if (query.startsWith("query PullRequestGateFacts(")) {
-    // One `gh pr view` with the fields of the detector. A field that the stub leaves out reads as empty.
-    const fields = "number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files";
+    // One `gh pr view` with the fields of the query. A field that the stub leaves out reads as empty.
+    // Only the detector asks for the closing issues.
+    const selection = query.slice(query.indexOf("pullRequest(number:$pr){") + "pullRequest(number:$pr){".length, -3);
+    const fields = selection.includes("closingIssuesReferences")
+      ? "number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files"
+      : selectedFields(selection).replace(/\bcommits\b/u, "statusCheckRollup");
     return {
       args: ["pr", "view", String(variables.pr), "--repo", repo, "--json", fields],
       answer: (stdout) => {
@@ -306,7 +310,6 @@ function ghCommandOf(url, { query = "", variables = {} }) {
         const empty = Object.fromEntries(fields.split(",").map((name) => [name, null]));
         const node = pullNode({ ...empty, closingIssuesReferences: [], reviews: [], ...rest });
         delete node.statusCheckRollup;
-        delete node.files;
         node.closingIssuesReferences ??= pageOf([]);
         node.reviews ??= pageOf([]);
         const contexts = pageOf(Array.isArray(statusCheckRollup) ? statusCheckRollup.map(contextNode) : []);
@@ -314,7 +317,7 @@ function ghCommandOf(url, { query = "", variables = {} }) {
       },
     };
   }
-  if (query.includes("reviews(last: 20)")) {
+  if (query.includes("reviews(last: 20)") || query.includes("reviews(last: 100)")) {
     return {
       args: ["api", "graphql", "--field", `owner=${variables.owner}`, "--field", `name=${variables.name}`, "--field", `pr=${variables.pr}`, "--field", `query=${query}`],
       answer: (stdout) => parsed(stdout) ?? {},
@@ -453,6 +456,17 @@ function ghWriteOf(method, url, body = {}) {
     // A refused merge is a 405, a moved head a 409, a used-up rate limit a 403, and a lost answer a 500.
     const failStatus = (message) => (/head branch was modified/iu.test(message) ? 409 : /API rate limit exceeded/u.test(message) ? 403 : /connection reset/iu.test(message) ? 500 : 405);
     return { ...run(["pr", "merge", match[1], "--repo", repo, `--${body.merge_method}`, "--match-head-commit", body.sha], (stdout) => parsed(stdout) ?? {}), failStatus };
+  }
+  // As `gh`, a failed exit with a JSON error list on stdout answers that list.
+  const errorAnswer = (stdout) => (parsed(stdout)?.errors ? githubAnswer({ message: "Validation Failed", errors: parsed(stdout).errors }, 422) : undefined);
+  const fieldsOf = (fields) => Object.entries(fields).flatMap(([name, value]) => ["-f", `${name}=${value}`]);
+  if (/^pulls\/\d+\/requested_reviewers$/u.test(rest)) {
+    return run(["api", path, "-X", method, ...(body.reviewers ?? []).flatMap((login) => ["-f", `reviewers[]=${login}`])], (stdout) => parsed(stdout) ?? {});
+  }
+  if (/^milestones(?:\/\d+)?$/u.test(rest)) return { ...run(["api", "-X", method, path, ...fieldsOf(body)], (stdout) => parsed(stdout) ?? {}), errorAnswer };
+  if ((match = rest.match(/^labels(?:\/(.+))?$/u))) {
+    const name = match[1] ? decodeURIComponent(match[1]) : body.name;
+    return run(["label", "create", name, "--repo", repo, "--color", body.color, ...given([["--description", body.description]]), ...(method === "PATCH" ? ["--force"] : [])]);
   }
   if (rest === "issues") {
     const args = [

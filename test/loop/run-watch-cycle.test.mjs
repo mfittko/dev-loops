@@ -54,6 +54,9 @@ const EMPTY_THREADS = JSON.stringify({
     repository: {
       pullRequest: {
         reviewThreads: { nodes: [] },
+        // The activity probe reads both and refuses an answer without `nodes`.
+        reviews: { nodes: [] },
+        comments: { nodes: [] },
       },
     },
   },
@@ -1291,8 +1294,8 @@ test("execution-record telemetry: toolCalls counts each gh call and each client 
     },
   );
   assert.equal(result.watchStatus, "no_review_pending");
-  // Three reads start `gh` through `runChild`; the other three go through the client.
-  assert.equal(calls.length, 3);
+  // Every read goes through the client, which counts it on the `runChild` of the run.
+  assert.equal(calls.length, 0);
   assert.equal(result.executionRecord.metrics.toolCalls, 6);
 });
 

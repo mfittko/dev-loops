@@ -85,7 +85,7 @@ export async function writeGhStub(
     stdout: JSON.stringify({ users: [] }) + "\n",
   };
   const reviewsEntry = {
-    assertArgs: ["api", `repos/${repo}/pulls/${pr}/reviews`],
+    assertArgs: ["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/reviews?per_page=100`],
     stdout: "[]\n",
   };
   const graphqlEntry = {

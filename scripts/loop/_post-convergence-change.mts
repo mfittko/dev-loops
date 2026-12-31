@@ -12,7 +12,7 @@ import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { extractReviewCommitSha } from "../_core-helpers.mts";
 import { resolveLatestCopilotReview } from "../github/_copilot-body-disposition.mts";
-import { runChild as defaultRunChild } from "../_cli-primitives.mts";
+import "../_cli-primitives.mts"; // loads config/gh-settings for the gh throttle
 import { COMPARE_FILES_PAGE_CAP, decideDeltaFiles, readCompare, type ComparePayload } from "./_copilot-convergence-carry.mts";
 
 // The latest review comes from the canonical selector, so this probe compares
@@ -201,7 +201,7 @@ export async function readSignificantChange(
 
 export async function detectPostConvergenceSignificantChange(
   { repo, pr, currentHeadSha, reviews, changedFiles, roundCapReached, regularCopilotRounds, rules }: { repo: string; pr: number; currentHeadSha?: string | null; reviews?: unknown; changedFiles?: unknown; roundCapReached?: boolean; regularCopilotRounds?: unknown; rules?: unknown },
-  { env = process.env, ghCommand = "gh", runChild = defaultRunChild, stderr = process.stderr }: Parameters<typeof readCompare>[1] & { stderr?: { write(text: string): unknown } } = {},
+  { env = process.env, runChild, stderr = process.stderr }: Parameters<typeof readCompare>[1] & { stderr?: { write(text: string): unknown } } = {},
 ) {
   if (!roundCapReached || !regularCopilotRounds) {
     return false;
@@ -217,8 +217,7 @@ export async function detectPostConvergenceSignificantChange(
   if (!lastReviewedHeadSha || lastReviewedHeadSha === currentHeadSha) {
     return false;
   }
-  const { path, payload, thrown } = await readCompare({ repo, base: lastReviewedHeadSha, head: currentHeadSha }, { env, ghCommand, runChild });
-  if (thrown) throw thrown;
+  const { path, payload } = await readCompare({ repo, base: lastReviewedHeadSha, head: currentHeadSha }, { env, runChild });
   const answer = decideSignificantChange(payload, rules);
   if (answer === "unreadable") {
     stderr.write(`Unusable compare answer; the change is treated as open. Check \`gh api ${path}\` and re-run the command. If the answer lists ${COMPARE_FILES_PAGE_CAP} or more files, a re-run at this head gives the same result; continue with the result of the command.\n`);

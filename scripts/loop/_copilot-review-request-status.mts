@@ -20,8 +20,8 @@
 import "@dev-loops/core/config/gh-settings";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { queryPrNode, readRequestedReviewers, readReviewRequests } from "@dev-loops/core/github/ci-reads";
-import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { removeReviewers } from "@dev-loops/core/github/pr-writes";
 
 interface PrTarget { repo: string; pr: number | string }
 // A caller that counts its GitHub reads hangs `countCalls` on its `runChild`.
@@ -79,26 +79,14 @@ interface GraphqlReviewNodes {
 // `recovery` names the read to run.
 export async function readCopilotReviewObservable(
   { repo, pr, headSha = null }: ObservableTarget,
-  { env = process.env, ghCommand, runChild }: GhRuntime = {},
+  { env = process.env, runChild }: GhRuntime = {},
 ): Promise<{ answer: "yes" | "no" } | { answer: "unreadable"; recovery: string }> {
   const unreadable = {
     answer: "unreadable" as const,
     recovery: `re-run this command after \`gh pr view ${pr} --repo ${repo} --json reviewRequests,reviews\` answers`,
   };
   try {
-    let pullRequest: GraphqlReviewNodes | undefined;
-    if (!runChild && !ghCommand) {
-      pullRequest = await queryPrNode({ repo, pr, query: COPILOT_REVIEW_GRAPHQL_QUERY }, { env });
-    } else {
-      const { owner, name } = parseRepoSlug(repo);
-      const result = await (runChild ?? defaultRunChild)(
-        ghCommand ?? "gh",
-        ["api", "graphql", "--field", `owner=${owner}`, "--field", `name=${name}`, "--field", `pr=${pr}`, "--field", `query=${COPILOT_REVIEW_GRAPHQL_QUERY}`],
-        env,
-      );
-      if (result.code !== 0) return unreadable;
-      pullRequest = JSON.parse(result.stdout)?.data?.repository?.pullRequest;
-    }
+    const pullRequest: GraphqlReviewNodes | undefined = await queryPrNode({ repo, pr, query: COPILOT_REVIEW_GRAPHQL_QUERY }, { env, runChild });
     const requestNodes = pullRequest?.reviewRequests?.nodes;
     const reviewNodes = pullRequest?.reviews?.nodes;
     if (Array.isArray(requestNodes) && requestNodes.some((node) => isSanctionedCopilotReviewerLogin(node?.requestedReviewer?.login))) {
@@ -146,16 +134,12 @@ const WITHDRAWAL_READ_DELAYS_MS = [5000, 10000, 15000];
  */
 export async function withdrawCopilotRequest(
   { repo, pr }: PrTarget,
-  { rerun, delayImpl, env = process.env, ghCommand = "gh", runChild = defaultRunChild }: GhRuntime & { rerun: string; delayImpl: (ms: number) => Promise<unknown> },
+  { rerun, delayImpl, env = process.env, runChild = defaultRunChild }: GhRuntime & { rerun: string; delayImpl: (ms: number) => Promise<unknown> },
 ): Promise<void> {
   const unreadableRecovery = `re-run \`${rerun}\` after \`gh api repos/${repo}/pulls/${pr}/requested_reviewers\` answers`;
   let removalError: Error | undefined;
   try {
-    assertGhSuccess(await runChild(
-      ghCommand,
-      ["api", `repos/${repo}/pulls/${pr}/requested_reviewers`, "-X", "DELETE", "-f", `reviewers[]=${COPILOT_REVIEWER_BOT_LOGIN}`],
-      env,
-    ));
+    await removeReviewers({ repo, pr, reviewers: [COPILOT_REVIEWER_BOT_LOGIN] }, { env, runChild });
   } catch (error) {
     removalError = error as Error;
   }

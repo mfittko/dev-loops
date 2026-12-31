@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { buildParseError, formatCliError, isCopilotLogin, isDirectCliRun, normalizeTimestamp, parseJsonText } from "../_core-helpers.mts";
+import { buildParseError, formatCliError, isCopilotLogin, isDirectCliRun, normalizeTimestamp } from "../_core-helpers.mts";
 import { isGateMachineArtifactBody } from "@dev-loops/core/github/gate-verdict-comment";
 import { isCarriedHeadsRecordBody } from "../github/_carried-verdict.mts";
 import { parseCommandArgs, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
@@ -9,7 +9,7 @@ import { resolvePrConflicts } from "./resolve-pr-conflicts.mts";
 import { parseCopilotBodyDispositionMarker, parseReviewBodyDispositionMarkers } from "../github/_copilot-body-disposition.mts";
 import { isTrustedRestComment, UNTRUSTED_CONVERSATION_COMMENT_REMEDY } from "@dev-loops/core/github/comment-trust";
 import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { listIssueComments } from "@dev-loops/core/github/pr-reads";
+import { listIssueComments, readPrGateFacts } from "@dev-loops/core/github/pr-reads";
 import { resolveRunId, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { fanoutUnavailableError } from "@dev-loops/core/loop/gate-fanin";
 import { execFileSync } from "node:child_process";
@@ -122,13 +122,13 @@ Watch defaults:
 Error output (stderr, JSON):
   Argument/usage errors:
     { "ok": false, "error": "...", "usage": "..." }
-  gh/runtime failures:
+  GitHub/runtime failures:
     { "ok": false, "error": "..." }
   An unusable compare answer prints one plain-text line on stderr, before any JSON error, and does not change the exit code.
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
-  1  Argument error, gh failure or FANOUT_UNAVAILABLE
+  1  Argument error, GitHub failure or FANOUT_UNAVAILABLE
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 type Env = NodeJS.ProcessEnv;
@@ -435,26 +435,8 @@ export async function detectRecentHumanComments({ repo, pr, claimedAtMs }: { rep
 // PR's changed files. Fetched only when the interpreter already resolved
 // ROUND_CAP_CLEAN_FALLBACK, so this extra call is off the hot path.
 
-async function fetchReopenCycleFacts({ repo, pr }: { repo: string; pr: number }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: Runtime = {}): Promise<ReopenFacts | null> {
-  let result;
-  try {
-    result = await runChild(
-      ghCommand,
-      ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,reviews,files"],
-      env,
-    );
-  } catch {
-    // A spawn failure (e.g. gh missing) reads as unavailable facts, same as a non-zero exit.
-    return null;
-  }
-  if (result.code !== 0) {
-    return null;
-  }
-  try {
-    return parseJsonText(result.stdout, { label: "gh pr view reopen-cycle facts" });
-  } catch {
-    return null;
-  }
+async function fetchReopenCycleFacts({ repo, pr }: { repo: string; pr: number }, { env = process.env, runChild }: Runtime = {}): Promise<ReopenFacts> {
+  return readPrGateFacts({ repo, pr, fields: ["headRefOid", "reviews", "files"] }, { env, runChild });
 }
 
 // A PR whose base has diverged into a merge conflict reports mergeable
@@ -746,9 +728,8 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
   // mislabeled as requested, as detect-copilot-loop-state.mjs's own fallback
   // notes. Proceeding to pre_approval_gate on a real in-flight review would skip
   // it, and detect-pr-gate-coordination-state gates pre-approval here. The reopen escape
-  // hatch below can only recover the wait verdict via a SECOND, fail-silent gh
-  // fetch (fetchReopenCycleFacts) whose failure silently drops back to
-  // "proceed", diverging from detect (which reused already-validated facts).
+  // hatch below can only recover the wait verdict via a SECOND read
+  // (fetchReopenCycleFacts), diverging from detect (which reused already-validated facts).
   // Fail closed instead: while the in-flight evidence stands, wait for it to
   // resolve rather than stop. If it never lands, a --watch-status refresh
   // (which skips this branch) re-resolves to the clean fallback, so this never
@@ -830,7 +811,7 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
   if (!internalOnlySkipCopilot
       && options.watchStatus !== undefined
       && interpretation.state === STATE.READY_TO_REREQUEST_REVIEW) {
-    const facts = await fetchReopenCycleFacts(options, { env, ghCommand, runChild });
+    const facts = await fetchReopenCycleFacts(options, { env, ghCommand, runChild }).catch(() => null);
     if (facts === null) {
       // Keep the state, but mark the projection unverified against the requester.
       carryUnverified = "carry facts unavailable";

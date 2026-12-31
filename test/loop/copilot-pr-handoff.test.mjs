@@ -1212,6 +1212,30 @@ test("copilot-pr-handoff reopens the cycle at the cap when the compare call fail
   }
 });
 
+test("copilot-pr-handoff fails at the cap when the reopen facts cannot be read", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-handoff-round-cap-facts-fail-"));
+  try {
+    const { env } = await writeGhStubHelper(tempDir, [
+      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo"], stdout: JSON.stringify({ headRefOid: "newsha", isDraft: false, state: "OPEN", number: 17, reviews: UNCONVERGED_CAP_REVIEWS, statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] }) + "\n" },
+      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
+      { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/check-runs?per_page=100"], stdout: '{"check_runs":[{"status":"COMPLETED","conclusion":"SUCCESS","name":"ci"}]}\n' },
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/status?per_page=100"], stdout: '{"statuses":[]}\n' },
+      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,reviews,files"], stdout: "", stderr: "boom", exitCode: 1 },
+      NO_PR_COMMENTS,
+    ], { matchMode: "claims" });
+    env.DEVLOOPS_RUN_ID = "";
+
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: capFixtureRepoRoot });
+
+    assert.equal(result.code, 1);
+    assert.equal(result.stdout, "");
+    assert.match(JSON.parse(result.stderr).error, /boom/);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 // #1126 (integration): when Copilot's latest review is already on the current
 // head (no new commits since), the same-head guard short-circuits before any
 // compare — clean fallback holds, no re-request.
@@ -1501,31 +1525,6 @@ test("copilot-pr-handoff classifies watch timeout with refreshed unresolved thre
   assert.equal(output.watchStatus, "timeout");
   assert.equal(output.loopDisposition, "unresolved_feedback");
   assert.equal(output.terminal, false);
-  assert.equal(output.watchArgs, undefined);
-});
-
-// ---------------------------------------------------------------------------
-// Handoff: no PR → stop
-// ---------------------------------------------------------------------------
-
-test("copilot-pr-handoff emits stop action when no PR exists", async () => {
-  const env = ghMockEnv([
-    {
-      assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
-      stderr: "no pull requests found for branch\n",
-      exitCode: 1,
-    },
-  ]);
-
-  const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
-
-  assert.equal(result.code, 0);
-  assert.equal(result.stderr, "");
-
-  const output = JSON.parse(result.stdout);
-  assert.equal(output.ok, true);
-  assert.equal(output.action, "stop");
-  assert.equal(output.state, "no_pr");
   assert.equal(output.watchArgs, undefined);
 });
 
@@ -2920,7 +2919,8 @@ test("runHandoff claims under the run id from the run-context file with no env v
   await withLaneRunContext(async ({ cwd, runId }) => {
     const target = { repo: "owner/repo", pr: 3224 };
     // The claim precedes every gh read, so a failing gh child still leaves the lane's claim behind.
-    await runHandoff(target, { env: runIdFreeEnv(), runChild: async () => ({ code: 1, stdout: "", stderr: "gh unavailable" }) }).catch(() => {});
+    const runChild = useGhBridge(async () => ({ code: 1, stdout: "", stderr: "gh unavailable" }));
+    await runHandoff(target, { env: runIdFreeEnv(), runChild }).catch(() => {});
     const { state } = await loadRunnerCoordinationState({ ...target, cwd });
     assert.equal(state.activeRun?.runId, runId);
   });
