@@ -38,6 +38,17 @@ const TABLE = [
   ["closed #1\nRefs #2 [slice: a]", [1], [1]],
   ["Refs #2 [slice: a]\nRefs #3 [slice: b]", [], []],
   ["Closes #1", [7], [1], [{ number: 7 }]],
+  // A code span ends with its block, so a stray backtick hides no later closing line.
+  ["Press the ` key.\n\nCloses #5\n\nRun `x`.", [5], [5]],
+  ["Press the ` key.\r\n\r\nCloses #5\r\n\r\nRun `x`.", [5], [5]],
+  ["Press the ` key.\n \t\nCloses #5\n\nRun `x`.", [5], [5]],
+  ["Press the ` key.\n```\nnpm test\n```\nCloses #5 and run `x`.", [5], [5]],
+  ["Press the ` key.\n## Links\r\nCloses #5 and run `x`.", [5], [5]],
+  ["## The ` key\r\nCloses #5 and run `x`.", [5], [5]],
+  ["- the ` key\n- Closes #5\n- run `x`", [5], [5]],
+  ["`Closes #5`", [], []],
+  ["`a\nCloses #5`", [], []],
+  ["``a `b` Closes #5``", [], []],
 ];
 
 test("the gate and the spec reader answer every closing keyword, form and issue link as the table records", () => {

@@ -2,7 +2,7 @@
 // body rules and the closing-reference guard read through this module. `closingRefs` in
 // scripts/loop/_slice-linkage.mts is a separate repository-aware reader that also accepts issue URLs;
 // the merge command, startup and the review context use it.
-import { unfencedLines } from "../loop/markdown-sections.mts";
+import { stepFence } from "../loop/markdown-sections.mts";
 
 /**
  * GitHub's accepted closing-keyword issue references (close/closes/closed,
@@ -31,17 +31,29 @@ export function extractClosingIssueNumbers(body: string, { bareOnly = false } = 
 
 /** The body text GitHub scans for closing keywords: fenced blocks and inline code spans removed. */
 export function stripFencesAndCodeSpans(body: string) {
-  // Same fence-skip as sectionHasBody: a `Closes #N` line quoted inside a
-  // ```fenced``` example (e.g. a PR-template sample) must not spoof the gate.
-  const unfenced = unfencedLines(body.split("\n"));
+  // A `Closes #N` line quoted inside a ```fenced``` example (e.g. a PR-template
+  // sample) must not spoof the gate. A fenced line stays as a blank line, so it
+  // still ends the block before it.
+  let fence: Parameters<typeof stepFence>[0] = null;
+  const unfenced = body.split("\n").map((line) => {
+    const step = stepFence(fence, line);
+    fence = step.fence;
+    return step.insideFence ? "" : line;
+  });
   // Inline `code` spans don't auto-close on GitHub either: blank out any
   // backtick-run-delimited span (equal-length runs pair, so ``a `b` c`` works).
-  // ponytail: not full CommonMark span matching; an unbalanced stray backtick
-  // over-strips toward fail-closed, which is the safe direction for this gate.
-  // Revisit with a real CommonMark span parser only if valid closing refs in
-  // backtick-heavy bodies start being over-stripped into false negatives.
-  return unfenced.join("\n").replace(/(`+)[\s\S]*?\1/gu, " ");
+  // A lost closing line is not safe: the gate then reads the PR as issue-less.
+  // shortcut: blank lines, fences, headings and list items end a block; use a
+  // CommonMark parser if another block form hides a reference.
+  return unfenced
+    .join("\n")
+    .split(BLOCK_BORDER)
+    .map((block) => block.replace(/(`+)[\s\S]*?\1/gu, " "))
+    .join("\n");
 }
+
+// The newline before a blank line, a heading or a list item, and the one after a heading.
+const BLOCK_BORDER = /\n(?=[ \t\r]*$| {0,3}(?:#{1,6}|[-*+]|1[.)])[ \t])|(?<=^ {0,3}#{1,6}[ \t][^\n]*)\n/mu;
 
 const SLICE_REF_LINE = /^[ \t]*(Refs|Closes)[ \t]+#(\d+)[ \t]+\[slice:[ \t]*([^\]\s][^\]\n]*?)[ \t]*\]/gimu;
 
