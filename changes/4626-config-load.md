@@ -21,6 +21,7 @@
 - `resolve-validation`, `validation-record` and `resolve-pr-conflicts` name the repair for an invalid `validation` block and for a default branch they cannot read (#4626)
 - `create-issue` and `comment-issue` report a settings refusal with `code: config_load_failed` (#4626)
 - A copilot_convergence refusal of merge-pr names a settings file that stops its internal-only check (#4626)
+- Every command that already refused a broken settings file through the strict load now names the repair; the CLI error payload carries it as `recovery`, and `loop build-envelope` names a new `loop startup` run for a failed startup input (#4626)
 - `@dev-loops/core`: `resolveTargetedValidation` requires `rules`, and `selectAutoValidation` requires `validationPaths` (#4626)
 - `@dev-loops/core`: `readValidationPaths` moved from `loop/validation-classify` to `config` (#4626)
 - `@dev-loops/core/config` adds `chooseConfigFile`, `readDevloopsFile` and `loadSettingsForReport` (#4626)
