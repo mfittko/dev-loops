@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { afterAll, beforeAll, describe, it, mock, test } from "bun:test";
-import { captureStream, ensureTrustConfigCheckout, makeGhMock as makeGhMockRaw,trustGhEntries, withReviewRequestDefaults } from "../_helpers.mjs";
+import { captureStream, ensureTrustConfigCheckout, makeGhMock as makeGhMockRaw,trustGhEntries, useGhBridge, withReviewRequestDefaults } from "../_helpers.mjs";
 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
@@ -184,6 +184,53 @@ test("request-copilot-review issues the REST requested_reviewers POST with the [
   assert.equal(calls.some((c) => c.args[0] === "pr" && c.args[1] === "edit"), false);
   const requestCall = calls.find(isCopilotRequestCall);
   assert.ok(requestCall.args.includes("reviewers[]=copilot-pull-request-reviewer[bot]"));
+});
+
+test("a lost answer of the request counts as requested only when the read-back lists Copilot", async () => {
+  const lost = async (listed) => runInProcess(["--repo", "owner/repo", "--pr", "17"], [
+    { assertArgs: REQUESTED_REVIEWERS_ARGS, stdout: '{"users":[],"teams":[]}\n' },
+    { assertArgs: PR_VIEW_ARGS, stdout: '{"reviews":[]}\n' },
+    { assertArgs: REQUEST_COPILOT_ARGS, exitCode: 1, stderr: "Something went wrong\n" },
+    { assertArgs: REQUESTED_REVIEWERS_ARGS, stdout: `{"users":${listed},"teams":[]}\n` },
+    // The verification read after a counted request.
+    { assertArgs: REQUESTED_REVIEWERS_ARGS, stdout: `{"users":${listed},"teams":[]}\n` },
+    { assertArgs: PR_VIEW_ARGS, stdout: '{"reviews":[]}\n' },
+  ]);
+
+  const { result, calls } = await lost('[{"login":"copilot-pull-request-reviewer[bot]"}]');
+  assert.equal(result.status, "requested");
+  assert.equal(calls.filter(isCopilotRequestCall).length, 1);
+  await assert.rejects(() => lost("[]"), /Something went wrong\. Read the requested reviewers of owner\/repo#17 before a retry/);
+
+  // An error review that was on the head before the request is no proof of the request.
+  const oldReview = { nodes: [{ author: { login: "copilot-pull-request-reviewer" }, commit: { oid: "newsha" } }] };
+  await assert.rejects(() => runInProcess(["--repo", "owner/repo", "--pr", "17"], [
+    { assertArgs: REQUESTED_REVIEWERS_ARGS, stdout: '{"users":[],"teams":[]}\n' },
+    { assertArgs: PR_VIEW_ARGS, stdout: `{"headRefOid":"newsha","reviews":[${lingeringErrorReview}]}\n` },
+    { assertArgs: REQUEST_COPILOT_ARGS, exitCode: 1, stderr: "Something went wrong\n" },
+    { assertArgs: REQUESTED_REVIEWERS_ARGS, stdout: '{"users":[],"teams":[]}\n' },
+    { assertArgs: ["api", "graphql"], stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewRequests: { nodes: [] }, reviews: oldReview } } } }) },
+  ]), /Something went wrong\. Read the requested reviewers of owner\/repo#17 before a retry/);
+});
+
+test("a lost answer of the request counts as requested when a review request is only observable via GraphQL", async () => {
+  const observable = { data: { repository: { pullRequest: { reviewRequests: { nodes: [{ requestedReviewer: { login: "copilot-pull-request-reviewer" } }] }, reviews: { nodes: [] } } } } };
+  const unlisted = [
+    { assertArgs: REQUESTED_REVIEWERS_ARGS, stdout: '{"users":[],"teams":[]}\n' },
+    { assertArgs: PR_VIEW_ARGS, stdout: '{"reviews":[]}\n' },
+  ];
+  const graphql = { assertArgs: ["api", "graphql"], stdout: JSON.stringify(observable) };
+  const { result, calls } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], [
+    ...unlisted,
+    { assertArgs: REQUEST_COPILOT_ARGS, exitCode: 1, stderr: "Something went wrong\n" },
+    { assertArgs: REQUESTED_REVIEWERS_ARGS, stdout: '{"users":[],"teams":[]}\n' },
+    graphql,
+    // The verification read and cross-check after a counted request.
+    ...unlisted,
+    graphql,
+  ]);
+  assert.equal(result.status, "requested");
+  assert.equal(calls.filter(isCopilotRequestCall).length, 1);
 });
 
 test("request-copilot-review does not count a copilot-x requested reviewer as requested", async () => {
@@ -2488,8 +2535,8 @@ test("isCopilotReviewObservableViaGraphql does not treat a copilot-x review requ
       reviews: { nodes: [{ author: { login: "copilot-x" }, commit: { oid: "abc123" } }] },
     } } },
   };
-  const runChild = async () => ({ code: 0, stdout: JSON.stringify(payload), stderr: "" });
-  const observable = await isCopilotReviewObservableViaGraphql({ repo: "owner/repo", pr: 17, headSha: "abc123" }, { runChild });
+  const runChild = useGhBridge(async () => ({ code: 0, stdout: JSON.stringify(payload), stderr: "" }));
+  const observable = await isCopilotReviewObservableViaGraphql({ repo: "owner/repo", pr: 17, headSha: "abc123" }, { env: {}, runChild });
   assert.equal(observable, false);
 });
 

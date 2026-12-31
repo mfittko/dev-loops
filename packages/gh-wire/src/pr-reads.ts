@@ -8,10 +8,17 @@ import { allNodes, type RepoTarget } from "./rest-reads.ts";
 const ROLLUP = "statusCheckRollup";
 
 /** True for a field that `getPullRequest` reads. */
-export const isPrViewField = (name: string): boolean =>
+const isPrViewField = (name: string): boolean =>
   name === ROLLUP || Object.hasOwn(PR_FIELDS, name) || Object.hasOwn(PAGED_FIELDS, name);
 
-/** All pages of the comments or reviews of one pull request. */
+function refuseUnknownFields(fields: string[]): void {
+  const unknown = fields.filter((name) => !isPrViewField(name));
+  if (unknown.length === 0) return;
+  const available = [ROLLUP, ...Object.keys(PR_FIELDS), ...Object.keys(PAGED_FIELDS)].sort().join(", ");
+  throw new Error(`Unknown pull request field: ${unknown.join(", ")}. Available fields: ${available}`);
+}
+
+/** All pages of one paged field of one pull request. */
 async function readPaged(client: GitHubClient, { owner, repo, pr }: RepoTarget & { pr: number }, name: keyof typeof PAGED_FIELDS) {
   const field = PAGED_FIELDS[name];
   const query = `query PullRequestView($owner:String!,$name:String!,$pr:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$pr){${field.select}}}}`;
@@ -26,6 +33,7 @@ export async function getPullRequest(
   client: GitHubClient,
   { owner, repo, pr, fields }: RepoTarget & { pr: number; fields: string[] },
 ): Promise<Record<string, unknown>> {
+  refuseUnknownFields(fields);
   const names = fields.filter((name): name is keyof typeof PAGED_FIELDS => Object.hasOwn(PAGED_FIELDS, name));
   const rest = fields.filter((name) => !Object.hasOwn(PAGED_FIELDS, name));
   const out = rest.length === 0 ? {} : await readPlain(client, { owner, repo, pr, fields: rest });
@@ -34,35 +42,48 @@ export async function getPullRequest(
 }
 
 const GATE_PLAIN_FIELDS = ["number", "state", "isDraft", "headRefOid", "baseRefName", "mergeable", "mergeStateStatus", "body", "title", "closingIssuesReferences"];
-const FILES_SELECTION = "files(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{path additions deletions}}";
+const GATE_FIELDS = [...GATE_PLAIN_FIELDS, "reviews", "files", ROLLUP];
 
 /**
- * The facts of the gate detector: the plain fields, `reviews`, `files` and `statusCheckRollup`, in the shape of
- * `gh pr view --json`. One query reads all first pages, so they belong to one head. A later page that answers
- * another head is an error.
+ * The named fields in the shape of `gh pr view --json`, by default those of the gate detector. One query reads
+ * the plain fields and all first pages, so they belong to one head. A later page that answers another head is
+ * an error.
  */
-export async function getPullRequestGateFacts(client: GitHubClient, { owner, repo, pr }: RepoTarget & { pr: number }): Promise<Record<string, unknown>> {
-  const variables = { owner, name: repo, pr };
+export async function getPullRequestGateFacts(
+  client: GitHubClient,
+  { owner, repo, pr, fields = GATE_FIELDS }: RepoTarget & { pr: number; fields?: string[] },
+): Promise<Record<string, unknown>> {
+  refuseUnknownFields(fields);
   const read = async (operation: string, selection: string, after: string | null): Promise<any> => {
-    const query = `query ${operation}($owner:String!,$name:String!,$pr:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$pr){${selection}}}}`;
-    const data: any = await client.graphql(query, { ...variables, after });
+    // GitHub refuses a declared variable that no selection uses.
+    const cursor = selection.includes("$after") ? ",$after:String" : "";
+    const query = `query ${operation}($owner:String!,$name:String!,$pr:Int!${cursor}){repository(owner:$owner,name:$name){pullRequest(number:$pr){${selection}}}}`;
+    const data: any = await client.graphql(query, { owner, name: repo, pr, ...(cursor && { after }) });
     return need(need(data, "repository"), "pullRequest");
   };
-  const reviews = PAGED_FIELDS.reviews;
-  const node = await read("PullRequestGateFacts", [prSelection(GATE_PLAIN_FIELDS), reviews.select, FILES_SELECTION, ROLLUP_SELECTION].join(" "), null);
-  refuseCutClosingReferences(node, pr);
+  const plain = fields.filter((name) => name !== ROLLUP && !Object.hasOwn(PAGED_FIELDS, name));
+  const paged = fields.filter((name): name is keyof typeof PAGED_FIELDS => Object.hasOwn(PAGED_FIELDS, name));
+  const rollup = fields.includes(ROLLUP);
+  const node = await read("PullRequestGateFacts", [
+    // A later page compares the head, so it is always read.
+    prSelection(plain.includes("headRefOid") ? plain : [...plain, "headRefOid"]),
+    ...paged.map((name) => PAGED_FIELDS[name].select),
+    ...(rollup ? [ROLLUP_SELECTION] : []),
+  ].join(" "), null);
+  if (plain.includes("closingIssuesReferences")) refuseCutClosingReferences(node, pr);
   const all = (noun: string, selection: string, pick: (pull: any) => any) => allNodes(async (after) => {
     if (after === null) return pick(node);
     const page = await read("PullRequestGateFactsPage", `headRefOid ${selection}`, after);
     if (need(page, "headRefOid") !== node.headRefOid) throw new Error(`The head of pull request #${pr} moved during the read. Run the command again.`);
     return pick(page);
   }, noun);
-  return {
-    ...mapPr(node, GATE_PLAIN_FIELDS),
-    reviews: reviews.map!({ nodes: await all("reviews", reviews.select!, (pull) => need(pull, "reviews")) }),
-    files: await all("files", FILES_SELECTION, (pull) => need(pull, "files")),
-    statusCheckRollup: (await all("checks", ROLLUP_SELECTION, rollupContexts)).map(rollupRow),
-  };
+  const out: Record<string, unknown> = mapPr(node, plain);
+  for (const name of paged) {
+    const field = PAGED_FIELDS[name];
+    out[name] = field.map!({ nodes: await all(name, field.select!, (pull) => need(pull, name)) });
+  }
+  if (rollup) out[ROLLUP] = (await all("checks", ROLLUP_SELECTION, rollupContexts)).map(rollupRow);
+  return out;
 }
 
 // `gh` reads every page of the closing issues; a cut list would read as "closes nothing more".

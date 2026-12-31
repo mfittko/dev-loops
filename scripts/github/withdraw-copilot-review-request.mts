@@ -70,7 +70,7 @@ import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment
 import { parseReviewThreads } from "@dev-loops/core/github/review-threads";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { ghJson } from "@dev-loops/core/github/gh";
+import { readPrGateFacts } from "@dev-loops/core/github/pr-reads";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { loadDevLoopConfigStrict, resolveClassifyRules } from "@dev-loops/core/config";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
@@ -135,7 +135,7 @@ ${JQ_OUTPUT_USAGE}
 
 Exit codes:
   0 — withdrawn, or a no-op because nothing was pending
-  1 — usage/argument error, gh failure, or a refusal (the guards did not hold)
+  1 — usage/argument error, GitHub failure, or a refusal (the guards did not hold)
   2 — invalid --jq filter
   3 — Comment trust config refused (stderr JSON with a state field)
 `.trim();
@@ -193,9 +193,7 @@ async function fetchRequestedWithRecovery(args: Args, opts: { env: NodeJS.Proces
 async function collectState(args: Args, { env, runChild }: { env: NodeJS.ProcessEnv; runChild: typeof defaultRunChild }) {
   const copilotRequested = await fetchRequestedWithRecovery(args, { env, runChild });
 
-  const pr = await ghJson([
-    "pr", "view", String(args.pr), "--repo", args.repo, "--json", "headRefOid,reviews",
-  ], { env, runChild });
+  const pr = await readPrGateFacts({ repo: args.repo, pr: args.pr, fields: ["headRefOid", "reviews"] }, { env, runChild });
   const reviews = Array.isArray(pr?.reviews) ? pr.reviews : [];
   const submittedCopilotReviews = reviews.filter(
     (review: any) => isSanctionedCopilotReviewerLogin(review?.author?.login)

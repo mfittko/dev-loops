@@ -517,7 +517,7 @@ test("runSubmit operator mode returns an applied-now acknowledgement whose print
         stdout: '{"users":[],"teams":[]}\n',
       },
       {
-        assertArgs: ["api", "repos/owner/repo/pulls/55/reviews"],
+        assertArgs: ["api", "repos/owner/repo/pulls/55/reviews?per_page=100"],
         stdout: `${JSON.stringify([{ id: 1, state: "COMMENTED", commit_id: "abc123" }])}\n`,
       },
     ]);
@@ -838,7 +838,7 @@ test("runSubmit operator mode queues stop_at_next_safe_gate for the next safe po
         stdout: '{"users":[],"teams":[]}\n',
       },
       {
-        assertArgs: ["api", "repos/owner/repo/pulls/55/reviews"],
+        assertArgs: ["api", "repos/owner/repo/pulls/55/reviews?per_page=100"],
         stdout: '[]\n',
       },
     // The stub logs a call past the last entry only when the last entry repeats.

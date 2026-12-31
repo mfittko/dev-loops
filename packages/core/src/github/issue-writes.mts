@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { open } from "./issue-reads.mts";
 import { runChild as defaultRunChild } from "./run-child.mts";
 import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mts";
-import { addSubIssue as sendSubIssue, createIssue as sendIssue, createIssueComment, editIssue as sendEdit, reorderSubIssue as sendSubIssueMove, setIssueState, unwrapWrite, updateIssueComment as sendCommentEdit } from "./write-transport.mts";
+import { addSubIssue as sendSubIssue, createIssue as sendIssue, createIssueComment, createLabel as sendLabel, createMilestone, editIssue as sendEdit, reorderSubIssue as sendSubIssueMove, setIssueState, unwrapWrite, updateIssueComment as sendCommentEdit, updateMilestone } from "./write-transport.mts";
 
 /**
  * The writes for issues and issue comments, without dev-loops policy: each
@@ -177,6 +177,25 @@ export async function reorderSubIssue({ repo, issue, ...move }: SubIssueTarget &
 }
 
 // ── comments ────────────────────────────────────────────────────────────
+
+/** A label that exists, without `force`, throws with `writeReason: "already exists"`. */
+export async function createLabel({ repo, name, color, description, force }: { repo: string; name: string; color: string; description?: string; force?: boolean }, { env = process.env, run = defaultRunChild, client, signal }: WriteRuntime = {}) {
+  assertGithubWriteStubbedInTestMode(run, "label create", { env });
+  const github = await open(repo, { env, client, signal });
+  const outcome = await sendLabel(github.client, { ...github.target, name, color, description, force });
+  unwrapWrite(outcome, "Label create failed", readFirst(`label ${name} of ${repo}`));
+}
+
+/** Creates a milestone, or edits the one with `number`. A title in use throws with `writeReason: "already exists"`. */
+export async function saveMilestone({ repo, number, title, dueOn, description, state }: { repo: string; number?: number; title?: string; dueOn?: string; description?: string; state?: "open" | "closed" }, { env = process.env, run = defaultRunChild, client, signal }: WriteRuntime = {}) {
+  assertGithubWriteStubbedInTestMode(run, "milestone write", { env });
+  const github = await open(repo, { env, client, signal });
+  const fields = { ...github.target, title, dueOn, description, state };
+  const outcome = number === undefined
+    ? await createMilestone(github.client, { ...fields, title: title as string })
+    : await updateMilestone(github.client, { ...fields, number });
+  return unwrapWrite(outcome, "Milestone write failed", readFirst(`the milestones of ${repo}`));
+}
 
 /** Post an issue comment. The caller has checked `body`: no body, reference or ownership guard runs here. */
 export async function postIssueComment({ repo, issue, body }: { repo: string; issue: number | string; body: string }, { env = process.env, run = defaultRunChild, client, signal }: WriteRuntime = {}) {
