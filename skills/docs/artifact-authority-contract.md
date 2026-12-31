@@ -154,6 +154,8 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/loop/outer-loop.mjs` | Fail closed: `config_load_failed` |
 | `scripts/loop/resolve-human-merge-only.mjs` | Report read (`loadSettingsForReport`): the Bash gate hook needs an answer, so a load error prints `true` and STOP-HUMAN-MERGE-001 holds |
 | `scripts/github/create-pr.mjs` | Fail closed: `config_load_failed` before the create |
+| `scripts/github/create-issue.mjs` | Fail closed: `config_load_failed` before the create |
+| `scripts/github/comment-issue.mjs` | Fail closed: `config_load_failed` before a grill results post; a plain comment reads no settings |
 | `scripts/loop/record-pre-pr-review.mjs` | Fail closed: `config_load_failed` |
 | `scripts/github/offer-human-handoff.mjs` | Fail closed: `config_load_failed` |
 | `scripts/github/resolve-handoff-candidates.mjs` | Fail closed: `config_load_failed` |
