@@ -260,11 +260,11 @@ export async function specContextExtract(
     } else {
       const resolvedTracker = tracker ?? await (async () => {
         const { config, errors } = await loadDevLoopConfig({ repoRoot });
-        return resolveTrackerAdapter(errors.length === 0 ? config : {}, { env, ghCommand });
+        return resolveTrackerAdapter(errors.length === 0 ? config : {}, { env });
       })();
       readSource = () => resolveTrackerLocalSpec(
         // cast: exactly one source is set, so this branch has the issue.
-        { repo, issue: options.issue as number }, { env, ghCommand, tracker: resolvedTracker },
+        { repo, issue: options.issue as number }, { env, tracker: resolvedTracker },
       );
     }
     resolved = await withGraphqlRateLimitWait(
