@@ -8,6 +8,7 @@ import { addLocalOrigin, initGitFixture, runGitFixture, runNode, withTempDir, wr
 import { materializationHash, pullReceiptPath, pullWorkOrder, templateReceiptPath, WORK_ORDER_ROLES } from "../../scripts/github/_work-order-protocol.mts";
 import { captureDiffFromBase } from "../../scripts/lib/git-delta.mts";
 import { readSizeOutcome, resolveHeadAngles } from "../../scripts/github/_gate-angles.mts";
+import { evaluatePrSizeBudget } from "../../scripts/loop/check-size-budget.mts";
 import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mts";
 import { resolveImplementationAngles } from "../../scripts/loop/_self-check-items.mts";
 import { lintSpec } from "../../scripts/loop/spec-lint.mts";
@@ -287,7 +288,7 @@ test("PR worker uses the committed diff, base and gate:full label from the PR", 
     const order = JSON.parse(plain.stdout.split("\n```json\n").at(-1).slice(0, -5));
     const { config } = await loadDevLoopConfig({ repoRoot: cwd });
     const diff = captureDiffFromBase("integration", { repoRoot: cwd });
-    const sizeOutcome = await readSizeOutcome({ base: "integration", repoRoot: cwd });
+    const sizeOutcome = await readSizeOutcome({ base: "integration", repoRoot: cwd }, { evaluateSize: evaluatePrSizeBudget });
     for (const gate of ["draft_gate", "pre_approval_gate"]) {
       const { recommendedAngles } = await resolveHeadAngles(config, gate, { diff, fullLabel: true, sizeOutcome, checkFloors: true, seamInput: { gate } }, cwd);
       assert.deepEqual(order.angleSelection[gate], recommendedAngles);

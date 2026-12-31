@@ -2,16 +2,18 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { ConfigInput } from "@dev-loops/core/config";
+import { viewPr } from "@dev-loops/core/github/pr-reads";
 import { resolveGateAnglesDynamic } from "@dev-loops/core/loop/gate-angle-selection";
 import { GATE_FULL_LABEL } from "@dev-loops/core/loop/gate-dispatch-policy";
-import { evaluatePrSizeBudget } from "../loop/check-size-budget.mts";
-import { viewPr } from "./view-pr.mts";
+import "../_cli-primitives.mts"; // loads config/gh-settings for the gh throttle of the label read
 import { buildGateContextPath, mapGateToConfigKey } from "./_gate-artifact-paths.mts";
 import { SECOND_MODEL_LABEL } from "./_second-model-review.mts";
 
 type Config = NonNullable<ConfigInput>;
 export type SizeOutcome = { wholeLogicLoc?: number } | null;
 export type Diff = { nameStatusOutput: string; diffOutput?: string };
+/** `evaluatePrSizeBudget`; the caller passes it, because a library module imports no command. */
+export type EvaluateSize = (range: { base: string; head: string; repoRoot: string }) => SizeOutcome | Promise<SizeOutcome>;
 
 // SECURITY_SENSITIVE_SEAM override scope: a draft round, or a pre_approval round
 // at a head where no draft_gate round ran threat-model (its gate-context
@@ -47,9 +49,9 @@ export async function readFullLabel({ repo, pr }: { repo: string; pr: number }):
 }
 
 /** The size-budget outcome of the base diff; it fails closed to null, which checkFloors treats as ambiguous. */
-export async function readSizeOutcome({ base, repoRoot, head = "HEAD" }: { base: string; repoRoot: string; head?: string }, { evaluateSize = evaluatePrSizeBudget } = {}): Promise<SizeOutcome> {
+export async function readSizeOutcome({ base, repoRoot, head = "HEAD" }: { base: string; repoRoot: string; head?: string }, { evaluateSize }: { evaluateSize: EvaluateSize }): Promise<SizeOutcome> {
   try {
-    return await evaluateSize({ base, head, repoRoot } as Parameters<typeof evaluatePrSizeBudget>[0]);
+    return await evaluateSize({ base, head, repoRoot });
   } catch {
     return null;
   }

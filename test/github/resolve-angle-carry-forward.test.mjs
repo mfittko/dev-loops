@@ -337,6 +337,14 @@ test("CLI derives base units over the angles the head resolves, so a group membe
     ], { repoRoot });
     assert.equal(result.ok, true);
     assert.equal(result.mustRerun.find((m) => m.angle === "link-check")?.reason, "base_unit_rerun");
+    // The writer at the same head derives the same base unit, so the resolver re-ran it whole.
+    const run = async (_command, args) => ({ code: 0, stdout: JSON.stringify(args[1] === "view" ? { body: "b", closingIssuesReferences: [], baseRefName: "main", labels: [] } : { body: "b" }), stderr: "" });
+    useGhBridge(run);
+    const id = { repo: "o/n", pr: 7, gate: "draft_gate", headSha };
+    await writeGateContextMain(["--repo", id.repo, "--pr", "7", "--gate", id.gate, "--head-sha", headSha, "--base", "origin/main"], { repoRoot, run, checkBaseFreshness: async () => ({ ok: true, status: "base_current", base: "main" }) });
+    const units = (await readGateContext(id, { repoRoot })).fanout.groups.map((g) => g.angles);
+    const unit = units.find((angles) => angles.includes("link-check"));
+    assert.ok(unit.includes("correctness"), JSON.stringify(units));
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }

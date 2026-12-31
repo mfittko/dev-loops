@@ -32,6 +32,7 @@ import type { ConfigInput } from "@dev-loops/core/config";
 import { resolveReviewerRole, resolveRoleModel } from "@dev-loops/core/config/role-routing";
 import { readFullLabel, readSizeOutcome, resolveHeadAngles, type Diff, type SizeOutcome } from "./_gate-angles.mts";
 import { GATE_FULL_LABEL, resolveFanoutGroups, resolveFanoutMaxConcurrent, resolveFanoutSequential, resolveFanoutEffectiveConcurrency, resolveFanoutSizeTier, resolveGateAngleContract, resolveMaxAnglesPerGroup } from "@dev-loops/core/loop/gate-dispatch-policy";
+import { evaluatePrSizeBudget } from "../loop/check-size-budget.mts";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
 import { baseAngleName, listOpenActItems, orderAnglesByCatalog, pastCapBlockers, resolveFindingFile, resolveGateAngleCatalogKey, reviewerBudgetPreflight, scheduleFanoutWaves } from "@dev-loops/core/loop/gate-fanin";
 import { anchorBaseRef, normalizeBaseBranch } from "../lib/anchor-base-ref.mts";
@@ -3482,7 +3483,7 @@ export async function main(
     // full_fanout dispatch but leaves the angle set at the matched tier or
     // dynamic best-effort selection. A --prefix-file/no-base thin briefing has
     // no diff to evaluate a size outcome against, so checkFloors stays off.
-    const sizeOutcome = options.base ? await readSizeOutcome({ base: options.base, repoRoot }) : null;
+    const sizeOutcome = options.base ? await readSizeOutcome({ base: options.base, repoRoot }, { evaluateSize: evaluatePrSizeBudget }) : null;
 
     // Angle resolution: when --angles is omitted, resolve dynamically from the
     // loaded config (.devloops) + the captured --base diff (resolveGateAnglesDynamic). When
