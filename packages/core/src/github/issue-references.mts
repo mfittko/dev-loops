@@ -11,11 +11,13 @@ import { unfencedLines } from "../loop/markdown-sections.mts";
 export const CLOSING_ISSUE_REFERENCE_PATTERN =
   /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(?:[\w.-]+\/[\w.-]+)?#(\d+)/giu;
 
-export function extractClosingIssueNumbers(body: string) {
+// `bareOnly` skips `owner/repo#N`: its number may belong to another repository.
+export function extractClosingIssueNumbers(body: string, { bareOnly = false } = {}) {
   const text = stripFencesAndCodeSpans(body);
   const seen = new Set<number>();
   const numbers: number[] = [];
   for (const match of text.matchAll(CLOSING_ISSUE_REFERENCE_PATTERN)) {
+    if (bareOnly && match[0].includes("/")) continue;
     const n = Number(match[1]);
     if (Number.isInteger(n) && n > 0 && !seen.has(n)) {
       seen.add(n);

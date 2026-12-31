@@ -28,7 +28,7 @@ const TABLE = [
   ["Closes #0", [], []],
   ["Closes #2, closes #1 and fixes #2", [2, 1], [2, 1]],
   ["Closes #1 and #2", [1], [1]],
-  ["Closes owner/repo#1", [1], [1]],
+  ["Closes owner/repo#1", [], [1]],
   ["Closes https://github.com/owner/repo/issues/1", [], []],
   ["Closes [#1](https://github.com/owner/repo/issues/1)", [], []],
   ["`Closes #1`", [], []],

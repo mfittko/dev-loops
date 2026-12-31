@@ -15,7 +15,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { viewIssue } from "@dev-loops/core/github/issue-ops";
 import { readPrGateFacts, viewPr } from "@dev-loops/core/github/pr-reads";
 import { readReviewRequests } from "@dev-loops/core/github/ci-reads";
-import { extractClosingIssueNumbers, extractLoneRefsIssue } from "@dev-loops/core/github/issue-references";
+import { extractClosingIssueNumbers, extractSliceRef } from "@dev-loops/core/github/issue-references";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { buildSnapshotFromPrFacts, interpretLoopState, isCopilotRoundCapReached, reopenRoundCapCycle, STATE, summarizeLoopInterpretation } from "@dev-loops/core/loop/copilot-loop-state";
 import { evaluateEarlySurface } from "./early-surface-checks.mts";
@@ -444,7 +444,7 @@ export function deriveUiDesignerReviewExempt({
 // Ordered, de-duplicated list of ALL closing-referenced issue numbers for a PR.
 // Umbrella PRs legitimately close multiple issues, so the refinement guard
 // resolves against every one of them, not just a unique single ref. Falls back to
-// the body's closing keywords, read as the spec reader reads them, then to a `Refs #N [slice: <id>]` line.
+// the body's closing keywords (bare `#N` only, so another repository's number never resolves here), then to a `Refs #N [slice: <id>]` line.
 export function resolveLinkedIssuesFromPr(prData) {
   if (!prData || typeof prData !== "object") return [];
   const dedupe = (nums) => {
@@ -466,8 +466,10 @@ export function resolveLinkedIssuesFromPr(prData) {
   const body = typeof prData.body === "string" ? prData.body : "";
   if (body.length === 0) return [];
   // A Refs slice body with no real closing reference (code-span quotes do not count) resolves its slice issue, like the PR-body checks.
-  const loneRefsIssue = extractLoneRefsIssue(body);
-  return loneRefsIssue !== null ? [loneRefsIssue] : extractClosingIssueNumbers(body);
+  const closingFromBody = extractClosingIssueNumbers(body, { bareOnly: true });
+  if (closingFromBody.length > 0) return closingFromBody;
+  const slice = extractSliceRef(body);
+  return slice?.keyword === "Refs" ? [slice.issue] : [];
 }
 
 // The digest the spec source has now: the single linked issue body when it holds a formal spec, else the PR description (its copy of the issue rows goes stale). Empty when the issue was not read or several are linked, so a pending human decision stays open.
