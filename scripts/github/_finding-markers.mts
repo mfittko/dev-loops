@@ -250,9 +250,10 @@ export function filterTrustedRoundInputs<T extends RestItem>(items: T[] | null |
  * The viewer lookup runs only when an untrusted candidate exists; a failed
  * lookup trusts by association only. With `runtime.requireViewer`, a failed
  * lookup throws a `viewer_lookup_failed` refusal instead, for a caller that
- * treats a missing verdict as permission to write.
+ * treats a missing verdict as permission to write. `runtime.onUnread` runs when
+ * the lookup fails without it, because a verdict of the viewer can then be hidden.
  */
-export async function resolveTrustedEvidencePredicate(candidates: RestItem[], runtime: Parameters<typeof resolveAuthenticatedLogin>[0] & { requireViewer?: boolean }) {
+export async function resolveTrustedEvidencePredicate(candidates: RestItem[], runtime: Parameters<typeof resolveAuthenticatedLogin>[0] & { requireViewer?: boolean; onUnread?: () => void }) {
   const trustedByAssociation = (c: RestItem) => isTrustedRestComment(c, { allowCopilot: true });
   let viewerLogin: string | null = null;
   if (candidates.some((c) => !trustedByAssociation(c))) {
@@ -266,6 +267,7 @@ export async function resolveTrustedEvidencePredicate(candidates: RestItem[], ru
         );
         throw error;
       }
+      runtime.onUnread?.();
       viewerLogin = null;
     }
   }

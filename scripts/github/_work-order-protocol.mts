@@ -324,7 +324,7 @@ async function pullPinnedTemplate({ pin, ref, digest, execution, role, receiptTm
   return { workOrderText, receipt, receiptPath };
 }
 
-export type ReceiptQuery = { receiptTmpRoot: string; workOrderRef: string; workOrderDigest: string; executionIdentity: string; role: string; requireTemplate?: boolean };
+export type ReceiptQuery = { receiptTmpRoot: string; workOrderRef: string; workOrderDigest: string; executionIdentity: string; role: string; requireTemplate?: boolean; onUnread?: () => void };
 /** The verdict of a receipt check; `receipt` is parsed JSON, and a refusal carries `reason`. */
 export type ReceiptCheck = { ok: boolean; receipt?: any; reason?: string; recovery?: string; target?: any; lightweightText?: string };
 
@@ -336,10 +336,11 @@ export type ReceiptCheck = { ok: boolean; receipt?: any; reason?: string; recove
  * `recovery`, the command that fixes it ({ ok: false, reason, recovery }). Acceptance needs the pin (ADR 2482, contract
  * step): a context that pinned no template (its receipt carries no `templateDigest`) is refused, and a pinning context needs a
  * template receipt of the same digest. `requireTemplate: false` is the context pull's own keep check, never an acceptance.
- * A query without `executionIdentity` throws a TypeError.
+ * A query without `executionIdentity` throws a TypeError. `onUnread` runs when a receipt exists but cannot be read or parsed.
  */
-export async function verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrderDigest: digest, executionIdentity, role, requireTemplate = true }: ReceiptQuery): Promise<ReceiptCheck> {
-  const receipt = await readFile(pullReceiptPath(receiptTmpRoot, workOrderRef, executionIdentity), "utf8").then(JSON.parse).catch(() => undefined);
+export async function verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrderDigest: digest, executionIdentity, role, requireTemplate = true, onUnread }: ReceiptQuery): Promise<ReceiptCheck> {
+  const unlessMissing = (error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") onUnread?.(); return undefined; };
+  const receipt = await readFile(pullReceiptPath(receiptTmpRoot, workOrderRef, executionIdentity), "utf8").then(JSON.parse).catch(unlessMissing);
   const recovery = `pull the context of ${executionIdentity}: dev-loops-run scripts/github/pull-work-order.mjs ${executionIdentity}`;
   if (receipt === undefined) return { ok: false, reason: "receipt_missing", recovery };
   if (receipt?.workOrderRef !== workOrderRef) return { ok: false, reason: "unit_mismatch", recovery };
@@ -349,7 +350,7 @@ export async function verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrde
   if (receipt.workOrderDigest !== digest) return { ok: false, reason: "digest_mismatch", recovery };
   if (requireTemplate && typeof receipt.templateDigest !== "string") return { ok: false, reason: "template_not_pinned", recovery: `re-emit the context of ${executionIdentity} with its emitter: it pins no role template` };
   if (requireTemplate) {
-    const template = await readFile(templateReceiptPath(receiptTmpRoot, workOrderRef, executionIdentity), "utf8").then(JSON.parse).catch(() => undefined);
+    const template = await readFile(templateReceiptPath(receiptTmpRoot, workOrderRef, executionIdentity), "utf8").then(JSON.parse).catch(unlessMissing);
     if (template === undefined) return { ok: false, reason: "template_receipt_missing", recovery: `pull the role template of ${executionIdentity}: dev-loops-run scripts/github/pull-work-order.mjs --role ${role} ${executionIdentity}` };
     if (template?.workOrderRef !== workOrderRef || template.role !== role || template.executionIdentity !== executionIdentity || template.workOrderDigest !== digest || template.templateDigest !== receipt.templateDigest) return { ok: false, reason: "template_receipt_mismatch", recovery: `re-emit the context of ${executionIdentity} with its emitter, then pull the role template of its new execution identity` };
   }

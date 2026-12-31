@@ -68,7 +68,13 @@ async function singleMergeBase(runGit: RunGit, repoRoot: string | undefined, bas
   return bases[0]!; // cast: the length is 1.
 }
 
-export async function computeBaseMergeCarry({ prevHead, headSha, baseRef, repoRoot, runGit = runPinnedGit }: { prevHead: string; headSha: string; baseRef: string; repoRoot?: string; runGit?: RunGit }) {
+/** `onUnread` runs when git does not start or a git command fails; exit 1 of `merge-base` is an answer. */
+export async function computeBaseMergeCarry({ prevHead, headSha, baseRef, repoRoot, runGit: run = runPinnedGit, onUnread }: { prevHead: string; headSha: string; baseRef: string; repoRoot?: string; runGit?: RunGit; onUnread?: () => void }) {
+  const runGit: RunGit = async (args, options) => {
+    const r = await run(args, options).catch((error) => { onUnread?.(); throw error; });
+    if (r.code !== 0 && (r.code !== 1 || args[0] !== "merge-base")) onUnread?.();
+    return r;
+  };
   try {
     const anc = await runGit(["merge-base", "--is-ancestor", prevHead, headSha], { repoRoot });
     if (anc.code === 1) throw new Error("prev-head is not an ancestor of head-sha");

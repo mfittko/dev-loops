@@ -102,6 +102,9 @@ draft_gate marker). Any converged draft_gate marker emits converged and converge
 (the reviewed head that holds the verdict and ledger); a carried one also emits carriedFrom.
 Optional summary field: draftGate.roundStartedAt is the gate context loggedAt read from the
 verdict body's dev-loops:round-started line; the key is absent when the body has no such line.
+Optional field: unreadVerdicts names draftGate, preApprovalGate, draftGateMarker and
+preApprovalGateMarker when that field holds no verdict and a failed read (PR reviews,
+viewer login, or base ref and git of a carried verdict) can have hidden one.
 Output (stdout, JSON; always includes preMergeGateCheck):
   {
     "ok": true,
@@ -232,7 +235,7 @@ interface GateEntry {
 }
 interface FanoutEnforcement {
   required: boolean; gates: GateEntry[]; requireProvenance?: boolean; rejectForeignAngles?: boolean; lightMode?: boolean;
-  hasFullLabel?: boolean; actList?: Awaited<ReturnType<typeof readActListInAny>>; editedLogs?: string[];
+  hasFullLabel?: boolean; fullLabelUnread?: boolean; actList?: Awaited<ReturnType<typeof readActListInAny>>; editedLogs?: string[];
 }
 export function parseDetectCheckpointEvidenceCliArgs(argv: readonly string[]): CliOptions {
   const { tokens } = parseArgs({
@@ -1439,7 +1442,8 @@ async function gatherCheckpointEvidenceRaw(options: GatherOptions, { env = proce
   // gate poster's own identity, which may be a bot). The viewer lookup runs
   // only when an untrusted candidate exists; a failed lookup trusts by
   // association only, unless the caller sets requireViewer.
-  const isTrustedEvidence = await resolveTrustedEvidencePredicate([...commentsPayload, ...rawReviews], { env, ghCommand, runChild, requireViewer });
+  let viewerUnread = false;
+  const isTrustedEvidence = await resolveTrustedEvidencePredicate([...commentsPayload, ...rawReviews], { env, ghCommand, runChild, requireViewer, onUnread: () => { viewerUnread = true; } });
   // Size-budget facts: every review/comment still counts toward blocking
   // (CHANGES_REQUESTED fails closed), but only association-trusted entries can
   // supply the human approval (`trusted`, read by anyFreshHumanApproval).
@@ -1459,6 +1463,7 @@ async function gatherCheckpointEvidenceRaw(options: GatherOptions, { env = proce
   // clean contract-complete cross-head candidate, so non-carry flows make no extra gh call. Only the
   // coordination path passes recordCarry; a fetch or record failure means no carry (fail closed).
   const carryComments = commentsPayload.filter(isTrustedEvidence);
+  const carryUnread = new Set<string>();
   const resolveGateMarker = async (gate: "draft_gate" | "pre_approval_gate") => {
     const filtered = normalizeGateMarkerSummary(markerSummary[gate]);
     if (filtered.visible) return { marker: filtered, fanoutMarker: filtered };
@@ -1466,6 +1471,7 @@ async function gatherCheckpointEvidenceRaw(options: GatherOptions, { env = proce
     const carried = await carryFromPostedVerdict(candidate, {
       gate, repo: options.repo, pr: options.pr, currentHeadSha, repoRoot: resolveRepoRoot(cwd), env,
       runJson: (args) => runGhJson(args, { env, ghCommand, runChild }), comments: carryComments, record: recordCarry,
+      onUnread: () => { carryUnread.add(gate); },
     });
     return carried.carriedFrom ? { marker: carried, fanoutMarker: carriedFanoutMarker(candidate, carried) } : { marker: filtered, fanoutMarker: filtered };
   };
@@ -1481,6 +1487,7 @@ async function gatherCheckpointEvidenceRaw(options: GatherOptions, { env = proce
   // (and every existing caller/test) makes NO extra gh call and stays unchanged.
   let baseRef: string | null = null;
   let hasFullLabel = false;
+  let fullLabelUnread = false;
   const anyInlineVerdict = [draftGateMarker, preApprovalGateMarker].some(
     (marker) => marker.visible && marker.executionMode === "inline_single_agent",
   );
@@ -1496,6 +1503,7 @@ async function gatherCheckpointEvidenceRaw(options: GatherOptions, { env = proce
       hasFullLabel = Array.isArray(lightFacts?.labels)
         && lightFacts.labels.some((label: Json) => (typeof label === "string" ? label : label?.name) === GATE_FULL_LABEL);
     } catch {
+      fullLabelUnread = true;
       // Fail CLOSED: without the label/base facts we cannot safely accept an
       // inline verdict, so leave baseRef null (scope underivable → rejected).
     }
@@ -1515,15 +1523,26 @@ async function gatherCheckpointEvidenceRaw(options: GatherOptions, { env = proce
     headDeclaredKeys: bindHeadDeclaredKeys(options.headDeclaredKeys, options.headDeclaredKeysSha, currentHeadSha),
     readLightTrack: () => readLightTrack({ repo: options.repo, pr: options.pr, boundary: "merge", env, ghCommand, runChild, prComments: commentsPayload }),
   });
+  const draftGate = normalizeGateSummary(commentSummary.draft_gate);
+  const preApprovalGate = normalizeGateSummary(commentSummary.pre_approval_gate);
+  // The verdict facts without a verdict that a failed read can have hidden: the PR reviews or the viewer login for all four, the carry reads for one marker.
+  const hidden = reviewsReadFailed || viewerUnread;
+  const unreadVerdicts = Object.entries({
+    draftGate: !draftGate.visible && hidden,
+    preApprovalGate: !preApprovalGate.visible && hidden,
+    draftGateMarker: !draftGateMarker.visible && (hidden || carryUnread.has("draft_gate")),
+    preApprovalGateMarker: !preApprovalGateMarker.visible && (hidden || carryUnread.has("pre_approval_gate")),
+  }).flatMap(([name, unread]) => (unread ? [name] : []));
   return {
     ok: true,
     repo: options.repo,
     pr: options.pr,
     currentHeadSha,
-    draftGate: normalizeGateSummary(commentSummary.draft_gate),
-    preApprovalGate: normalizeGateSummary(commentSummary.pre_approval_gate),
+    draftGate,
+    preApprovalGate,
     draftGateMarker,
     preApprovalGateMarker,
+    ...(unreadVerdicts.length > 0 ? { unreadVerdicts } : {}),
     draftGateSatisfied: commentSummary.draft_gate?.verdict === "clean" && typeof commentSummary.draft_gate?.headSha === "string",
     // Additive: reviews/comments in the flat shape the size-budget merge gate
     // needs (buildPreMergeGateCheck below). Never consumed by the gate-review-
@@ -1538,7 +1557,7 @@ async function gatherCheckpointEvidenceRaw(options: GatherOptions, { env = proce
     // buildPreMergeGateCheck's fail-closed handling is reachable without
     // threading the raw reviews array through it.
     reviewsReadFailed,
-    fanoutEnforcement,
+    fanoutEnforcement: fanoutEnforcement && fullLabelUnread ? { ...fanoutEnforcement, fullLabelUnread } : fanoutEnforcement,
     ...(runnerOwnership.status !== "skipped_no_async_run_id" ? { runnerOwnership } : {}),
     staleRunner: {
       status: staleRunnerDetection.status,
@@ -1700,6 +1719,7 @@ async function main() {
         // The latest trusted verdict heads survive a failed check so a follow-up reviewer can bound its delta.
         draftGate: result.draftGate,
         preApprovalGate: result.preApprovalGate,
+        ...("unreadVerdicts" in result ? { unreadVerdicts: result.unreadVerdicts } : {}),
         preMergeGateCheck,
         staleRunnerCheck,
         staleRunner: result.staleRunner,

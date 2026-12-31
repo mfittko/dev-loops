@@ -213,7 +213,14 @@ const GATES = GATE_NAMES;
 
 const parseError = buildParseError(USAGE);
 
-const STRING_FLAG_KEYS = {
+/** Parsed JSON: findings, verdicts and records read from disk. */
+type Json = any;
+type StringFlag = "repo" | "pr" | "gate" | "headSha" | "findingsFile" | "judgeVerdict" | "judgePlan" | "out" | "ledgerOut" | "contextTmpRoot" | "tmpRoot" | "repoRoot" | "specFile" | "contentDigest" | "specAuthorityVerdict" | "priorApprovals" | "approvalsOut" | "carryForwardProof" | "changedPaths" | "coverageMap";
+type JudgePassOptions = { [K in StringFlag]?: string } & { help?: boolean; silent?: boolean; jq?: string; fields?: string; args?: string[] };
+/** Options that validateCliArgs accepted. */
+type ValidatedOptions = JudgePassOptions & { repo: string; pr: string; gate: string; headSha: string; findingsFile: string; judgeVerdict: string };
+
+const STRING_FLAG_KEYS: Record<string, StringFlag> = {
   repo: "repo",
   pr: "pr",
   gate: "gate",
@@ -236,8 +243,8 @@ const STRING_FLAG_KEYS = {
   "coverage-map": "coverageMap",
 };
 
-export function parseJudgePassCliArgs(argv) {
-  const options = {
+export function parseJudgePassCliArgs(argv: readonly string[]) {
+  const options: JudgePassOptions = {
     repo: undefined,
     pr: undefined,
     gate: undefined,
@@ -307,20 +314,21 @@ export function parseJudgePassCliArgs(argv) {
     options[key] = requireTokenValue(token, parseError);
   }
   // --help wins over the required-argument check.
-  return options.help ? options : validateCliArgs(options);
+  // A help result is read for `help` only.
+  return (options.help ? options : validateCliArgs(options)) as ValidatedOptions;
 }
 
-function requireValue(value, flag, parseErr) {
+function requireValue(value: unknown, flag: string, parseErr: typeof parseError) {
   if (typeof value !== "string" || value.trim().length === 0) {
     throw parseErr(`${flag} requires a non-empty value`);
   }
   return value.trim();
 }
 
-export function validateCliArgs(options) {
+export function validateCliArgs(options: JudgePassOptions) {
   const missing = [];
-  for (const key of ["repo", "pr", "gate", "headSha", "findingsFile", "judgeVerdict"]) {
-    if (options[key] === undefined) missing.push(`--${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`);
+  for (const key of ["repo", "pr", "gate", "headSha", "findingsFile", "judgeVerdict"] as const) {
+    if (options[key] === undefined) missing.push(`--${key.replace(/[A-Z]/g, (c: string) => `-${c.toLowerCase()}`)}`);
   }
   if (missing.length > 0) {
     throw parseError(`Missing required arguments: ${missing.join(", ")}`);
@@ -356,7 +364,7 @@ export function validateCliArgs(options) {
   // content-digest identity and the whole-spec verdict are BOTH mandatory — a
   // half-configured authority gate must fail closed, not silently skip.
   if (options.specFile !== undefined) {
-    for (const [key, flag] of [["contentDigest", "--content-digest"], ["specAuthorityVerdict", "--spec-authority-verdict"]]) {
+    for (const [key, flag] of [["contentDigest", "--content-digest"], ["specAuthorityVerdict", "--spec-authority-verdict"]] as const) {
       if (options[key] === undefined) {
         throw parseError(`${flag} is required when --spec-file is supplied (spec-authority enforcement)`);
       }
@@ -393,29 +401,31 @@ export function validateCliArgs(options) {
       ["carryForwardProof", "--carry-forward-proof"],
       ["changedPaths", "--changed-paths"],
       ["coverageMap", "--coverage-map"],
-    ]) {
+    ] as const) {
       if (options[key] !== undefined) {
         throw parseError(`${flag} requires --spec-file (spec-authority enforcement)`);
       }
     }
   }
-  const pathFlags = ["findingsFile", "judgeVerdict", "judgePlan", "out", "ledgerOut", "specFile", "specAuthorityVerdict", "priorApprovals", "approvalsOut", "carryForwardProof", "changedPaths", "coverageMap"].filter(
+  const pathFlags = (["findingsFile", "judgeVerdict", "judgePlan", "out", "ledgerOut", "specFile", "specAuthorityVerdict", "priorApprovals", "approvalsOut", "carryForwardProof", "changedPaths", "coverageMap"] as const).filter(
     (k) => options[k] !== undefined,
   );
-  const resolved = (k) => realpathNearestExisting(path.resolve(options.repoRoot ?? "", options[k]));
+  // pathFlags holds only the set flags.
+  const resolved = (k: StringFlag) => realpathNearestExisting(path.resolve(options.repoRoot ?? "", options[k]!));
   for (let i = 0; i < pathFlags.length; i += 1) {
     for (let j = i + 1; j < pathFlags.length; j += 1) {
       if (resolved(pathFlags[i]) === resolved(pathFlags[j])) {
-        const flag = (k) => `--${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
+        const flag = (k: string) => `--${k.replace(/[A-Z]/g, (c: string) => `-${c.toLowerCase()}`)}`;
         throw parseError(`${flag(pathFlags[i])} and ${flag(pathFlags[j])} must be different paths`);
       }
     }
   }
-  return options;
+  // The missing-argument and value checks above cover each required field.
+  return options as ValidatedOptions;
 }
 
 // Issue 3723: each question the round newly disposes defer is an operator decision in the coordinator hand-back; it blocks nothing.
-export function questionsForHandback(enriched) {
+export function questionsForHandback(enriched: Json[]) {
   return [...new Map(enriched
     .filter((f) => f.judgeDisposition === "defer" && normalizeSeverity(f.severity) === "question")
     .map((f) => [f.fingerprint ?? fingerprintFinding(f), { fingerprint: f.fingerprint ?? fingerprintFinding(f), summary: String(f.summary ?? "").trim() }])).values()];
@@ -443,7 +453,7 @@ export function questionsForHandback(enriched) {
  * @returns {{ enriched: Array<object>, act: Array<object>, scopeDrift: object,
  *             counts: { act: number, defer: number, reject: number } (act excludes evidence-only remedies), headSha: string }}
  */
-export function runJudgePass(findings, judgeVerdict, headSha, { pastCap = false, round = 0, operatorDeferred, operatorRejected } = {}) {
+export function runJudgePass(findings: Json[], judgeVerdict: Json, headSha: string, { pastCap = false, round = 0, operatorDeferred, operatorRejected }: { pastCap?: boolean; round?: number; operatorDeferred?: string[]; operatorRejected?: string[] } = {}) {
   const validated = validateJudgeVerdict(judgeVerdict);
   const verdictHead = validated.headSha.trim().toLowerCase();
   const currentHead = String(headSha).trim().toLowerCase();
@@ -498,7 +508,7 @@ export function runJudgePass(findings, judgeVerdict, headSha, { pastCap = false,
  * @param {Array<{judgeDisposition?: string}>} enriched
  * @returns {{ act: number, defer: number, reject: number }} act excludes evidence-only remedies and pending human decisions
  */
-function countByDisposition(enriched) {
+function countByDisposition(enriched: Json[]) {
   const counts = { act: 0, defer: 0, reject: 0 };
   for (const f of enriched) {
     if (isFixerActItem(f)) counts.act += 1;
@@ -508,7 +518,7 @@ function countByDisposition(enriched) {
   return counts;
 }
 
-async function resolvePayload(options, repoRoot) {
+async function resolvePayload(options: ValidatedOptions, repoRoot: string) {
   const findingsInput = await resolveFindingsInput(
     { findingsFile: path.resolve(repoRoot, options.findingsFile) },
     { parseError, validate: validateFindingsArray },
@@ -516,7 +526,7 @@ async function resolvePayload(options, repoRoot) {
   return { findings: findingsInput.findings, overallVerdict: findingsInput.overallVerdict };
 }
 
-function validateFindingsArray(parsed, flagLabel) {
+function validateFindingsArray(parsed: unknown, flagLabel: string) {
   if (!Array.isArray(parsed)) {
     throw parseError(`${flagLabel} must resolve to a findings array`);
   }
@@ -539,7 +549,7 @@ function validateFindingsArray(parsed, flagLabel) {
  * already the judge-pass's own fresh copy from `applyJudgeDispositions`). A
  * re-run does not append a fingerprint the target already lists.
  */
-async function applyDeferralComment(enriched, { repo, pr, trackerProvider, operatorDeferred = [] }, deps) {
+async function applyDeferralComment(enriched: Json[], { repo, pr, trackerProvider, operatorDeferred = [] }: { repo: string; pr: number; trackerProvider?: string | null; operatorDeferred?: string[] }, deps: Parameters<typeof commentDeferredFindings>[1]) {
   for (const f of enriched) {
     f.fingerprint = fingerprintFinding(f);
   }
@@ -563,11 +573,11 @@ async function applyDeferralComment(enriched, { repo, pr, trackerProvider, opera
  * Read + parse a JSON artifact from disk, failing closed with an actionable
  * message. Shared by the spec-file and spec-authority-verdict loads.
  */
-async function readJsonArtifact(artifactPath, label, parseErr) {
+async function readJsonArtifact(artifactPath: string, label: string, parseErr: typeof parseError) {
   let raw;
   try {
     raw = await readSealed(artifactPath);
-  } catch (error) {
+  } catch (error: any) {
     if (error?.code === OUT_OF_BAND_WRITE) throw error;
     throw parseErr(`Cannot read ${label} "${artifactPath}": ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -602,7 +612,7 @@ async function readJsonArtifact(artifactPath, label, parseErr) {
  *   humanDecisionIndices: number[], findingConflictIndices: number[],
  *   approvedCriteria: string[], invalidation: object|null } | null}
  */
-async function enforceSpecAuthority(options, findings, resolvedRoot, order) {
+async function enforceSpecAuthority(options: ValidatedOptions, findings: Json[], resolvedRoot: string, order: Json) {
   if (options.specFile === undefined) return null;
   const spec = await readJsonArtifact(path.resolve(resolvedRoot, options.specFile), "--spec-file", parseError);
   if (spec?.specKind === PR_SCOPE_SPEC_KIND && options.gate !== "review") {
@@ -617,7 +627,8 @@ async function enforceSpecAuthority(options, findings, resolvedRoot, order) {
     identity = buildRevisionIdentity({
       spec,
       headSha: options.headSha,
-      contentDigest: options.contentDigest,
+      // validateCliArgs required --content-digest with --spec-file.
+      contentDigest: options.contentDigest!,
     });
     criterionIds = specCriterionIds(spec);
   } catch (error) {
@@ -625,14 +636,14 @@ async function enforceSpecAuthority(options, findings, resolvedRoot, order) {
   }
   const { specDigest, headSha, contentDigest } = identity;
   const verdict = await readJsonArtifact(
-    path.resolve(resolvedRoot, options.specAuthorityVerdict),
+    path.resolve(resolvedRoot, options.specAuthorityVerdict!), // required with --spec-file
     "--spec-authority-verdict",
     parseError,
   );
   let validated;
   try {
     validated = validateSpecAuthorityVerdict(withoutCopilotBodyDecision(verdict, order), { findingsCount: findings.length, criterionIds, clusterIds: findings.map((f) => f?.clusterId) });
-  } catch (error) {
+  } catch (error: any) {
     const code = error?.code;
     throw Object.assign(new Error(`spec-authority verdict failed validation${code ? ` [${code}]` : ""}: ${error instanceof Error ? error.message : String(error)}`), code ? { code } : {});
   }
@@ -652,7 +663,7 @@ async function enforceSpecAuthority(options, findings, resolvedRoot, order) {
     );
   }
 
-  const indicesFor = (outcome) => validated.decisions.filter((d) => d.outcome === outcome).map((d) => d.index);
+  const indicesFor = (outcome: string) => validated.decisions.filter((d) => d.outcome === outcome).map((d) => d.index);
   const findingConflictIndices = indicesFor(SPEC_AUTHORITY_OUTCOMES.FINDING_CONFLICTS);
   const remediationConflictIndices = indicesFor(SPEC_AUTHORITY_OUTCOMES.REMEDIATION_CONFLICTS);
 
@@ -677,7 +688,7 @@ async function enforceSpecAuthority(options, findings, resolvedRoot, order) {
     // criterion's coverage) still fails closed to all-stale, but now against the
     // FULL prior-approved set rather than an unconditional empty array — a
     // strict improvement, never a loosening (ADR 0061 decision 4).
-    let affectedCriteria = [];
+    let affectedCriteria: string[] = [];
     if (options.changedPaths !== undefined && options.coverageMap !== undefined) {
       const changedPaths = await readJsonArtifact(path.resolve(resolvedRoot, options.changedPaths), "--changed-paths", parseError);
       const coverageMap = await readJsonArtifact(path.resolve(resolvedRoot, options.coverageMap), "--coverage-map", parseError);
@@ -722,7 +733,7 @@ async function enforceSpecAuthority(options, findings, resolvedRoot, order) {
   // The defect class and site query ride the act item to the fixer.
   const remediationScopes = validated.decisions
     .filter((d) => d.outcome === SPEC_AUTHORITY_OUTCOMES.VALID_COMPLIANT)
-    .map(({ index, authorizedRemediation, remedyKind, defectClass, siteQuery, defectKind, acceptedForms, rejectedForms, statedSurfaces }) => ({
+    .map(({ index, authorizedRemediation, remedyKind, defectClass, siteQuery, defectKind, acceptedForms, rejectedForms, statedSurfaces }: Json) => ({
       index, authorizedRemediation, remedyKind, defectClass, siteQuery, defectKind,
       ...(acceptedForms ? { acceptedForms, rejectedForms } : {}),
       ...(statedSurfaces ? { statedSurfaces } : {}),
@@ -757,7 +768,7 @@ async function enforceSpecAuthority(options, findings, resolvedRoot, order) {
  * revision identities, the approved criterion set, and the invalidation result
  * without prompt memory.
  */
-async function writeApprovalsRecord(approvalsPath, specAuthority, roundClean) {
+async function writeApprovalsRecord(approvalsPath: string, specAuthority: NonNullable<Awaited<ReturnType<typeof enforceSpecAuthority>>>, roundClean: boolean) {
   const approvedCriteria = roundClean ? specAuthority.criterionIds : [];
   await mkdir(path.dirname(approvalsPath), { recursive: true });
   await writeFile(
@@ -797,7 +808,7 @@ async function writeApprovalsRecord(approvalsPath, specAuthority, roundClean) {
  * an `errors` array — so a failed load is failed closed here rather than silently
  * degraded to the ["high"] default, mirroring consolidate-fanin.mjs.
  */
-async function resolveGateSettings(options, resolvedRoot) {
+async function resolveGateSettings(options: JudgePassOptions, resolvedRoot: string) {
   const loaded = await loadDevLoopConfig({ repoRoot: resolveRepoRoot(resolvedRoot) });
   const { config } = loaded;
   const failure = configLoadFailure(loaded);
@@ -814,7 +825,8 @@ async function resolveGateSettings(options, resolvedRoot) {
   // it reuses pre_approval_gate's blocking severities — the exact fallback
   // consolidate-fanin.mjs's `=== "draft_gate" ? "draft" : "preApproval"` also
   // takes for review. options.gate is validated against GATE_NAMES above.
-  const gateKey = GATE_CONFIG_KEY[options.gate] ?? "preApproval";
+  // `review` has no entry, and the fallback covers it.
+  const gateKey = GATE_CONFIG_KEY[options.gate as keyof typeof GATE_CONFIG_KEY] ?? "preApproval";
   return { blockingSeverities: resolveGateConfig(config, gateKey).blockCleanOnFindingSeverities, trackerProvider: resolveTrackerProvider(config) };
 }
 
@@ -822,7 +834,7 @@ async function resolveGateSettings(options, resolvedRoot) {
  * Rerun parts for a code-tree skew note: the emitter's script rejects `--repo-root` naming another
  * checkout (toolchainRootMismatch), so the flag is dropped and the rerun starts in the resolved root.
  */
-function skewRerun(options, resolvedRoot) {
+function skewRerun(options: JudgePassOptions, resolvedRoot: string) {
   const args = [];
   let dropped = false;
   const argv = options.args ?? [];
@@ -840,9 +852,9 @@ function skewRerun(options, resolvedRoot) {
  * both verdict artifacts written after that pull, over the ledger the work order
  * pinned. Returns the work order's pinned authority for the spec check.
  */
-async function verifyJudgeDelivery(options, resolvedRoot, receiptTmpRoot) {
+async function verifyJudgeDelivery(options: ValidatedOptions, resolvedRoot: string, receiptTmpRoot: string) {
   if (!options.judgePlan) throw new Error("--judge-plan is required: a judge verdict counts only for a judge dispatched through emit-judge-work-order.mjs (ADR 0106)");
-  const resolve = (p) => path.resolve(resolvedRoot, p);
+  const resolve = (p: string) => path.resolve(resolvedRoot, p);
   const plan = await readJsonArtifact(resolve(options.judgePlan), "--judge-plan", parseError);
   const order = plan?.workOrder;
   if (order?.role !== "judge" || order.target?.repo !== options.repo || order.target?.pr !== Number(options.pr)
@@ -858,7 +870,7 @@ async function verifyJudgeDelivery(options, resolvedRoot, receiptTmpRoot) {
   for (const tmpRoot of new Set([planTmpRoot, path.resolve(receiptTmpRoot)])) retired ??= await findRetirementAfter(tmpRoot, order.roundIdentity.gate, order.headSha, emittedAtMs, ANY_SCOPE);
   if (retired) throw new Error(`judge execution ${plan.executionIdentity} belongs to a ${options.gate} round retired as ${retired}; re-emit the judge work order and re-run the judge`);
   // A verdict counts only at this round's outputRefs, so a superseded round's late write never passes as this one's.
-  const canonical = (p) => realpath(p).catch(() => path.resolve(p));
+  const canonical = (p: string) => realpath(p).catch(() => path.resolve(p));
   const refs = Array.isArray(order.outputRefs) ? order.outputRefs : [];
   for (const [flag, value, ref] of [["--judge-verdict", options.judgeVerdict, refs[0]], ["--spec-authority-verdict", options.specAuthorityVerdict, refs[1]]]) {
     if (value !== undefined && (typeof ref !== "string" || await canonical(resolve(value)) !== await canonical(ref))) {
@@ -868,7 +880,7 @@ async function verifyJudgeDelivery(options, resolvedRoot, receiptTmpRoot) {
   let receipt;
   for (const resultPath of [options.judgeVerdict, options.specAuthorityVerdict].filter(Boolean)) {
     const check = await verifyPulledResult({
-      receiptTmpRoot, role: "judge", workOrderRef: plan.workOrderRef, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity, resultPath: resolve(resultPath),
+      receiptTmpRoot, role: "judge", workOrderRef: plan.workOrderRef, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity, resultPath: resolve(resultPath!), // filter(Boolean) dropped the unset flag
     });
     if (!check.ok) throw new Error(`judge delivery evidence failed (${check.reason}) for ${resultPath}: a verdict counts only after a matching pull of ${plan.workOrderRef} (execution ${plan.executionIdentity}) under ${receiptTmpRoot}; re-dispatch the judge with its compact dispatchPrompt`);
     receipt = check.receipt;
@@ -890,10 +902,10 @@ async function verifyJudgeDelivery(options, resolvedRoot, receiptTmpRoot) {
 }
 
 // The ledger root of the round history: the writer's --tmp-root, else the canonical root.
-const historyRoot = (options, resolvedRoot) => (options.tmpRoot ? path.resolve(resolvedRoot, options.tmpRoot) : resolveGateArtifactTmpRoot(resolvedRoot));
+const historyRoot = (options: JudgePassOptions, resolvedRoot: string) => (options.tmpRoot ? path.resolve(resolvedRoot, options.tmpRoot) : resolveGateArtifactTmpRoot(resolvedRoot));
 
 // The fan-out round id the writer stamps on its ledger (its emit plan under --context-tmp-root), null without a readable plan.
-async function emitPlanRoundId(options, resolvedRoot) {
+async function emitPlanRoundId(options: ValidatedOptions, resolvedRoot: string) {
   try {
     const plan = JSON.parse(await readFile(path.resolve(resolvedRoot, buildGateEmitPlanPath({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.contextTmpRoot || "tmp" })), "utf8"));
     return typeof plan?.roundId === "string" && plan.roundId.length > 0 ? plan.roundId : null;
@@ -903,8 +915,8 @@ async function emitPlanRoundId(options, resolvedRoot) {
 }
 
 export async function judgePassCli(
-  options,
-  { repoRoot = process.cwd(), env = process.env, ghCommand = "gh", run, commentIssue, receiptTmpRoot } = {},
+  options: ValidatedOptions,
+  { repoRoot = process.cwd(), env = process.env, ghCommand = "gh", run, commentIssue, receiptTmpRoot }: NonNullable<Parameters<typeof commentDeferredFindings>[1]> & { repoRoot?: string; receiptTmpRoot?: string } = {},
 ) {
   const resolvedRoot = options.repoRoot ? path.resolve(repoRoot, options.repoRoot) : repoRoot;
   const pinned = await verifyJudgeDelivery(options, resolvedRoot, receiptTmpRoot ?? resolveGateArtifactTmpRoot(resolvedRoot));
@@ -1001,7 +1013,8 @@ export async function judgePassCli(
   // Persist the durable approval record AFTER the act list is finalized, so a
   // round with remaining act findings approves nothing (re-entry stays honest).
   if (specAuthority && options.approvalsOut) {
-    specAuthority.approvedCriteria = await writeApprovalsRecord(
+    // The record field is added here, after the act list is final.
+    (specAuthority as typeof specAuthority & { approvedCriteria?: string[] }).approvedCriteria = await writeApprovalsRecord(
       path.resolve(resolvedRoot, options.approvalsOut),
       specAuthority,
       result.act.length === 0,

@@ -53,11 +53,16 @@ test("draft PR only allows mark-ready after current-head clean draft gate eviden
   assert.equal(result.draftGate.currentHeadClean, true);
 });
 
-test("a fact with the value NOT_READ gives the same result as a left-out fact", () => {
+test("a fact with the value NOT_READ, null or false gives the same result as a left-out fact", () => {
   const read = { pr: 10, currentHeadSha: "abc123456789", prDraft: true, lifecycleState: STATE.PR_DRAFT, ciStatus: "success" };
   const notRead = ["repo", "mergeable", "mergeStateStatus", "unresolvedGateThreadCount", "draftRefusedItems", "refinementArtifact", "maxCopilotRounds"];
   assert.deepEqual(
     evaluatePrGateCoordination({ ...read, ...Object.fromEntries(notRead.map((fact) => [fact, NOT_READ])) }),
+    evaluatePrGateCoordination(read),
+  );
+  // The detector passes a read fact as null or false, which gives the same result too.
+  assert.deepEqual(
+    evaluatePrGateCoordination({ ...read, capBrakes: null, bodyOnlyRetire: false, lowOnlyExit: null, operatorFocus: false }),
     evaluatePrGateCoordination(read),
   );
 });
@@ -3999,8 +4004,11 @@ test("3105 AC15: a posted findings_present draft_gate verdict with an open act l
   // The head's act list of round cap+2 still routes to the fixer although the next round is refused; the refusal shows at the next head.
   const toFixer = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftOpenActList: open });
   assert.equal(toFixer.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, toFixer.reason);
-  const empty = evaluatePrGateCoordination({ ...base, draftRoundRefused: true });
+  const empty = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftRefusedItems: [] });
   assert.match(empty.recovery, /no longer clears.*maxReviewRounds.*retiring/);
+  const unread = evaluatePrGateCoordination({ ...base, draftRoundRefused: true });
+  assert.match(unread.recovery, /open act items could not be read.*maxReviewRounds/);
+  assert.doesNotMatch(unread.recovery, /no longer clears/);
   const refused = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftRefusedItems: ["abcdef0123456789"] });
   assert.deepEqual({ next: refused.nextAction, on: refused.blockedOn, remedy: refused.agentRemedy }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION, remedy: undefined });
   assert.match(refused.reason, /operator focus item whose decision names the open act items by fingerprint, passed as --operator-focus-file <path> to loop gate-coordination, write-gate-context\.mjs, upsert-checkpoint-verdict\.mjs and emit-fixer-work-order\.mjs/);
