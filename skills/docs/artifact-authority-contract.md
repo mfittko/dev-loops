@@ -158,6 +158,7 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/github/create-issue.mjs` | Fail closed: `config_load_failed` before the create |
 | `scripts/github/comment-issue.mjs` | Fail closed: `config_load_failed` before a grill results post; a plain comment reads no settings |
 | `scripts/loop/record-pre-pr-review.mjs` | Fail closed: `config_load_failed` |
+| `scripts/loop/refresh-pr-base.mjs` | Fail closed: refuses before the merge and the push |
 | `scripts/github/offer-human-handoff.mjs` | Fail closed: `config_load_failed` |
 | `scripts/github/resolve-handoff-candidates.mjs` | Fail closed: `config_load_failed` |
 | `scripts/github/resolve-tracker-local-spec.mjs` | Fail closed: `config_load_failed` |

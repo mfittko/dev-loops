@@ -1179,6 +1179,8 @@ export function parseCloseGateFindingsCliArgs(argv: string[]) {
 
 export async function closeGateFindings(options: CloseOptions, { env = process.env, ghCommand = "gh", runChild, repoRoot = process.cwd() }: Gh & { repoRoot?: string } = {}) {
   const gh = { env, ghCommand, runChild };
+  // Loaded first: both forms write, so a broken file refuses before any read or write.
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
   // cast: the parser refuses --verify-pre-approval without --repo, --pr and --head-sha.
   if (options.verifyPreApproval) return verifyPreApprovalActs(options as VerifyOptions, gh, repoRoot);
   const ledger = await readGateFindingsLedger(options.ledgerPath!, { errorFactory: parseError }); // cast: the parser refuses a run without --ledger.
@@ -1209,7 +1211,6 @@ export async function closeGateFindings(options: CloseOptions, { env = process.e
 
   // 3. Resolve this gate's per-gate medium fix window and inline severity
   // floor (GATE-COMMENT-INLINE-SEVERITY-FLOOR) together.
-  const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
   const gateConfigKey = GATE_CONFIG_KEY[gate as keyof typeof GATE_CONFIG_KEY] ?? gate; // cast: a gate without a config key falls back to its name.
   const inlineSeverityFloor = resolveGateConfig(config, gateConfigKey)?.inlineSeverityFloor ?? "medium";
 

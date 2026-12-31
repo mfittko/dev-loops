@@ -2207,6 +2207,7 @@ test("a config load error refuses the disposition pass before any write", async 
     { version: 1, futureKnob: true, tracker: { provider: "linear" }, gates: { draft: { inlineSeverityFloor: "nit" } } },
     async ({ env, ghCommand, runChild, repoRoot }) => {
       await assert.rejects(closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot }), { code: "config_load_failed" });
+      await assert.rejects(closeGateFindings({ verifyPreApproval: true, repo: REPO, pr: PR, headSha: "b".repeat(40) }, { env, ghCommand, runChild, repoRoot }), { code: "config_load_failed" });
     },
   ));
 });

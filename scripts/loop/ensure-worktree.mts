@@ -40,7 +40,7 @@
  *   { ok, path, created|reused, base?, branchOrigin, diverged?, baseSync?,
  *     fetchDegraded?, provision: { actions, summary }, deps?, warning?, guard }
  * See the full USAGE block below for the field-by-field contract.
- * A git create failure is a hard error (exit 1); provisioning is fail-soft.
+ * A broken settings file or a git create failure is a hard error (exit 1); provisioning is fail-soft.
  */
 import { execFileSync } from "node:child_process";
 import path from "node:path";

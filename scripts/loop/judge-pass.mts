@@ -966,6 +966,9 @@ export async function judgePassCli(
     result.counts = countByDisposition(result.enriched);
   }
 
+  // The settings load before the first write below, so a broken file refuses with nothing written.
+  const { blockingSeverities, trackerProvider } = await resolveGateSettings(options, resolvedRoot);
+
   if (specAuthority?.humanDecisionRequired) {
     // Written on the partial path and on the stop: the record keeps every later round at this spec digest non-clean.
     // Ledger root wins over the worktree: the record outlives a lost linked worktree. A temp file plus rename leaves no half record; a same-head rerun rewrites it.
@@ -1003,7 +1006,6 @@ export async function judgePassCli(
   // any acted blocking finding, clustered or not, prevents clean. The gate's
   // blocking severities come from the same config the consolidator used to
   // compute overallVerdict, so the two cannot disagree on what "blocking" means.
-  const { blockingSeverities, trackerProvider } = await resolveGateSettings(options, resolvedRoot);
   // A failOpen promotion (ADR 0188) raised a low to medium after the consolidator computed overallVerdict, so check the ORIGINAL severities.
   const actAtInputSeverity = result.enriched.flatMap((f, i) => (isOpenActItem(f) ? [{ i, f: { ...f, severity: severityBeforePromotion(judged[i], judgeVerdict, f.severity) } }] : []));
   // Only ledger findings (below findings.length) were weighed by the consolidator; an acted Copilot body cluster at a blocking severity raises the verdict instead.
