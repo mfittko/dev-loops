@@ -2900,7 +2900,8 @@ async function inlineCase({ threads = [ACT_THREADS[0]], rounds = [{ priorItems: 
     for (const round of rounds) {
       await writeFile(ledgerPath, JSON.stringify(makeLedger({ headSha: head, verdict: "clean", executionMode: "inline_single_agent", ...round })), "utf8");
       for (let n = 0; n < repeats; n += 1) {
-        const nodes = threads.map((t) => threadNode({ id: t.id, commentId: t.commentId, isResolved: resolved.has(t.id), body: `${buildFindingMarker({ fp: fingerprintFinding(t.finding), severity: t.finding.severity, angle: t.finding.angle, round: 1 })}\n**worth-fixing-now** (\`${t.finding.angle}\`): ${t.finding.summary}` }));
+        const marker = (f) => buildFindingMarker({ fp: fingerprintFinding(f), severity: f.severity, angle: f.angle, round: 1 });
+        const nodes = threads.map((t) => threadNode({ id: t.id, commentId: t.commentId, isResolved: resolved.has(t.id), body: `${[t.finding, t.member].filter(Boolean).map(marker).join("\n")}\n**worth-fixing-now** (\`${t.finding.angle}\`): ${t.finding.summary}` }));
         const entries = roundEntries({ issueComments: comments(head), threads: nodes });
         // Each thread may take one reply and one resolve; the claims mock leaves them unused when the thread stays open.
         for (const t of threads) entries.push({ ...postReplyEntry(t.commentId, { id: t.commentId + 1000 }), matchByClaims: true }, resolveThreadEntry(t.id));
@@ -2988,7 +2989,7 @@ test("inline round: the failure names the fixer order for a not_addressed record
     const [result] = await inlineCase({ rounds: [round] });
     assertOpen(result);
     assert.equal(errorsOf(result).length, 1);
-    assert.match(errorsOf(result)[0], /emit-fixer-work-order\.mjs.*--threads-file.*push.*next gate round/);
+    assert.match(errorsOf(result)[0], /emit-fixer-work-order\.mjs --phase full --harness <claude\|pi\|codex> --repo \S+ --pr \d+ --head-sha [0-9a-f]{40} --threads-file.*push.*next gate round/);
     assert.doesNotMatch(errorsOf(result)[0], /round_cap_reached/);
   }
 });
@@ -2996,7 +2997,18 @@ test("inline round: the failure names the fixer order for a not_addressed record
 test("inline round: the failure for a thread without a record names a rerun at this head, else the fixer order", async () => {
   const [result] = await inlineCase({ rounds: [{}] });
   assert.equal(result.dispositionFailures[0].threadId, "THREAD_0");
-  assert.match(errorsOf(result)[0], /run the gate round again at this head.*round_cap_reached.*emit-fixer-work-order\.mjs.*--threads-file/);
+  assert.match(errorsOf(result)[0], /run the gate round again at this head.*round_cap_reached.*emit-fixer-work-order\.mjs.*--harness .*--head-sha [0-9a-f]{40} --threads-file/);
+});
+
+test("inline round: a merged thread with one rejected and one fixed member closes on a record and reports without one", async () => {
+  const [fixed, rejected] = ACT_THREADS;
+  const options = { threads: [{ ...fixed, member: rejected.finding }], focusItems: [{ fingerprint: fingerprintFinding(rejected.finding), decision: "reject: not a defect" }] };
+  const [closed] = await inlineCase(options);
+  assert.equal(closed.fixedActClosed, 1);
+  assert.equal(closed.unresolvedGateThreadCount, 0);
+  const [open] = await inlineCase({ ...options, rounds: [{}] });
+  assertOpen(open);
+  assert.equal(errorsOf(open).length, 1);
 });
 
 test("inline round: a second ledger at the same head that records the thread closes it once", async () => {

@@ -937,8 +937,8 @@ export const PRIOR_ITEM_STATUSES = Object.freeze(["addressed", "not_addressed", 
 export const PRIOR_ITEM_STATUS_LABELS = Object.freeze({ addressed: "addressed", not_addressed: "still open", not_checked: "not checked" });
 
 /**
- * The `priorItems` of a ledger (the earlier items of a `review` round and their status). Tolerant by design: no content refuses a round,
- * so a non-array gives [] and an entry without a string id is dropped; an unknown status reads as `not_checked`.
+ * The `priorItems` of a ledger (the earlier items of a `review` round, or of an inline `draft_gate` or `pre_approval_gate` round, and
+ * their status). Tolerant by design: no content refuses a round, so a non-array gives [] and an entry without a string id is dropped; an unknown status reads as `not_checked`.
  * @returns {Array<{ id: string, status: string, evidence?: string, summary?: string }>}
  */
 export function normalizePriorItems(raw) {

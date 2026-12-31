@@ -863,9 +863,11 @@ test("custom emission root refuses a non-system directory alias", async () => {
 
 test("a threads order for a captured gate act thread emits after a clean inline round at the head", async () => {
   await withFixture(async ({ root, head, files, emit }) => {
-    await writeCurrentLog(path.join(root, "tmp"), head);
+    const capture = CAPTURE();
+    const priorItems = [{ id: capture.threads[0].threadId, status: "not_addressed", evidence: "the stale text is still there" }];
+    await writeCurrentLog(path.join(root, "tmp"), head, [], { verdict: "clean", executionMode: "inline_single_agent", priorItems });
     const body = `<!-- dev-loops:finding ${"a".repeat(16)} severity=medium angle=docs round=1 -->\n**medium** (\`docs\`): stale`;
-    await writeFile(files.threads, JSON.stringify({ ...CAPTURE(), threads: [{ ...CAPTURE().threads[0], bodies: [body] }] }));
+    await writeFile(files.threads, JSON.stringify({ ...capture, threads: [{ ...capture.threads[0], bodies: [body] }] }));
     const unit = await emit({ ...threadsOnly, threadsFile: files.threads });
     assert.equal(unit.workOrder.source, "threads");
   });
@@ -880,10 +882,10 @@ test("a three-thread Copilot fix emits in the full phase", async () => {
 });
 
 // The cap round reads the current-head findings log and refuses when it is absent.
-async function writeCurrentLog(tmpRoot, head, findings = []) {
+async function writeCurrentLog(tmpRoot, head, findings = [], extra = {}) {
   const file = path.join(tmpRoot, "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${head}.json`);
   await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, verdict: "findings_present", findings }));
+  await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, verdict: "findings_present", findings, ...extra }));
 }
 
 test("issue 3056: a threads emission pins a copy without the thread of a pending finding", async () => {

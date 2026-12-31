@@ -688,7 +688,7 @@ async function runEvidenceOnlyClosePass({ repo, pr, gate, headSha, round, thread
 // carries stays with the fixer, and the two remedy kinds above keep their own passes.
 // An inline draft_gate or pre_approval_gate round has no provenance: it closes a thread only on its own `addressed` record in priorItems,
 // with the posted inline clean verdict at this head, and names the recovery for an act thread it has not recorded as addressed.
-// An inline round skips a thread the operator deferred or rejected (`closed`).
+// An inline round skips a thread only when the operator deferred or rejected every one of its findings (`closed`).
 async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, verdict, provenance, executionMode, priorItems, records, closed: operatorClosed, allowedRefs = [] }, gh) {
   const inline = executionMode === "inline_single_agent" && (gate === "draft_gate" || gate === "pre_approval_gate");
   if (verdict !== "clean" && (inline || verdict !== "findings_present")) return { fixedActClosed: 0, dispositionFailures: [] };
@@ -697,10 +697,10 @@ async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, s
     ? summarizeGateReviewCommentMarkers(records.map((r) => ({ ...r, updated_at: r.updated_at ?? r.submitted_at })), { headSha })[gate]
     : null;
   const inlinePosted = posted?.verdict === "clean" && posted.contractComplete && posted.executionMode === "inline_single_agent" && !posted.convergedFromHeadSha;
-  const FIXER_ORDER = `emit a full-phase fixer order with \`scripts/loop/emit-fixer-work-order.mjs --phase full --threads-file <capture>\` for this thread (capture it with \`scripts/github/capture-review-threads.mjs --repo ${repo} --pr ${pr} --unresolved --bodies\`), push, and run the next gate round`;
+  const FIXER_ORDER = `emit a full-phase fixer order with \`scripts/loop/emit-fixer-work-order.mjs --phase full --harness <claude|pi|codex> --repo ${repo} --pr ${pr} --head-sha ${headSha} --threads-file <capture>\` for this thread (capture it with \`scripts/github/capture-review-threads.mjs --repo ${repo} --pr ${pr} --unresolved --bodies\`), push, and run the next gate round`;
   const selectInline = async (thread, marker) => {
     const members = fixedActThreadMembers(thread.body, marker);
-    if (members.some((m) => m.malformed || operatorClosed.has(m.fp))) return false;
+    if (members.some((m) => m.malformed) || members.every((m) => operatorClosed.has(m.fp))) return false;
     // Only a thread whose every marker an earlier head accepted as a code act is this pass's to close or to report.
     for (const { fp } of members) {
       const prior = await findJudgeDispositionForFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp });
