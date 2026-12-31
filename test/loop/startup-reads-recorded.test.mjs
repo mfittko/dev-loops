@@ -1,0 +1,130 @@
+// The results of the startup, tracker and grill commands for a readable, an unreadable and a refused read.
+// The answers come from a `gh` stub that routes by its arguments, so the table is transport neutral.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { chmod, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { test } from "bun:test";
+
+import { githubPreloadEnv } from "../_github-fake-preload.mjs";
+import { runIdFreeEnv, runNode, withTempDir } from "../_helpers.mjs";
+
+const script = (file) => path.resolve("scripts", file);
+const ok = (value) => ({ stdout: JSON.stringify(value) });
+const garbage = { stdout: "not json" };
+const refused = { code: 1, stderr: "HTTP 403: Resource not accessible by integration\n" };
+
+// `routes` is a list of [substring of the joined arguments, answer]; an unrouted call exits 99.
+async function run(dir, routes, file, args) {
+  const gh = path.join(dir, "gh");
+  await writeFile(gh, `#!/usr/bin/env node
+const joined = process.argv.slice(2).join(" ");
+const hit = ${JSON.stringify(routes)}.find(([needle]) => joined.includes(needle));
+if (!hit) { process.stderr.write("unrouted: " + joined + "\\n"); process.exit(99); }
+process.stdout.write(hit[1].stdout ?? "");
+process.stderr.write(hit[1].stderr ?? "");
+process.exitCode = hit[1].code ?? 0;
+`);
+  await chmod(gh, 0o755);
+  const env = { ...githubPreloadEnv(gh, runIdFreeEnv()), PATH: `${dir}${path.delimiter}${process.env.PATH}`, DEV_LOOPS_GH_STUB: "1", GH_TOKEN: "stub-token" };
+  return runNode(script(file), args, { env, cwd: dir });
+}
+
+const repoAt = (dir) => execFileSync("git", ["init", "-q", dir], { timeout: 30_000 });
+
+const TRACKER = ["loop/detect-tracker-first-loop-state.mts", ["--repo", "o/r", "--issue", "7"]];
+const issueOpen = ["issue view 7", ok({ state: "OPEN" })];
+const trackerCases = [
+  ["readable", [issueOpen, ["pr list", ok({ number: 9, state: "OPEN", headRefName: "x" })]], 0, /"prLinked":true/],
+  ["unreadable search", [issueOpen, ["pr list", garbage]], 0, /"prLinked":false/],
+  ["refused search", [issueOpen, ["pr list", refused]], 0, /"prLinked":false/],
+  ["refused issue read", [["issue view 7", refused]], 1, /gh command failed: .*Resource not accessible/s],
+];
+for (const [name, routes, code, output] of trackerCases) {
+  test(`detect-tracker-first-loop-state: ${name}`, async () => {
+    await withTempDir(async (dir) => {
+      const result = await run(dir, routes, ...TRACKER);
+      assert.equal(result.code, code, result.stderr);
+      assert.match(result.stdout + result.stderr, output);
+    });
+  });
+}
+
+const facts = { body: "text", lastEditedAt: null, comments: { pageInfo: { hasPreviousPage: false }, nodes: [] } };
+const grillCases = [
+  ["readable", ok(facts), 0, /"state":/],
+  ["unreadable", garbage, 1, /invalid JSON|GH_API_ERROR|gh api graphql/i],
+  ["refused", refused, 1, /Resource not accessible/],
+];
+for (const [name, answer, code, output] of grillCases) {
+  test(`detect-refinement-grill-state --repo: ${name} spec-change read`, async () => {
+    await withTempDir(async (dir) => {
+      await writeFile(path.join(dir, "body.md"), "text\n");
+      const result = await run(dir, [["issueOrPullRequest", answer]], "loop/detect-refinement-grill-state.mts", ["--body-file", "body.md", "--repo", "o/r", "--number", "7"]);
+      assert.equal(result.code, code, result.stderr);
+      assert.match(result.stdout + result.stderr, output);
+    });
+  });
+}
+
+const assignees = (...logins) => ok({ assignees: logins.map((login) => ({ login })) });
+const ownershipCases = [
+  ["assigned to another human", [["issue view 7", assignees("other")], ["api user", ok({ login: "me" })]], /QUEUE-NEXT-UP-OWNERSHIP: issue #7 is assigned to other/],
+  ["refused assignee read", [["issue view 7", refused]], /Resource not accessible/],
+  ["unreadable assignee list", [["issue view 7", ok({})]], /assignees|#7/],
+  ["refused viewer read", [["issue view 7", assignees("other")], ["api user", refused]], /viewer login.*fail closed/s],
+];
+for (const [name, routes, output] of ownershipCases) {
+  test(`edit-issue --state ready ownership: ${name} writes nothing`, async () => {
+    await withTempDir(async (dir) => {
+      await writeFile(path.join(dir, "body.md"), "body\n");
+      const result = await run(dir, routes, "github/edit-issue.mts", ["--repo", "o/r", "--issue", "7", "--body-file", "body.md"]);
+      assert.equal(result.code, 1, result.stdout);
+      assert.match(result.stderr, output);
+      assert.doesNotMatch(result.stderr, /unrouted/);
+    });
+  });
+}
+
+const timeline = (nodes) => ok({ data: { repository: { issue: { timelineItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } } } } });
+const linkedCases = [
+  ["readable", timeline([]), 0, /"hasOpenLinkedPr":false/],
+  ["unreadable", garbage, 1, /JSON/i],
+  ["refused", refused, 1, /Resource not accessible/],
+];
+for (const [name, answer, code, output] of linkedCases) {
+  test(`detect-linked-issue-pr: ${name}`, async () => {
+    await withTempDir(async (dir) => {
+      const result = await run(dir, [["timelineItems", answer]], "github/detect-linked-issue-pr.mts", ["--repo", "o/r", "--issue", "7"]);
+      assert.equal(result.code, code, result.stderr);
+      assert.match(result.stdout + result.stderr, output);
+    });
+  });
+}
+
+const association = (nodes) => ok({ data: { repository: { object: { associatedPullRequests: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } } });
+const mergedNode = (oid) => ({ number: 4, state: "MERGED", mergedAt: "2026-01-02T00:00:00Z", baseRefName: "main", mergeCommit: { oid } });
+for (const [name, answer, expected] of [
+  ["readable", null, (oid) => ({ stale: true, pending: { pr: 4, mergeCommit: oid }, reason: null })],
+  ["unreadable", garbage, () => ({ stale: true, pending: null, reason: "ancestry_or_association_unverifiable" })],
+  ["refused", refused, () => ({ stale: true, pending: null, reason: "ancestry_or_association_unverifiable" })],
+]) {
+  test(`newer merge since checkpoint: ${name} association read`, async () => {
+    await withTempDir(async (dir) => {
+      repoAt(dir);
+      const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir, encoding: "utf8", timeout: 30_000 }).trim();
+      git("commit", "-q", "--allow-empty", "-m", "one");
+      const first = git("rev-parse", "HEAD");
+      git("commit", "-q", "--allow-empty", "-m", "two");
+      const second = git("rev-parse", "HEAD");
+      git("update-ref", "refs/remotes/origin/main", second);
+      const driver = path.join(dir, "driver.mjs");
+      await writeFile(driver, `import { inspectNewerMergeSinceCheckpoint } from ${JSON.stringify(script("loop/_retrospective-checkpoint.mts"))};
+process.stdout.write(JSON.stringify(await inspectNewerMergeSinceCheckpoint({ mergeCommit: ${JSON.stringify(first)}, baseBranch: "main", cwd: process.cwd(), repo: "o/r", fetch: false })));
+`);
+      const result = await run(dir, [["associatedPullRequests", answer ?? association([mergedNode(second)])]], driver, []);
+      assert.equal(result.code, 0, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), expected(second));
+    });
+  });
+}
