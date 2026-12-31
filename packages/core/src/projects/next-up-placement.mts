@@ -4,7 +4,7 @@ import { PRIORITY_LEVELS, labelToLevel } from "../config/config.mts";
 import { repoSlugEquals } from "../github/repo-slug.mts";
 import { assertIssuePromotable, editIssue } from "../github/issue-ops.mts";
 import { OWNERSHIP_STATE } from "../github/ownership-helpers.mts";
-import { runPickupRefinementGate } from "../loop/issue-refinement-artifact.mts";
+import { runPickupRefinementGate } from "../loop/pickup-refinement-gate.mts";
 import type { BoardColumnRef } from "./board-columns.mts";
 import {
   boardWire,

@@ -31,6 +31,8 @@
 import { trimmedOrNull } from "./normalize.mts";
 import { findOperatorOwnedLineRefusal } from "../github/operator-owned-lines.mts";
 import { parseRepoSlugParts } from "../github/repo-slug.mts";
+import { detectIssueRefinementArtifact } from "./issue-refinement-artifact.mts";
+import { extractSection, stripFencedCode } from "./markdown-sections.mts";
 
 export const GRILL_STATE = Object.freeze({
   LOAD_TARGET: "load_target",
@@ -409,6 +411,32 @@ export function normalizeGrillSnapshot(raw: any) {
 }
 
 const SIMPLICITY_REVIEW_FINDING_REASONS = new Set(["simplicity_review_counts_mismatch", "simplicity_review_malformed"]);
+
+/**
+ * The one reader of grill facts: startup and the grill detector both build
+ * their snapshot here, so both see the same comments and the same open-gap
+ * count (GRILL-SUBLOOP-SIMPLICITY-REVIEW). Pure.
+ *
+ * @param {{body?: string, comments?: Array, bodyLastEditedAt?: string|null, commentsTruncated?: boolean, surface?: string, resolveLinkedDoc?: (path: string) => boolean}} input
+ */
+export function buildGrillFactsSnapshot({ body = "", comments = [], bodyLastEditedAt = null, commentsTruncated = false, surface = "issue", resolveLinkedDoc }: { body?: string; comments?: unknown[]; bodyLastEditedAt?: string | null; commentsTruncated?: boolean; surface?: string; resolveLinkedDoc?: (path: string) => boolean } = {}) {
+  const provenance = detectGrillProvenance(comments);
+  const review = readSimplicityReview(comments);
+  return normalizeGrillSnapshot({
+    loaded: true,
+    detectRan: true,
+    surface,
+    openGapCount: detectIssueRefinementArtifact({ body, resolveLinkedDoc }).finding ? 1 : 0,
+    unresolvedGapCount: 0,
+    provenanceRecorded: provenance.provenanceRecorded,
+    provenanceBypass: provenance.bypass,
+    simplestDesign: Boolean(extractSection(stripFencedCode(body), "Simplest design")),
+    simplicityReview: review.reason === null,
+    simplicityReviewFinding: review.reason === null ? null : review,
+    // `comments` is `unknown[]` here. detectSpecChangedSinceGrill checks each comment.
+    specChangedSinceGrill: detectSpecChangedSinceGrill({ comments, bodyLastEditedAt, commentsTruncated } as unknown as Parameters<typeof detectSpecChangedSinceGrill>[0]),
+  });
+}
 
 const PROVENANCE_MISSING_NEXT_ACTION =
   "Run the semantic gap pass on the loaded spec, then post the \"🔬 Grill / refinement results\" comment recording the outcome — including a zero-gap pass, which states that no gaps were found";

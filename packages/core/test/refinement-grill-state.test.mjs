@@ -12,7 +12,7 @@ import {
   interpretRefinementGrillState,
   normalizeGrillSnapshot,
 } from "@dev-loops/core/loop/refinement-grill-state";
-import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/refinement-grill-state";
 
 const RESULTS_TITLE = "🔬 Grill / refinement results";
 

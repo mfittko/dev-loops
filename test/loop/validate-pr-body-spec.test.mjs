@@ -110,7 +110,7 @@ test("runCli --input fails closed (exit 1) when the body is missing the DoD", as
   assert.ok(parsed.errors.some((e) => e.code === "missing_definition_of_done"));
 });
 
-test("runCli --input fails closed (exit 1) when the body has no Closes/Fixes/Resolves reference", async () => {
+test("runCli --input fails closed (exit 1) when the body has no closing keyword with a bare #N outside code", async () => {
   const { code, parsed } = await runInput(COMPLETE_BODY.replace("Closes #123\n\n", ""));
   assert.equal(code, 1);
   assert.equal(parsed.ok, false);

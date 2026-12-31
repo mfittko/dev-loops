@@ -6,8 +6,8 @@ import {
   fetchSpecChangeFacts,
   interpretRefinementGrillState,
   normalizeGrillSnapshot,
+  buildGrillFactsSnapshot,
 } from "@dev-loops/core/loop/refinement-grill-state";
-import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { repoLinkedDocResolver } from "./detect-issue-refinement-artifact.mts";

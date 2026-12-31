@@ -15,7 +15,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { viewIssue } from "@dev-loops/core/github/issue-ops";
 import { readPrGateFacts, viewPr } from "@dev-loops/core/github/pr-reads";
 import { readReviewRequests } from "@dev-loops/core/github/ci-reads";
-import { extractLoneRefsIssue, extractSliceRef } from "@dev-loops/core/github/closing-ref-guard";
+import { extractClosingIssueNumbers, extractSliceRef } from "@dev-loops/core/github/issue-references";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { buildSnapshotFromPrFacts, interpretLoopState, isCopilotRoundCapReached, reopenRoundCapCycle, STATE, summarizeLoopInterpretation } from "@dev-loops/core/loop/copilot-loop-state";
 import { evaluateEarlySurface } from "./early-surface-checks.mts";
@@ -535,7 +535,7 @@ export function deriveUiDesignerReviewExempt({
 // Ordered, de-duplicated list of ALL closing-referenced issue numbers for a PR.
 // Umbrella PRs legitimately close multiple issues, so the refinement guard
 // resolves against every one of them, not just a unique single ref. Falls back to
-// the Closes/Fixes/Resolves body keywords, then to a `Refs #N [slice: <id>]` line.
+// the body's closing keywords (bare `#N` only, so another repository's number never resolves here), then to a `Refs #N [slice: <id>]` line.
 export function resolveLinkedIssuesFromPr(prData: Json) {
   if (!prData || typeof prData !== "object") return [];
   const dedupe = (nums: number[]) => {
@@ -556,14 +556,11 @@ export function resolveLinkedIssuesFromPr(prData: Json) {
   }
   const body = typeof prData.body === "string" ? prData.body : "";
   if (body.length === 0) return [];
+  const closingFromBody = extractClosingIssueNumbers(body, { bareOnly: true });
+  if (closingFromBody.length > 0) return closingFromBody;
   // A Refs slice body with no real closing reference (code-span quotes do not count) resolves its slice issue, like the PR-body checks.
   const slice = extractSliceRef(body);
-  const loneRefsIssue = extractLoneRefsIssue(body);
-  if (loneRefsIssue !== null) return dedupe([loneRefsIssue]);
-  const matches = body.match(/(?:closes|fixes|resolves)\s+#(\d+)/gi) || [];
-  const closingFromBody = dedupe(matches.map((m: string) => Number((/(\d+)/.exec(m) || [])[1])));
-  if (closingFromBody.length > 0) return closingFromBody;
-  return slice?.keyword === "Refs" ? dedupe([slice.issue]) : [];
+  return slice?.keyword === "Refs" ? [slice.issue] : [];
 }
 
 // The digest the spec source has now: the single linked issue body when it holds a formal spec, else the PR description (its copy of the issue rows goes stale). Empty when the issue was not read or several are linked, so a pending human decision stays open.
@@ -604,7 +601,8 @@ async function fetchIssueBody({ repo, issue }: Json, { env = process.env } = {})
 // handoff-envelope.mts's CANONICAL_SPEC_SOURCE (phase_doc|pr_body): same field
 // name, different object, different value space — never conflate the two.
 async function resolveNoIssueRefinementArtifact(body: string, expectedIssue: number | null) {
-  const { detectIssueRefinementArtifact, validatePrBodySpec } = await import("@dev-loops/core/loop/issue-refinement-artifact");
+  const { detectIssueRefinementArtifact } = await import("@dev-loops/core/loop/issue-refinement-artifact");
+  const { validatePrBodySpec } = await import("@dev-loops/core/loop/pr-body-spec");
   const planDocMatch = PLAN_FILE_PROMOTION_DOC_PATH_PATTERN.exec(body);
   if (planDocMatch) {
     const planDocPath = planDocMatch[1].trim();
@@ -679,7 +677,7 @@ async function resolveNoIssueRefinementArtifact(body: string, expectedIssue: num
   }
   const reason = Number.isInteger(expectedIssue)
     ? `PR body fails the tracker-backed spec-of-record validation for expected issue #${expectedIssue} (validate-pr-body-spec: ${specResult.errors.map((e) => e.code).join(", ")}).`
-    : `No usable spec: the PR closes no resolvable same-repo issue (no Closes/Fixes/Resolves #n reference and no \`Refs #<n> [slice: <id>]\` line) and names no promoted plan doc, and the PR body fails the issue-less lightweight spec-of-record validation (validate-pr-body-spec --no-issue: ${specResult.errors.map((e) => e.code).join(", ")}). Recovery: add the slice line \`Refs #<n> [slice: <id>]\`, or use \`Closes #<n>\`.`;
+    : `No usable spec: the PR closes no resolvable same-repo issue (no closing keyword with a bare #n was found outside code, and no \`Refs #<n> [slice: <id>]\` line) and names no promoted plan doc, and the PR body fails the issue-less lightweight spec-of-record validation (validate-pr-body-spec --no-issue: ${specResult.errors.map((e) => e.code).join(", ")}). Recovery: add the slice line \`Refs #<n> [slice: <id>]\`, or use \`Closes #<n>\`.`;
   return {
     status: "missing",
     linkedIssue: null,
@@ -754,7 +752,7 @@ export async function loadRefinementArtifact({ repo, prData, prDraft, prClosed, 
       status: "unknown",
       linkedIssue: null,
       linkedIssues: [],
-      reason: "No deterministically resolvable linked issue (no closingIssuesReferences and no Closes/Fixes/Resolves #n reference in body).",
+      reason: "No deterministically resolvable linked issue (no closingIssuesReferences and no closing keyword with a bare #n was found outside code in the body).",
     };
   }
   const scopeLabel = linkedIssues.map((n) => `#${n}`).join(", ");
@@ -790,7 +788,7 @@ export async function loadRefinementArtifact({ repo, prData, prDraft, prClosed, 
     // already in hand, so this block must not be hostage to a linked-issue
     // fetch failure ("cannot verify what it cannot read" covers the
     // spec-of-record check, not this one).
-    const { extractPrBodyUncheckedChecklistItems } = await import("@dev-loops/core/loop/issue-refinement-artifact");
+    const { extractPrBodyUncheckedChecklistItems } = await import("@dev-loops/core/loop/pr-body-spec");
     const prBody = typeof prData?.body === "string" ? prData.body : "";
     const prBodyUnchecked = extractPrBodyUncheckedChecklistItems({ body: prBody });
     const prBodyUncheckedFields = {

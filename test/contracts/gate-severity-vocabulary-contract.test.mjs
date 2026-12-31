@@ -13,7 +13,7 @@ import { test } from "bun:test";
 import { LEGACY_SEVERITY_ALIASES, NON_DEFECT_SEVERITIES, SEVERITY_ORDER } from "@dev-loops/core/loop/gate-fanin";
 import { BLOCKING_SEVERITY_SPELLINGS } from "@dev-loops/core/config";
 import { VALID_DISPOSITIONS } from "../../scripts/github/write-gate-findings-log.mts";
-import { parseMarkdownSections } from "../../packages/core/src/loop/issue-refinement-artifact.mts";
+import { parseMarkdownSections } from "../../packages/core/src/loop/markdown-sections.mts";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 

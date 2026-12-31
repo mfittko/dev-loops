@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { parseEditPrCliArgs, editPr as editPrRaw, runCli as runCliRaw } from "../../scripts/github/edit-pr.mts";
-import { checklistLineScopes } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { checklistLineScopes } from "@dev-loops/core/loop/pr-body-spec";
 import { tickVerifiedCheckboxes } from "../../scripts/github/tick-verified-checkboxes.mts";
 import { BRIDGE_IMPORT, captureStream, exitCodeOf, makeGhStub } from "../_helpers.mjs";
 

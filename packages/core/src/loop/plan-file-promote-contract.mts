@@ -23,7 +23,7 @@
  * produces).
  */
 
-import { CLOSING_ISSUE_REFERENCE_PATTERN } from "./issue-refinement-artifact.mts";
+import { CLOSING_ISSUE_REFERENCE_PATTERN } from "../github/issue-references.mts";
 import {
   evaluatePlanFileIntakeState,
   PLAN_FILE_INTAKE_STATE,

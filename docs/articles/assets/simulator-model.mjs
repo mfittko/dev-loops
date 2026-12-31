@@ -378,11 +378,11 @@ export function createModel() {
     ],
     edges:[["L0","L1",""],["L1","L2",""],["L2","L3",""],["L3","L3","check fails",{l:1,side:"l"}],["L3","L4","green"],["L4","L5",""],["L5","L6",""],["L6","L7","clean"],["L7","L7","findings",{l:1,side:"r"}],["L7","L8","push"],["L8","ret_pr","tracker-backed",{c:1}],["L8","ret_merge","phase doc",{c:1,h:1,ox:0,oy:-4}],["L8","ret_await","unauthorized",{c:1}]]},
 
-  light:{name:"lightweight PR body", desc:"On the lightweight path the PR body is the spec of record (canonicalSpecSource pr_body). Source: artifact-authority-contract.md \"Lightweight\"; validate-pr-body-spec.mjs.", vb:[500,390], w:190, cw:250, rh:70, x0:20, y0:30,
+  light:{name:"lightweight PR body", desc:"On the lightweight path the PR body is the spec of record (canonicalSpecSource pr_body). Source: artifact-authority-contract.md \"Lightweight\"; validate-pr-body-spec.mts.", vb:[500,390], w:190, cw:250, rh:70, x0:20, y0:30,
     nodes:[
       ["lw_entry","entry","--lightweight [--issue n]",0,0,{a:"code",src:"resolve-dev-loop-startup.mjs",L:["contract","--lightweight cannot combine with --plan-file, --pr, --input or --spike."]}],
       ["lw_elig","eligibility","issue-less only",0,1,{k:"gate",a:"code",src:"resolveIssuelessLightweightEligibility",L:["budget","Alone, --lightweight needs light mode on and a diff within maxFiles and maxLines, unless issueless is true."]}],
-      ["lw_body","body check","validatePrBodySpec",0,2,{k:"gate",a:"code",src:"issue-refinement-artifact.mjs; scripts/loop/validate-pr-body-spec.mjs; ARTIFACT-LIGHTWEIGHT-BODY-INVARIANTS",L:["evidence","The body needs Objective, In scope, Explicit non-goals, Open questions, AC and DoD as checkboxes. The same check runs at create-pr, ready-for-review and pre-pr-ready-gate."]}],
+      ["lw_body","body check","validatePrBodySpec",0,2,{k:"gate",a:"code",src:"pr-body-spec.mts; scripts/loop/validate-pr-body-spec.mts; ARTIFACT-LIGHTWEIGHT-BODY-INVARIANTS",L:["evidence","The body needs Objective, In scope, Explicit non-goals, Open questions, AC and DoD as checkboxes. The same check runs at create-pr, ready-for-review and pre-pr-ready-gate."]}],
       ["lw_close","Closes rule","required when issue-backed",0,3,{k:"gate",a:"code",src:"ARTIFACT-LIGHTWEIGHT-BODY-INVARIANTS",L:["contract","Closes #N is required when issue-backed and must be absent when issue-less."]}],
       ["lw_board","board","issue-less: auto-enqueue",0,4,{a:"code",src:"create-pr.mjs",L:["facts","With no closing reference the PR is added to the board. A failure here is non-fatal."]}],
       ["lw_refuse","refused","code from the validator",1,2,{k:"ret exit"}],

@@ -2,7 +2,8 @@
  * The guarded PR body write of edit-pr.mjs and the deferral release, and the body guard that edit-issue.mjs shares.
  */
 import { resolveBodyOrFile, runChild } from "../_cli-primitives.mts";
-import { CHECKBOX_ROW_RE, checklistLineScopes, detectGrillEmbedHeading } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { detectGrillEmbedHeading } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { CHECKBOX_ROW_RE, checklistLineScopes } from "@dev-loops/core/loop/pr-body-spec";
 import {
   detectClosingKeyword,
   resolveExpectedIssueFromPrContext,

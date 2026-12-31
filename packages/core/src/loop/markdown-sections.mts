@@ -1,6 +1,8 @@
 /**
- * Shared `## <heading>` markdown-section helpers. A "section" is an H2
- * heading line and everything up to (but not including) the next H2.
+ * Shared markdown-section helpers. Two readers stay separate because they differ
+ * in heading level and fences: `extractSection` and its siblings read one
+ * `## <heading>` section (up to the next H2), and `parseMarkdownSections` reads
+ * every heading level and skips headings inside fenced code.
  */
 
 /** Build the case-insensitive, multiline `^## <heading>$` matcher shared by
@@ -50,8 +52,8 @@ type Fence = { char: string; len: number } | null;
  *
  * CommonMark: an N-marker fence (``` or ~~~) closes only on a line of >= N
  * markers of the SAME char with no info string. This is the single source of
- * truth for the fence readers in this module and in
- * issue-refinement-artifact.mts, so their anti-spoof layers cannot drift.
+ * truth for the fence readers in this module, issue-refinement-artifact.mts
+ * and pr-body-spec.mts, so their anti-spoof layers cannot drift.
  */
 export function stepFence(fence: Fence, line: string): { fence: Fence; insideFence: boolean } {
   const openMatch = /^\s*(`{3,}|~{3,})/u.exec(line);
@@ -85,4 +87,118 @@ export function unfencedLines(lines: string[]): string[] {
 /** Drop fenced code blocks, so a quoted heading never counts as a section. */
 export function stripFencedCode(body: string): string {
   return unfencedLines(body.split(/\r?\n/)).join("\n");
+}
+
+/** One heading of any level and the lines up to the next heading. */
+export interface Section {
+  level: number;
+  name: string;
+  line: number;
+  bodyLines: string[];
+}
+
+/**
+ * Normalize a heading name before section-pattern matching. Strip
+ * harmless decoration once, at the parse boundary, so decorated canonical
+ * headings (`## **Acceptance criteria**`, `## Acceptance criteria:`) still
+ * match their pattern family instead of silently disarming the AC/DoD reads.
+ * Exact-vs-alias precedence stays intact: a normalized `Acceptance criteria`
+ * still matches the exact pattern, a decorated alias still matches its alias
+ * family. Strips surrounding emphasis/backtick runs (bold and single-char
+ * italic), trailing `:`, closing ATX `#`, and surrounding whitespace.
+ * NOT touched: interior text, and leading `#` (never reaches `match[2]`).
+ */
+export function normalizeHeadingName(name: string) {
+  if (typeof name !== "string") return name;
+  return name
+    // trailing decoration first: closing `##` ATX-style, colons, whitespace
+    .replace(/\s*:*\s*$/u, "")
+    .replace(/\s*#+\s*$/u, "")
+    // surrounding emphasis/backtick runs (any length, must pair; a run may be
+    // single-char italic `*`/`_` as well as bold `**`/`__`)
+    .replace(/^[*_`]+/u, "")
+    .replace(/[*_`]+$/u, "")
+    .trim();
+}
+
+/**
+ * Flatten a section into a body string that extends past `###` sub-headings
+ * by joining the section and every following DEEPER-level section up to the
+ * next same-or-shallower heading, so nested checklist items stay visible to
+ * consumers that must see ALL of a canonical section's boxes. The optional
+ * `skip(index)` predicate drops a matching deeper section and its deeper
+ * descendants; the walk then continues.
+ */
+export function flattenSectionDeep(sections: Section[], startIndex: number, skip: (index: number) => boolean = () => false) {
+  const start = sections[startIndex];
+  // Anti-spoof: the raw sub-heading NAME is NEVER re-injected into the text the
+  // checklist parser re-parses. A fence-opening name (`### ``` `) would corrupt
+  // fence state and eat real boxes (fail-open); a checkbox-shaped name
+  // (`### - [ ] fake`) would count as a phantom unchecked item (fail-closed).
+  // Only already-classified bodyLines are joined; real boxes under sub-headings
+  // stay visible because their bodyLines still join normally.
+  const parts = [start.bodyLines.join("\n")];
+  let skipLevel = Infinity;
+  for (let i = startIndex + 1; i < sections.length; i += 1) {
+    const { level } = sections[i];
+    if (level <= start.level) break;
+    if (level <= skipLevel) skipLevel = skip(i) ? level : Infinity;
+    if (skipLevel !== Infinity) continue;
+    parts.push(sections[i].bodyLines.join("\n"));
+  }
+  return parts.join("\n");
+}
+
+/**
+ * Extract `## ...` heading boundaries from a Markdown body.
+ * Returns a sorted array of { level, name, bodyLines } records.
+ *
+ * Headings inside a fenced code span (``` or ~~~) are NOT treated as headings —
+ * otherwise a body could spoof the refinement/spec gate with real-looking
+ * headings that carry no real spec (gate integrity).
+ */
+export function parseMarkdownSections(body: unknown): Section[] {
+  if (typeof body !== "string" || body.length === 0) {
+    return [];
+  }
+
+  const lines = body.split(/\r?\n/u);
+  const sections: Section[] = [];
+  let current: Section | null = null;
+  let fence = null;
+
+  for (const [index, line] of lines.entries()) {
+    const step = stepFence(fence, line);
+    fence = step.fence;
+    if (step.insideFence) {
+      if (current) current.bodyLines.push(line);
+      continue;
+    }
+    const match = /^(#{1,6})\s+(.+?)\s*$/u.exec(line);
+    if (match) {
+      if (current) {
+        sections.push(current);
+      }
+      current = {
+        level: match[1].length,
+        // Normalize the captured name so decorated canonical headings
+        // (`## **Acceptance criteria**`) match the section patterns. The raw
+        // form is never re-parsed as body text, so it is not retained.
+        name: normalizeHeadingName(match[2]),
+        // 0-based heading line; the body is the next bodyLines.length lines.
+        line: index,
+        bodyLines: [],
+      };
+      continue;
+    }
+    if (current) {
+      current.bodyLines.push(line);
+    }
+  }
+
+  if (current) {
+    sections.push(current);
+  }
+
+  return sections;
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "bun:test";
 
-import { extractClosingIssueNumbers } from "../src/loop/issue-refinement-artifact.mts";
+import { extractClosingIssueNumbers } from "../src/github/issue-references.mts";
 import {
   PLAN_FILE_PROMOTE_ACTION,
   PLAN_FILE_PR_FRONT_MATTER_KEY,
