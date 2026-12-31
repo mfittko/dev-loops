@@ -431,7 +431,7 @@ recorded as `partial`, with the files left in the audit dir listed in `stillInAu
 
 The next round at a later head then has no prior log. `emit-fanout-dispatch.mjs` ignores every valid findings log for that PR and gate
 whose recorded `loggedAt` (file mtime when absent) is at or before the latest non-`rolled_back` `quarantinedAt` there. `resolve-angle-carry-forward.mjs` refuses a `--prev-head` log that old with a fresh fallback plan, so every angle dispatches fresh and nothing carries. A log
-written after the quarantine counts normally. `resolve-angle-carry-forward.mjs` records the same fresh fallback plan for a `--prev-head` whose log a matching quarantine record moved; an unaudited missing log stays an operational failure. `emit-fanout-dispatch.mjs` refuses a gate-context that carries angles but was built at or before the latest quarantine, so the context is rebuilt with every angle fresh.
+written after the quarantine counts normally. `resolve-angle-carry-forward.mjs` records the same fresh fallback plan for a `--prev-head` whose log a matching quarantine record moved, and for a `--prev-head` that has only a retained closed `.round-<n>.json` log (see [Carry-forward](gate-review-sub-loop-contract.md#angle-carry-forward-fail-closed)). Any other unaudited missing log stays an operational failure. `emit-fanout-dispatch.mjs` refuses a gate-context that carries angles but was built at or before the latest quarantine, so the context is rebuilt with every angle fresh.
 
 A log that passes
 integrity is refused with the typed code `quarantine_refused_log_valid` and nothing moves, so quarantine

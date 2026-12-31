@@ -251,6 +251,60 @@ test("a clean inline prior round with the resolver's fallback plan emits the ful
   });
 });
 
+// The state a stop leaves between the retirement of head A's log and the first write of the new round: an older live log and head A's retained log.
+test("a retired prior-head log gives a fallback plan that emits every unit, with no findings-log change", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const contextDir = await seedBundle(repoRoot);
+    const findingsDir = path.join(repoRoot, "tmp", "gate-findings", "o-r", "pr-7");
+    await mkdir(findingsDir, { recursive: true });
+    const older = "d".repeat(40);
+    const prior = "a".repeat(40);
+    const log = { repo: REPO, pr: Number(PR), gate: GATE, verdict: "clean", findings: [] };
+    await writeSealed(path.join(findingsDir, `${GATE}-${older}.json`), JSON.stringify({ ...log, headSha: older, loggedAt: "2026-01-01T00:00:00Z" }));
+    await writeSealed(path.join(findingsDir, `${GATE}-${prior}.round-1.json`), JSON.stringify({ ...log, headSha: prior, loggedAt: "2026-01-02T00:00:00Z" }));
+    const snapshot = async () => Promise.all((await readdir(findingsDir)).sort().map(async (name) => [name, await readFile(path.join(findingsDir, name), "utf8")]));
+    const before = await snapshot();
+
+    const resolved = spawnSync("node", [path.resolve("scripts/github/resolve-angle-carry-forward.mjs"), "--repo", REPO, "--pr", PR, "--gate", GATE, "--prev-head", prior, "--head-sha", HEAD_SHA, "--tmp-root", "tmp"], { encoding: "utf8", cwd: repoRoot });
+    assert.equal(resolved.status, 1, resolved.stderr);
+    const emitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
+    const angles = JSON.parse(emitted.stdout).units.flatMap((unit) => unit.angles).sort();
+    assert.deepEqual(angles, FANOUT.groups.flatMap((group) => group.angles).sort());
+    assert.ok(await readFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.emit-plan.json`), "utf8"));
+    assert.deepEqual(await snapshot(), before);
+  });
+});
+
+test("listPriorFindingsLogHeads counts a retained log of another head and never the current head", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const findingsDir = path.join(repoRoot, "tmp", "gate-findings", "o-r", "pr-7");
+    await mkdir(findingsDir, { recursive: true });
+    const prior = "a".repeat(40);
+    await writeSealed(path.join(findingsDir, `${GATE}-${prior}.round-1.json`), JSON.stringify({ headSha: prior, repo: REPO, pr: Number(PR), gate: GATE, verdict: "clean" }));
+    const list = async (headSha) => [...await listPriorFindingsLogHeads({ repo: REPO, pr: PR, gate: GATE, headSha, tmpRoot: path.join(repoRoot, "tmp") })];
+    assert.deepEqual(await list(HEAD_SHA), [prior]);
+    assert.deepEqual(await list(prior), []);
+  });
+});
+
+test("the emitter stops on a changed retained log when it is the only prior ledger", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const contextDir = await seedBundle(repoRoot);
+    const findingsDir = path.join(repoRoot, "tmp", "gate-findings", "o-r", "pr-7");
+    await mkdir(findingsDir, { recursive: true });
+    const prior = "a".repeat(40);
+    const retained = path.join(findingsDir, `${GATE}-${prior}.round-1.json`);
+    const log = { headSha: prior, repo: REPO, pr: Number(PR), gate: GATE, verdict: "clean" };
+    await writeSealed(retained, JSON.stringify(log));
+    await writeFile(retained, JSON.stringify({ ...log, verdict: "findings_present" }), "utf8");
+    const refused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    assert.notEqual(refused.status, 0);
+    assert.ok((refused.stdout + refused.stderr).includes(OUT_OF_BAND_WRITE), refused.stdout + refused.stderr);
+    await assert.rejects(() => readFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.emit-plan.json`), "utf8"));
+  });
+});
+
 test("the carry-plan refusal fails on a retained prior ledger that fails its seal and names no --prev-head", async () => {
   await withTmpDir(async (repoRoot) => {
     await seedBundle(repoRoot);
