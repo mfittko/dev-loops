@@ -1883,8 +1883,9 @@ function evaluatePrGateCoordinationCore(input = {}) {
   // GATE-EXEC-THREAD-DISPOSITION: every open thread is a judge-act gate thread from an earlier round with a PR commit after it (a base merge alone does not count), so a fix pass or a rebase already ran; the fixed-act close needs a newer round's ledger, so the round itself is next.
   // GATE-EXEC-OPERATOR-FOCUS: the poster found every open thread to be a gate thread of an operator-deferred or operator-rejected fingerprint, which the clean post resolves.
   // A gate:full invalidation withholds the clean post, so the all-closed act list admits the full round while its gate threads are still open.
+  // A mixed list's body-only rerun comes before the clean post that resolves the operator-closed threads, so they do not block it.
   const operatorClosedOnly = input.operatorClosedGateThreadsOnly === true
-    || (invalidated.includes("pre_approval_gate") && actList?.deferredAll === true && actListHeadBound && gateThreadsOnly && input.unresolvedUndeferredGateThreadCount === 0);
+    || ((bodyOnlyRetire || (invalidated.includes("pre_approval_gate") && actList?.deferredAll === true && actListHeadBound)) && gateThreadsOnly && input.unresolvedUndeferredGateThreadCount === 0);
   if (effectiveLifecycleState === STATE.UNRESOLVED_FEEDBACK_PRESENT && (input.staleGateRoundThreadsOnly === true || operatorClosedOnly)) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
     pushUnique(forbiddenActions, [

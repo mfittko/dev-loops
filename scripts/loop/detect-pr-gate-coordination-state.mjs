@@ -107,6 +107,8 @@ Optional:
                   Operator decision file (GATE-EXEC-OPERATOR-FOCUS, items with
                   fingerprint and decision): a decision on every act item of
                   the latest judged round clears a cap brake stop.
+                  Deferred and rejected items also select the body-only
+                  rerun after a PR-body edit (GATE-EXEC-BODY-ONLY-RERUN).
   --designer-review-evidence <path>
                   Path to the designer/vision loop's recorded evidence JSON
                   (the existing outcome + artifact bundle, no new schema).
