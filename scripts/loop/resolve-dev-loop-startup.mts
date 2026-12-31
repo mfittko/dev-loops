@@ -1754,6 +1754,7 @@ async function operate(options: Args, context: CommandContext & Seams): Promise<
   // no-strategy route, an ownership-exempt strategy and the read-only bypass start no lane).
   const boardRoot = shouldRunStartupReconcile(options) ? resolveBoardRoot(sessionCwd) : null;
   const startedStrategy = result.bundleKind !== "needs_reconcile" && result.selectedStrategy !== "none" && ownershipGateAppliesToStrategy(result.selectedStrategy!);
+  // A broken file skips the best-effort claim without a line: the startup config load above reports it.
   const boardEnabled = boardRoot !== null && loadBoardConfig(boardRoot).enabled === true;
   if (boardEnabled && startedStrategy && !ownershipGateBypassed(adapter.getEnv())) {
     const target = input?.currentState?.target;

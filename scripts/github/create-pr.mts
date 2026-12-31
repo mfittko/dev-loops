@@ -311,6 +311,7 @@ export async function enqueueBoardItem({ repo, itemNumber, column, cwd: start, e
   if (!repo) return { enqueued: false, reason: "repo-not-specified" };
   if (!Number.isInteger(itemNumber) || itemNumber < 1) return { enqueued: false, reason: "item-number-not-parsed" };
   const cwd = resolveRepoRoot(start);
+  // A broken file reads as no board here: each caller loads the settings first and refuses it.
   const settings = resolveSettings(cwd);
   if (!settings?.project && !settings?.title) {
     return { enqueued: false, reason: "no-board-configured" };

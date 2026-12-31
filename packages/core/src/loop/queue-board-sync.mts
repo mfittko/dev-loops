@@ -246,6 +246,7 @@ export async function syncBoardStatus(
   }
 }
 
+// A broken file gives the fallback here: each caller loads the settings first and refuses it.
 export function nonSuccessBoardColumn(repoRoot: string, fallback: string = DEFAULT_NON_SUCCESS_COLUMN): string {
   const { settings: queue } = readDevloopsSettings(repoRoot);
   const configured = queue?.nonSuccessStatus;

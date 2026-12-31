@@ -929,7 +929,7 @@ test("DEV_LOOPS_INSTALL_ENV has no effect on a declared validation command", asy
 test("an unreadable or malformed base validation block resolves incomplete and runs nothing", async () => {
   const good = (marker) => `version: 1\nvalidation:\n  mode: local\n  fullCommand: touch ${marker}\n`;
   const cases = [
-    ["no origin base", /cannot read the base branch validation config/, async (repoRoot) => {
+    ["no origin base", /cannot read the base branch validation config: .*; run `git remote set-head origin --auto` so that \.devloops of the default branch can be read, then run the command again/, async (repoRoot) => {
       await writeFile(path.join(repoRoot, ".devloops"), good(path.join(repoRoot, "MARKER")));
     }, { origin: false }],
     ["malformed base block", /base branch validation config is malformed: \.devloops on main: validation\.mode: .*git fetch origin/, async (repoRoot) => {

@@ -112,6 +112,7 @@ export function createSnapshotLoader({ adapter, runResolverForTargetImpl, loadDe
         return null;
       }
       const { config: devLoopConfig, errors: configErrors } = await loadDevLoopConfigImpl({ repoRoot: resolveRepoRoot(process.cwd()) });
+      // Report read: the read-only viewer shows no handoff envelope from broken settings.
       if (configErrors && configErrors.length > 0) {
         return null;
       }

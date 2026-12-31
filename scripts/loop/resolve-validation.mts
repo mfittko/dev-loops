@@ -130,8 +130,12 @@ const validationIssues = (error: { issues: { path: PropertyKey[]; message: strin
 export function readBaseValidation(repoRoot: string) {
   const base = readDefaultBranchConfig({ repoRoot });
   if (!base.ok && !base.noConfigFile) {
-    const repair = base.state === "malformed" ? `; fix the file on ${base.defaultBranch}, run \`git fetch origin\`, then run the command again` : "";
-    return { reason: `cannot read the base branch validation config: ${base.detail}${repair}`, state: base.state };
+    const unread = "so that .devloops of the default branch can be read";
+    const repair = base.state === "malformed" ? `fix the file on ${base.defaultBranch}, run \`git fetch origin\``
+      : base.state === "default_branch_unresolved" ? `run \`git remote set-head origin --auto\` ${unread}`
+        : base.state === "fetch_failed" ? `make \`git fetch origin ${base.defaultBranch}\` succeed ${unread}`
+          : `run \`git fetch origin\` ${unread}`;
+    return { reason: `cannot read the base branch validation config: ${base.detail}; ${repair}, then run the command again`, state: base.state };
   }
   const parsed = ValidationConfig.optional().safeParse(base.ok ? (base.parsed as { validation?: unknown }).validation : undefined);
   if (!parsed.success) {
