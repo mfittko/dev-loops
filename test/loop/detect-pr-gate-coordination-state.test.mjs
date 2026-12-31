@@ -36,7 +36,7 @@ import { decideCapRound } from "../../packages/core/src/loop/review-round-cap.mt
 import { forecastWlocs } from "@dev-loops/core/loop/size-forecast";
 import { buildPlanFilePromotionMarker, buildPromotionPrBody } from "@dev-loops/core/loop/plan-file-promote-contract";
 import { pullReceiptPath, templateReceiptPath, workOrderDigest } from "../../scripts/github/_work-order-protocol.mts";
-import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { sha256Hex } from "@dev-loops/core/loop/sha256";
 import { specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { writeFixerDelivery } from "../_fixer-delivery.mjs";

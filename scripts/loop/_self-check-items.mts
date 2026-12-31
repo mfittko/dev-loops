@@ -3,7 +3,7 @@ import { CATEGORY_ANGLE_MAP, resolveGateConfig } from "@dev-loops/core/config";
 import { resolveGateAngleContract } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { WorkOrderRefusal } from "../github/_work-order-protocol.mts";
 import { captureDiffFromBase, resolveBaseBranch } from "../lib/git-delta.mts";
-import { readSizeOutcome, resolveHeadAngles } from "../github/write-gate-context.mts";
+import { readSizeOutcome, resolveHeadAngles } from "../github/_gate-angles.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import { LIFECYCLE_GATES, LIFECYCLE_SETTINGS_KEYS } from "@dev-loops/core/loop/gates";
 

@@ -1,0 +1,1 @@
+- The angle resolution of a head now has its own module; no other command loads the gate context writer (#4623)

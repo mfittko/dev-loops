@@ -58,7 +58,7 @@ import {
   readFullLabel,
   readSizeOutcome,
   resolveHeadAngles,
-} from "./write-gate-context.mts";
+} from "./_gate-angles.mts";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
 
 const USAGE = `Usage: resolve-angle-carry-forward.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate> --prev-head <sha> --head-sha <sha> [--tmp-root <path>] [--rerun-angle <angle>]...

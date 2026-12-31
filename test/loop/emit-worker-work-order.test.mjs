@@ -7,7 +7,7 @@ import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { addLocalOrigin, initGitFixture, runGitFixture, runNode, withTempDir, writeGhStub } from "../_helpers.mjs";
 import { materializationHash, pullReceiptPath, pullWorkOrder, templateReceiptPath, WORK_ORDER_ROLES } from "../../scripts/github/_work-order-protocol.mts";
 import { captureDiffFromBase } from "../../scripts/lib/git-delta.mts";
-import { readSizeOutcome, resolveHeadAngles } from "../../scripts/github/write-gate-context.mts";
+import { readSizeOutcome, resolveHeadAngles } from "../../scripts/github/_gate-angles.mts";
 import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mts";
 import { resolveImplementationAngles } from "../../scripts/loop/_self-check-items.mts";
 import { lintSpec } from "../../scripts/loop/spec-lint.mts";

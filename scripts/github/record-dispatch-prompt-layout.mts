@@ -1,7 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { GATE_NAMES } from "./_gate-names.mts";
-import { DISPATCH_PROMPT_LEADING_CAP_BYTES, sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { DISPATCH_PROMPT_LEADING_CAP_BYTES } from "@dev-loops/core/loop/review-dispatch-plan";
+import { sha256Hex } from "@dev-loops/core/loop/sha256";
 
 // Records the LEADING bytes of a dispatched reviewer's ACTUAL composed prompt
 // (GATE-EXEC-BRIEFING-PREFIX layout) as a fan-in

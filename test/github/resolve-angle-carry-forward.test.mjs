@@ -22,7 +22,8 @@ import { useGhBridge } from "../_helpers.mjs";
 import { buildLogPath, checkProvenanceAngleCoverage, parseProvenanceJson } from "../../scripts/github/write-gate-findings-log.mts";
 import { buildCarryForwardPlanPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { readGateContext } from "../../scripts/github/_gate-context-reader.mts";
-import { main as writeGateContextMain, readFullLabel, unionMustRerunAngles, unionRationale } from "../../scripts/github/write-gate-context.mts";
+import { main as writeGateContextMain, unionMustRerunAngles, unionRationale } from "../../scripts/github/write-gate-context.mts";
+import { readFullLabel } from "../../scripts/github/_gate-angles.mts";
 
 // Scrub inherited global/system git config and any leaked GIT_DIR/GIT_WORK_TREE
 // so host-side commit signing, hooks, templates, or an exported repo pointer

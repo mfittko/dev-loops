@@ -13,7 +13,7 @@ const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), 
 import { checkForCopilotComments, isCopilotReviewObservableViaGraphql, parseRequestCliArgs, performCopilotReviewRequest, runCli } from "../../scripts/github/request-copilot-review.mts";
 import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mts";
 import { pullReceiptPath, templateReceiptPath, workOrderDigest } from "../../scripts/github/_work-order-protocol.mts";
-import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { sha256Hex } from "@dev-loops/core/loop/sha256";
 
 const scriptPath = path.resolve("scripts/github/request-copilot-review.mts");
 // The in-process runCli cases read the trust config of this checkout.
