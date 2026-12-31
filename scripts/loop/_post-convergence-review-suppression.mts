@@ -45,12 +45,15 @@ import { resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.m
 
 const MARKER_FILENAME = "post-convergence-review-suppression.json";
 
-export function buildSuppressionMarkerPath(repo, pr, { checkpointDir, repoRoot } = {}) {
+type Json = any; // parsed JSON: a marker file
+type Identity = { repo: string; pr: number | string };
+
+export function buildSuppressionMarkerPath(repo: string, pr: number | string, { checkpointDir, repoRoot }: { checkpointDir?: string; repoRoot?: string } = {}) {
   const dir = checkpointDir ?? path.join(repoRoot ?? resolveRepoRoot(process.cwd()), buildDefaultCheckpointDir(repo, pr));
   return path.join(dir, MARKER_FILENAME);
 }
 
-function isValidMarker(parsed, { repo, pr }) {
+function isValidMarker(parsed: Json, { repo, pr }: Identity) {
   if (!parsed || typeof parsed !== "object") return false;
   if (typeof parsed.headSha !== "string" || typeof parsed.lastReviewedHeadSha !== "string") return false;
   // Identity check: reject a marker whose own recorded repo/pr doesn't match
@@ -68,16 +71,12 @@ function isValidMarker(parsed, { repo, pr }) {
  * removal. The caller deletes it when the request is still there, and keeps
  * it when the request is gone or not readable.
  *
- * @param {object} params
- * @param {string} params.repo
- * @param {number} params.pr
- * @param {string} params.headSha - the exact current head the withdrawal was proven for
- * @param {string} params.lastReviewedHeadSha - the head of Copilot's last submitted review
- * @param {string} params.reason - the carry-forward classifier's own reason string
- * @param {string|null} [params.operatorReason] - the operator's --reason, if given
+ * `headSha` is the exact current head the withdrawal was proven for, `lastReviewedHeadSha` the head of
+ * Copilot's last submitted review, `reason` the carry-forward classifier's own reason string and
+ * `operatorReason` the operator's --reason, if given.
  */
 export async function writeSuppressionMarker(
-  { repo, pr, headSha, lastReviewedHeadSha, reason, operatorReason = null as string | null },
+  { repo, pr, headSha, lastReviewedHeadSha, reason, operatorReason = null }: Identity & { headSha: string | null; lastReviewedHeadSha: string | null; reason: string; operatorReason?: string | null },
   { checkpointDir }: { checkpointDir?: string } = {},
 ) {
   const filePath = buildSuppressionMarkerPath(repo, pr, { checkpointDir });
@@ -95,7 +94,7 @@ export async function writeSuppressionMarker(
   return { filePath, record };
 }
 
-async function readMarkerAt(filePath, identity, onUnread?: () => void) {
+async function readMarkerAt(filePath: string, identity: Identity, onUnread?: () => void) {
   try {
     const text = await readFile(filePath, "utf8");
     const parsed = parseJsonText(text);
@@ -122,10 +121,8 @@ async function readMarkerAt(filePath, identity, onUnread?: () => void) {
  * that exact head wins over any other valid marker — a stale marker in the
  * first-enumerated checkout must not shadow a fresh head-matching one written
  * elsewhere. Without `headSha`, the first valid marker is returned as before.
- *
- * @returns {Promise<{ repo, pr, headSha, lastReviewedHeadSha, reason, operatorReason, withdrawnAt }|null>}
  */
-export async function readSuppressionMarker({ repo, pr, headSha }, { checkpointDir, onUnread }: { checkpointDir?: string; onUnread?: () => void } = {}) {
+export async function readSuppressionMarker({ repo, pr, headSha }: Identity & { headSha?: string | null }, { checkpointDir, onUnread }: { checkpointDir?: string; onUnread?: () => void } = {}) {
   if (checkpointDir) {
     return readMarkerAt(buildSuppressionMarkerPath(repo, pr, { checkpointDir }), { repo, pr }, onUnread);
   }

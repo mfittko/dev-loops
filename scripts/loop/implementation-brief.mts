@@ -44,11 +44,11 @@ const FILE_LINE_SUFFIX_RE = /:\d+(?::\d+)?$/u;
 const RECORD_TITLE_RE = /^#\s+(?:\d{4,}\.\s*)?(.*\S)\s*$/mu;
 const DEVLOOPS_CONFIG_PATH_SET = new Set(DEVLOOPS_CONFIG_PATHS);
 
-function isMissing(error) {
+function isMissing(error: any) {
   return error?.code === "ENOENT" || error?.code === "ENOTDIR" || error?.code === "ENAMETOOLONG";
 }
 
-function sortedUnique(values) {
+function sortedUnique(values: string[]) {
   return [...new Set(values)].sort();
 }
 
@@ -57,7 +57,7 @@ function sortedUnique(values) {
  * segment can name a file outside `--repo-root`, so it is a usage error rather
  * than an unresolved path.
  */
-function normalizeDeclaredPath(raw) {
+function normalizeDeclaredPath(raw: unknown) {
   const shown = String(raw).trim();
   const value = shown.replace(/\\/gu, "/");
   // Absolute forms are rejected AFTER backslash normalization: a UNC path
@@ -102,8 +102,8 @@ const EXTENSION_RE = /\.[A-Za-z0-9]+$/u;
  * ("docs", "test", "suite") far more often than it is a path, so a token needs
  * a path-shape signal before it is even a candidate; it is then claimed only when
  * it resolves under `--repo-root` with exactly those on-disk entry names. */
-function citedPathCandidates(body) {
-  const candidates = new Set();
+function citedPathCandidates(body: string) {
+  const candidates = new Set<string>();
   for (const [raw] of body.matchAll(PATH_CANDIDATE_RE)) {
     const explicit = raw.startsWith("./");
     // One trailing "/" spells a directory citation the way `--paths` accepts it;
@@ -123,7 +123,7 @@ function citedPathCandidates(body) {
  * still point outside `--repo-root`, so containment is decided on the resolved
  * target, not on the string.
  */
-async function pathKind(repoRoot, rootReal, relPath) {
+async function pathKind(repoRoot: string, rootReal: string, relPath: string) {
   const target = path.join(repoRoot, ...relPath.split("/"));
   const info = await stat(target).catch((error) => {
     if (isMissing(error)) return null;
@@ -146,7 +146,7 @@ async function pathKind(repoRoot, rootReal, relPath) {
  * and the same body and tree stop producing byte-identical output across a macOS
  * and a Linux checkout root.
  */
-async function entryNamesMatch(repoRoot, relPath) {
+async function entryNamesMatch(repoRoot: string, relPath: string) {
   let dir = repoRoot;
   for (const segment of relPath.split("/")) {
     const names = await readdir(dir).catch((error) => {
@@ -159,14 +159,14 @@ async function entryNamesMatch(repoRoot, relPath) {
   return true;
 }
 
-async function readTextOrNull(file) {
+async function readTextOrNull(file: string) {
   return readFile(file, "utf8").catch((error) => {
     if (isMissing(error)) return null;
     throw error;
   });
 }
 
-const matchesAdrTripwire = (relPath) =>
+const matchesAdrTripwire = (relPath: string) =>
   relPath === GATE_CONFIG_PATH || DEVLOOPS_CONFIG_PATH_SET.has(relPath);
 
 const PATH_TOKEN_ESCAPE_RE = /[.*+?^${}()|[\]\\]/gu;
@@ -177,7 +177,7 @@ const PATH_TOKEN_ESCAPE_RE = /[.*+?^${}()|[\]\\]/gu;
  * path (`src/a.mjs.bak` for a touched `src/a.mjs`), so both edges are bounded,
  * and a directory only counts when the text spells it with its trailing slash.
  */
-function namesTouchedPath(text, relPath, kind) {
+function namesTouchedPath(text: string, relPath: string, kind: string | null) {
   const token = kind === "directory" ? `${relPath}/` : relPath;
   const escaped = token.replace(PATH_TOKEN_ESCAPE_RE, "\\$&");
   // Link destinations are excluded from the raw scan: `[f](src/a.mjs)` points
@@ -198,8 +198,8 @@ function namesTouchedPath(text, relPath, kind) {
   return false;
 }
 
-function exportedNames(source) {
-  const names = new Set();
+function exportedNames(source: string) {
+  const names = new Set<string>();
   for (const [, name] of source.matchAll(EXPORT_DECL_RE)) names.add(name);
   for (const [, list] of source.matchAll(EXPORT_LIST_RE)) {
     const cleaned = list.replace(/\/\*[\s\S]*?\*\//gu, " ").replace(/\/\/[^\n]*/gu, " ");
@@ -220,7 +220,7 @@ function exportedNames(source) {
  * leaves the root is read), so two checkouts of one commit agree. GIT_CEILING_DIRECTORIES stops git from
  * discovering an enclosing repository when --repo-root is a nested non-git directory.
  */
-async function trackedSourceFiles(root, rootReal) {
+async function trackedSourceFiles(root: string, rootReal: string) {
   let stdout;
   try {
     const env = { ...gitEnvNoDirOverrides(), GIT_CEILING_DIRECTORIES: path.dirname(rootReal) };
@@ -230,8 +230,8 @@ async function trackedSourceFiles(root, rootReal) {
     return { files: null, error: "git ls-files failed under --repo-root (not a git work tree, or git is unavailable)" };
   }
   // A filesystem error on a tracked entry is a runtime error (exit 2), not a git failure.
-  const files = [];
-  const workflows = [];
+  const files: string[] = [];
+  const workflows: string[] = [];
   for (const file of stdout.split("\0").filter((entry) => SOURCE_FILE_RE.test(entry) || WORKFLOW_FILE_RE.test(entry)).sort()) {
     // An entry counts only when its real path (every path component resolved) is a
     // file inside the root; a gitlink, directory or missing entry is skipped.
@@ -247,7 +247,7 @@ async function trackedSourceFiles(root, rootReal) {
 }
 
 /** Exported names of the tracked source modules beside each touched path and in scripts/lib/. */
-async function helperInventory(root, touchedPaths, resolved, tracked) {
+async function helperInventory(root: string, touchedPaths: string[], resolved: Map<string, string>, tracked: string[] | null) {
   if (tracked === null) return { modules: [], overflowModules: [] };
   const dirs = new Set(["scripts/lib"]);
   for (const relPath of touchedPaths) {
@@ -282,7 +282,7 @@ async function helperInventory(root, touchedPaths, resolved, tracked) {
  * Accepted prefixes, source reader: `./`, `../`, `${ROOT}/` and `${{ ... }}/`; `packages/core/<path>` is rejected.
  * Accepted prefixes, workflow reader: the same, plus directory segments (`trusted/<path>`).
  */
-function namesRepoPath(source, relPath, isWorkflow) {
+function namesRepoPath(source: string, relPath: string, isWorkflow: boolean) {
   const escaped = relPath.replace(PATH_TOKEN_ESCAPE_RE, "\\$&");
   // The token starts at a boundary (not inside a longer name such as `backup.scripts/x.mjs`), after an optional `./`, `../` or `${ROOT}/` prefix.
   // A workflow runs a script from a checkout prefix (`trusted/scripts/x.mjs`), so only workflows accept directory segments before the path.
@@ -292,14 +292,15 @@ function namesRepoPath(source, relPath, isWorkflow) {
 }
 
 /** Tracked files that import (by relative specifier) or name (by repo-relative path, in a source or workflow file) each existing touched source module. */
-async function importersByModule(root, touchedPaths, resolved, tracked, workflows) {
+async function importersByModule(root: string, touchedPaths: string[], resolved: Map<string, string>, tracked: string[] | null, workflows: string[] | undefined) {
   if (tracked === null) return null;
   const targets = touchedPaths.filter((relPath) => resolved.get(relPath) === "file" && SOURCE_FILE_RE.test(relPath));
   if (targets.length === 0) return {};
-  const found = new Map(targets.map((target) => [target, []]));
+  const found = new Map<string, string[]>(targets.map((target) => [target, []]));
   // An untracked touched file is a file an import can name.
   const existing = new Set([...tracked, ...touchedPaths.filter((relPath) => resolved.get(relPath) === "file")]);
-  for (const file of [...tracked, ...workflows].sort()) {
+  // cast: a tracked list comes with its workflow list.
+  for (const file of [...tracked, ...workflows!].sort()) {
     const source = await readTextOrNull(path.join(root, ...file.split("/")));
     if (source == null) continue;
     // A string-path reader names the module by its repo-relative path (registry, workflow step).
@@ -308,18 +309,20 @@ async function importersByModule(root, touchedPaths, resolved, tracked, workflow
     if (!SOURCE_FILE_RE.test(file)) continue;
     for (const specifier of relativeSpecifiers(source)) {
       const target = resolveRelativeImport(file, specifier, existing);
-      const hit = found.get(target);
+      // cast: an unresolved specifier gives null, and the map has no null key.
+      const hit = found.get(target!);
       if (hit && file !== target && !hit.includes(file)) hit.push(file);
     }
   }
   return Object.fromEntries(targets.map((target) => {
-    const files = found.get(target);
+    // cast: `found` has one entry for each target.
+    const files = found.get(target)!;
     return [target, files.length > IMPORTERS_LIMIT ? { files: files.slice(0, IMPORTERS_LIMIT), importersTruncated: true } : { files }];
   }));
 }
 
 /** Project the referenced spec and declared touch set using repository files only. */
-export async function buildImplementationBrief({ body = "", repoRoot = process.cwd(), paths = [] } = {}) {
+export async function buildImplementationBrief({ body = "", repoRoot = process.cwd(), paths = [] }: { body?: string; repoRoot?: string; paths?: string[] } = {}) {
   const root = path.resolve(repoRoot);
   const rootInfo = await stat(root).catch((error) => {
     if (isMissing(error)) return null;
@@ -341,8 +344,8 @@ export async function buildImplementationBrief({ body = "", repoRoot = process.c
   // leaves the repository is a usage error. A body citation is only claimed
   // when it resolves inside the root, so prose that looks path-shaped stays out
   // of both lists instead of becoming noise.
-  const resolved = new Map();
-  const unresolved = [];
+  const resolved = new Map<string, string>();
+  const unresolved: string[] = [];
   for (const candidate of declared) {
     if (resolved.has(candidate)) continue;
     const found = await pathKind(root, rootReal, candidate);
@@ -379,7 +382,7 @@ export async function buildImplementationBrief({ body = "", repoRoot = process.c
   const registry = await loadKnownRuleIds(root);
   // Root-independent reason: the brief's output must not carry a checkout path.
   if (registry.skipped) findings.push({ kind: "missing_rule_registry", reason: "no skills/docs/required-rules.json under --repo-root" });
-  const citedRuleIds = new Set();
+  const citedRuleIds = new Set<string>();
   if (registry.ids) {
     // The brief and the spec lint must agree on what counts as a citation:
     // both read prose through the SAME fence-stripping helper, so an ID that
@@ -419,12 +422,12 @@ export async function buildImplementationBrief({ body = "", repoRoot = process.c
     // reported instead of looking like a spec that cites no decision.
     findings.push({ kind: "missing_decision_records", reason: "no docs/decisions directory under --repo-root" });
   }
-  const recordRef = (id) => {
+  const recordRef = (id: string) => {
     const record = records?.get(id);
     if (!record) return null;
     return { number: id, title: RECORD_TITLE_RE.exec(record.text)?.[1] ?? null, path: `docs/decisions/${record.file}` };
   };
-  const byNumber = (a, b) => Number(a) - Number(b);
+  const byNumber = (a: string, b: string) => Number(a) - Number(b);
   const adrs = [];
   for (const id of [...adrNumbers].sort(byNumber)) {
     const record = records?.get(id);
@@ -437,6 +440,7 @@ export async function buildImplementationBrief({ body = "", repoRoot = process.c
       continue;
     }
     const amendedBy = [];
+    // cast, on `record!` and `records!`: `ref` exists only when `records` holds the record.
     for (const amender of inForceAmenders(id, record!, records!).sort(byNumber)) {
       const amendment = recordRef(amender);
       if (amendment) amendedBy.push(amendment);
