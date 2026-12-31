@@ -150,6 +150,11 @@ interface Options extends OutputOptions {
 // One failure shape: {ok:false,refusal?,error,recovery?} on stdout unless --silent. A malformed or conflicting selector exits 2 before the command runs; a failure ignores a well-formed selector.
 type Result = { ok: boolean; [key: string]: unknown };
 
+interface Seams {
+  /** Role-template sections that a caller in this process (the controller) adds; the command line has no flag for it. */
+  templateKeys?: string[];
+}
+
 // A parser error returns as a value, so that the operation prints the one failure shape.
 function parseCliArgs(argv: string[]): Options {
   try {
@@ -162,7 +167,7 @@ function parseCliArgs(argv: string[]): Options {
   }
 }
 
-async function emitOrder(options: Options, { cwd = process.cwd(), stderr }: CommandContext): Promise<Result> {
+async function emitOrder(options: Options, { cwd = process.cwd(), stderr, templateKeys = [] }: CommandContext & Seams): Promise<Result> {
   const fail = (error: string, stderrText: string, refusal?: string, detail?: unknown, recovery?: string): Result => {
     stderr.write(`${stderrText}\n`);
     return { ok: false, ...(refusal ? { refusal } : {}), error, ...(detail ? { detail } : {}), recovery };
@@ -216,7 +221,7 @@ async function emitOrder(options: Options, { cwd = process.cwd(), stderr }: Comm
         if (!allowed.includes(realpathNearestExisting(tmpRoot))) throw new WorkOrderRefusal("invalid_tmp_root",`--tmp-root ${tmpRoot} is not a checkout's tmp root (${allowed.join(", ")}); the pull cannot find an order elsewhere, so omit --tmp-root or pass one of these`, false, "operator: rerun the emitter without --tmp-root, or with the tmp directory of one listed checkout");
       }
       // The context pins its stored role template, so its digest covers the template digest (ADR 2482).
-      const keys = [...(fresh ? ["entry:fresh"] : []), `harness:${values.harness}`];
+      const keys = [...(fresh ? ["entry:fresh"] : []), `harness:${values.harness}`, ...templateKeys];
       workOrder = { ...workOrder, suggestedReads: [], roleTemplate: await pinRoleTemplate({ role: "coordinator", tmpRoot, keys }) };
       // The normalized copy is named by its own bytes, so the path never depends on the digest that pins `round` and `items`.
       if (focus) {
@@ -241,7 +246,7 @@ async function emitOrder(options: Options, { cwd = process.cwd(), stderr }: Comm
   }
 }
 
-const SHELL: CommandShell<Options, Result> = {
+const SHELL: CommandShell<Options, Result, Seams> = {
   usage: `${USAGE}\n`,
   parse: parseCliArgs,
   operate: emitOrder,
@@ -250,7 +255,7 @@ const SHELL: CommandShell<Options, Result> = {
   exitCode: (result, _options, code) => (result.ok ? code : 1),
 };
 
-export async function runCli(argv: string[], io?: CommandIo) {
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
