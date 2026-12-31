@@ -5819,8 +5819,12 @@ test("3380: a hung gh board claim times out at the startup budget, writes one st
     // Shrink only the startup budget timer so the test does not wait the real 20 s.
     const realSetTimeout = globalThis.setTimeout;
     globalThis.setTimeout = (fn, ms, ...rest) => realSetTimeout(fn, ms === 20000 ? 20 : ms, ...rest);
+    const addReached = Promise.withResolvers();
+    const overrideAdd = () => { addReached.resolve(); return new Promise(() => {}); };
     try {
-      const hung = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), overrideAdd: () => new Promise(() => {}) });
+      const hung = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), overrideAdd });
+      // The abandoned claim runs on. Once it hangs in the add, it cannot log its lookup into the next test.
+      await addReached.promise;
       assert.equal(hung.code, 0);
       assert.deepEqual(hung.parsed, reachable.parsed);
       assert.equal(hung.parsed.nextAction, reachable.parsed.nextAction);

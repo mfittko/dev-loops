@@ -1,6 +1,6 @@
 ### Changed
 
-- A broken bare settings file now refuses the command; a `.yaml`, `.yml` or `.json` file beside it no longer replaces it (#4626)
+- A broken, empty or comment-only bare settings file now refuses the command; a `.yaml`, `.yml` or `.json` beside it no longer replaces it, the `pr create` changelog check included (#4626)
 - Commands that wrote or read with defaults on a broken settings file now refuse and name the file (#4626)
 - Queue commands and `create-issue` refuse every settings file the loader refuses, a schema error included (#4626)
 - `queue sync-status` skips and writes nothing when a settings file does not load; the reason names the file (#4626)
