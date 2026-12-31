@@ -54,6 +54,9 @@ const EMPTY_THREADS = JSON.stringify({
     repository: {
       pullRequest: {
         reviewThreads: { nodes: [] },
+        // The activity probe reads both and refuses an answer without `nodes`.
+        reviews: { nodes: [] },
+        comments: { nodes: [] },
       },
     },
   },
