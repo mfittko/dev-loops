@@ -454,6 +454,17 @@ function ghWriteOf(method, url, body = {}) {
     const failStatus = (message) => (/head branch was modified/iu.test(message) ? 409 : /API rate limit exceeded/u.test(message) ? 403 : /connection reset/iu.test(message) ? 500 : 405);
     return { ...run(["pr", "merge", match[1], "--repo", repo, `--${body.merge_method}`, "--match-head-commit", body.sha], (stdout) => parsed(stdout) ?? {}), failStatus };
   }
+  // As `gh`, a failed exit with a JSON error list on stdout answers that list.
+  const errorAnswer = (stdout) => (parsed(stdout)?.errors ? githubAnswer({ message: "Validation Failed", errors: parsed(stdout).errors }, 422) : undefined);
+  const fieldsOf = (fields) => Object.entries(fields).flatMap(([name, value]) => ["-f", `${name}=${value}`]);
+  if (/^pulls\/\d+\/requested_reviewers$/u.test(rest)) {
+    return run(["api", path, "-X", method, ...(body.reviewers ?? []).flatMap((login) => ["-f", `reviewers[]=${login}`])], (stdout) => parsed(stdout) ?? {});
+  }
+  if (/^milestones(?:\/\d+)?$/u.test(rest)) return { ...run(["api", "-X", method, path, ...fieldsOf(body)], (stdout) => parsed(stdout) ?? {}), errorAnswer };
+  if ((match = rest.match(/^labels(?:\/(.+))?$/u))) {
+    const name = match[1] ? decodeURIComponent(match[1]) : body.name;
+    return run(["label", "create", name, "--repo", repo, "--color", body.color, ...given([["--description", body.description]]), ...(method === "PATCH" ? ["--force"] : [])]);
+  }
   if (rest === "issues") {
     const args = [
       "issue", "create", "--repo", repo, "--title", body.title, "--body", body.body,

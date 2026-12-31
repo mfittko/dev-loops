@@ -61,6 +61,9 @@ const LOST_WRITES = [
   ["editIssue add-label", (c) => wire.editIssue(c, { ...one, addLabels: ["Bug"] }), "POST /repos/o/r/issues/7/labels", { "GET /repos/o/r/labels/Bug": {}, "GET /repos/o/r/issues/7": { labels: [{ name: "bug" }] } }, "confirmed"],
   ["editIssue remove-label", (c) => wire.editIssue(c, { ...one, removeLabels: ["bug"] }), "DELETE /repos/o/r/issues/7/labels/bug", { "GET /repos/o/r/labels/bug": {}, "GET /repos/o/r/issues/7": { labels: [] } }, "confirmed"],
   ["editPullRequest milestone", (c) => wire.editPullRequest(c, { ...one, milestone: "v1" }), "PATCH /repos/o/r/issues/7", { "GET /repos/o/r/milestones": [{ title: "v1", number: 2 }], "GET /repos/o/r/issues/7": { milestone: { number: 2 } } }, "confirmed"],
+  ["requestReviewers", (c) => wire.requestReviewers(c, { ...one, reviewers: ["me"] }), "POST /repos/o/r/pulls/7/requested_reviewers", {}, "unknown"],
+  ["removeReviewers", (c) => wire.removeReviewers(c, { ...one, reviewers: ["me"] }), "DELETE /repos/o/r/pulls/7/requested_reviewers", {}, "unknown"],
+  ["createLabel", (c) => wire.createLabel(c, { ...at, name: "bug", color: "D73A4A" }), "POST /repos/o/r/labels", { "GET /repos/o/r/labels/bug": { color: "d73a4a" } }, "confirmed"],
 ];
 
 for (const [name, run, route, reads, result] of LOST_WRITES) {
@@ -127,6 +130,12 @@ test("each rejected write has a typed reason", async () => {
     const outcome = await wire.createMilestone(client, { ...at, title: "v1" });
     assert.deepEqual([outcome.result, outcome.reason], ["rejected", reason], JSON.stringify(body));
   }
+});
+
+test("a reviewer who cannot be requested is rejected as not requestable", async () => {
+  const { client } = await github({ "POST /repos/o/r/pulls/7/requested_reviewers": json({ message: "Reviews may only be requested from collaborators." }, 422) });
+  const outcome = await wire.requestReviewers(client, { ...one, reviewers: ["x"] });
+  assert.deepEqual([outcome.result, outcome.reason], ["rejected", "not requestable"]);
 });
 
 test("an unknown label, assignee or milestone is refused before any write", async () => {

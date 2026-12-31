@@ -11,6 +11,7 @@ import { parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.m
 import { parseCommandArgs, type OptionSpec } from "@dev-loops/core/cli/primitives";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { readIssueCommentRows } from "@dev-loops/core/github/pr-reads";
+import { requestReviewers } from "@dev-loops/core/github/pr-writes";
 import { resolveFixerDispositionInput } from "../loop/detect-pr-gate-coordination-state.mts";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
 import { resolveDraftGateResetMs } from "./_round-ledger.mts";
@@ -291,40 +292,22 @@ async function detectRoundCapAutoRerequestEligibility(options: PrTarget, runtime
     return false;
   }
 }
-function classifyRequestFailure(detail: string) {
-  const normalized = detail.toLowerCase();
-  if (
-    normalized.includes("not a collaborator") ||
-    normalized.includes("not requestable") ||
-    normalized.includes("copilot review") ||
-    normalized.includes("reviews may only be requested")
-  ) {
-    return "unavailable";
-  }
-  return undefined;
-}
 async function requestCopilotReview({ repo, pr }: PrTarget, { env, ghCommand, runChild }: Runtime) {
   // REST requested_reviewers with the app-style `[bot]`-suffixed login:
   // `gh pr edit --add-reviewer @copilot` / the GraphQL requestReviews
   // mutation silently register no reviewer on repos whose Copilot reviewer is
   // the bot, and the plain (non-`[bot]`) login 422s. A genuine 422 (Copilot
   // truly unavailable) is still classified `unavailable` below.
-  const result = await runChild(
-    ghCommand,
-    [
-      "api",
-      `repos/${repo}/pulls/${pr}/requested_reviewers`,
-      "-X",
-      "POST",
-      "-f",
-      `reviewers[]=${COPILOT_REVIEWER_BOT_LOGIN}`,
-    ],
-    env,
-  );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    const classified = classifyRequestFailure(detail);
-    if (classified === "unavailable") {
+  try {
+    await requestReviewers({ repo, pr, reviewers: [COPILOT_REVIEWER_BOT_LOGIN] }, { env, runChild });
+  } catch (error) {
+    const { writeReason, cause } = error as { writeReason?: string; cause?: Error };
+    // A lost answer: the read-back decides a request that is listed; otherwise it stays unknown.
+    if (writeReason === "unknown" && await fetchCopilotRequested({ repo, pr }, { env, runChild }).catch(() => false)) {
+      return { ok: true, status: "requested", repo, pr, reviewer: "Copilot" };
+    }
+    if (writeReason === "not requestable") {
+      const detail = cause!.message;
       let existing;
       try {
         existing = await fetchCopilotReviewIds({ repo, pr }, { env, ghCommand, runChild });
@@ -358,7 +341,7 @@ async function requestCopilotReview({ repo, pr }: PrTarget, { env, ghCommand, ru
         detail,
       };
     }
-    throw new Error(`gh command failed: ${detail}`);
+    throw error;
   }
   return {
     ok: true,

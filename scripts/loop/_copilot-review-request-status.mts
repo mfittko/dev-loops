@@ -21,7 +21,8 @@ import "@dev-loops/core/config/gh-settings";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { queryPrNode, readRequestedReviewers, readReviewRequests } from "@dev-loops/core/github/ci-reads";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { removeReviewers } from "@dev-loops/core/github/pr-writes";
 
 interface PrTarget { repo: string; pr: number | string }
 // A caller that counts its GitHub reads hangs `countCalls` on its `runChild`.
@@ -146,16 +147,12 @@ const WITHDRAWAL_READ_DELAYS_MS = [5000, 10000, 15000];
  */
 export async function withdrawCopilotRequest(
   { repo, pr }: PrTarget,
-  { rerun, delayImpl, env = process.env, ghCommand = "gh", runChild = defaultRunChild }: GhRuntime & { rerun: string; delayImpl: (ms: number) => Promise<unknown> },
+  { rerun, delayImpl, env = process.env, runChild = defaultRunChild }: GhRuntime & { rerun: string; delayImpl: (ms: number) => Promise<unknown> },
 ): Promise<void> {
   const unreadableRecovery = `re-run \`${rerun}\` after \`gh api repos/${repo}/pulls/${pr}/requested_reviewers\` answers`;
   let removalError: Error | undefined;
   try {
-    assertGhSuccess(await runChild(
-      ghCommand,
-      ["api", `repos/${repo}/pulls/${pr}/requested_reviewers`, "-X", "DELETE", "-f", `reviewers[]=${COPILOT_REVIEWER_BOT_LOGIN}`],
-      env,
-    ));
+    await removeReviewers({ repo, pr, reviewers: [COPILOT_REVIEWER_BOT_LOGIN] }, { env, runChild });
   } catch (error) {
     removalError = error as Error;
   }

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { execFileSyncRecorded } from "@dev-loops/core/github/gh-call-log";
-import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { createLabel } from "@dev-loops/core/github/issue-writes";
+import{ buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseCommandArgs } from "@dev-loops/core/cli/primitives";
 import { assertLabelsAllowed, loadLabelAllowlist } from "@dev-loops/core/config/label-allowlist";
@@ -8,9 +8,9 @@ import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
 const USAGE = `Usage: create-label.mjs --repo <owner/name> --name <label> [--color <hex>] [--description <text>] [--force]
-Create (or idempotently reuse) a GitHub label. Thin wrapper over \`gh label create\`
-— use this instead of an agent-level raw \`gh label create\` so the loop's
-internal-tooling record stays clean (siblings: comment-issue.mjs, edit-pr.mjs).
+Create (or idempotently reuse) a GitHub label. Use this instead of an agent-level
+raw \`gh label create\` so the loop's internal-tooling record stays clean
+(siblings: comment-issue.mjs, edit-pr.mjs).
 Required:
   --repo <owner/name>           Repository slug (e.g. owner/repo)
   --name <label>                Label name to create; must be listed in
@@ -82,32 +82,15 @@ export function parseCreateLabelCliArgs(argv: string[]): LabelOptions {
   };
 }
 
-// Pure: assemble the `gh label create` argv. Exported so the arg shape can be
-// tested without spawning gh.
-export function buildLabelArgs({ repo, name, color, description, force }: Label) {
-  const args = ["label", "create", name, "--repo", repo, "--color", color];
-  if (description !== undefined) {
-    args.push("--description", description);
-  }
-  if (force) {
-    args.push("--force");
-  }
-  return args;
-}
-
-export function createLabel(options: Label, { ghCommand = "gh", exec = execFileSyncRecorded }: { ghCommand?: string; exec?: typeof execFileSyncRecorded } = {}) {
-  const args = buildLabelArgs(options);
+async function createOrReuseLabel(options: Label, runtime: { env?: NodeJS.ProcessEnv; run?: unknown }) {
   try {
-    exec(ghCommand, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    await createLabel(options, runtime);
   } catch (error) {
-    const stderr = error instanceof Error && "stderr" in error ? String(error.stderr ?? "") : "";
-    // Without --force, gh errors if the label exists. Treat that as idempotent
-    // success so re-runs are safe; any other failure propagates.
-    if (!options.force && /already exists/i.test(stderr)) {
+    // Without --force, an existing label is an idempotent success so re-runs are safe.
+    if ((error as { writeReason?: string }).writeReason === "already exists") {
       return { ok: true, created: false, alreadyExists: true, name: options.name };
     }
-    const detail = stderr.trim() || (error instanceof Error ? error.message : String(error));
-    throw new Error(`gh label create failed: ${detail}`);
+    throw error;
   }
   return { ok: true, created: true, name: options.name, color: options.color, repo: options.repo };
 }
@@ -115,14 +98,13 @@ export function createLabel(options: Label, { ghCommand = "gh", exec = execFileS
 const loadCwdAllowlist = (cwd?: string) => loadLabelAllowlist({ repoRoot: resolveRepoRoot(cwd ?? process.cwd()) });
 
 interface Seams {
-  exec?: typeof execFileSyncRecorded;
   loadAllowlist?: () => ReturnType<typeof loadLabelAllowlist>;
 }
 
-async function operate(options: LabelOptions, { cwd, ghCommand, exec, loadAllowlist = () => loadCwdAllowlist(cwd) }: CommandContext & Seams) {
-  // Refuse a name outside workflow.labelAllowlist before any gh call (docs/decisions/3796-label-allowlist.md).
+async function operate(options: LabelOptions, { cwd, env, run, loadAllowlist = () => loadCwdAllowlist(cwd) }: CommandContext & Seams) {
+  // Refuse a name outside workflow.labelAllowlist before any GitHub call (docs/decisions/3796-label-allowlist.md).
   assertLabelsAllowed([options.name], await loadAllowlist());
-  return createLabel(options, { ghCommand, exec });
+  return createOrReuseLabel(options, { env, run });
 }
 
 const SHELL: CommandShell<LabelOptions, Awaited<ReturnType<typeof operate>>, Seams> = {

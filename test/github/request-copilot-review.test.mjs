@@ -186,6 +186,23 @@ test("request-copilot-review issues the REST requested_reviewers POST with the [
   assert.ok(requestCall.args.includes("reviewers[]=copilot-pull-request-reviewer[bot]"));
 });
 
+test("a lost answer of the request counts as requested only when the read-back lists Copilot", async () => {
+  const lost = async (listed) => runInProcess(["--repo", "owner/repo", "--pr", "17"], [
+    { assertArgs: REQUESTED_REVIEWERS_ARGS, stdout: '{"users":[],"teams":[]}\n' },
+    { assertArgs: PR_VIEW_ARGS, stdout: '{"reviews":[]}\n' },
+    { assertArgs: REQUEST_COPILOT_ARGS, exitCode: 1, stderr: "Something went wrong\n" },
+    { assertArgs: REQUESTED_REVIEWERS_ARGS, stdout: `{"users":${listed},"teams":[]}\n` },
+    // The verification read after a counted request.
+    { assertArgs: REQUESTED_REVIEWERS_ARGS, stdout: `{"users":${listed},"teams":[]}\n` },
+    { assertArgs: PR_VIEW_ARGS, stdout: '{"reviews":[]}\n' },
+  ]);
+
+  const { result, calls } = await lost('[{"login":"copilot-pull-request-reviewer[bot]"}]');
+  assert.equal(result.status, "requested");
+  assert.equal(calls.filter(isCopilotRequestCall).length, 1);
+  await assert.rejects(() => lost("[]"), /Something went wrong\. Read the requested reviewers of owner\/repo#17 before a retry/);
+});
+
 test("request-copilot-review does not count a copilot-x requested reviewer as requested", async () => {
   const { result, calls } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], [
       { assertArgs: REQUESTED_REVIEWERS_ARGS, stdout: '{"users":[{"login":"copilot-x"}],"teams":[]}\n' },
