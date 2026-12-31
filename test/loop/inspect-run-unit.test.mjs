@@ -22,6 +22,7 @@ import {
   withTempDir,
   writeJson,
 } from "./inspect-run-test-helpers.mjs";
+import { useGhBridge } from "../_helpers.mjs";
 test("mapOuterActionToStatusClass: continue_wait → waiting", () => {
   assert.equal(mapOuterActionToStatusClass("continue_wait"), STATUS_CLASS.WAITING);
 });
@@ -1067,6 +1068,8 @@ test("inspectRun names config_load_failed instead of a fetch failure when .devlo
     const copilotPath = path.join(tempDir, "copilot.json");
     await writeJson(copilotPath, { prExists: true, prNumber: 55, prDraft: false, copilotReviewRequestStatus: "requested", unresolvedThreadCount: 0, ciStatus: "success" });
     await writeFile(path.join(tempDir, ".devloops"), "version: 1\nnot_a_real_key: true\n", "utf8");
+    // The package reads answer here too, so none asks for a login.
+    useGhBridge(async () => ({ code: 1, stdout: "", stderr: "gh must not run" }));
     const originalCwd = process.cwd();
     process.chdir(tempDir);
     try {

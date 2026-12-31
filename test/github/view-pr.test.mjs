@@ -71,11 +71,10 @@ test("viewPr: a failed read and an answer without the pull request throw", async
   await assert.rejects(() => viewPr({ repo: "o/n", pr: 88, fields: "state" }), /no field state/);
 });
 
-test("viewPr: a field without a gh-wire reader is read by gh, also beside a known one", async () => {
-  const { run, calls } = stubGh({ title: "t", files: [] });
-  await viewPr({ repo: "o/n", pr: 88, fields: "title,files" }, { run });
-  assert.deepEqual(calls[0], ["pr", "view", "88", "--repo", "o/n", "--json", "title,files"]);
-  await assert.rejects(() => viewPr({ repo: "o/n", pr: 88, fields: "commits" }, { run: stubGh(null, { code: 1, stderr: "boom" }).run }), /gh pr view failed: boom/);
+test("viewPr: reads files beside a plain field and refuses another field with the available ones", async () => {
+  stubGh({ title: "t", files: [{ path: "a" }] });
+  assert.deepEqual((await viewPr({ repo: "o/n", pr: 88, fields: "title,files" })).pr, { title: "t", files: [{ path: "a" }] });
+  await assert.rejects(() => viewPr({ repo: "o/n", pr: 88, fields: "title,commits" }), /Unknown pull request field: commits\. Available fields: .*files.*statusCheckRollup/);
 });
 
 // Wiring: the command's parser, viewPr and its `.pr` root key. The shell rules are proved

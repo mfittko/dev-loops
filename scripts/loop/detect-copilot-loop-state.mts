@@ -47,12 +47,12 @@ Output (stdout, JSON):
 Error output (stderr, JSON):
   Argument/usage errors:
     { "ok": false, "error": "...", "usage": "..." }
-  gh/runtime failures:
+  GitHub/runtime failures:
     { "ok": false, "error": "..." }
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
-  1  Argument error, gh failure, or indeterminate state
+  1  Argument error, GitHub failure, or indeterminate state
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 interface Options extends OutputOptions {

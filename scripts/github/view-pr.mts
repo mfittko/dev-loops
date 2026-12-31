@@ -23,7 +23,7 @@ Required:
 Optional:
   --json <fields>               Comma-separated gh pr view field list
                                 (default: ${DEFAULT_FIELDS})
-                                files, commits and other fields without a gh-wire reader are read by gh
+                                A field that the command cannot read is refused with the list of the available ones.
 Output (stdout, JSON):
   { "ok": true, "pr": { <requested fields> } }
 Error output (stderr, JSON):
@@ -42,12 +42,9 @@ export function parseViewPrCliArgs(argv: string[]) {
 
 export { viewPr };
 
-/** The runner passes an injected `run` through to viewPr. */
-type Seams = Pick<NonNullable<Parameters<typeof viewPr>[1]>, "run">;
+const SHELL: CommandShell<ViewOptions<"pr">, Awaited<ReturnType<typeof viewPr>>> = { parse: parseViewPrCliArgs, operate: viewPr, usage: `${USAGE}\n`, jqRootKey: "pr" };
 
-const SHELL: CommandShell<ViewOptions<"pr">, Awaited<ReturnType<typeof viewPr>>, Seams> = { parse: parseViewPrCliArgs, operate: viewPr, usage: `${USAGE}\n`, jqRootKey: "pr" };
-
-export async function runCli(argv: string[], io?: CommandIo & Seams) {
+export async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 

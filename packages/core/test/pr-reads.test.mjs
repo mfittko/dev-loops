@@ -62,6 +62,13 @@ test("readPrGateFacts reads all facts of one head, a second page of files and re
   await assert.rejects(read("abc"), /no field mergeStateStatus/u);
 });
 
+test("readPrGateFacts with named fields returns those only and declares a cursor only for a paged field", async () => {
+  const queries = [];
+  fakeGlobalGitHub({ "POST /graphql": (_url, { query }) => (queries.push(query), pullAnswer({ headRefOid: "abc", title: "t" })) });
+  assert.deepEqual(await readPrGateFacts({ ...TARGET, fields: ["title"] }, { env: FAKE_GITHUB_ENV }), { title: "t" });
+  assert.equal(queries[0].includes("$after"), false);
+});
+
 test("viewPr reads a second page of the checks in the shape of gh, and refuses a head that moved between pages", async () => {
   assert.deepEqual(await view("headRefOid,statusCheckRollup", twoPages("abc")), {
     headRefOid: "abc",

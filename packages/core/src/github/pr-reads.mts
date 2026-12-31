@@ -5,10 +5,10 @@
  * (ADR 0238): a caller MUST filter at ingestion before the text reaches an agent.
  */
 
-import { parseJsonText } from "./gh.mts";
 import { counted } from "./issue-reads.mts";
 import type { Runtime as ReadRuntime } from "./issue-reads.mts";
-import { getPullRequest, getPullRequestGateFacts, getReviewComment, isPrViewField, listAllIssueComments, listIssueCommentRows, listPullRequestReviews, listReviewThreads, listOpenMilestoneIssues } from "./rest-reads.mts";
+import { getPullRequest, getPullRequestGateFacts, getReviewComment, listAllIssueComments, listIssueCommentRows, listPullRequestReviews, listReviewThreads, listOpenMilestoneIssues } from "./rest-reads.mts";
+import { queryPullRequest } from "./ci-issue-transport.mts";
 import { runChild as defaultRunChild } from "./run-child.mts";
 
 interface PrTarget {
@@ -33,46 +33,33 @@ function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> 
 
 /**
  * The PR facts under the field names of `gh pr view --json`. The call rejects when `signal` aborts.
- *
- * gh-wire has no reader for the fields outside its tables (files, commits and others): `gh` answers a list
- * that names one, through `run`. `run` and `ghCommand` serve that read only, and it takes no `signal`.
+ * A field that gh-wire has no reader for is refused with the list of the available ones.
  */
 export async function viewPr(
   options: PrTarget & { fields?: string; ghFields?: string },
-  runtime: ReadRuntime & { ghCommand?: string; run?: typeof defaultRunChild } = {}
+  runtime: ReadRuntime = {}
 ): Promise<{ ok: true; pr: any }> {
   // `!`: each caller passes `fields` or `ghFields`; a call with neither throws here.
   const fields = (options.ghFields ?? options.fields)!.split(",");
-  if (fields.every(isPrViewField)) {
-    const read = async () => {
-      const { client, target } = await counted(options.repo, runtime);
-      return { ok: (true) as const, pr: await getPullRequest(client, { ...target, pr: Number(options.pr), fields }) };
-    };
-    return untilAborted(read(), runtime.signal);
-  }
-  const { env = process.env, ghCommand = "gh", run = defaultRunChild } = runtime;
-  const result = await run(
-    ghCommand,
-    ["pr", "view", String(options.pr), "--repo", options.repo, "--json", fields.join(",")],
-    env,
-  );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh pr view failed: ${detail}`);
-  }
-  const pr = parseJsonText(result.stdout, { label: "gh pr view" });
-  if (pr === null || typeof pr !== "object" || Array.isArray(pr)) {
-    throw new Error("gh pr view did not return a JSON object");
-  }
-  return { ok: true, pr };
+  const read = async () => {
+    const { client, target } = await counted(options.repo, runtime);
+    return { ok: (true) as const, pr: await getPullRequest(client, { ...target, pr: Number(options.pr), fields }) };
+  };
+  return untilAborted(read(), runtime.signal);
 }
 
 type Target = { repo: string; pr: number | string };
 
-/** The facts of the gate detector under the field names of `gh pr view --json`, all of one head. */
-export async function readPrGateFacts({ repo, pr }: Target, runtime: ReadRuntime = {}): Promise<any> {
+/** The named facts (default: those of the gate detector) under the field names of `gh pr view --json`, all of one head. */
+export async function readPrGateFacts({ repo, pr, fields }: Target & { fields?: string[] }, runtime: ReadRuntime = {}): Promise<any> {
   const { client, target } = await counted(repo, runtime);
-  return getPullRequestGateFacts(client, { ...target, pr: Number(pr) });
+  return getPullRequestGateFacts(client, { ...target, pr: Number(pr), fields });
+}
+
+/** The `pullRequest` node that a caller's query over `owner`, `name` and `pr` selects, review or comment text included. */
+export async function queryPrTextNode({ repo, pr, query }: Target & { query: string }, runtime: ReadRuntime = {}): Promise<any> {
+  const { client, target } = await counted(repo, runtime);
+  return queryPullRequest(client, { ...target, pr: Number(pr), query });
 }
 
 /** One review comment by its database id, as REST answers it. */

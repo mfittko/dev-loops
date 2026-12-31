@@ -55,29 +55,14 @@ export interface CarryRuntime {
   onUnread?: () => void;
 }
 
-// The compare read of the significant change. Without a caller runner it is the typed read. A failed call,
-// a non-zero exit and output that is no JSON give `payload: null`; a thrown call is also returned in `thrown`.
+// The compare read of the significant change. A failed read gives `payload: null`.
 export async function readCompare(
   { repo, base, head }: DeltaTarget,
-  { env = process.env, ghCommand = "gh", runChild }: CarryRuntime = {},
-): Promise<{ path: string; payload: ComparePayload | null; thrown?: unknown }> {
+  { env = process.env, runChild }: CarryRuntime = {},
+): Promise<{ path: string; payload: ComparePayload | null }> {
   const path = `repos/${repo}/compare/${base}...${head}`;
-  if (!runChild) {
-    try {
-      return { path, payload: await compareCommits({ repo, base, head }, { env, signal: AbortSignal.timeout(60_000) }) };
-    } catch (thrown) {
-      return { path, payload: null, thrown };
-    }
-  }
-  let result;
   try {
-    result = await runChild(ghCommand, ["api", path], env, undefined, { timeoutMs: 60_000 });
-  } catch (thrown) {
-    return { path, payload: null, thrown };
-  }
-  if (result?.code !== 0) return { path, payload: null };
-  try {
-    return { path, payload: JSON.parse(result.stdout) };
+    return { path, payload: await compareCommits({ repo, base, head }, { env, runChild, signal: AbortSignal.timeout(60_000) }) };
   } catch {
     return { path, payload: null };
   }

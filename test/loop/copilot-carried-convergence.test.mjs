@@ -800,7 +800,7 @@ describe("decideDeltaFiles over readCompare fails closed on a malformed compare 
   const fetchDeltaChangedFiles = async (target, runtime) => decideDeltaFiles((await readCompare(target, runtime)).payload);
   const fetchFor = (payload) => fetchDeltaChangedFiles(
     { repo: REPO, base: PRIOR, head: HEAD },
-    { env: {}, ghCommand: "gh", runChild: async () => ({ code: 0, stdout: line(payload) }) },
+    { env: {}, runChild: useGhBridge(async () => ({ code: 0, stdout: line(payload) })) },
   );
 
   it("reads a well-formed delta", async () => {
@@ -827,7 +827,7 @@ describe("decideDeltaFiles over readCompare fails closed on a malformed compare 
   });
 
   it("returns null when the gh call exits non-zero, throws, or prints non-JSON", async () => {
-    const fetchWith = (runChild) => fetchDeltaChangedFiles({ repo: REPO, base: PRIOR, head: HEAD }, { env: {}, ghCommand: "gh", runChild });
+    const fetchWith = (runChild) => fetchDeltaChangedFiles({ repo: REPO, base: PRIOR, head: HEAD }, { env: {}, runChild: useGhBridge(runChild) });
     assert.equal(await fetchWith(async () => ({ code: 1, stdout: line(DOCS_DELTA) })), null);
     assert.equal(await fetchWith(async () => { throw new Error("spawn failed"); }), null);
     assert.equal(await fetchWith(async () => ({ code: 0, stdout: "not json" })), null);
@@ -992,10 +992,10 @@ async function runHandoffReadback(fixture, { root, factsFail = false, factsThrow
   const strict = strictRunChild([...snapshotEntries, files, ...(factsThrow ? [] : [facts]),...fixture.shared, ...CI_READS]);
   const { unmatched, calls } = strict;
   // factsThrow: the facts spawn rejects (e.g. gh missing) instead of exiting non-zero.
-  const runChild = async (cmd, args, ...rest) => {
+  const runChild = useGhBridge(async (cmd, args, ...rest) => {
     if (factsThrow && JSON.stringify(args) === JSON.stringify(factsArgs)) throw new Error("spawn gh ENOENT");
     return strict.runChild(cmd, args, ...rest);
-  };
+  });
   const result = await runHandoff({ repo: REPO, pr: PR, watchStatus: "idle" }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: root });
   assert.deepEqual(unmatched, [], "readback made an undeclared gh call");
   assert.ok(!calls.some((call) => JSON.stringify(call).includes("POST")), "readback must never call the requester");

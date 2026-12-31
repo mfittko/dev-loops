@@ -9,8 +9,8 @@ import {
 } from "../_core-helpers.mts";
 import { parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { parseCommandArgs, type OptionSpec } from "@dev-loops/core/cli/primitives";
-import { ghJson } from "@dev-loops/core/github/gh";
-import { readIssueCommentRows } from "@dev-loops/core/github/pr-reads";
+import { readIssueCommentRows, readPrGateFacts } from "@dev-loops/core/github/pr-reads";
+import { requestReviewers } from "@dev-loops/core/github/pr-writes";
 import { resolveFixerDispositionInput } from "../loop/detect-pr-gate-coordination-state.mts";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
 import { resolveDraftGateResetMs } from "./_round-ledger.mts";
@@ -134,7 +134,7 @@ suppressed_draft/suppressed_internal_only. Without
 filtered value) and is exempt from the status-based rule above.
 Exit codes:
   0  Success (including unavailable); with --silent, only when status is "requested"
-  1  Argument error, gh failure, or (--silent) any non-"requested" status
+  1  Argument error, GitHub failure, or (--silent) any non-"requested" status
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
@@ -194,11 +194,9 @@ function parseReviewsPayload(payload: any, { draftGateResetAtMs = null }: { draf
     reviewSummary,
   };
 }
-async function fetchCopilotReviewIds({ repo, pr }: PrTarget, { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: Partial<Runtime> = {}) {
-  return parseReviewsPayload(await ghJson(
-    ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
-    { env, ghCommand, runChild },
-  ));
+async function fetchCopilotReviewIds({ repo, pr }: PrTarget, { env = process.env, runChild }: Partial<Runtime> = {}) {
+  const fields = ["headRefOid", "isDraft", "state", "number", "reviews", "statusCheckRollup"];
+  return parseReviewsPayload(await readPrGateFacts({ repo, pr, fields }, { env, runChild }));
 }
 
 // Review-surface presence: Copilot is present when it is a requested reviewer
@@ -291,45 +289,29 @@ async function detectRoundCapAutoRerequestEligibility(options: PrTarget, runtime
     return false;
   }
 }
-function classifyRequestFailure(detail: string) {
-  const normalized = detail.toLowerCase();
-  if (
-    normalized.includes("not a collaborator") ||
-    normalized.includes("not requestable") ||
-    normalized.includes("copilot review") ||
-    normalized.includes("reviews may only be requested")
-  ) {
-    return "unavailable";
-  }
-  return undefined;
-}
-async function requestCopilotReview({ repo, pr }: PrTarget, { env, ghCommand, runChild }: Runtime) {
+async function requestCopilotReview({ repo, pr, headSha }: PrTarget & { headSha: string | null }, { env, runChild }: Runtime) {
   // REST requested_reviewers with the app-style `[bot]`-suffixed login:
   // `gh pr edit --add-reviewer @copilot` / the GraphQL requestReviews
   // mutation silently register no reviewer on repos whose Copilot reviewer is
   // the bot, and the plain (non-`[bot]`) login 422s. A genuine 422 (Copilot
   // truly unavailable) is still classified `unavailable` below.
-  const result = await runChild(
-    ghCommand,
-    [
-      "api",
-      `repos/${repo}/pulls/${pr}/requested_reviewers`,
-      "-X",
-      "POST",
-      "-f",
-      `reviewers[]=${COPILOT_REVIEWER_BOT_LOGIN}`,
-    ],
-    env,
-  );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    const classified = classifyRequestFailure(detail);
-    if (classified === "unavailable") {
+  try {
+    await requestReviewers({ repo, pr, reviewers: [COPILOT_REVIEWER_BOT_LOGIN] }, { env, runChild });
+  } catch (error) {
+    const { writeReason, cause } = error as { writeReason?: string; cause?: Error };
+    // A lost answer: the read-back decides a request that is listed or observable (a started review leaves
+    // the list); otherwise it stays unknown.
+    if (writeReason === "unknown" && (await fetchCopilotRequested({ repo, pr }, { env, runChild }).catch(() => false)
+      || await isCopilotReviewObservableViaGraphql({ repo, pr, headSha }, { env, runChild }))) {
+      return { ok: true, status: "requested", repo, pr, reviewer: "Copilot" };
+    }
+    if (writeReason === "not requestable") {
+      const detail = cause!.message;
       let existing;
       try {
-        existing = await fetchCopilotReviewIds({ repo, pr }, { env, ghCommand, runChild });
+        existing = await fetchCopilotReviewIds({ repo, pr }, { env, runChild });
       } catch {
-        // Best-effort: if gh pr view fails transiently (rate limit, network, auth),
+        // Best-effort: if the pull request read fails transiently (rate limit, network, auth),
         // return unavailable rather than throwing — the 422 failure is already stable.
         return {
           ok: true,
@@ -358,7 +340,7 @@ async function requestCopilotReview({ repo, pr }: PrTarget, { env, ghCommand, ru
         detail,
       };
     }
-    throw new Error(`gh command failed: ${detail}`);
+    throw error;
   }
   return {
     ok: true,
@@ -700,7 +682,11 @@ async function performRequest(
     const flags = [...(options.lightweight ? ["--lightweight"] : []), ...(options.forceRerequestReview ? ["--force-rerequest-review"] : [])];
     await withdrawCopilotRequest(options, { ...runtime, delayImpl, rerun: [scriptCommand(import.meta.url), "--repo", options.repo, "--pr", options.pr, ...flags].join(" ") });
   }
-  const requestResult = await requestCopilotReview(options, runtime);
+  // A review that was on the head before the request is no proof of the request.
+  const headSha = before.hasSubmittedReviewOnCurrentHead || (before.reviewSummary?.errorReviewCountOnCurrentHead ?? 0) > 0
+    ? null
+    : currentHeadSha;
+  const requestResult = await requestCopilotReview({ ...options, headSha }, runtime);
   if (requestResult.status === "unavailable") {
     const after = await fetchCopilotReviewState(options, runtime);
     if (after.requested || after.hasPendingReviewOnCurrentHead || after.hasSubmittedReviewOnCurrentHead) {
