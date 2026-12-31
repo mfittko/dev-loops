@@ -3,6 +3,7 @@ import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { requireDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import { resolveSettings } from "./_resolve-project.mts";
+import { resolveRepoRoot } from "../lib/repo-root.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { validateProjectsRepo, discoverProjects, openBoard, resolveBoardOwner, boardWire, writtenData } from "@dev-loops/core/projects/projects-access";
@@ -393,7 +394,8 @@ async function main(args: Args, { env = process.env, cwd = null }: { env?: NodeJ
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────
 
-async function operate(args: Args, { env, cwd = process.cwd() }: CommandContext & Seams) {
+async function operate(args: Args, { env, cwd: start = process.cwd() }: CommandContext & Seams) {
+  const cwd = resolveRepoRoot(start);
   // Settings-based fallback for --project and --title
   await requireDevloopsSettings(cwd);
   const settings = resolveSettings(cwd);

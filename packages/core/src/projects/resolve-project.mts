@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { chooseConfigFile, loadDevLoopConfigStrict } from "../config/config.mts";
-import { resolveRepoRoot } from "../loop/git-env.mts";
 import type { ItemRef, ProjectRef, ProjectSelector } from "./board-access.mts";
 
 export type { ItemRef, ProjectRef, ProjectSelector };
@@ -44,8 +43,7 @@ export function readDevloopsSettings(repoRoot: string): DevloopsSettings {
 // The loader's verdict (parse, file schema, every layer) for a command that must not write on a broken settings file.
 async function requireDevloopsSettings(repoRoot: string): Promise<void> {
   try {
-    // The loader does no upward walk, so a subdirectory needs the root here.
-    await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
+    await loadDevLoopConfigStrict({ repoRoot });
   } catch (err) {
     // The queue commands map CONFIG_ERROR to exit 2.
     throw Object.assign(err as Error, { code: "CONFIG_ERROR" });

@@ -4,6 +4,7 @@ import { parseCommandArgs } from "../_cli-primitives.mts";
 import { syncBoardStatus as realSyncBoardStatus, loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { validateProjectsRepo, classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 import { requireDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
+import { resolveRepoRoot } from "../lib/repo-root.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import type { runChild as runChildType } from "../_cli-primitives.mts";
@@ -152,7 +153,8 @@ function resolveTargetColumn(args: Args, cwd: string): string {
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
-async function main(args: Args, { env = process.env, runChild, cwd = process.cwd(), syncBoardStatus = realSyncBoardStatus }: Seams & { env?: NodeJS.ProcessEnv } = {}) {
+async function main(args: Args, { env = process.env, runChild, cwd: start = process.cwd(), syncBoardStatus = realSyncBoardStatus }: Seams & { env?: NodeJS.ProcessEnv } = {}) {
+  const cwd = resolveRepoRoot(start);
   const repo = validateProjectsRepo(args.repo);
   const item = resolveItemNumber(args);
   const toColumn = resolveTargetColumn(args, cwd);

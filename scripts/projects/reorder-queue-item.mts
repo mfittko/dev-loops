@@ -2,6 +2,7 @@
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { resolveProjectSelector, applyDevloopsBoard, parseItemRef, readDevloopsSettings } from "./_resolve-project.mts";
+import { resolveRepoRoot } from "../lib/repo-root.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { fetchAllItems, positionMutation, priorityRank, contentLabelNames } from "@dev-loops/core/projects/next-up-placement";
@@ -400,7 +401,8 @@ async function main(args: Args, { env = process.env, cwd = process.cwd() }: { en
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────
 
-async function operate(args: Args, { env, cwd = process.cwd() }: CommandContext & Seams) {
+async function operate(args: Args, { env, cwd: start = process.cwd() }: CommandContext & Seams) {
+  const cwd = resolveRepoRoot(start);
   // Resolve the board from .devloops when --project is absent.
   await applyDevloopsBoard(args, cwd, undefined);
   return main(args, { env, cwd });

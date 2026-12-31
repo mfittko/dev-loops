@@ -51,6 +51,7 @@ import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli, type
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { main as listQueueItems } from "@dev-loops/core/projects/list-queue-items";
 import { applyDevloopsBoard } from "./_resolve-project.mts";
+import { resolveRepoRoot } from "../lib/repo-root.mts";
 import { EMPTY_NEXT_UP_MESSAGE } from "@dev-loops/core/loop/queue-board-ordering";
 import { loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
@@ -420,7 +421,8 @@ async function main(args: Args, { env = process.env, runChild = defaultRunChild,
   return collapseToTarget(items);
 }
 
-async function operate(args: Args, { env, runChild, cwd = process.cwd() }: CommandContext & Seams) {
+async function operate(args: Args, { env, runChild, cwd: start = process.cwd() }: CommandContext & Seams) {
+  const cwd = resolveRepoRoot(start);
   // Resolve the board from .devloops when --project is absent.
   await applyDevloopsBoard(args, cwd, undefined);
   return main(args, { env, runChild, cwd });

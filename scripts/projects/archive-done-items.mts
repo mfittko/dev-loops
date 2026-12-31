@@ -2,6 +2,7 @@
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { resolveSettings, resolveProjectSelector, applyDevloopsBoard } from "./_resolve-project.mts";
+import { resolveRepoRoot } from "../lib/repo-root.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
@@ -218,7 +219,8 @@ async function main(args: Args, { env = process.env, cwd = process.cwd() }: { en
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────
 
-async function operate(args: Args, { env, cwd = process.cwd() }: CommandContext & Seams) {
+async function operate(args: Args, { env, cwd: start = process.cwd() }: CommandContext & Seams) {
+  const cwd = resolveRepoRoot(start);
   // Resolve board + threshold defaults from .devloops when the flags are absent.
   // Precedence: explicit --project flag > tracker.board.number/title.
   //             explicit --older-than flag > queue.archiveOlderThanDays > 7d.

@@ -2,6 +2,7 @@
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { applyDevloopsBoard, resolveProjectSelector, parseItemRef } from "./_resolve-project.mts";
+import { resolveRepoRoot } from "../lib/repo-root.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { validateProjectsRepo, resolveProjectItem, resolveBoardProject, classifyQueueExitCode, openBoard, boardWire, writtenData } from "@dev-loops/core/projects/projects-access";
@@ -91,7 +92,7 @@ export async function main(args: Args, { env = process.env }: { env?: NodeJS.Pro
 }
 
 async function operate(args: Args, { env, cwd = process.cwd() }: CommandContext & Seams) {
-  await applyDevloopsBoard(args, cwd, undefined);
+  await applyDevloopsBoard(args, resolveRepoRoot(cwd), undefined);
   return main(args, { env });
 }
 

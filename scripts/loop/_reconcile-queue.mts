@@ -17,6 +17,7 @@ import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "./_stale-run
 import { planReconcile, loadStateColumnMap, nonSuccessBoardColumn, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { validateProjectsRepo, resolveBoardProject, resolveProjectItem, extractStatus, openBoard, resolveBoardColumnNames } from "@dev-loops/core/projects/projects-access";
 import { applyDevloopsBoard, readDevloopsSettings, requireDevloopsSettings,resolveProjectSelector, parseItemRef } from "@dev-loops/core/projects/resolve-project";
+import { resolveRepoRoot } from "../lib/repo-root.mts";
 
 /** A queue item of the board listing, the fields that reconcile reads. */
 export interface QueueItem {
@@ -149,7 +150,8 @@ async function defaultReadStatus(args: ReconcileRequest, itemId: string, { env }
   return extractStatus(match);
 }
 
-export async function main(args: ReconcileRequest, { env = process.env, runChild, cwd = process.cwd(), listItems, gatherFacts, moveItem, readStatus, skipTerminalColumn = false }: ReconcileOptions = {}) {
+export async function main(args: ReconcileRequest, { env = process.env, runChild, cwd: start = process.cwd(), listItems, gatherFacts, moveItem, readStatus, skipTerminalColumn = false }: ReconcileOptions = {}) {
+  const cwd = resolveRepoRoot(start);
   validateProjectsRepo(args.repo);
   // The check above accepts only a slug.
   const repoSlug = args.repo!;

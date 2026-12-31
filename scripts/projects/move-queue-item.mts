@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { applyDevloopsBoard, parseItemRef, resolveProjectSelector } from "./_resolve-project.mts";
+import { resolveRepoRoot } from "../lib/repo-root.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, formatCodedError, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseCommandArgs } from "../_cli-primitives.mts";
@@ -81,7 +82,8 @@ function parseCliArgs(argv: readonly string[]): MoveOptions {
 const SHELL: CommandShell<MoveOptions, unknown, Seams> = {
   usage: USAGE,
   parse: parseCliArgs,
-  operate: async (args, { env, cwd = process.cwd() }) => {
+  operate: async (args, { env, cwd: start = process.cwd() }) => {
+    const cwd = resolveRepoRoot(start);
     // Resolve the board from .devloops when --project is absent.
     await applyDevloopsBoard(args, cwd);
     return main(args, { env, cwd });

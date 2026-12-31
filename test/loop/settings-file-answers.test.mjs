@@ -64,7 +64,7 @@ const COMMANDS = [
   ["projects/sync-item-status", ["--repo", "o/r", "--item", "1", "--to-column", "Done"]],
 ];
 
-function answer(script, args, files) {
+function answer(script, args, files, sub = ".") {
   const dir = mkdtempSync(path.join(os.tmpdir(), "settings-answers-"));
   try {
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
@@ -85,6 +85,7 @@ function answer(script, args, files) {
     writeFileSync(path.join(dir, "bin", "gh"), `#!/bin/sh\n: > '${ghCalled}'\necho 'gh stub' >&2\nexit 1\n`);
     chmodSync(path.join(dir, "bin", "gh"), 0o755);
     for (const [name, text] of Object.entries(files)) writeFileSync(path.join(dir, name), text);
+    mkdirSync(path.join(dir, sub), { recursive: true });
     let argv = args;
     if (args.includes("HEAD")) {
       git("add", "-A");
@@ -95,7 +96,7 @@ function answer(script, args, files) {
       argv = args.map((arg) => (arg === "HEAD" ? head : arg));
     }
     const run = spawnSync(process.execPath, [path.join(repoRoot, "scripts", `${script}.mts`), ...argv], {
-      cwd: dir,
+      cwd: path.join(dir, sub),
       encoding: "utf8",
       timeout: 30_000,
       env: { ...env, PATH: `${path.join(dir, "bin")}${path.delimiter}${env.PATH}`, HOME: dir, GH_TOKEN: "", GITHUB_TOKEN: "" },
@@ -151,3 +152,9 @@ test("each command's answer for a bad or missing settings file", () => {
   const actual = Object.fromEntries(COMMANDS.map(([script, args]) => [script, Object.values(STATES).map((files) => answer(script, args, files)).join(" ")]));
   assert.deepEqual(actual, EXPECTED);
 }, 240_000);
+
+test("each queue command refuses a broken root settings file from a subdirectory", () => {
+  const queue = COMMANDS.filter(([script]) => script.startsWith("projects/"));
+  const actual = Object.fromEntries(queue.map(([script, args]) => [script, answer(script, args, STATES.broken, "sub")]));
+  assert.deepEqual(actual, Object.fromEntries(queue.map(([script]) => [script, EXPECTED[script].split(" ")[0]])));
+}, 120_000);
