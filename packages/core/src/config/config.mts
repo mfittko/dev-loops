@@ -13,6 +13,7 @@ import { FANOUT_DEFAULTS, REVIEWER_UNIT_COMBINED_ANGLES_LIMIT, REVIEWER_UNIT_MAX
 import { trimmedOrNull } from "../loop/normalize.mts";
 import { USABILITY_RULES } from "../loop/usability-rule-catalog.mts";
 import { ROLES, rolesWith } from "../loop/work-order-digest.mjs";
+import { DEVLOOPS_CONFIG_VARIANTS } from "../loop/bash-command-classify.mjs";
 import type { BoardColumnKey } from "../projects/board-columns.mts";
 
 // ============================================================================
@@ -1546,8 +1547,7 @@ export interface ConfigLoadFailedError {
 }
 
 export class ConfigLoadFailedError extends Error {
-  constructor(configError: ConfigLoadFailure) {
-    const recovery = "Fix or remove the named settings file, then run the command again.";
+  constructor(configError: ConfigLoadFailure, recovery = "Fix or remove the named settings file, then run the command again.") {
     super(`config_load_failed: invalid dev-loops config: ${configError.errors.join("; ")} (CONFIG-LOAD-FAIL-CLOSED). ${recovery}`);
     this.name = "ConfigLoadFailedError";
     this.recovery = recovery;
@@ -1791,7 +1791,7 @@ async function findConfigFile(basePaths: string | string[]): Promise<{ path: str
   return { path: candidates[0] + ".yaml", data: null };
 }
 
-export const CONFIG_VARIANTS = Object.freeze(["", ".yaml", ".yml", ".json"]);
+export const CONFIG_VARIANTS = Object.freeze<string[]>([...DEVLOOPS_CONFIG_VARIANTS]);
 
 // A dangling symlink is an entry, so it is chosen and then refused as unreadable.
 const onDisk = (filePath: string) => lstatSync(filePath, { throwIfNoEntry: false }) !== undefined;

@@ -499,7 +499,9 @@ test("build-handoff-envelope refuses a startup output carrying bundle.configErro
     await writeFile(path.join(tempDir, "resolver.json"), `${JSON.stringify(input)}\n`, "utf8");
     const result = await runNode(["--input", path.join(tempDir, "resolver.json"), "--repo", "owner/repo"]);
     assert.equal(result.code, 1);
-    assert.equal(JSON.parse(result.stderr.trim()).code, "config_load_failed");
+    const refusal = JSON.parse(result.stderr.trim());
+    assert.equal(refusal.code, "config_load_failed");
+    assert.equal(refusal.recovery, "Fix the named settings file, run `loop startup` again, then pass its new output with `--input`.");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

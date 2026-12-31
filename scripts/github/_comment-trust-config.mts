@@ -29,7 +29,7 @@ export function loadCommentTrustConfig(options: Parameters<typeof readDefaultBra
   if (!base.ok && !base.noConfigFile) {
     if (base.state === "default_branch_unresolved") throw new CommentTrustConfigError(base.state, `${base.detail}; run: git remote set-head origin --auto`);
     if (base.refAbsent) throw new CommentTrustConfigError(base.state, `refusing to run: the local origin/${base.defaultBranch} ref is absent, so the trust config cannot be read; run: git fetch origin`);
-    throw new CommentTrustConfigError(base.state, `${base.detail}; fix .devloops on origin/${base.defaultBranch}, then run: git fetch origin`);
+    throw new CommentTrustConfigError(base.state, `${base.detail}; fix ${base.sourceName} on origin/${base.defaultBranch}, then run: git fetch origin`);
   }
   const raw = base.ok ? base.parsed?.trust : undefined;
   const parsed = raw === undefined ? { success: true as const, data: {} } : TrustConfig.safeParse(raw);

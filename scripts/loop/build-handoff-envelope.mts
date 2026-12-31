@@ -301,7 +301,7 @@ export async function buildHandoffEnvelopeCli(
   const resolverOutput = parseJsonText(inputText);
 
   // A startup that already failed its config load stays refused, even if .devloops was fixed since.
-  if (resolverOutput?.bundle?.configError) throw new ConfigLoadFailedError(resolverOutput.bundle.configError);
+  if (resolverOutput?.bundle?.configError) throw new ConfigLoadFailedError(resolverOutput.bundle.configError, "Fix the named settings file, run `loop startup` again, then pass its new output with `--input`.");
 
   // Load dev-loop settings from repo config
   const settings = (await loadDevLoopConfigStrict({ repoRoot })).config ?? {};

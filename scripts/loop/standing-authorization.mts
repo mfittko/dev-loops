@@ -34,7 +34,7 @@ function resolveDefaultBranch({ repoRoot = process.cwd(), git = defaultGit } = {
  * Probes the family in loader order and stops at the first file that exists on
  * the branch; an existing file that cannot be read or parsed is `malformed`,
  * never "try the next name".
- * @returns {{ ok: true, parsed: object, defaultBranch: string, sourceName: string } |{ ok: false, state: string, detail: string, defaultBranch: string|null, noConfigFile?: true }}
+ * @returns {{ ok: true, parsed: object, defaultBranch: string, sourceName: string } |{ ok: false, state: string, detail: string, defaultBranch: string|null, sourceName?: string, noConfigFile?: true }} `sourceName` is set on a `malformed` refusal.
  */
 export function readDefaultBranchConfig({ repoRoot = process.cwd(), defaultBranch, git = defaultGit, fetchOrigin = defaultFetchOrigin } = {}) {
   const branch = defaultBranch ?? resolveDefaultBranch({ repoRoot, git });
@@ -58,13 +58,13 @@ export function readDefaultBranchConfig({ repoRoot = process.cwd(), defaultBranc
     try {
       listed = git(["ls-tree", "--full-tree", "--name-only", `origin/${branch}`, "--", name], { repoRoot });
     } catch {
-      return refuse("malformed", `cannot list ${name} on origin/${branch}`);
+      return refuse("malformed", `cannot list ${name} on origin/${branch}`, { sourceName: name });
     }
     if (listed.trim() === "") continue; // git reports the path absent: try the next name
     try {
       source = git(["show", `origin/${branch}:${name}`], { repoRoot });
     } catch {
-      return refuse("malformed", `${name} exists on origin/${branch} but cannot be read`);
+      return refuse("malformed", `${name} exists on origin/${branch} but cannot be read`, { sourceName: name });
     }
     sourceName = name;
     break;
@@ -76,7 +76,7 @@ export function readDefaultBranchConfig({ repoRoot = process.cwd(), defaultBranc
     parsed = parseConfigContent(source, sourceName);
   } catch (error: any) {
     const shape = error.code === "EMPTY_FILE" || error.code === "NOT_AN_OBJECT";
-    return refuse("malformed", `${sourceName} on origin/${branch} ${shape ? "is not a mapping" : "does not parse"}`);
+    return refuse("malformed", `${sourceName} on origin/${branch} ${shape ? "is not a mapping" : "does not parse"}`, { sourceName });
   }
   return { ok: true, parsed, defaultBranch: branch, sourceName };
 }

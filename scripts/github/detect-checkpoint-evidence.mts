@@ -1001,9 +1001,9 @@ function angleStrength(config: Config, gateKey: string, name: string) {
 }
 
 // With a base ref name an unreadable head angle layer fails closed: the policy-config fallback would compare the base with itself.
-function headConfigUnreadable(message: string) {
+function headConfigUnreadable(message: string, recovery: string) {
   // Casts: configLoadFailure reads only the message of an error, and one error always yields a failure.
-  return new ConfigLoadFailedError(configLoadFailure({ errors: [{ message } as ConfigLoadError] })!);
+  return new ConfigLoadFailedError(configLoadFailure({ errors: [{ message } as ConfigLoadError] })!, recovery);
 }
 
 /**
@@ -1032,9 +1032,9 @@ async function resolveAngleLayerConfig({ policyConfig, repoRoot, pr, headSha, he
   const source = hasHead ? readHeadDevloopsSource(repoRoot, headSha) : null;
   if (!source?.ok) {
     if (!baseRefName) return policyConfig;
-    throw headConfigUnreadable(hasHead && commitResolves(repoRoot, headSha)
-      ? `.devloops at PR head ${headSha} could not be read; fix the head .devloops, push, then rerun the gate round`
-      : `PR head commit "${headSha ?? ""}" cannot be resolved; fetch the PR head with \`git fetch origin pull/${pr}/head\`, then call merge-pr again`);
+    throw hasHead && commitResolves(repoRoot, headSha)
+      ? headConfigUnreadable(`.devloops at PR head ${headSha} could not be read`, "fix the head .devloops, push, then rerun the gate round")
+      : headConfigUnreadable(`PR head commit "${headSha ?? ""}" cannot be resolved`, `fetch the PR head with \`git fetch origin pull/${pr}/head\`, then call merge-pr again`);
   }
   let loaded = await loadDevLoopConfig({
     repoRoot,
@@ -1044,10 +1044,7 @@ async function resolveAngleLayerConfig({ policyConfig, repoRoot, pr, headSha, he
   // does not read that file, and a dropped layer can lose a mandatory angle.
   const diskFailure = baseRefName ? configLoadFailure({ ...loaded, errors: (loaded.errors ?? []).filter((e) => e.layer === "defaults") }) : null;
   if (diskFailure) {
-    throw new ConfigLoadFailedError({
-      ...diskFailure,
-      errors: [`${diskFailure.errors.join("; ")}; fix .pi/dev-loop/defaults in the invoking checkout, then call merge-pr again`],
-    });
+    throw new ConfigLoadFailedError(diskFailure, "fix .pi/dev-loop/defaults in the invoking checkout, then call merge-pr again");
   }
   // A HEAD-ATTRIBUTABLE error (the head override itself, or the final merged
   // validation it can break) fails closed with config_load_failed; never fall
@@ -1091,10 +1088,10 @@ async function loadPolicyConfig(repoRoot: string, baseRefName: string | null | u
   if (!(loaded.errors ?? []).some((e: ConfigLoadError) => e.layer !== "extensionDefaults")) return assertConfigLoaded(loaded).config!;
   // Cast: the line above returns when the load has no error, so a failure exists here.
   const failure = configLoadFailure(loaded)!;
-  throw new ConfigLoadFailedError({
-    ...failure,
-    errors: [`base config at ${ref}: ${failure.errors.join("; ")}; run \`git fetch origin ${baseRefName}\` or fix the base .devloops or .pi/dev-loop/defaults, then call merge-pr again`],
-  });
+  throw new ConfigLoadFailedError(
+    { ...failure, errors: [`base config at ${ref}: ${failure.errors.join("; ")}`] },
+    `run \`git fetch origin ${baseRefName}\` or fix the base .devloops or .pi/dev-loop/defaults, then call merge-pr again`,
+  );
 }
 
 /**
