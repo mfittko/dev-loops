@@ -152,7 +152,8 @@ interface FactsTarget extends Target {
 interface OptionalReads {
   /** "keep_rollup": a second CI read that fails or throws counts as not read. */
   currentHeadCi?: boolean | "keep_rollup";
-  requestNotObservable?: { repoRoot: string; checkpointDir?: string; baseOnlyMerge?: unknown };
+  /** The record reader calls `onUnread` when a failed read leaves its answer false. */
+  requestNotObservable?: { repoRoot: string } & NonNullable<Parameters<typeof readRequestNotObservable>[1]>;
 }
 
 /** The Copilot facts of one PR head, as the input of buildSnapshotFromPrFacts. */
@@ -216,7 +217,7 @@ export async function readCopilotFacts(
     { repo, pr, headSha: headSha as string, reviewSummary, reviewThreads: threads.threads },
     runtime,
   );
-  const unobservable = reads.requestNotObservable;
+  const { repoRoot, ...recordRead } = reads.requestNotObservable ?? {};
   const baseRefName = typeof prData?.baseRefName === "string" ? prData.baseRefName.trim() : "";
   const facts = {
     prData,
@@ -232,12 +233,8 @@ export async function readCopilotFacts(
     ...currentHeadCi,
     copilotBodyFeedbackUnresolved: bodyFeedback.copilotBodyFeedbackUnresolved,
     copilotPriorHeadBodyFeedbackUnresolved: bodyFeedback.copilotPriorHeadBodyFeedbackUnresolved,
-    copilotRequestNotObservable: unobservable
-      ? await readRequestNotObservable(
-        { repo, pr, headSha, baseRef: baseRefName ? `origin/${baseRefName}` : null, repoRoot: unobservable.repoRoot },
-        // cast: the record reader is untyped; its defaults alone do not name these keys.
-        { checkpointDir: unobservable.checkpointDir, ...(unobservable.baseOnlyMerge ? { baseOnlyMerge: unobservable.baseOnlyMerge } : {}) } as Parameters<typeof readRequestNotObservable>[1],
-      )
+    copilotRequestNotObservable: repoRoot !== undefined
+      ? await readRequestNotObservable({ repo, pr, headSha, baseRef: baseRefName ? `origin/${baseRefName}` : null, repoRoot }, recordRead)
       : NOT_READ,
   };
   return { facts, reviewSummary, skippedUntrusted: threads.skippedUntrusted, bodyFeedback };

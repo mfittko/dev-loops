@@ -248,7 +248,7 @@ export { REVIEWER_WORK_ORDER_MAX_BYTES };
  * @param {string} [executionIdentity] the unit's execution identity, which the reviewer stamps on each angle artifact
  * @returns {string}
  */
-export function buildAngleNamingSuffix(unit, scope, unitReads = [], budget = REVIEWER_UNIT_BUDGET, operatorFocus = null, unitBound = REVIEWER_UNIT_MAX_ANGLES, resolutionPaths = [], resolutionMerges = [], fullReviewPaths = [], sameHeadRetry = false, templatePullRead = "", executionIdentity = null) {
+export function buildAngleNamingSuffix(unit: PlanUnit | null | undefined, scope: string, unitReads: any[] = [], budget: { maxModelTurns: number; maxToolCalls: number } = REVIEWER_UNIT_BUDGET, operatorFocus: Parameters<typeof renderOperatorFocusSection>[0] = null, unitBound = REVIEWER_UNIT_MAX_ANGLES, resolutionPaths: string[] = [], resolutionMerges: string[] = [], fullReviewPaths: string[] = [], sameHeadRetry = false, templatePullRead = "", executionIdentity: string | null = null) {
   if (typeof scope !== "string" || scope.length === 0) {
     throw new TypeError(`buildAngleNamingSuffix requires a non-empty scope string, got ${JSON.stringify(scope)}`);
   }
@@ -259,7 +259,7 @@ export function buildAngleNamingSuffix(unit, scope, unitReads = [], budget = REV
     ? `## Your review angle: ${list}`
     : `## Your review angles (dispatch unit "${unit?.name}"): ${list}`;
   // resolution_delta (issue 3284): the merge hand-resolved these files, so the unit reviews their resolution hunks, not the whole diff of the carried surface.
-  const jsonList = (items) => items.map((item) => JSON.stringify(item)).join(", ");
+  const jsonList = (items: string[]) => items.map((item) => JSON.stringify(item)).join(", ");
   const unitContext = [
     "## Unit context",
     `Dispatch scope: \`${scope}\``,
@@ -274,7 +274,7 @@ export function buildAngleNamingSuffix(unit, scope, unitReads = [], budget = REV
 }
 
 /** The template section keys a dispatch unit's context names (ADR 2482): each optional section of the review template prints only for a unit that needs it. */
-export function unitTemplateKeys({ angles = [], unitReads = [], resolutionPaths = [], sameHeadRetry = false }) {
+export function unitTemplateKeys({ angles = [], unitReads = [], resolutionPaths = [], sameHeadRetry = false }: { angles?: string[]; unitReads?: unknown[]; resolutionPaths?: string[]; sameHeadRetry?: boolean }) {
   return [
     ...angles.map((angle) => `angle:${angle}`),
     ...(sameHeadRetry ? ["same-head-retry"] : []),
@@ -293,11 +293,11 @@ export function unitTemplateKeys({ angles = [], unitReads = [], resolutionPaths 
  * sha256 the builder recorded. A unit with mixed or full scopes gets none.
  * @returns {{ kind: string, scope: string, path: string, sha256: string, bytes: number, required: true }[]}
  */
-function resolveUnitScopedReads(artifact, angles) {
+function resolveUnitScopedReads(artifact: any, angles: string[]) {
   const scopes = new Set(angles.map((angle) => artifact?.angleScopes?.[angle] ?? "full"));
   const [scope] = scopes;
   if (scopes.size !== 1 || scope === "full" || !Array.isArray(artifact?.requiredReads)) return [];
-  const entry = artifact.requiredReads.find((read) => read?.kind === "scoped-evidence" && read.scope === scope);
+  const entry = artifact.requiredReads.find((read: any) => read?.kind === "scoped-evidence" && read.scope === scope);
   return entry ? [{ ...entry, required: true }] : [];
 }
 
@@ -311,7 +311,7 @@ function resolveUnitScopedReads(artifact, angles) {
  * @param {import("@dev-loops/core/analysis/diff-analyzer").ClassifyRules|null} [rules] repository `classify` rules
  * @returns {{ scope: "none"|"docs-only"|"full", files: number, changedLines: number }}
  */
-export function unitBudgetBasis(artifact, angles, diffBlocks, rules = null) {
+export function unitBudgetBasis(artifact: any, angles: string[], diffBlocks: ReturnType<typeof parseDiffFileBlocks> | null, rules: import("@dev-loops/core/analysis/diff-analyzer").ClassifyRules | null = null) {
   if (diffBlocks === null) return { scope: "none", files: 0, changedLines: 0 };
   const docsOnly = angles.every((angle) => artifact?.angleScopes?.[angle] === "docs-only");
   const blocks = docsOnly ? diffBlocks.filter((block) => block.path === null || classifyFile(block.path, rules) === "docs") : diffBlocks;
@@ -341,7 +341,7 @@ const FLAG_OPTIONS = {
   "tmp-root": { type: "string" },
   "carry-forward-plan-file": { type: "string" },
   ...JQ_OUTPUT_PARSE_OPTIONS,
-};
+} as const;
 
 /** A unit of the fanout plan or of an emit plan; a prior plan entry is read from disk, so its guards stay at the use. */
 type PlanUnit = {
@@ -415,6 +415,7 @@ function mergePriorUnits({ gate, headSha, priorPlan, emitted, completedAngles, b
 }) {
   const priorUnits: PlanUnit[] = priorPlan?.gate === gate && priorPlan.headSha === headSha && Array.isArray(priorPlan.units) ? priorPlan.units.filter((unit) => unit !== null && typeof unit === "object") : [];
   const emittedAngles = new Set(emitted.flatMap((unit) => unit.angles));
+  // `unit.scope!` here and below: a prior plan entry comes from disk, and one with no scope matches no entry in a lookup.
   const isResumed = (unit: PlanUnit) => Array.isArray(unit.angles) && unit.angles.length > 0
     && unit.angles.every((angle) => (completedAngles.has(angle) || (bodyOnlyRetired !== null && !bodyOnlyRetired.includes(unit.scope!))) && !emittedAngles.has(angle));
   // The prior unit order stays: the findings-log sibling check needs split-group parts adjacent and in order.
@@ -422,6 +423,7 @@ function mergePriorUnits({ gate, headSha, priorPlan, emitted, completedAngles, b
   const mergedUnits: PlanUnit[] = priorUnits.flatMap((unit) => (isResumed(unit) ? [{ ...unit, resumed: true }] : emittedByScope.has(unit.scope) ? [emittedByScope.get(unit.scope)!] : deliveredPrior.has(unit.scope!) ? [deliveredPrior.get(unit.scope!)!] : []));
   const placed = new Set(mergedUnits.map((unit) => unit.scope));
   // A one-angle unit keeps its group only as the tail of a full-cap same-group unit (the validTail rule of gate-fanin.mts and the ledger writer); a trimmed or re-added unit can lose that predecessor.
+  // `angles!`: every merged unit is a resumed unit with checked angles, an emitted unit or a delivered prior unit, which all have angles.
   return [...mergedUnits, ...emitted.filter((unit) => !placed.has(unit.scope))].map((unit, index, all) => {
     const prev = all[index - 1];
     const validTail = prev?.angles!.length === unitBound && prev.group === unit.group;
@@ -429,7 +431,7 @@ function mergePriorUnits({ gate, headSha, priorPlan, emitted, completedAngles, b
   });
 }
 
-export async function main(argv = process.argv.slice(2), { tmpRootDefault = path.join(process.cwd(), "tmp"), ledgerTmpRootDefault = resolveGateArtifactTmpRoot(process.cwd()), persistPlan = writeFile, roundId: injectedRoundId, runChild = defaultRunChild } = {}) {
+export async function main(argv = process.argv.slice(2), { tmpRootDefault = path.join(process.cwd(), "tmp"), ledgerTmpRootDefault = resolveGateArtifactTmpRoot(process.cwd()), persistPlan = writeFile, roundId: injectedRoundId, runChild = defaultRunChild }: { tmpRootDefault?: string; ledgerTmpRootDefault?: string; persistPlan?: typeof writeFile; roundId?: string; runChild?: typeof defaultRunChild } = {}) {
   if (argv.includes("--help") || argv.includes("-h")) {
     process.stdout.write(`${USAGE}\n`);
     return 0;
@@ -444,7 +446,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   }
   const optionTokens = lenientParsed.tokens.filter((token) => token.kind === "option");
   // A flag-like next token is not a value: it maps to "" so the empty-value refusals fire before any filesystem step.
-  const flagValue = (name) => (lenient[name] === undefined ? null : typeof lenient[name] === "string" && !lenient[name].startsWith("-") ? lenient[name] : "");
+  const flagValue = (name: keyof typeof FLAG_OPTIONS) => (lenient[name] === undefined ? null : typeof lenient[name] === "string" && !lenient[name].startsWith("-") ? lenient[name] : "");
   const repo = flagValue("repo");
   if (repo === null || repo === "") {
     process.stderr.write(`${formatCliError(parseError("--repo is required and must be non-empty (owner/name)."))}\n`);
@@ -559,7 +561,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     }
     if (priorPlan !== null) {
       try {
-        await writeFile(priorPlanSidecar, priorText, "utf8");
+        await writeFile(priorPlanSidecar, priorText!, "utf8"); // a parsed prior plan implies its text
       } catch (err) {
         // The rm below destroys the only readable copy, so refuse while no backup exists. This refusal precedes the rm,
         // so the previous keyed plan survives this failed run: an exception to the removal above, alongside the --jq syntax preflight.
@@ -590,16 +592,16 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   const jq = strictValues.get("jq");
   const silent = strictValues.get("silent") === true;
   // A full emission retires the stale round before its later steps, so every failure after that reports what moved.
-  let retiredRound = null;
-  const finish = (payload, ok) => emitResult(retiredRound && !ok ? { ...payload, retiredRound } : payload, { jq, silent, fields: strictValues.get("fields"), ok });
+  let retiredRound: Awaited<ReturnType<typeof retireStaleRound>>["retiredRound"] | null = null;
+  const finish = (payload: Record<string, unknown>, ok: boolean) => emitResult(retiredRound && !ok ? { ...payload, retiredRound } : payload, { jq, silent, fields: strictValues.get("fields"), ok });
   // An exit-2 failure writes the error JSON to stderr; after a retirement it carries retiredRound too.
-  const failAfterRetirement = (err) => {
+  const failAfterRetirement = (err: any) => {
     const cli = JSON.parse(formatCliError(err));
     process.stderr.write(`${JSON.stringify(retiredRound ? { ...cli, retiredRound } : cli)}\n`);
     return 2;
   };
   const tmpRootFlag = tmpRootArg == null ? "" : ` --tmp-root ${shellQuote(tmpRootArg)}`;
-  const rebuildCommand = (flag) => `run dev-loops-run scripts/github/write-gate-context.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha}${flag} from the current-head worktree with --base <the PR's base branch> and the other flags of this round's context build`;
+  const rebuildCommand = (flag: string) => `run dev-loops-run scripts/github/write-gate-context.mjs --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha}${flag} from the current-head worktree with --base <the PR's base branch> and the other flags of this round's context build`;
   const rebuildContext = rebuildCommand(tmpRootFlag);
   const repeatCarried = "repeating --carried-angles when the previous build passed it";
   const rebuildAndRerun = `${rebuildContext}, ${repeatCarried}, then re-run this fan-out with the same flags`;
@@ -642,8 +644,9 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       }
     } else {
       try {
-        ci = JSON.parse(await readFile(ciFileArg, "utf8"));
-      } catch (err) {
+        // Without an own read, this branch runs only with a --ci-file value.
+        ci = JSON.parse(await readFile(ciFileArg!, "utf8"));
+      } catch (err: any) {
         process.stderr.write(`${formatCliError(parseError(`--ci-file ${JSON.stringify(ciFileArg)} is not readable JSON (${err?.message ?? err}); save the wait-pr-checks.mjs result to that path`))}\n`);
         return 2;
       }
@@ -660,7 +663,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   let artifact;
   try {
     artifact = JSON.parse(await readFile(contextPath, "utf8"));
-  } catch (err) {
+  } catch (err: any) {
     if (err?.code === "ENOENT") {
       return finish({ ok: false, error: `no gate-context artifact at ${JSON.stringify(contextPath)} — run write-gate-context.mjs for this (gate, headSha) first`, recovery: rebuildMissing }, false);
     }
@@ -693,10 +696,10 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // literal) so a future lifecycle gate is guarded automatically rather than
   // silently falling open — the same load-bearing derivation _gate-names.mjs
   // uses for GATE_NAMES.
-  let resolutionDeltaPaths = [];
+  let resolutionDeltaPaths: string[] = [];
   let planPrevHead = null;
-  let resolutionDeltaMerges = [];
-  let resolutionDeltaFullPaths = [];
+  let resolutionDeltaMerges: string[] = [];
+  let resolutionDeltaFullPaths: string[] = [];
   if (LIFECYCLE_GATES.includes(gate)) {
     const priorHeads = await listPriorFindingsLogHeads({ repo, pr, gate, headSha, tmpRoot: ledgerTmpRoot });
     if (priorHeads.size > 0) {
@@ -727,9 +730,9 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
         && String(plan.pr ?? "") === String(pr)
         && priorHeads.has(String(plan.prevHead ?? "").trim().toLowerCase());
       if (planOk) planPrevHead = String(plan.prevHead).trim().toLowerCase();
-      if (planOk && Array.isArray(plan.resolutionDeltaPaths))resolutionDeltaPaths = plan.resolutionDeltaPaths.filter((p) => typeof p === "string" && p.length > 0);
-      if (planOk && Array.isArray(plan.resolutionDeltaFullPaths)) resolutionDeltaFullPaths = plan.resolutionDeltaFullPaths.filter((p) => typeof p === "string" && p.length > 0);
-      if (planOk && Array.isArray(plan.resolutionDeltaMerges)) resolutionDeltaMerges = plan.resolutionDeltaMerges.filter((s) => typeof s === "string" && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(s));
+      if (planOk && Array.isArray(plan.resolutionDeltaPaths)) resolutionDeltaPaths = plan.resolutionDeltaPaths.filter((p: any) => typeof p === "string" && p.length > 0);
+      if (planOk && Array.isArray(plan.resolutionDeltaFullPaths)) resolutionDeltaFullPaths = plan.resolutionDeltaFullPaths.filter((p: any) => typeof p === "string" && p.length > 0);
+      if (planOk && Array.isArray(plan.resolutionDeltaMerges)) resolutionDeltaMerges = plan.resolutionDeltaMerges.filter((s: any) => typeof s === "string" && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(s));
       if (!planOk) {
         // The latest closed prior round, in the order `gate prior-heads` prints (not the file-name order of priorHeads, which also holds blocked heads).
         // The `gate prior-heads` options: a retained log that fails its seal throws OUT_OF_BAND_WRITE. Only a head in priorHeads passes planOk, so a head before the latest quarantine is not named.
@@ -753,7 +756,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // scope -> prior entry reduced to its delivered angles (--pending re-add loop), kept in the persisted plan as resumed.
   let deliveredPrior = new Map<string, PlanUnit>();
   const carried = new Set<string>(Array.isArray(fanout.preflight?.carriedAngles)
-    ? fanout.preflight.carriedAngles.filter((angle) => typeof angle === "string").map((angle) => angle.trim().toLowerCase()) : []);
+    ? fanout.preflight.carriedAngles.filter((angle: any) => typeof angle === "string").map((angle: string) => angle.trim().toLowerCase()) : []);
   if (pendingOnly && fanout.pendingGroups !== undefined) {
     if (!Array.isArray(fanout.pendingGroups)) {
       return finish({ ok: false, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — fanout.pendingGroups is present but not an array (malformed plan); re-run write-gate-context.mjs`, recovery: rebuildAndRerun }, false);
@@ -801,14 +804,14 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     }
   }
   const allCarried = pendingOnly && Array.isArray(fanout.groups) && fanout.groups.length > 0
-    && fanout.groups.every((unit) => normalizeUnitAngles(unit).length > 0
+    && fanout.groups.every((unit: PlanUnit) => normalizeUnitAngles(unit).length > 0
       && normalizeUnitAngles(unit).every((angle) => carried.has(angle.trim().toLowerCase())));
   if (Array.isArray(units) && pendingOnly && units.length === 0 && !allCarried && priorPlan?.units?.length > 0) {
     // Every unit is delivered, also on a context rebuilt after the artifacts (liveCompleted is then empty).
     // The keyed-plan rm deleted the keyed plan: restore it so fan-in still finds the round's units.
     try {
-      await persistPlan(buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot }), priorText, "utf8");
-    } catch (error) {
+      await persistPlan(buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot }), priorText!, "utf8"); // prior units imply the prior text
+    } catch (error: any) {
       return finish({ ok: false, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — every pending unit already finished at this head and restoring the keyed emit plan failed: ${error.message}`, recovery: `Restore the keyed emit plan from its .prior sidecar, then run fan-in (consolidate-fanin.mjs).` }, false);
     }
     return finish({ ok: false, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — every pending unit already finished at this head — nothing to dispatch`, recovery: "All pending units already finished at this head; run fan-in (consolidate-fanin.mjs) instead of another dispatch." }, false);
@@ -825,7 +828,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       planFileProof = JSON.parse(await readFile(planFile, "utf8"));
       verifyCarryForwardPlanIdentity(planFileProof, { headSha, gate, repo, pr });
       validateCarryForwardPlanShape(planFileProof);
-    } catch (error) {
+    } catch (error: any) {
       return finish({ ok: false, error: `${units.length === 0 ? "zero-unit carry proof" : "carry-forward plan file"} refused: ${error.message}`, recovery: "Pass --carry-forward-plan-file <keyed carry-forward-plan.json path> with the resolver's complete plan, or rebuild the context and dispatch every angle." }, false);
     }
   }
@@ -834,21 +837,21 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     try {
       const angles = fanout.groups.flatMap(normalizeUnitAngles);
       // A fully carried standalone review (ADR 2149) carries by the dynamic selection: only an always-run angle refuses there.
-      if (angles.some((angle) => (gate === "review" ? angleReviewSurface(angle).kind === "always" : angleReviewSurface(angle).kind !== "kinds"))) {
+      if (angles.some((angle: string) => (gate === "review" ? angleReviewSurface(angle).kind === "always" : angleReviewSurface(angle).kind !== "kinds"))) {
         throw new Error("zero-unit plan cannot carry mandatory, always-run, or unknown angles");
       }
       carryProof = validateZeroUnitCarryProof(planFileProof, angles);
       // A proof resolved from a head whose log was quarantined no longer counts (GATE-EXEC-FINDINGS-LOG-QUARANTINE):
       // fail closed so the caller rebuilds the context and dispatches every angle.
       if (LIFECYCLE_GATES.includes(gate)) {
-        const heads = [planFileProof?.prevHead, ...carryProof.map((entry) => entry.carriedFromHead)].filter((h) => typeof h === "string" && h.trim() !== "");
+        const heads = [planFileProof?.prevHead, ...carryProof.map((entry: any) => entry.carriedFromHead)].filter((h) => typeof h === "string" && h.trim() !== "");
         for (const head of heads) {
           if (await isQuarantinedHead({ repo, pr, gate, tmpRoot: ledgerTmpRoot, prevHead: head })) {
             throw new Error(`GATE-EXEC-FINDINGS-LOG-QUARANTINE: the carry proof names quarantined head ${head}; re-run resolve-angle-carry-forward.mjs and dispatch every angle`);
           }
         }
       }
-    } catch (error) {
+    } catch (error: any) {
       return finish({ ok: false, error: `zero-unit carry proof refused: ${error.message}`, recovery: "Pass --carry-forward-plan-file <keyed carry-forward-plan.json path> with the resolver's complete plan, or rebuild the context and dispatch every angle." }, false);
     }
   }
@@ -869,7 +872,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     // `review` has no config key (mapGateToConfigKey throws) and selectFollowUpAngles already dispatches every mandatory angle.
     if (carryProof !== undefined && gate !== "review") {
       const alwaysRerun = resolveGateAngleContract(config, mapGateToConfigKey(gate)).mandatoryAngles;
-      if (carryProof.some(({ angle }) => angleReviewSurface(angle, { alwaysRerun }).kind !== "kinds")) {
+      if (carryProof.some(({ angle }: { angle: string }) => angleReviewSurface(angle, { alwaysRerun }).kind !== "kinds")) {
         throw new Error("zero-unit plan cannot carry configured mandatory angles");
       }
     }
@@ -948,7 +951,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // Round-level work-order identity shared by every unit: the required reads
   // the context builder bound into the prefix, the merged-config hash, and the
   // absolute per-angle findings directory.
-  const sharedReads = Array.isArray(artifact.requiredReads) ? artifact.requiredReads.filter((read) => read?.kind !== "scoped-evidence") : [];
+  const sharedReads = Array.isArray(artifact.requiredReads) ? artifact.requiredReads.filter((read: any) => read?.kind !== "scoped-evidence") : [];
   const configSha256 = createHash("sha256").update(JSON.stringify(config ?? {})).digest("hex");
   let operatorFocus = null;
   try {
@@ -961,7 +964,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   const findingsDir = path.resolve(buildGateReviewsDir({ repo, pr, gate, headSha, tmpRoot }));
   // Each unit's budget scales with the filtered diff it reads. A thin briefing
   // records no diff read, so every unit gets the floor.
-  const diffReads = artifact.scope?.diffSource === "none" ? [] : sharedReads.filter((read) => read?.kind === "diff");
+  const diffReads = artifact.scope?.diffSource === "none" ? [] : sharedReads.filter((read: any) => read?.kind === "diff");
   let diffBlocks = null;
   if (diffReads.length > 0) {
     try {
@@ -991,7 +994,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       // Sentinels always live under <cwd>/tmp (verify-fresh-review-context); the round's findings and dispatch records follow --tmp-root;
       // a verdict marker may sit under --tmp-root, the ledger root or the main worktree's tmp.
       // The context's pr-body digest is the body this emission reviews: a posted round of PR-body act items that read an older body retires (issue 3604).
-      const currentPrBodySha256 = artifact.requiredReads?.find((read) => read?.kind === "pr-body")?.sha256 ?? null;
+      const currentPrBodySha256 = artifact.requiredReads?.find((read: any) => read?.kind === "pr-body")?.sha256 ?? null;
       const units = dispatchUnits.map((unit) => ({ scope: dispatchUnitScope(gate, unit), angles: unit.angles }));
       const bodyReadingUnits = units.filter((unit) => unit.angles.some((angle) => readsPrBody(angle, config)));
       stale = await retireStaleRound({ repo, pr, gate, headSha, tmpRoot: tmpRootDefault, findingsTmpRoot: tmpRoot, recordsTmpRoot: tmpRoot, verdictRoots: [...new Set([tmpRoot, ledgerTmpRoot, ledgerTmpRootDefault])], currentPrBodySha256, bodyReadingUnits, units });
@@ -1006,7 +1009,8 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     retiredRound = stale.retiredRound;
     // A body-only retirement leaves the other units' sentinels and artifacts in place, so only the retired units dispatch again.
     if (stale.bodyOnlyScopes) {
-      dispatchUnits = dispatchUnits.filter((unit) => stale.bodyOnlyScopes.includes(dispatchUnitScope(gate, unit)));
+      // The enclosing `if` checked the value; the callback loses that narrowing.
+      dispatchUnits = dispatchUnits.filter((unit) => stale.bodyOnlyScopes!.includes(dispatchUnitScope(gate, unit)));
       // The kept units' entries of the removed plan stay in the persisted plan as resumed, so fan-in keeps their provenance.
       try {
         priorPlan = removedPlanText === null ? null : JSON.parse(removedPlanText);
@@ -1020,7 +1024,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // round retired after it (GATE-EXEC-ROUND-RETIREMENT record) from a typo, so the new round must not predate the retirement.
   const roundId = injectedRoundId ?? `r${Date.now() + 1}-${randomBytes(4).toString("hex")}`;
   let prefixSha256 = null;
-  const emitted = [];
+  const emitted: (PlanUnit & { scope: string; angles: string[]; [key: string]: unknown })[] = [];
   const seenScopes = new Set();
   for (const unit of dispatchUnits) {
     const angles = unit.angles;
@@ -1077,11 +1081,12 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     // Reference seeding: bulk evidence reaches the reviewer through
     // requiredReads, so an oversized prompt or an inline diff line means
     // evidence leaked into the work order. Refuse rather than relay it.
-    const promptBytes = Buffer.byteLength(promptText);
+    // A composed and recorded result set promptText and sectionBytes above.
+    const promptBytes = Buffer.byteLength(promptText!);
     if (promptBytes > REVIEWER_WORK_ORDER_MAX_BYTES) {
-      return finish({ ok: false, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — the work order for unit ${JSON.stringify(unit.name)} (scope ${scope}, angles ${angles.join(", ")}) is ${promptBytes} bytes (prefix ${result.sectionBytes.prefix}, volatile ${result.sectionBytes.volatile}, suffix ${result.sectionBytes.suffix}), over the REVIEWER_WORK_ORDER_MAX_BYTES ceiling of ${REVIEWER_WORK_ORDER_MAX_BYTES}; shrink the oversized section: split the unit, and reference bulk evidence through requiredReads instead of inlining it`, recovery: `operator: split that fanout group in .devloops or shrink the oversized section, then ${rebuildAndRerun}` }, false);
+      return finish({ ok: false, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — the work order for unit ${JSON.stringify(unit.name)} (scope ${scope}, angles ${angles.join(", ")}) is ${promptBytes} bytes (prefix ${result.sectionBytes!.prefix}, volatile ${result.sectionBytes!.volatile}, suffix ${result.sectionBytes!.suffix}), over the REVIEWER_WORK_ORDER_MAX_BYTES ceiling of ${REVIEWER_WORK_ORDER_MAX_BYTES}; shrink the oversized section: split the unit, and reference bulk evidence through requiredReads instead of inlining it`, recovery: `operator: split that fanout group in .devloops or shrink the oversized section, then ${rebuildAndRerun}` }, false);
     }
-    if (/^diff --git /m.test(promptText)) {
+    if (/^diff --git /m.test(promptText!)) {
       return finish({ ok: false, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — the work order for unit ${JSON.stringify(unit.name)} (scope ${scope}) carries inline diff text (a "diff --git" line); reference the diff through requiredReads instead`, recovery: `operator: remove the "diff --git" line from the input that carries it (PR body, issue body or angle prompt), then ${rebuildAndRerun}` }, false);
     }
     const workOrder = {
@@ -1093,7 +1098,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       headSha,
       configSha256,
       assignedAngles: angles,
-      requiredReads: (unitReads.length > 0 ? [...sharedReads.filter((read) => read.kind !== "evidence"), ...unitReads] : sharedReads).map((read) => ({ ...read, before: "review" })),
+      requiredReads: (unitReads.length > 0 ? [...sharedReads.filter((read: any) => read.kind !== "evidence"), ...unitReads] : sharedReads).map((read: any) => ({ ...read, before: "review" })),
       suggestedReads: [],
       outputRefs: angles.map((angle) => path.join(findingsDir, `${sanitizeScopeSegment(angle) || "angle"}.json`)),
       executionRules: { budget, prohibited: PROHIBITED_REVIEWER_OPERATIONS },
@@ -1158,7 +1163,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // each earlier finish call, all of which run before the persist) is the one
   // complete seam.
   // Every gate artifact persists pr as a number, like write-gate-context.mjs.
-  const payload = { ok: true, gate, headSha, repo, pr: Number(pr), pending: pendingOnly, roundId, count: emitted.length, maxConcurrent, ...(unitBound !== REVIEWER_UNIT_MAX_ANGLES ? { unitBound } : {}), units: emitted };
+  const payload: Record<string, unknown> = { ok: true, gate, headSha, repo, pr: Number(pr), pending: pendingOnly, roundId, count: emitted.length, maxConcurrent, ...(unitBound !== REVIEWER_UNIT_MAX_ANGLES ? { unitBound } : {}), units: emitted };
   if (preApprovalVerificationId) payload.preApprovalVerificationId = preApprovalVerificationId;
   if (retiredRound) payload.retiredRound = retiredRound;
   if (carryProof !== undefined) payload.carried = carryProof;

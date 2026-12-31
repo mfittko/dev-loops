@@ -17,15 +17,16 @@ import { compareCommits } from "@dev-loops/core/github/ci-reads";
 //     fixing commit is not yet reachable from the observed head) — NOT contained
 //   - "diverged": neither is an ancestor of the other — NOT contained
 // Fails closed (not-contained, retryable) on any API error or unexpected
-// payload — an uncertain answer must never read as contained.
+// payload — an uncertain answer must never read as contained. Both retryable returns call `onUnread`.
 export async function isCommitContainedByHead(
   { repo, commitSha, headSha, requireAhead = false }: { repo: string; commitSha: string; headSha: string; requireAhead?: boolean },
-  { env = process.env, runChild }: { env?: NodeJS.ProcessEnv; runChild?: any } = {},
+  { env = process.env, runChild, onUnread }: { env?: NodeJS.ProcessEnv; runChild?: any; onUnread?: () => void } = {},
 ) {
   let payload: any;
   try {
     payload = await compareCommits({ repo, base: commitSha, head: headSha }, { env, runChild });
   } catch (error) {
+    onUnread?.();
     return {
       contained: false,
       reason: `compare read failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -43,6 +44,7 @@ export async function isCommitContainedByHead(
       retryable: false,
     };
   }
+  onUnread?.();
   return { contained: false, reason: `unexpected compare status: ${JSON.stringify(status)}`, retryable: true };
 }
 

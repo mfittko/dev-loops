@@ -28,7 +28,7 @@ import { GATE_NAMES, GATE_VERDICTS } from "./_gate-names.mts";
 
 type Gh = { env?: NodeJS.ProcessEnv; ghCommand?: string; runChild?: typeof defaultRunChild; repoRoot?: string };
 type Target = { repo: string; pr: number | string };
-type LedgerLookup = { repo: string; pr: number | string; gate: string; headSha: string; tmpRoot?: string; repoRoot: string };
+type LedgerLookup = { repo: string; pr: number | string; gate: string; headSha: string; tmpRoot?: string; repoRoot: string; onUnread?: () => void };
 type CountedThread = { isResolved?: boolean; author?: string | null; body?: unknown; commentId?: number | string | null };
 
 // The one predicate for "counts as a submitted review with content": every
@@ -631,7 +631,7 @@ async function countLocalFindingsLogFiles({ repo, pr, gate, headSha, tmpRoot, re
 
 // Every judge-disposition match found across every local ledger file, before
 // findJudgeDispositionForFingerprint below picks a winner among them.
-async function collectLocalJudgeDispositionMatches({ dir, filenames, repo, pr, gate, fp, angle }: { dir: string; filenames: string[]; repo: string; pr: number | string; gate: string; fp: string; angle?: string }) {
+async function collectLocalJudgeDispositionMatches({ dir, filenames, repo, pr, gate, fp, angle, onUnread }: { dir: string; filenames: string[]; repo: string; pr: number | string; gate: string; fp: string; angle?: string; onUnread?: () => void }) {
   const matches: any[] = [];
   for (const filename of filenames) {
     if (angle !== undefined && !isFindingsLogName(gate, filename)) continue;
@@ -641,6 +641,7 @@ async function collectLocalJudgeDispositionMatches({ dir, filenames, repo, pr, g
       parsed = angle === undefined ? JSON.parse(await readFile(file, "utf8")) : await readGateFindingsLedger(file);
     } catch (error) {
       if (angle !== undefined) throw error;
+      onUnread?.();
       continue;
     }
     if (!parsed || typeof parsed !== "object") continue;
@@ -756,12 +757,13 @@ export type JudgeDisposition = {
  * an absent directory (ENOENT, the fresh-worktree/no-prior-round case) is
  * genuinely "no local history".
  */
-export async function findJudgeDispositionForFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp, angle }: LedgerLookup & { fp: string; angle?: string }): Promise<JudgeDisposition | null> {
+export async function findJudgeDispositionForFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp, angle, onUnread }: LedgerLookup & { fp: string; angle?: string }): Promise<JudgeDisposition | null> {
   let matches: any[];
   try {
     const { dir, filenames } = await listLocalFindingsLogFiles({ repo, pr, gate, headSha, tmpRoot, repoRoot });
-    matches = await collectLocalJudgeDispositionMatches({ dir, filenames, repo, pr, gate, fp, angle });
+    matches = await collectLocalJudgeDispositionMatches({ dir, filenames, repo, pr, gate, fp, angle, onUnread });
   } catch {
+    onUnread?.();
     // A non-ENOENT readdir failure (permissions, I/O error, the path being
     // a file, ...) means this lookup genuinely does not know whether a
     // prior local ledger disagrees with tier 3's rendered suffix — reuse
@@ -795,8 +797,8 @@ export async function findJudgeDispositionForFingerprint({ repo, pr, gate, headS
 // a commit of its own after that head up to `headSha`. A merge of the base branch alone does not count; a rebase rewrites the PR commits, so
 // it does. Throws when git cannot read the range. Both callers pass the gate whose round runs next. The close passes the angle's review head
 // (the carried head for a carried angle) and also the current head; the coordinator route passes the current head.
-export async function isStaleJudgeActFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp }: LedgerLookup & { fp: string }) {
-  const prior = await findJudgeDispositionForFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp });
+export async function isStaleJudgeActFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp, onUnread }: LedgerLookup & { fp: string }) {
+  const prior = await findJudgeDispositionForFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp, onUnread });
   if (!(prior && !prior.ambiguous && prior.disposition === "act" && !prior.remedyKind && prior.headSha && prior.headSha.toLowerCase() !== headSha.toLowerCase())) return false;
   // --first-parent keeps the count on the PR's own line: the commits a base merge brings in sit behind the second parent.
   const range = `${prior.headSha}..${headSha}`;
