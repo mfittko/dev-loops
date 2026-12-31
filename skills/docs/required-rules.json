@@ -298,22 +298,7 @@
       "enforcementNote": "The coordinator runs the judge pass before a --threads-file fixer emission; no script refuses an emission without it (PURPOSE-GUIDANCE-FIRST). The rule body in copilot-pr-followup/SKILL.md owns the steps"
     },
     {
-      "id": "FACADE-BOOTSTRAP-ACTION-REQUIRED-NONBLOCKING"
-    },
-    {
-      "id": "FACADE-BOOTSTRAP-CLOSED-UNMERGED-RECONCILE"
-    },
-    {
-      "id": "FACADE-BOOTSTRAP-FOLLOWUP-REENTRY"
-    },
-    {
       "id": "FACADE-BOOTSTRAP-ISOLATED-WORKTREE-CONTINUATION"
-    },
-    {
-      "id": "FACADE-BOOTSTRAP-QUIET-NO-EJECT"
-    },
-    {
-      "id": "FACADE-BOOTSTRAP-WATCH-ROUTE"
     },
     {
       "id": "FACADE-CONFLICT-CONTEXT-FAIL-CLOSED"
@@ -764,12 +749,6 @@
     },
     {
       "id": "INTAKE-STOP-STATES"
-    },
-    {
-      "id": "INTAKE-TIMEOUT-ROUTE-ON-SEAM-EXIT"
-    },
-    {
-      "id": "INTAKE-TIMEOUT-SURFACE-BUDGET-EXHAUSTED"
     },
     {
       "id": "JUDGE-OUTPUT-SCHEMA-IN-WORK-ORDER",
@@ -1287,9 +1266,6 @@
     },
     {
       "id": "STOP-HUMAN-MERGE-001"
-    },
-    {
-      "id": "STOP-INITIAL-COPILOT-001"
     },
     {
       "id": "STOP-MERGE-AUTH-001"

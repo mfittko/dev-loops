@@ -164,7 +164,6 @@ classDiagram
         <<enumeration>>
         copilot_review
         ci
-        workflow_run
     }
     RunnerCoordinationState *-- Target
     RunnerCoordinationState *-- "0..1" ActiveRun

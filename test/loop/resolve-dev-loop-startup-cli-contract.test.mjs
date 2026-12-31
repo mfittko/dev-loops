@@ -73,7 +73,6 @@ test("resolve-dev-loop-startup success stdout keeps documented JSON shape", asyn
     artifactState: "not_applicable",
     issueLinkageResolution: "resolved_no_open_pr",
     issueReadiness: "ready",
-    issueAssignmentState: "unassigned",
     loopState: "active",
     retrospectiveCheckpointState: "complete",
   }, async (inputPath, tmpDir) => {
