@@ -21,8 +21,9 @@ const OTHER_HEAD = "b".repeat(40);
 const root = mkdtempSync(path.join(os.tmpdir(), "ready-checks-"));
 const previousCwd = process.cwd();
 const dirs = {};
-let carried;
+const carriedPrs = {};
 let badConfigHead;
+const NO_CI = "version: 1\ngates:\n  draft:\n    requireCi: false\n";
 
 function repo(name, devloops) {
   const dir = path.join(root, name);
@@ -49,8 +50,15 @@ beforeAll(async () => {
   const bad = repo("bad-config", "gates: [\n");
   dirs.badConfig = bad.dir;
   badConfigHead = bad.commit("src/x.mjs", "x\n");
-  // A verdict posted at `origin` and carried across a base-only merge to `head` (ADR 0186).
-  const { dir, git, commit } = repo("carried");
+  dirs.noCi = repo("no-ci", NO_CI).dir;
+  await carriedRepo("carried");
+  await carriedRepo("carriedNoCi", NO_CI);
+});
+
+// A verdict posted at `origin` and carried across a base-only merge to `head` (ADR 0186).
+async function carriedRepo(name, devloops) {
+  const { dir, git, commit } = repo(name, devloops);
+  dirs[name] = dir;
   git("checkout", "-qb", "pr");
   const origin = commit("src/x.mjs", "x\n");
   git("checkout", "-q", "main");
@@ -60,8 +68,8 @@ beforeAll(async () => {
   git("merge", "-q", "--no-edit", "main");
   const head = git("rev-parse", "HEAD");
   const evidence = await computeBaseMergeCarry({ prevHead: origin, headSha: head, baseRef: "origin/main", repoRoot: dir });
-  carried = { dir, origin, head, record: renderCarriedHeadsBody([{ gate: "draft_gate", originHead: origin, headSha: head, decision: evidence.decision, evidenceDigest: evidenceDigest(evidence) }]) };
-});
+  carriedPrs[name] = { origin, head, record: renderCarriedHeadsBody([{ gate: "draft_gate", originHead: origin, headSha: head, decision: evidence.decision, evidenceDigest: evidenceDigest(evidence) }]) };
+}
 
 afterAll(() => {
   process.chdir(previousCwd);
@@ -108,7 +116,9 @@ const F = {
   ciNone: (w) => { w.ci = { stdout: "" }; },
   ciEmptyList: (w) => { w.ci = { stdout: "[]" }; },
   ciUnread: (w) => { w.ci = { code: 2, stdout: "" }; },
-  carried: (w) => { w.carried = true; w.repoRoot = "carried"; },
+  carried: (w) => { w.carried = carriedPrs.carried; w.repoRoot = "carried"; },
+  noCiRequired: (w) => { w.repoRoot = "noCi"; },
+  carriedNoCiRequired: (w) => { w.carried = carriedPrs.carriedNoCi; w.repoRoot = "carriedNoCi"; },
   noVerdict: (w) => { w.comments = []; },
   staleVerdict: (w) => { w.comments = [OTHER_HEAD]; },
   commentsUnread: (w) => w.fail.add("comments"),
@@ -137,12 +147,12 @@ const F = {
 // The fake GitHub of one command run. Every call that is no known read is a recorded write.
 function fakeGitHub(w) {
   const writes = [];
-  const head = w.carried ? carried.head : w.head;
+  const head = w.carried ? w.carried.head : w.head;
   const ok = (value) => ({ code: 0, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" });
   const refused = { code: 1, stdout: "", stderr: "HTTP 500" };
   const read = (name, value) => (w.fail.has(name) ? refused : ok(value));
   const comments = w.carried
-    ? [verdictBody(carried.origin), carried.record]
+    ? [verdictBody(w.carried.origin), w.carried.record]
     : w.comments.map(verdictBody);
   const runChild = async (command, args) => {
     const line = args.join(" ");
@@ -238,7 +248,7 @@ async function run(command, faults) {
     stdout: { write: (text) => { stdout += text; } },
     stderr: { write: (text) => { stderr += text; } },
     env: runIdFreeEnv({ ...NO_APPROVAL_KEY_ENV }),
-    repoRoot: w.repoRoot === "carried" ? carried.dir : dirs[w.repoRoot],
+    repoRoot: dirs[w.repoRoot],
     runChild,
     evaluatePrSizeBudget: w.size,
     evaluateAdrTripwire: w.adr,
@@ -276,6 +286,10 @@ const ROWS = [
   [["carried", "ciFail"], "1 ci-blocked", `1 carried-ci-blocked ${UNSATISFIED}`],
   [["carried", "ciNone"], "1 ci-not-green", `1 carried-ci-none ${UNSATISFIED}`],
   [["carried", "ciUnread"], "1 ci-read", "1 ci-read +hint"],
+  // gates.draft.requireCi: false. pre-pr-ready-gate does not read it on a carried verdict.
+  [["noCiRequired", "ciFail"], READY_OK, PREPR_OK],
+  [["carriedNoCiRequired", "ciFail"], READY_OK, `1 carried-ci-blocked ${UNSATISFIED}`],
+  [["carriedNoCiRequired", "ciNone"], READY_OK, `1 carried-ci-none ${UNSATISFIED}`],
   [["noVerdict"], "1 ready:no-evidence", `1 prepr:no-evidence ${UNSATISFIED}`],
   [["staleVerdict"], "1 ready:marker-missing", `1 prepr:stale ${UNSATISFIED}`],
   [["commentsUnread"], "1 gh-read", "1 gh-read +hint"],
