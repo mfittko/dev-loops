@@ -6,7 +6,11 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
-export class OperatorFocusRefusal extends Error {}
+export class OperatorFocusRefusal extends Error {
+  // Set by the throw sites that have them.
+  declare refusal?: string;
+  declare recovery?: string;
+}
 
 const MAX_CHARS = 2000;
 const MAX_ITEMS = 200;

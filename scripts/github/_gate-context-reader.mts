@@ -227,6 +227,7 @@ export async function readReviewedBodySha256(
   options: Omit<Round, "headSha" | "tmpRoot"> & { contextTmpRoot?: string; findingsLedger?: string },
   headSha: string,
   repoRoot: string,
+  onUnread?: () => void,
 ): Promise<string | null> {
   const id = { repo: options.repo, pr: options.pr, gate: options.gate, headSha };
   // Every root is read: a same-head earlier round under another root can hold an older digest, so disagreeing digests refuse.
@@ -238,6 +239,7 @@ export async function readReviewedBodySha256(
       const file = path.resolve(root, buildGateContextPath({ ...id, tmpRoot: tmpRoot || "tmp" }));
       // A strict read: only a missing context is absent. A truncated or unreadable one refuses, so a stale same-head digest cannot stand alone.
       const context = await readGateContext({ ...id, tmpRoot }, { repoRoot: root }).catch((err) => {
+        onUnread?.();
         throw new Error(`body_read_unrecorded: the context ${file} cannot be read (${err instanceof Error ? err.message : String(err)}); remove or repair it, or fix the items with a commit`);
       });
       const sha = Array.isArray(context?.requiredReads) ? context.requiredReads.find((r) => r?.kind === "pr-body")?.sha256 : null;
@@ -268,6 +270,7 @@ export async function readReleasedBodyDigest(
   verdictHead: string,
   digest: string,
   repoRoot: string,
+  onUnread?: () => void,
 ): Promise<string[]> {
   const suffix = prBodyReadSuffix(digest);
   const bodyPaths = [...resolveLedgerCheckouts(repoRoot).map((root: string) => path.resolve(root, buildGateArtifactPath({ repo, pr, gate, headSha: verdictHead, tmpRoot: "tmp", suffix }))), path.resolve(repoRoot, buildGateArtifactPath({ repo, pr, gate, headSha: verdictHead, tmpRoot, suffix }))];
@@ -281,6 +284,9 @@ export async function readReleasedBodyDigest(
       break;
     } catch (err) {
       lastError = err;
+      // A digest mismatch carries no code; only a read that fails on an existing file is unread.
+      const { code } = err as NodeJS.ErrnoException;
+      if (code && code !== "ENOENT") onUnread?.();
     }
   }
   if (text === undefined) {

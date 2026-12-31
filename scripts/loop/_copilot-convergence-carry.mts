@@ -51,6 +51,8 @@ export interface CarryRuntime {
   checkpointDir?: string;
   cwd?: string;
   repoRoot?: string;
+  // Called when a read failed, so a caller can tell "not read" from a refused carry.
+  onUnread?: () => void;
 }
 
 // The compare read of the significant change. Without a caller runner it is the typed read. A failed call,
@@ -114,10 +116,11 @@ export function decideDeltaFiles(payload: ComparePayload | null): string[] | nul
 
 // The delta between two heads from one compare read; null when the read fails
 // or its answer is uncertain.
-export async function readDeltaChangedFiles({ repo, base, head }: DeltaTarget, { env = process.env, runChild }: CarryRuntime = {}) {
+export async function readDeltaChangedFiles({ repo, base, head }: DeltaTarget, { env = process.env, runChild, onUnread }: CarryRuntime = {}) {
   try {
     return decideDeltaFiles(await compareCommits({ repo, base, head }, { env, runChild }));
   } catch {
+    onUnread?.();
     return null;
   }
 }
@@ -125,10 +128,11 @@ export async function readDeltaChangedFiles({ repo, base, head }: DeltaTarget, {
 // The PR's base branch name, for the base-relative convergence reduction.
 // Returns "" on any failure: the caller then skips the reduction and keeps
 // the raw delta, so a non-doc delta still re-opens the round.
-export async function fetchPrBaseRefName({ repo, pr }: PrTarget, { env = process.env, runChild }: CarryRuntime = {}): Promise<string> {
+export async function fetchPrBaseRefName({ repo, pr }: PrTarget, { env = process.env, runChild, onUnread }: CarryRuntime = {}): Promise<string> {
   try {
     return await readPrBaseRefName({ repo, pr }, { env, runChild });
   } catch {
+    onUnread?.();
     return "";
   }
 }
@@ -222,13 +226,17 @@ export function hasCurrentHeadCopilotReview(prData: any, currentHeadSha: string)
 // PR reviews, as every checkpoint consumer does). An unreadable comment stream
 // or PR-review stream returns null (fail closed; finishCarry refuses with
 // copilot_reviews_unreadable).
-async function isCopilotGatePassed({ repo, pr }: PrTarget, { env = process.env, ghCommand, runChild }: CarryRuntime = {}) {
+async function isCopilotGatePassed({ repo, pr }: PrTarget, { env = process.env, ghCommand, runChild, onUnread }: CarryRuntime = {}) {
   try {
     // With reportSurfaces, the read returns the surfaces it read next to the comments.
     const { comments, surfaces } = await fetchGateEvidenceComments({ repo, pr }, { env, ghCommand, runChild, reportSurfaces: true }) as { comments: any[]; surfaces: string[] };
-    if (!surfaces.includes("review")) return null;
+    if (!surfaces.includes("review")) {
+      onUnread?.();
+      return null;
+    }
     return (summarizeGateReviewCommentMarkers(comments) as any).pre_approval_gate?.visible === true;
   } catch {
+    onUnread?.();
     return null;
   }
 }
@@ -374,7 +382,7 @@ export async function resolvePostConvergenceReviewSuppressed({
   const refused = (reason: string) => ({ carried: false as const, reason });
   if (copilotReviewRequestStatus !== "none") return refused("a Copilot review request is outstanding on the current head");
   if (typeof unresolvedThreadCount === "number" && unresolvedThreadCount !== 0) return refused(`${unresolvedThreadCount} unresolved review thread(s) remain`);
-  const marker = await readSuppressionMarker({ repo, pr, headSha: currentHeadSha }, { checkpointDir: runtime.checkpointDir });
+  const marker = await readSuppressionMarker({ repo, pr, headSha: currentHeadSha }, { checkpointDir: runtime.checkpointDir, onUnread: runtime.onUnread });
   if (!marker || marker.headSha !== currentHeadSha) return refused("no operator suppression marker for the current head");
   const liveLastReviewedHeadSha = getLastCopilotReviewHeadSha(prData);
   if (!liveLastReviewedHeadSha || liveLastReviewedHeadSha !== marker.lastReviewedHeadSha) {

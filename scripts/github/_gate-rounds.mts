@@ -22,7 +22,7 @@ export type RoundQuery = { repo: string; pr: number | string; gate: string; head
 type Finding = { clusterId?: unknown; judgeDisposition?: unknown; judgeTitle?: unknown; summary?: unknown; angle?: unknown; severity?: unknown; judgeRationale?: unknown; line?: unknown; remedyKind?: unknown; file?: unknown; files?: unknown; capClosed?: unknown };
 /** The fields this module and the cap rule read of a closed round's ledger; the file holds more. */
 export type RoundLog = { headSha: string; verdict?: unknown; loggedAt?: unknown; roundCause?: unknown; prBodySha256?: unknown; roundIdentity?: RoundIdentity; findings?: Finding[] };
-type ReadOptions = { repoRoot: string; onUnreadable?: (name: string) => void; onOutOfBand?: (name: string) => void; includeRetainedCurrentHead?: boolean; includeLiveCurrentHead?: boolean; withPaths?: boolean };
+type ReadOptions = { repoRoot: string; onUnreadable?: (name: string) => void; onOutOfBand?: (name: string) => void; onDirUnreadable?: () => void; includeRetainedCurrentHead?: boolean; includeLiveCurrentHead?: boolean; withPaths?: boolean };
 export type Counting = { repoRoot: string; includeLiveCurrentHead?: boolean };
 
 /**
@@ -69,14 +69,14 @@ export function isInRoundRewrite(log: Pick<RoundLog, "roundIdentity" | "findings
  * dispositions are settled memory; a `blocked` verdict is skipped silently,
  * and a missing or unknown verdict (a truncated write, a hand-edited ledger)
  * is dropped and reported through `onUnreadable` when its identity matches. A
- * missing directory (first round) yields `[]`. A sealed-ledger mismatch throws OUT_OF_BAND_WRITE, unless the caller passes `onOutOfBand`
+ * missing directory (first round) yields `[]`. A directory that cannot be read (any error but ENOENT) yields `[]` as well and calls `onDirUnreadable`. A sealed-ledger mismatch throws OUT_OF_BAND_WRITE, unless the caller passes `onOutOfBand`
  * (telemetry readers only): it receives the ledger file name and the read continues without that ledger.
  *
  * With `withPaths`, each round is `{ log, ledgerPath }`.
  */
 export function readClosedPriorRoundLogs(options: RoundQuery, how: ReadOptions & { withPaths: true }): Promise<{ log: RoundLog; ledgerPath: string }[]>;
 export function readClosedPriorRoundLogs(options: RoundQuery, how: ReadOptions): Promise<RoundLog[]>;
-export async function readClosedPriorRoundLogs(options: RoundQuery, { repoRoot, onUnreadable, onOutOfBand, includeRetainedCurrentHead = false, includeLiveCurrentHead = false, withPaths = false }: ReadOptions) {
+export async function readClosedPriorRoundLogs(options: RoundQuery, { repoRoot, onUnreadable, onOutOfBand, onDirUnreadable, includeRetainedCurrentHead = false, includeLiveCurrentHead = false, withPaths = false }: ReadOptions) {
   let ledgerDir;
   try {
     const sampleLogPath = buildLogPath({
@@ -87,7 +87,10 @@ export async function readClosedPriorRoundLogs(options: RoundQuery, { repoRoot, 
   } catch {
     return [];
   }
-  const names = (await readdir(ledgerDir).catch(() => [])).sort();
+  const names = (await readdir(ledgerDir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") onDirUnreadable?.();
+    return [];
+  })).sort();
   const head = String(options.headSha).trim().toLowerCase();
   const namePrefix = `${options.gate}-`;
   const repo = options.repo.trim().toLowerCase();
@@ -177,27 +180,35 @@ export async function listPriorActItems(options: RoundQuery, { repoRoot }: { rep
   return [...items.values()];
 }
 
-/** `head` is reached from `fromHead` by merges only (no non-merge commit outside the base), so a conflicted merge resolution is a forced round too. */
-export async function isBaseMergeRound({ fromHead, head, mainRef, repoRoot }: { fromHead?: string | null; head?: string | null; mainRef: string; repoRoot: string }): Promise<boolean> {
+/**
+ * `head` is reached from `fromHead` by merges only (no non-merge commit outside the base), so a conflicted merge resolution is a forced round too.
+ * A git error answers false, like a "no", and calls `onUnread`; `merge-base` says "no" with exit 1.
+ */
+export async function isBaseMergeRound({ fromHead, head, mainRef, repoRoot, onUnread }: { fromHead?: string | null; head?: string | null; mainRef: string; repoRoot: string; onUnread?: () => void }): Promise<boolean> {
   if (!fromHead || !head || fromHead === head) return false;
   const git = { repoRoot, timeout: 30_000 };
-  const ancestor = await runGitCommand(["merge-base", "--is-ancestor", fromHead, head], git);
+  const answer = async (args: string[]) => {
+    const result = await runGitCommand(args, git);
+    if (result.code !== 0 && (result.code !== 1 || args[0] !== "merge-base")) onUnread?.();
+    return result;
+  };
+  const ancestor = await answer(["merge-base", "--is-ancestor", fromHead, head]);
   if (ancestor.code !== 0) return false;
   // The range must advance the merged base: a merge-base already reachable from fromHead means no new base content.
-  const base = await runGitCommand(["merge-base", head, mainRef], git);
+  const base = await answer(["merge-base", head, mainRef]);
   if (base.code !== 0) return false;
-  const merged = await runGitCommand(["merge-base", "--is-ancestor", base.stdout.trim(), fromHead], git);
+  const merged = await answer(["merge-base", "--is-ancestor", base.stdout.trim(), fromHead]);
   if (merged.code !== 1) return false;
-  const nonMerges = await runGitCommand(["rev-list", "--no-merges", "--count", `${fromHead}..${head}`, `^${mainRef}`], git);
+  const nonMerges = await answer(["rev-list", "--no-merges", "--count", `${fromHead}..${head}`, `^${mainRef}`]);
   return nonMerges.code === 0 && nonMerges.stdout.trim() === "0";
 }
 
 /** Both gates discount a current base merge when the PR base is available. */
-export async function countCapRounds(options: RoundQuery, { repoRoot, prBase, includeLiveCurrentHead = false }: Counting & { prBase?: string | null }): Promise<number> {
+export async function countCapRounds(options: RoundQuery, { repoRoot, prBase, includeLiveCurrentHead = false, onUnread }: Counting & { prBase?: string | null; onUnread?: () => void }): Promise<number> {
   const { count, fromHead } = await completedRoundState(options, { repoRoot, includeLiveCurrentHead });
   if (!prBase) return count;
   const head = String(options.headSha).trim().toLowerCase();
-  return await isBaseMergeRound({ fromHead, head, mainRef: `origin/${prBase}`, repoRoot }) ? count - 1 : count;
+  return await isBaseMergeRound({ fromHead, head, mainRef: `origin/${prBase}`, repoRoot, onUnread }) ? count - 1 : count;
 }
 
 /** Sorted fingerprints of the acted clusters of one round ledger: the act list's unit (capRoundActList), the only fingerprints the emitter binds a focus item to. */
@@ -216,9 +227,9 @@ export async function latestActFingerprints(options: RoundQuery, { repoRoot, inc
 
 /**
  * Whether the head's latest ledger (live, or retained once the automatic retirement moved it) is a round of PR-body act items that read a PR body other than `bodySha256` (default: `options.prBody`'s digest; GATE-EXEC-BODY-ONLY-RERUN).
- * With a `config` (issue 3667) it also requires a body-reading angle in the head's gate context `resolvedAngles`, read from the writer's checkout tmp or the ledger tmp root; a missing or unreadable context, or a non-array `resolvedAngles`, gives false.
+ * With a `config` (issue 3667) it also requires a body-reading angle in the head's gate context `resolvedAngles`, read from the writer's checkout tmp or the ledger tmp root; a missing or unreadable context, or a non-array `resolvedAngles`, gives false. A false after a context that exists but is unreadable also calls `onUnread`.
  */
-export async function isBodyOnlyRerun(options: RoundQuery, { repoRoot, bodySha256 = prBodySha256(options.prBody), includeLiveCurrentHead = true, config = null }: Counting & { bodySha256?: string | null; config?: ConfigInput }): Promise<boolean> {
+export async function isBodyOnlyRerun(options: RoundQuery, { repoRoot, bodySha256 = prBodySha256(options.prBody), includeLiveCurrentHead = true, config = null, onUnread }: Counting & { bodySha256?: string | null; config?: ConfigInput; onUnread?: () => void }): Promise<boolean> {
   if (typeof bodySha256 !== "string") return false;
   const head = String(options.headSha).trim().toLowerCase();
   const closed = await readClosedPriorRoundLogs(options, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead });
@@ -232,12 +243,18 @@ export async function isBodyOnlyRerun(options: RoundQuery, { repoRoot, bodySha25
     ...resolveLedgerCheckouts(repoRoot).map((root: string) => path.resolve(root, buildGateContextPath({ ...options, tmpRoot: options.tmpRoot || "tmp" }))),
     path.resolve(repoRoot, buildGateContextPath({ ...options, tmpRoot: options.tmpRoot || resolveGateArtifactTmpRoot(repoRoot) })),
   ];
+  let unread = false;
   for (const contextPath of new Set(contextPaths)) {
     try {
       const { resolvedAngles } = JSON.parse(await readFile(contextPath, "utf8"));
       return Array.isArray(resolvedAngles) && resolvedAngles.some((angle: string) => readsPrBody(angle, config));
-    } catch { /* absent or unreadable at this root: try the next */ }
+    } catch (error) {
+      // Absent or unreadable at this root: try the next.
+      // cast: fs and parse errors are Error objects; only a missing file carries ENOENT.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") unread = true;
+    }
   }
+  if (unread) onUnread?.();
   return false;
 }
 
