@@ -46,6 +46,12 @@ interface Seams {
   reconcile?: typeof reconcileGateEvidenceStatus;
 }
 
+/** The command cannot pass `readState`, so only `refreshPrBase` takes it. */
+type RefreshOptions = Seams & {
+  /** Reads the gate state in this process. Absent: a child runs the gate command, which releases the claim at a terminal action. The caller sets the time limit of this read. */
+  readState?: (target: { repo: string; pr: number }) => Promise<any>;
+};
+
 /** The command's operation: resolves with the payload the command prints, refusals included. */
 export async function refreshPrBase({ repo, pr }: { repo?: string; pr?: string | number } = {}, {
   cwd = process.cwd(),
@@ -53,7 +59,8 @@ export async function refreshPrBase({ repo, pr }: { repo?: string; pr?: string |
   runChild = defaultRunChild,
   resolve = resolvePrConflicts,
   reconcile = reconcileGateEvidenceStatus,
-}: Seams = {}) {
+  readState,
+}: RefreshOptions = {}) {
   let target;
   try {
     const { owner, name } = parseRepoSlug(repo!);
@@ -62,14 +69,14 @@ export async function refreshPrBase({ repo, pr }: { repo?: string; pr?: string |
     return { ok: false, error: (error as Error).message, recovery: FIX_ARGS };
   }
   try {
-    return await runBaseRefresh(target, { cwd, env, runChild, resolve, reconcile });
+    return await runBaseRefresh(target, { cwd, env, runChild, resolve, reconcile, readState });
   } catch (error) {
     const failure = error as Error & { recovery?: string };
     return { ok: false, error: failure.message, recovery: failure.recovery ?? REPEAT };
   }
 }
 
-async function runBaseRefresh({ repo, pr }: { repo: string; pr: number }, { cwd, env, runChild, resolve, reconcile }: Required<Seams>) {
+async function runBaseRefresh({ repo, pr }: { repo: string; pr: number }, { cwd, env, runChild, resolve, reconcile, readState }: Required<Seams> & Pick<RefreshOptions, "readState">) {
   // The children of this script and of reconcile get the lane cwd and a timeout.
   // The children of resolvePrConflicts keep the bounds of resolve-pr-conflicts.mjs.
   const child: typeof defaultRunChild = (command, args, childEnv = env, stdinText, options) =>
@@ -138,22 +145,26 @@ async function runBaseRefresh({ repo, pr }: { repo: string; pr: number }, { cwd,
 
   const headSha = await read("git", ["rev-parse", "HEAD"]);
   // Gate coordination stays the one writer of the carried-heads entry.
-  const coordination = await child(
-    process.execPath,
-    [gateCoordinationScript(), "--repo", repo, "--pr", String(pr)],
-    env,
-    undefined,
-    { timeoutMs: GATE_COORDINATION_TIMEOUT_MS },
-  );
-  let state = null;
-  if (coordination.code === 0) {
-    try {
-      state = JSON.parse(coordination.stdout);
-    } catch {
-      // refused below
+  const stateFromChild = async () => {
+    const coordination = await child(
+      process.execPath,
+      [gateCoordinationScript(), "--repo", repo, "--pr", String(pr)],
+      env,
+      undefined,
+      { timeoutMs: GATE_COORDINATION_TIMEOUT_MS },
+    );
+    let parsed = null;
+    if (coordination.code === 0) {
+      try {
+        parsed = JSON.parse(coordination.stdout);
+      } catch {
+        // refused below
+      }
     }
-  }
-  if (!state) throw refusal(`gate coordination failed (exit ${coordination.code}): ${coordination.stderr.trim()}`, REPEAT);
+    if (!parsed) throw refusal(`gate coordination failed (exit ${coordination.code}): ${coordination.stderr.trim()}`, REPEAT);
+    return parsed;
+  };
+  const state = readState ? await readState({ repo, pr }) : await stateFromChild();
   if (state.currentHeadSha !== headSha) {
     throw refusal(`GitHub head ${state.currentHeadSha} differs from the pushed head ${headSha}`, RERUN);
   }
