@@ -6085,7 +6085,7 @@ for (const [label, item] of [["high", { ...MIXED_CODE, severity: "high" }], ["fa
   test(`4819: past the cap a mixed list with a ${label} item the operator closed with every other item keeps the clean post`, async () => {
     const result = await detectMixedAtCap([MIXED_BODY, item], [[MIXED_BODY, "defer"], [item, "defer"]]);
     assert.notEqual(result.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, result.reason);
-    assert.match(result.reason, /operator|clean/i);
+    assert.match(result.reason, /Post the clean pre_approval_gate verdict/);
   });
 }
 

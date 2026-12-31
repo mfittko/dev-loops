@@ -12266,6 +12266,27 @@ test("4819: two stamped reruns at one head do not count, and a later head keeps 
   });
 });
 
+// The detector subtracts the posted round from the live-log count; the poster and the fixer emitter read no live logs.
+test("4819: an unstamped live rerun of a list with only PR-body items gives one number with and without live logs", async () => {
+  await withLedgers([
+    { body: "a", findings: [COUNT_BODY_ITEM] },
+    { body: "b", findings: [COUNT_CODE_ITEM], live: true },
+  ], async (count) => {
+    assert.equal(await count({}, true) - 1, 1);
+    assert.equal(await count(), 1);
+  });
+});
+
+test("4819: an unstamped live round after a mixed list counts with and without live logs", async () => {
+  await withLedgers([
+    { body: "a", findings: [COUNT_BODY_ITEM, COUNT_CODE_ITEM] },
+    { body: "b", findings: [COUNT_CODE_ITEM], live: true },
+  ], async (count) => {
+    assert.equal(await count({}, true) - 1, 2);
+    assert.equal(await count(), 2);
+  });
+});
+
 test("4819: a stamped log without an earlier log of its head counts as a round", async () => {
   await withLedgers([
     { head: LATER_HEAD, body: "a", findings: [COUNT_CODE_ITEM] },

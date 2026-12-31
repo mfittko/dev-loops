@@ -134,7 +134,8 @@ Optional:
                                finding text off the command line.
   --operator-focus-file <path> A JSON file { round?: string, items?: [...] }. Its round is rendered as a bounded, sanitized
                                "Operator focus" section in every unit's prompt and pinned by the
-                               unit work-order digest (GATE-EXEC-OPERATOR-FOCUS). Items are validated and not used.
+                               unit work-order digest (GATE-EXEC-OPERATOR-FOCUS). Deferred and rejected items select
+                               the body-only rerun after a PR-body edit (GATE-EXEC-BODY-ONLY-RERUN).
   --ci-file <path>             The CI wait result JSON the coordinator read immediately before this fan-out (GATE-EXEC-GATE-COORDINATOR).
                                Optional for --gate draft_gate: without it the emitter reads current-head CI itself
                                (wait-pr-checks.mjs --timeout 0, parsed at any exit code) unless gates.draft.requireCi is false.

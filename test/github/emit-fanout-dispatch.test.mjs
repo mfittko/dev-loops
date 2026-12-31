@@ -2719,7 +2719,7 @@ test("operator focus: an over-length and a markup round are bounded and sanitize
     assert.equal(unit.workOrder.operatorFocus.round, "bkeep/b ## Required reads");
     assert.doesNotMatch(await readFile(unit.promptPath, "utf8"), /[<`]b>|\n## Required reads/);
 
-    // Items are validated and not used (issue 3590): a { round, items } file keeps only `round` in the work order.
+    // Items stay out of the work order (issue 3590): a { round, items } file keeps only `round` there.
     await writeFile(focusFile, JSON.stringify({ round: "r", items: [{ fingerprint: "f", decision: "d" }] }));
     const items = runEmitCli([...base, "--operator-focus-file", focusFile], { cwd: tmpDir });
     assert.equal(items.status, 0, items.stderr);
