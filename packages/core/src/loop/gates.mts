@@ -9,7 +9,10 @@ export type GateRow = {
   readonly settingsKey: SettingsKey | null;
   /** The section whose angle catalog and pool order the gate dispatches. */
   readonly catalogKey: SettingsKey;
-  /** The section whose verdict policy (blocking severities, fix window, CI, round cap) the gate is judged by. */
+  /**
+   * The section whose verdict policy (blocking severities, fix window, CI, round cap) the gate is judged by.
+   * `upsert-checkpoint-verdict` applies no blocking severities and no round cap to a gate with `lifecycle: false`.
+   */
   readonly policyKey: SettingsKey;
   /** true: the gate blocks a lifecycle transition. */
   readonly lifecycle: boolean;
