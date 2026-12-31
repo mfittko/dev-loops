@@ -79,7 +79,7 @@ export function resolveTargetedValidation(paths: string[], rules: ValidationPath
 }
 
 /**
- * The `--profile auto` selection shared by the gate resolver and the local record producer (ADR 0165):
+ * The `--profile auto` selection of the gate resolver (ADR 0165):
  * a deleted path (a rename counts as one) selects full-repository validation, and so does any changed
  * path that has no gate suite of its own. Otherwise the gate suites of the mapped surfaces run.
  */

@@ -89,7 +89,6 @@ const ROWS = {
     "audit-session": ["scripts/loop/audit-pi-session.mjs", "Audit Pi or Claude Code session transcripts to measure token efficiency and context snowballing"],
     "pre-pr-review": ["scripts/loop/record-pre-pr-review.mjs", "Write the pre-PR review record for the current head after the stale-surface sweep (required by pr create); --scan prints the sweep only"],
     "spec-lint": ["scripts/loop/spec-lint.mjs", "Lint an issue body (a local file, or one GitHub read with --issue) against required-rules.json and docs/decisions"],
-    "validation-record": ["scripts/loop/validation-record.mjs", "Run the validation profile at a clean head and write the head-pinned validation record (foreground, bounded timeout)"],
     "wait-until": ["scripts/loop/wait-until.mjs", "Wait in the foreground, bounded by --timeout, until a local probe command exits 0 (no GitHub state; PR, CI and Copilot waits keep their capped probes)"],
     "path-exists": ["scripts/loop/path-exists.mjs", "Exit 0 when a local path exists, 1 when it does not (the probe for loop wait-until)"],
   },
