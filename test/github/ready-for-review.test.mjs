@@ -125,19 +125,10 @@ test("parseReadyForReviewCliArgs rejects invalid input", () => {
     [["--repo", "invalid", "--pr", "1"], /must match.*owner.*name/i],
     [["--repo", "owner/repo", "--pr", "abc"], /positive integer/],
     [["--repo", "owner/repo", "--pr", "0"], /positive integer/],
-    [["--repo", "owner/repo", "--pr", "1", "--unknown"], /Unknown argument/],
   ]) assert.throws(() => parseReadyForReviewCliArgs(args), error);
-  for (const flag of ["--help", "-h"]) assert.equal(parseReadyForReviewCliArgs([flag]).help, true);
 });
 
 // --- integration tests ---
-
-test("--help prints usage to stdout", async () => {
-  const result = await runNode(["--help"]);
-  assert.equal(result.code, 0);
-  assert.match(result.stdout, /ready-for-review\.mjs/);
-  assert.match(result.stdout, /gate-evidence/);
-});
 
 test("fails when PR is not in draft state", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-not-draft-"));
@@ -896,7 +887,7 @@ test("a check in state expected counts as pending and blocks (issue 3471)", asyn
   assert.equal(ci.status, "blocked");
 });
 
-test("a gate refusal prints no usage hint; a parse error still does (issue 3471)", async () => {
+test("a gate refusal prints no usage hint (issue 3471)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-hint-"));
   try {
     const gh = path.join(tempDir, "gh");
@@ -908,8 +899,6 @@ test("a gate refusal prints no usage hint; a parse error still does (issue 3471)
     assert.equal(refused.ok, false);
     assert.match(refused.error, /not in draft state/);
     assert.equal(refused.hint, undefined);
-    const parseFailure = await runNodeHelper(scriptPath, ["--bogus"], { env, cwd: tempDir });
-    assert.ok(JSON.parse(parseFailure.stderr.trim()).hint);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
