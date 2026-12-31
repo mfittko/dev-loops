@@ -16,8 +16,25 @@ import { runChild as defaultRunChild } from "./run-child.mts";
 import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mts";
 import {
   convertPullRequestToDraft as sendDraft, createPendingReview, editPullRequest as sendEdit, markPullRequestReady as sendReady, mergePullRequest as sendMerge, replyToReviewComment,
-  rerunWorkflowRun as sendRerun, resolveReviewThread, setPullRequestState, unresolveReviewThread, unwrapWrite,
+  rerunWorkflowRun as sendRerun, removeReviewers as sendRemoval, requestReviewers as sendRequest, resolveReviewThread, setPullRequestState, unresolveReviewThread, unwrapWrite,
 } from "./write-transport.mts";
+
+type ReviewerWrite = { repo: string; pr: number | string; reviewers: string[] };
+
+/** A refused reviewer who cannot be requested has `writeReason: "not requestable"`, and `cause` holds GitHub's error. */
+export async function requestReviewers({ repo, pr, reviewers }: ReviewerWrite, { env = process.env, runChild = defaultRunChild, client, signal }: WriteRuntime = {}) {
+  assertGithubWriteStubbedInTestMode(runChild, "review request", { env });
+  const github = await open(repo, { env, client, signal });
+  unwrapWrite(await sendRequest(github.client, { ...github.target, number: Number(pr), reviewers }),
+    "Review request failed", `Read the requested reviewers of ${repo}#${pr} before a retry: the request may have landed.`);
+}
+
+export async function removeReviewers({ repo, pr, reviewers }: ReviewerWrite, { env = process.env, runChild = defaultRunChild, client, signal }: WriteRuntime = {}) {
+  assertGithubWriteStubbedInTestMode(runChild, "review request removal", { env });
+  const github = await open(repo, { env, client, signal });
+  unwrapWrite(await sendRemoval(github.client, { ...github.target, number: Number(pr), reviewers }),
+    "Review request removal failed", `Read the requested reviewers of ${repo}#${pr} before a retry: the removal may have landed.`);
+}
 
 // captureStdout tees gh's stdout to a buffer (still writing it straight through to
 // process.stdout, unbuffered) so the PR URL can be parsed once gh exits, without

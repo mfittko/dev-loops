@@ -229,7 +229,7 @@ test.each([
   ["no head and no request", () => graphqlPull(NODES([], [{ author: { login: COPILOT }, commit: { oid: HEAD } }])), "unreadable", null],
   ["an empty head and no request", () => graphqlPull(NODES([], [{ author: { login: COPILOT }, commit: { oid: HEAD } }])), "unreadable", ""],
 ])("observable review read: %s", async (_name, answer, value, headSha = HEAD) => {
-  const actual = await readCopilotReviewObservable({ repo: "o/r", pr: 5, headSha }, { env: {}, runChild: async () => answer() });
+  const actual = await readCopilotReviewObservable({ repo: "o/r", pr: 5, headSha }, { env: {}, runChild: useGhBridge(async () => answer()) });
   assert.equal(actual.answer, value);
   assert.equal(actual.recovery?.includes("`gh pr view 5 --repo o/r"), value === "unreadable" ? true : undefined);
 });
@@ -247,7 +247,7 @@ test.each([
   const reviews = reviewed ? [{ author: { login: COPILOT }, state: "COMMENTED", commit: { oid: reviewed }, submittedAt: "2026-01-01T00:00:00Z" }] : [];
   const actual = await readSignificantChange(
     { repo: "o/r", pr: 5, currentHeadSha, reviews },
-    { env: {}, runChild: async () => answer() },
+    { env: {}, runChild: useGhBridge(async () => answer()) },
   );
   assert.equal(actual.answer, value);
   if (value !== "unreadable") return;

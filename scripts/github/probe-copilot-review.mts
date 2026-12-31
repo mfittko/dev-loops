@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { setTimeout as delay } from "node:timers/promises";
-import { isDirectCliRun, parseJsonText, parseReviewThreads } from "../_core-helpers.mts";
-import { assertGhSuccess, parsePositiveInteger, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { isDirectCliRun, parseReviewThreads } from "../_core-helpers.mts";
+import { parsePositiveInteger, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { parseCliTokens, type OptionSpec } from "@dev-loops/core/cli/primitives";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
 import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mts";
@@ -16,6 +16,7 @@ import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mts"
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { waitWithHeartbeat } from "./_watch-heartbeat.mts";
 import { loadCommentTrustConfig, TRUST_REFUSAL }from "./_comment-trust-config.mts";
+import { queryPrTextNode, readPrGateFacts } from "@dev-loops/core/github/pr-reads";
 import { summarizeCopilotReviews } from "@dev-loops/core/github/copilot-helpers";
 import { resolveCopilotReviewRequestStatus } from "../loop/_copilot-review-request-status.mts";
 
@@ -66,7 +67,7 @@ Diagnostic output (stderr):
     { "ok": false, "error": "..." }
 Exit codes:
   0  Success
-  1  Argument error or gh failure
+  1  Argument error or GitHub failure
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 const COPILOT_ACTIVITY_QUERY_LINES = [
@@ -189,26 +190,9 @@ export function parseWatchCliArgs(argv: string[]): WatchOptions {
   }
   return { ...options, repo: options.repo, pr: options.pr };
 }
-async function fetchGithubCopilotActivityPayload({ repo, pr }: Target, { env, ghCommand, runChild }: Runtime) {
-  const { owner, name } = parseRepoSlug(repo);
-  const result = await runChild(
-    ghCommand,
-    [
-      "api",
-      "graphql",
-      "--field",
-      `owner=${owner}`,
-      "--field",
-      `name=${name}`,
-      "--field",
-      `pr=${pr}`,
-      "--field",
-      `query=${COPILOT_ACTIVITY_QUERY}`,
-    ],
-    env,
-  );
-  assertGhSuccess(result);
-  return parseJsonText(result.stdout);
+async function fetchGithubCopilotActivityPayload({ repo, pr }: Target, { env, runChild }: Runtime): Promise<ActivityPayload> {
+  const pullRequest = await queryPrTextNode({ repo, pr, query: COPILOT_ACTIVITY_QUERY }, { env, runChild });
+  return { data: { repository: { pullRequest } } };
 }
 interface ActivityNode { id?: unknown; body?: unknown; author?: { login?: unknown } | null }
 interface ActivityPayload { data?: { repository?: { pullRequest?: Partial<Record<"reviews" | "comments", { nodes?: ActivityNode[] }>> | null } | null } | null }
@@ -222,7 +206,7 @@ function normalizeBody(body: unknown) {
 function extractCopilotNodes(payload: ActivityPayload, connection: "reviews" | "comments") {
   const nodes = payload?.data?.repository?.pullRequest?.[connection]?.nodes;
   if (!Array.isArray(nodes)) {
-    return [];
+    throw new Error(`The Copilot activity payload holds no ${connection} nodes`);
   }
   return nodes
     .filter((node) => isSanctionedCopilotReviewerLogin(normalizeAuthorLogin(node?.author)) && isTrustedGraphqlComment(node, { allowCopilot: true }))
@@ -270,13 +254,9 @@ export function findFreshCopilotActivity(baseline?: Partial<Activity>, current?:
 // swallowed and reported as "a request may still be outstanding" (false),
 // never short-circuiting on an unverifiable read (fail-closed).
 async function resolveNoReviewCanArrive({ repo, pr }: Target, deps: Runtime) {
-  const { env, ghCommand, runChild } = deps;
+  const { env, runChild } = deps;
   try {
-    const result = await runChild(ghCommand, ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,reviews"], env);
-    if (result.code !== 0) {
-      return false;
-    }
-    const payload = parseJsonText(result.stdout);
+    const payload = await readPrGateFacts({ repo, pr, fields: ["headRefOid", "reviews"] }, { env, runChild });
     const headSha = typeof payload?.headRefOid === "string" ? payload.headRefOid : null;
     const reviewSummary = summarizeCopilotReviews(payload?.reviews, { headSha });
     const status = await resolveCopilotReviewRequestStatus({ repo, pr, reviewSummary }, deps);

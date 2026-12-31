@@ -1,11 +1,12 @@
 // The live read of the reviewer loop snapshot of one PR.
 import { readFile } from "node:fs/promises";
-import { runChild } from "../_cli-primitives.mts";
+import "../_cli-primitives.mts"; // loads config/gh-settings for the gh throttle
+import { readRequestedReviewers } from "@dev-loops/core/github/ci-reads";
+import { listRestPrReviews, viewPr } from "@dev-loops/core/github/pr-reads";
 import { parseJsonText } from "../_core-helpers.mts";
 import { SUBMITTED_REVIEW_STATES } from "@dev-loops/core/github/copilot-helpers";
 import { matchGateReviewCommentHeader } from "@dev-loops/core/github/gate-verdict-comment";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
-import { flattenPaginatedSlurp, ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { normalizeReviewerSnapshot } from "@dev-loops/core/loop/reviewer-loop-state";
 
 interface Deps {
@@ -36,25 +37,6 @@ interface RequestedReviewers {
   users?: Array<{ login?: string }>;
 }
 
-async function fetchPrView({ repo, pr }: ReviewerTarget, deps: Deps) {
-  const result = await runChild(
-    deps.ghCommand,
-    ["pr", "view", String(pr), "--repo", repo, "--json", "isDraft,state,number,headRefOid"],
-    deps.env,
-  );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    if (/no pull requests found/i.test(detail) || /could not find pull request/i.test(detail)) {
-      return null;
-    }
-    throw new Error(`gh command failed: ${detail}`);
-  }
-  try {
-    return JSON.parse(result.stdout);
-  } catch {
-    throw new Error(`Invalid JSON from gh: ${result.stdout.trim() || "<empty>"}`);
-  }
-}
 function reviewAuthorLogin(review: Review) {
   return typeof review?.user?.login === "string"
     ? review.user.login
@@ -80,7 +62,7 @@ function pickLatestById(items: Review[]) {
 }
 async function fetchReviewRequested({ repo, pr, reviewerLogin, reviewRequestedOverride, requestedPayload }: ReviewerTarget & { requestedPayload?: RequestedReviewers }, deps: Deps) {
   if (typeof reviewRequestedOverride === "boolean") return reviewRequestedOverride;
-  const payload: RequestedReviewers = requestedPayload ?? await runGhJson(["api", `repos/${repo}/pulls/${pr}/requested_reviewers`], deps);
+  const payload: RequestedReviewers = requestedPayload ?? await readRequestedReviewers({ repo, pr }, { env: deps.env });
   const users = Array.isArray(payload?.users) ? payload.users : [];
   if (reviewerLogin) {
     return users.some((user) => {
@@ -91,7 +73,7 @@ async function fetchReviewRequested({ repo, pr, reviewerLogin, reviewRequestedOv
   return users.some((user) => !isSanctionedCopilotReviewerLogin(user?.login));
 }
 async function fetchReviewState({ repo, pr, reviewerLogin }: ReviewerTarget, deps: Deps) {
-  const reviews: Review[] = flattenPaginatedSlurp(await runGhJson(["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/reviews`], deps));
+  const reviews: Review[] = await listRestPrReviews({ repo, pr }, { env: deps.env });
   const scoped = reviews.filter((review) => isReviewInScope(review, reviewerLogin));
   const pendingReview = pickLatestById(
     scoped.filter((review) => String(review?.state || "").toUpperCase() === "PENDING"),
@@ -122,13 +104,12 @@ async function readLocalState(pathname: string | undefined) {
 export async function autoDetectReviewerSnapshot(
   { repo, pr, reviewerLogin, reviewRequestedOverride, localStatePath }: ReviewerTarget, deps: Deps,
 ) {
-  const prView = await fetchPrView({ repo, pr }, deps);
-  if (prView === null) return normalizeReviewerSnapshot({ prExists: false, reviewerLogin });
+  const prView = (await viewPr({ repo, pr, fields: "isDraft,state,number,headRefOid" }, { env: deps.env })).pr;
   let effectiveReviewerLogin = reviewerLogin;
   let requestedPayload;
   if (effectiveReviewerLogin === undefined) {
     try {
-      requestedPayload = await runGhJson(["api", `repos/${repo}/pulls/${pr}/requested_reviewers`], deps);
+      requestedPayload = await readRequestedReviewers({ repo, pr }, { env: deps.env });
       const users = Array.isArray(requestedPayload?.users) ? requestedPayload.users : [];
       const humanReviewers = users.filter((user: { login?: string }) => {
         const login = typeof user?.login === "string" ? user.login : "";

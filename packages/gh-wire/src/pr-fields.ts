@@ -86,7 +86,7 @@ const paged = (name: string, nodes: string, map: (row: any) => object) => ({
 
 const REACTIONS = "reactionGroups{content users{totalCount}}";
 
-/** The comments and reviews of `gh pr view --json`. A list read of pull requests does not offer them. */
+/** The comments, files and reviews of `gh pr view --json`. A list read of pull requests does not offer them. */
 export const PAGED_FIELDS = {
   comments: paged(
     "comments",
@@ -97,6 +97,10 @@ export const PAGED_FIELDS = {
   reviews: paged("reviews", `id author{login} authorAssociation body submittedAt includesCreatedEdit ${REACTIONS} state commit{oid}`,
     // `gh` prints a review without a commit with an empty oid.
     (row) => (need(row, "state"), { commit: { oid: need(row, "commit")?.oid ?? "" } })),
+  files: {
+    select: "files(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{path additions deletions changeType}}",
+    map: (value: any) => needList(value, "nodes"),
+  },
 };
 
 /** The selection and the mapping of the named fields of one object. */
