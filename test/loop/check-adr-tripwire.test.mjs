@@ -97,8 +97,8 @@ test("moving a shadowed config between layers removes and adds its proportionali
 });
 
 test("Pi defaults trigger proportionality across formats but ignore standing authorizations", () => {
-  for (const ext of ["yaml", "yml", "json"]) {
-    const file = `.pi/dev-loop/defaults.${ext}`;
+  for (const ext of ["", ".yaml", ".yml", ".json"]) {
+    const file = `.pi/dev-loop/defaults${ext}`;
     const check = (head) => computeAdrTripwire({
       nameStatusOutput: ns([["M", file]]),
       baseContents: { [file]: "{}" },
