@@ -177,6 +177,8 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
         pushedHead = head;
         // The owed evidence check has its row before the push is confirmed, so a failure or a crash keeps it.
         owed = row("rerun", head);
+        // Whatever the refresh answers next, CI runs at the pushed head.
+        turns.set(baseOf(permission), { pr, deadline: now() + ciTimeoutMs });
       }
       store.endWrite(id, present ? "confirmed" : "unknown", present ? null : pushed.stderr.trim());
       return present ? { ...pushed, code: 0 } : pushed;
@@ -200,7 +202,8 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
       },
     });
     if (!result.ok) {
-      report(permission, "refresh_refused", result.error ?? "The base refresh was refused.", result.recovery);
+      // After a push row the controller repeats the step itself, so the recovery of the refresh does not apply.
+      report(permission, "refresh_refused", result.error ?? "The base refresh was refused.", wrote ? "operator: fix the cause; the next pass checks the push on GitHub and continues with the same commit." : result.recovery);
       // A pushed or open refresh holds its base for the rest of the pass.
       return wrote || result.pushed ? "hold" : "next";
     }
@@ -211,6 +214,11 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
     }
     // A pushed head without a current verdict is a routine action of the loop.
     if (!result.pushed) {
+      // One run for each head. The refresh itself is tried again in every pass, so a clean merge needs no run.
+      if (handedOver.get(keyOf(permission)) === view.headRefOid) {
+        report(permission, "coordinator_required", "A coordinator run started for this head, and the base refresh still needs it.", "operator: merge the base into the branch, resolve the conflict and push. Each pass also tries the refresh again.");
+        return wrote ? "hold" : "next";
+      }
       const started = await options.startRun({ repo, pr }, worktree);
       if (started.ok) {
         handedOver.set(keyOf(permission), view.headRefOid);
@@ -336,10 +344,7 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
     if (!stale && !MERGE_READY.includes(state.nextAction ?? "")) return "next";
     // The reads took time, and a run can have started.
     if (busy(permission, view, worktree)) return "next";
-    if (!stale) return merge(permission, view);
-    if (handedOver.get(keyOf(permission)) !== view.headRefOid) return refresh(permission, view, worktree);
-    report(permission, "coordinator_required", "A coordinator run started for this head, and the base refresh still needs it.", "operator: check the result of the run.");
-    return "next";
+    return stale ? refresh(permission, view, worktree) : merge(permission, view);
   }
 
   /** The permissions of one base: its turn first, then the board position, then the number. */
