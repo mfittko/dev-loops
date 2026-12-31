@@ -45,14 +45,16 @@ export type Options = {
   env?: NodeJS.ProcessEnv;
 };
 
-/** Runs a v1 command of this process and returns the JSON line that it prints. */
-async function json(run: (out: any) => Promise<unknown>): Promise<any> {
+/** Runs a v1 command of this process and returns the JSON line that it prints on stdout. */
+async function json(run: (stdout: any, stderr: any) => Promise<unknown>): Promise<any> {
   let text = "";
   // The commands type their streams as the process streams and only write to them.
   const out = new Writable({ write: (chunk, _encoding, done) => { text += chunk; done(); } });
+  // stderr can hold plain text such as the usage, so it is not parsed.
+  const discard = new Writable({ write: (_chunk, _encoding, done) => done() });
   // Each command sets the exit code of its process; a refusal must not become the controller's.
   const previous = process.exitCode;
-  await run(out);
+  await run(out, discard);
   process.exitCode = previous ?? 0;
   return JSON.parse(text.trim().split("\n")[0] || "{}");
 }
@@ -77,7 +79,7 @@ function packetPath(log: string, worktree: string): string | null {
 async function launch(store: Store, target: Target, runId: string, { worktree, claudeBin, env, commands }: Required<Pick<Options, "worktree" | "env">> & Options) {
   const number = target.pr === undefined ? ["--issue", String(target.issue)] : ["--pr", String(target.pr)];
   // `--auto`: no one answers a question of an unattended run.
-  const order = await json((out) => commands.emitWorkOrder(["--entry", "fresh", "--harness", "claude", "--repo", target.repo, ...number, "--auto"], { stdout: out, stderr: out, cwd: worktree, templateKeys: ["run:controller"] }));
+  const order = await json((stdout, stderr) => commands.emitWorkOrder(["--entry", "fresh", "--harness", "claude", "--repo", target.repo, ...number, "--auto"], { stdout, stderr, cwd: worktree, templateKeys: ["run:controller"] }));
   if (!order.ok) throw new Error(`the work order was refused: ${order.error} ${order.recovery ?? ""}`);
   const { config } = await loadDevLoopConfigStrict({ repoRoot: worktree });
   const invocation = buildHeadlessClaudeInvocation({
@@ -163,7 +165,7 @@ export async function startCoordinatorRun(store: Store, target: Target, options:
         const untrusted = /^(?!\{).*this workspace has not been trusted/m.test(readFileSync(log, "utf8"));
         return fail("crashed", `The output ${log} names no hand-back packet.${untrusted ? " Claude Code ignored the permissions.allow rules of the worktree, because the workspace has not been trusted." : ""}`);
       }
-      const check = await json((out) => options.commands.checkHandback(["--packet", file, "--execution", execution], { stdout: out, stderr: out, cwd: worktree, env }));
+      const check = await json((stdout, stderr) => options.commands.checkHandback(["--packet", file, "--execution", execution], { stdout, stderr, cwd: worktree, env }));
       if (!check.ok) return fail("crashed", `The hand-back packet ${file} is refused: ${check.message ?? check.error}`);
       packet = JSON.parse(readFileSync(file, "utf8"));
       // The claim of an issue covers the pull request that its run opened.
