@@ -158,11 +158,13 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
       const present = ends();
       // A start that is under way ends first, so its run is in `running`. Its own caller gets its error.
       await current?.catch(() => {});
-      // All ends are waited for, then the first failed one is thrown: no pass can read its hold after this.
-      const results = [...await present, ...await ends()];
+      await present;
+      await ends();
       await settled();
-      const failed = results.find((result) => result.status === "rejected");
-      if (failed) throw failed.reason;
+      // No pass can read a hold after this, so a failed end is thrown once, also when its run ended before this call.
+      const failed = [...held].filter(([, wait]) => wait.name === "run_failed");
+      for (const [key] of failed) held.delete(key);
+      if (failed[0]) throw new Error(failed[0][1].detail);
     },
   };
 }

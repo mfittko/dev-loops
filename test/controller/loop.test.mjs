@@ -301,6 +301,13 @@ test("shutdown stops the coordinators or waits for them, and starts nothing more
   read8.resolve({ nextAction: "run_draft_gate" });
   await assert.rejects(failed, { message: "GitHub is down" });
   assert.deepEqual(await waiting, []);
+  // The same error reaches a shutdown that arrives after the run ended, with no pass in between.
+  const early = checkout();
+  manage(early.store, PR);
+  const gone = loopOn(early, { store: { ...early.store, endRun: down } });
+  await gone.loop.pass();
+  await gone.loop.settled();
+  await assert.rejects(gone.loop.shutdown("wait"), { message: "GitHub is down" });
   // A shutdown that arrives during the state read starts nothing.
   const site = checkout();
   manage(site.store, PR);
