@@ -1616,7 +1616,7 @@ test("local git conflict files trigger the conflict-resolution boundary even wit
   assert.deepEqual(result.conflictFiles, [".pi/dev-loop/defaults.yaml"]);
 });
 
-test("the conflict-resolution reason names the dev-loops-run launcher form identically with and without the Claude Code marker (#4750)", () => {
+test("the conflict-resolution reason names the dev-loops-run launcher form identically with and without the Claude Code marker", () => {
   const facts = {
     pr: 370,
     currentHeadSha: "deadbeef1234",
@@ -1636,12 +1636,13 @@ test("the conflict-resolution reason names the dev-loops-run launcher form ident
     "(run `dev-loops-run --repo-root <checkout> scripts/loop/resolve-pr-conflicts.mjs --push` for the safe additive-CHANGELOG and root lockfile cases), " +
     "rerun validation, rerun gate detection, and only then resume the normal gate path. GitHub mergeStateStatus: DIRTY. Conflicting files: config.test.mjs.";
 
-  const withoutMarker = evaluatePrGateCoordination(facts).reason;
-  assert.equal(withoutMarker, expected);
-
   const previous = process.env.CLAUDECODE;
-  process.env.CLAUDECODE = "1";
   try {
+    delete process.env.CLAUDECODE;
+    const withoutMarker = evaluatePrGateCoordination(facts).reason;
+    assert.equal(withoutMarker, expected);
+
+    process.env.CLAUDECODE = "1";
     const withMarker = evaluatePrGateCoordination(facts).reason;
     assert.equal(withMarker, expected);
     assert.equal(withMarker, withoutMarker, "the launcher form is harness-independent; no renderCliText rewrite applies");

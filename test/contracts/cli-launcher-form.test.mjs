@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { BARE_DEV_LOOPS_NS_SOURCE } from "../../packages/core/src/claude/asset-generation.mts";
 import { cliError, renderCliText } from "../../packages/core/src/loop/cli-command.mts";
+import { isCommentLine } from "../../scripts/lib/comment-line.mts";
 import { isSourceModule, withFiles } from "../_helpers.mjs";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
@@ -88,20 +89,17 @@ test("no AGENTS.md, skill, agent or Claude asset doc names the bare `dev-loops <
 // scripts/generate-config-schema.mts) prints `node scripts/<path>` because contributors and CI
 // run it in the source checkout, where `dev-loops-run` can be missing from PATH. Outside those
 // files, an agent-facing text must print the launcher form instead. Either way, the named file
-// MUST exist in the source tree (#4750).
+// MUST exist in the source tree.
 const MAINTENANCE_DIRS = ["scripts/claude/", "scripts/docs/", "scripts/pages/", "scripts/release/"];
 const MAINTENANCE_FILES = new Set(["scripts/generate-config-schema.mts"]);
 const isMaintenanceFile = (file) => MAINTENANCE_FILES.has(file) || MAINTENANCE_DIRS.some((dir) => file.startsWith(dir));
 const BARE_NODE_SCRIPTS_RE = /\bnode\s+(scripts\/(?:[a-z0-9-]+\/)*[A-Za-z0-9._-]+\.m[tj]s)\b/g;
-// Block comments become same-length blank text (line numbers stay accurate); a `//`-led line is blanked too.
-const stripComments = (source) =>
-  source.replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, " "))
-    .split("\n").map((line) => (line.trim().startsWith("//") ? "" : line)).join("\n");
 function bareNodeScriptsHits(files, root = repoRoot) {
   const hits = [];
   for (const file of files) {
-    const lines = stripComments(fs.readFileSync(path.join(root, file), "utf8")).split("\n");
+    const lines = fs.readFileSync(path.join(root, file), "utf8").split("\n");
     lines.forEach((line, idx) => {
+      if (isCommentLine(line, file)) return;
       for (const match of line.matchAll(BARE_NODE_SCRIPTS_RE)) hits.push({ file, line: idx + 1, named: match[1] });
     });
   }
@@ -127,6 +125,19 @@ test("the scan refuses a new `node scripts/<path>` text outside the maintenance 
     assert.match(violation, /scripts\/github\/new-wrapper\.mts:1:/);
     assert.match(violation, /not a maintenance command/);
   }));
+
+test("the scan reports a bare `node scripts/<path>` text after a glob string, not a block comment", () =>
+  withFiles(
+    {
+      "scripts/github/new-wrapper.mts":
+        'const G = "src/*";\nconst USAGE = "Usage: node scripts/github/new-wrapper.mjs";\n/** doc */\n',
+    },
+    (root) => {
+      const violation = bareNodeScriptsViolation(["scripts/github/new-wrapper.mts"], root);
+      assert.match(violation, /scripts\/github\/new-wrapper\.mts:2:/);
+      assert.match(violation, /not a maintenance command/);
+    }
+  ));
 
 test("the scan refuses a maintenance command's `node scripts/<path>` text when the named file is missing, naming the file and the line", () =>
   withFiles({ "scripts/release/new-tool.mts": "const USAGE = \"Usage: node scripts/release/missing-tool.mjs\";\n" }, (root) => {
