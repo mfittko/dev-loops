@@ -154,7 +154,9 @@ function parseError(message: string) {
 
 // Plans, handoffs and GitHub answers are parsed JSON; each field is checked where it is read.
 type Json = any;
-type Runtime = { env?: NodeJS.ProcessEnv; ghCommand?: string; runChild?: typeof defaultRunChild; repoRoot?: string };
+type Runtime = { env?: NodeJS.ProcessEnv; ghCommand?: string; runChild?: typeof defaultRunChild; repoRoot?: string; onUnread?: () => void };
+// A missing file is an answer; any other read or parse failure means the file was not read.
+const unreadUnlessMissing = (error: unknown, onUnread?: () => void) => { if ((error as NodeJS.ErrnoException).code !== "ENOENT") onUnread?.(); };
 type VerifyOptions = { help?: boolean; check?: boolean; repo: string; pr: number; headSha: string; fixerPlan: string; tmpRoot?: string; reportPath?: string; jq?: string; silent?: boolean; fields?: string };
 type Action = { threadId?: string; reviewId?: string; ok: boolean; step?: string; error?: string };
 type MarkerFailure = { reviewId?: string; expectedCommit: string | null; failedStep: string; error: string };
@@ -260,6 +262,7 @@ async function loadDeliveredHandoff(options: Pick<VerifyOptions, "repo" | "pr" |
     planBytes = await readFile(planPath);
     plan = JSON.parse(planBytes as unknown as string); // cast: JSON.parse converts the Buffer to its string.
   } catch (error) {
+    unreadUnlessMissing(error, runtime.onUnread);
     throw new Error(`Cannot read --fixer-plan "${options.fixerPlan}": ${error instanceof Error ? error.message : String(error)}`);
   }
   // Bind the plan to its digest before trusting any field of it.
@@ -287,7 +290,7 @@ async function loadDeliveredHandoff(options: Pick<VerifyOptions, "repo" | "pr" |
   // handoff path is derived from the plan location and execution, exactly as the emitter builds it.
   const handoffPath = path.join(path.dirname(planPath), plan.executionIdentity, "fixer-disposition.json");
   const receipt = await verifyPulledResult({
-    resultPath: handoffPath, receiptTmpRoot, role: "fixer", workOrderRef: plan.workOrderRef, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity,
+    resultPath: handoffPath, receiptTmpRoot, role: "fixer", workOrderRef: plan.workOrderRef, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity, onUnread: runtime.onUnread,
   });
   // A result_* failure still carries the verified receipt; it throws below, after the plan binding checks.
   if (!receipt.ok && !receipt.receipt) throw new Error(`fixer pull receipt for ${plan.workOrderRef} failed verification: ${receipt.reason}; dispatch a fresh fixer execution`);
@@ -338,7 +341,8 @@ async function loadDeliveredHandoff(options: Pick<VerifyOptions, "repo" | "pr" |
   let raw;
   try {
     raw = JSON.parse(await readFile(handoffPath, "utf8"));
-  } catch {
+  } catch (error) {
+    unreadUnlessMissing(error, runtime.onUnread);
     throw new Error(`Fixer disposition handoff ${handoffPath} is not valid JSON`);
   }
   if (raw?.headSha !== observedHead && (!order.source || !normalizeFullHeadSha(raw?.headSha))) {
@@ -419,6 +423,7 @@ async function loadDeliveredHandoff(options: Pick<VerifyOptions, "repo" | "pr" |
       actList = JSON.parse(actBytes.toString("utf8"));
     } catch (error: any) {
       if (/differs from the sha256/.test(error.message)) throw error;
+      unreadUnlessMissing(error, runtime.onUnread);
       throw new Error(`Cannot read the work order's act list ${actRead.path}`);
     }
     if (order.authority?.sourceDigest && sha256Hex(actList).slice(7) !== order.authority.sourceDigest) {
@@ -906,9 +911,9 @@ export async function checkLowOnlyDraftExit(
   }
   if (!actItems.some(isDeltaBodyItem)) return { ok: true };
   try {
-    const digest = await readReviewedBodySha256({ ...round, ...bodyRead }, reviewedHeadSha, repoRoot);
+    const digest = await readReviewedBodySha256({ ...round, ...bodyRead }, reviewedHeadSha, repoRoot, runtime.onUnread);
     if (!digest) throw new Error(`no round context records a pr-body read at ${reviewedHeadSha}, so the PR-body edit cannot be shown`);
-    return { ok: true, unchangedBodyShas: await readReleasedBodyDigest({ ...round, tmpRoot: bodyRead.contextTmpRoot }, reviewedHeadSha, digest, repoRoot) };
+    return { ok: true, unchangedBodyShas: await readReleasedBodyDigest({ ...round, tmpRoot: bodyRead.contextTmpRoot }, reviewedHeadSha, digest, repoRoot, runtime.onUnread) };
   } catch (error) {
     return no("body_read_unrecorded", message(error).replace(/^body_read_unrecorded: /, ""));
   }

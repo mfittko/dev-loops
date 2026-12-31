@@ -45,7 +45,7 @@ import { resolveLedgerCheckouts } from "../loop/_repo-root-resolver.mts";
 // A review as GraphQL or REST answers it; the two shapes name some fields differently.
 type Review = any;
 interface PrTarget { repo: string; pr: number | string }
-export interface DispositionRuntime { env?: NodeJS.ProcessEnv; cwd?: string; repoRoot?: string; ledgerCheckouts?: string[]; runChild?: any }
+export interface DispositionRuntime { env?: NodeJS.ProcessEnv; cwd?: string; repoRoot?: string; ledgerCheckouts?: string[]; runChild?: any; onUnread?: () => void }
 
 const readComments = (target: PrTarget, { env = process.env, runChild }: DispositionRuntime) => readIssueCommentRows(target, { env, runChild });
 
@@ -131,6 +131,7 @@ async function judgeLedgerClears({ repo, pr, headSha, reviewId, binding }: PrTar
   try {
     checkouts = runtime.ledgerCheckouts ?? resolveLedgerCheckouts(runtime.cwd ?? runtime.repoRoot ?? process.cwd());
   } catch {
+    runtime.onUnread?.();
     return false;
   }
   let passing = 0;
@@ -148,6 +149,7 @@ async function judgeLedgerClears({ repo, pr, headSha, reviewId, binding }: PrTar
         findings = JSON.parse(await readSealed(path.resolve(root, ledgerPath)))?.findings;
       } catch (error: any) {
         if (error?.code === "ENOENT") continue;
+        runtime.onUnread?.();
         return false;
       }
       if (!Array.isArray(findings)) return false;
@@ -181,6 +183,7 @@ export async function resolveCopilotBodyDisposition(
   try {
     markers = await fetchCopilotBodyDispositionMarkers({ repo, pr }, runtime);
   } catch (error) {
+    runtime.onUnread?.();
     return notCleared(`disposition records unreadable: ${error instanceof Error ? error.message : String(error)}`);
   }
   if (preferOperator) {

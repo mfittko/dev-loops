@@ -55,8 +55,7 @@ export async function decideFixerRoundAuthority({ gate, headSha, guardFile, guar
     capRoundHead = guardHead; // the posted-verdict probe of the emitter reads the cap-round head, not the ledgerless merged head
     // A failed read fails open only for an --act-list-file source, whose verdict_not_posted check reads the same markers; a --ci-file source has no such check, so it refuses.
     const blockedBy: string[] = (await io.readVerdictMarkers(guardHead).catch((error: any) => {
-      // cast: the Refusal class of the admission module types no optional argument yet.
-      if (ciActFile) throw new (Refusal as unknown as new (message: string, code: string) => Error)(`verdict_not_posted: could not read the PR's posted ${gate} verdicts at ${guardHead} (${error?.message ?? error}); the blocked_without_findings check needs them, so re-run once the read succeeds`, "verdict_not_posted");
+      if (ciActFile) throw new Refusal(`verdict_not_posted: could not read the PR's posted ${gate} verdicts at ${guardHead} (${error?.message ?? error}); the blocked_without_findings check needs them, so re-run once the read succeeds`, "verdict_not_posted");
       return null;
     }))?.[gate]?.blockedBy;
     // A --ci-file order after a verdict blocked only by ci is the ci_red fixer route that the ci step names (ADR 4119), so it is admitted.

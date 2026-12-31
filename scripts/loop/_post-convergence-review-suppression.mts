@@ -95,13 +95,15 @@ export async function writeSuppressionMarker(
   return { filePath, record };
 }
 
-async function readMarkerAt(filePath, identity) {
+async function readMarkerAt(filePath, identity, onUnread?: () => void) {
   try {
     const text = await readFile(filePath, "utf8");
     const parsed = parseJsonText(text);
     if (!isValidMarker(parsed, identity)) return null;
     return parsed;
-  } catch {
+  } catch (error) {
+    // cast: fs and parse errors are Error objects; only a missing file carries ENOENT.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") onUnread?.();
     return null;
   }
 }
@@ -123,13 +125,13 @@ async function readMarkerAt(filePath, identity) {
  *
  * @returns {Promise<{ repo, pr, headSha, lastReviewedHeadSha, reason, operatorReason, withdrawnAt }|null>}
  */
-export async function readSuppressionMarker({ repo, pr, headSha }, { checkpointDir } = {}) {
+export async function readSuppressionMarker({ repo, pr, headSha }, { checkpointDir, onUnread }: { checkpointDir?: string; onUnread?: () => void } = {}) {
   if (checkpointDir) {
-    return readMarkerAt(buildSuppressionMarkerPath(repo, pr, { checkpointDir }), { repo, pr });
+    return readMarkerAt(buildSuppressionMarkerPath(repo, pr, { checkpointDir }), { repo, pr }, onUnread);
   }
   let fallback = null;
   for (const repoRoot of resolveLedgerCheckouts(process.cwd())) {
-    const marker = await readMarkerAt(buildSuppressionMarkerPath(repo, pr, { repoRoot }), { repo, pr });
+    const marker = await readMarkerAt(buildSuppressionMarkerPath(repo, pr, { repoRoot }), { repo, pr }, onUnread);
     if (!marker) continue;
     if (typeof headSha !== "string" || marker.headSha === headSha) return marker;
     fallback ??= marker;

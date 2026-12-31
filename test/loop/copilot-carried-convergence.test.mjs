@@ -466,7 +466,16 @@ describe("copilot-body-disposition record format and trust rule", () => {
       compareEntry(PRIOR, FIX, "ahead"),
       compareEntry(FIX, HEAD, "diverged"),
     ]);
-    assert.equal((await resolveCopilotBodyDisposition({ repo: REPO, pr: PR, headSha: HEAD, reviewId: "R1", reviewCommitSha: PRIOR }, { runChild: uncontained.runChild })).cleared, false);
+    let unread = 0;
+    const onUnread = () => { unread += 1; };
+    assert.equal((await resolveCopilotBodyDisposition({ repo: REPO, pr: PR, headSha: HEAD, reviewId: "R1", reviewCommitSha: PRIOR }, { runChild: uncontained.runChild, onUnread })).cleared, false);
+    assert.equal(unread, 0, "a diverged compare is an answer");
+    const failedCompare = makeGhMock([
+      { matchByClaims: true, assertArgs: ["api", `repos/${REPO}/issues/${PR}/comments`], stdout: line(dispositionComment({ reviewId: "R1", kind: FIX })) },
+      { matchByClaims: true, assertArgs: ["api", `repos/${REPO}/compare/${PRIOR}...${FIX}`], exitCode: 1, stdout: "", stderr: "boom" },
+    ]);
+    assert.equal((await resolveCopilotBodyDisposition({ repo: REPO, pr: PR, headSha: HEAD, reviewId: "R1", reviewCommitSha: PRIOR }, { runChild: failedCompare.runChild, onUnread })).cleared, false);
+    assert.equal(unread, 1);
   });
 
   it("does not clear when the comment stream holds a malformed line beside a trusted operator record", async () => {
@@ -1445,10 +1454,10 @@ describe("a zero-file Copilot review is not clean (ADR 0237)", () => {
   const ZERO = "Copilot wasn't able to review any files in this pull request.";
   const below = { copilotReviewRoundCount: 1, effectiveCap: 5 };
   const atCap = { copilotReviewRoundCount: 5, effectiveCap: 5 };
-  const carry = async (fixture, extra = {}) => {
+  const carry = async (fixture, extra = {}, runtimeExtra = {}) => {
     const { reviews, shared } = scenario({ delta: CODE_DELTA, priorBody: ZERO, ...fixture });
     const { runtime } = runtimeFor(shared);
-    return resolveCarriedConvergence({ repo: REPO, pr: PR, currentHeadSha: HEAD, prData: { reviews }, copilotReviewRequestStatus: "none", ...extra }, runtime);
+    return resolveCarriedConvergence({ repo: REPO, pr: PR, currentHeadSha: HEAD, prData: { reviews }, copilotReviewRequestStatus: "none", ...extra }, { ...runtime, ...runtimeExtra });
   };
 
   it("below the cap it does not carry and the request tool re-requests", async () => {
@@ -1489,8 +1498,10 @@ describe("a zero-file Copilot review is not clean (ADR 0237)", () => {
 
   it("a failed PR-reviews read with a readable issue-comment stream refuses with copilot_reviews_unreadable", async () => {
     const own = [thread({ isResolved: true, reviewId: "PRR_prior" })];
-    const refused = await carry({ priorBody: YELLOW, threads: own, gatePassedRead: { reviewsFail: true } }, below);
+    let unread = 0;
+    const refused = await carry({ priorBody: YELLOW, threads: own, gatePassedRead: { reviewsFail: true } }, below, { onUnread: () => { unread += 1; } });
     assert.equal(refused.carried, false);
     assert.match(refused.reason, /^copilot_reviews_unreadable/);
+    assert.equal(unread, 1);
   });
 });

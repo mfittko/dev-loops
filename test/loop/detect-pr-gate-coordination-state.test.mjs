@@ -14,7 +14,7 @@ import { claimRunnerOwnership, loadRunnerCoordinationState } from "../../scripts
 
 import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
-import { main, detectPrGateCoordinationState, onlyStaleGateRoundThreadsOpen, resolveFixerDispositionInput, loadPrGateCoordinationContext, parseDetectPrGateCoordinationCliArgs, fetchPrFactsWithSettledMergeable, parseGitStatusConflictFiles, extractChangedFiles, deriveUiE2ePassed, deriveUiDesignerReviewExempt, loadRecordedDesignerEvidence, loadRefinementArtifact, resolveRoundCapCleanFallback, fetchCopilotEverFormallyRequested, buildGateCoordinationEvaluatorInput, buildSharedEvaluatorInput, countPrChangedLines, resolveBodyOnlyRetire, resolveCapBrakes, resolveDraftOpenActList, TERMINAL_RUNNER_RELEASE_ACTIONS, writePrGateCoordinationSnapshot, deletePrGateCoordinationSnapshot, loadPrGateCoordinationContextReusingSnapshot,PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
+import { main, detectPrGateCoordinationState, onlyStaleGateRoundThreadsOpen, resolveFixerDispositionInput, loadPrGateCoordinationContext, parseDetectPrGateCoordinationCliArgs, fetchPrFactsWithSettledMergeable, parseGitStatusConflictFiles, extractChangedFiles, deriveUiE2ePassed, deriveUiDesignerReviewExempt, loadRecordedDesignerEvidence, loadRefinementArtifact, resolveRoundCapCleanFallback, fetchCopilotEverFormallyRequested, buildGateCoordinationEvaluatorInput, buildSharedEvaluatorInput, countPrChangedLines, resolveBodyOnlyRetire, resolveCapBrakes, resolveDraftOpenActList, resolveLowOnlyDraftExit, TERMINAL_RUNNER_RELEASE_ACTIONS, writePrGateCoordinationSnapshot, deletePrGateCoordinationSnapshot, loadPrGateCoordinationContextReusingSnapshot,PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mts";
 import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mts";
 import { detectPostConvergenceSignificantChange } from "../../scripts/loop/_post-convergence-change.mts";
@@ -692,7 +692,7 @@ test("the detector routes two prior pre-approval code-act threads after a clean 
     const draftBody = renderGateReviewCommentBody({
       gate: "draft_gate", headSha, verdict: "clean", findingsSummary: "no blocking issues", nextAction: "mark ready for review",
     });
-    const env = await writeGhStub(repoRoot, [
+    const stubs = (comments, reviews) => [
       { stdout: jsonLine({ number: pr, state: "OPEN", isDraft: true, headRefOid: headSha, mergeStateStatus: "CLEAN",
         body: "## Objective\n\nShip.\n\n## In scope\n\n- x\n\n## Explicit non-goals\n\n- y\n\n## Acceptance criteria\n\n- [ ] x\n\n## Definition of done\n\n- [ ] tests pass\n\n## Open questions/risks\n\n- none\n",
         closingIssuesReferences: [], reviews: [],
@@ -701,14 +701,29 @@ test("the detector routes two prior pre-approval code-act threads after a clean 
       { stdout: jsonLine({ data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo: { hasNextPage: false } } } } } }) },
       { assertArgs: ["api", "user"], stdout: jsonLine({ login }) },
       { stdout: jsonLine({ headRefOid: headSha }) },
-      { stdout: jsonLine([[{ id: 11, body: draftBody, html_url: "https://example.test/comment/11", updated_at: "2026-05-31T20:00:00Z" }]]) },
-      { stdout: "[]\n" },
+      { stdout: jsonLine([comments]) },
+      reviews,
       { assertArgContains: ["api", "--paginate", "--jq", 'event == "review_requested"'], stdout: "\n" },
-    ]);
+    ];
+    // A failed reviews read with no verdict in the comments: the verdict facts are not read, and the action is that of an empty list.
+    const noComments = async (reviews) => {
+      const runtime = buildMockRuntime(await writeGhStub(repoRoot, stubs([], reviews)), { repoRoot });
+      return detectPrGateCoordinationState({ repo, pr }, runtime);
+    };
+    const emptyReviews = await noComments({ stdout: "[]\n" });
+    const failedReviews = await noComments({ stdout: "", exitCode: 1, stderr: "HTTP 502" });
+    assert.equal(failedReviews.nextAction, emptyReviews.nextAction);
+    const unreadContext = await loadPrGateCoordinationContext({ repo, pr }, buildMockRuntime(await writeGhStub(repoRoot, stubs([], { stdout: "", exitCode: 1, stderr: "HTTP 502" })), { repoRoot }));
+    assert.equal(unreadContext.hasPriorPreApprovalCodeActThreads, "not read");
+    const env = await writeGhStub(repoRoot, stubs([{ id: 11, body: draftBody, html_url: "https://example.test/comment/11", updated_at: "2026-05-31T20:00:00Z" }], { stdout: "[]\n" }));
     const result = await detectPrGateCoordinationState({ repo, pr }, buildMockRuntime(env, { repoRoot }));
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS, JSON.stringify(result));
     assert.match(result.agentRemedy.command, /gate verify-pre-approval-acts/, JSON.stringify(result));
     assert.ok(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
+    // An unreadable ledger inside the act lookup is not a "no".
+    await writeFile(buildLogPath({ repo, pr, gate: "pre_approval_gate", headSha: "c".repeat(40), tmpRoot: path.join(repoRoot, "tmp") }), "{ not json", "utf8");
+    const context = await loadPrGateCoordinationContext({ repo, pr }, buildMockRuntime(env, { repoRoot }));
+    assert.equal(context.hasPriorPreApprovalCodeActThreads, "not read");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -791,6 +806,7 @@ test("#2381: a login-resolution failure at the detector level fails closed (-1),
 
     const context = await loadPrGateCoordinationContext({ repo: "owner/repo", pr: 10 }, buildMockRuntime(env));
     assert.equal(context.unresolvedGateThreadCount, -1);
+    assert.deepEqual([context.staleGateRoundThreadsOnly, context.hasPriorPreApprovalCodeActThreads], ["not read", "not read"]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -3338,6 +3354,16 @@ test("buildGateCoordinationEvaluatorInput lists only the inline verdicts that th
   assert.deepEqual(build({ required: false, gates: [] }), []);
   assert.deepEqual(build({ required: true, hasFullLabel: true, gates: [{ name: "draft_gate" }] }), []);
   assert.deepEqual(build(undefined), []);
+  // A failed gate:full label read is not an empty list.
+  assert.equal(build({ required: true, hasFullLabel: false, fullLabelUnread: true, gates }), "not read");
+  // Without a verdict marker the label is never read, so an unread marker leaves the empty list unread.
+  const unreadMarker = (fanoutEnforcement) => buildGateCoordinationEvaluatorInput({
+    context: { prData: {}, interpretation: {}, disposition: {}, gateEvidence: { fanoutEnforcement, unreadVerdicts: ["preApprovalGateMarker"] } },
+    draftGateConfig: {},
+    preApprovalGateConfig: {},
+  }).gateFullInvalidated;
+  assert.equal(unreadMarker(undefined), "not read");
+  assert.deepEqual(unreadMarker({ required: true, hasFullLabel: true, gates }), ["draft_gate"]);
 });
 
 test("buildSharedEvaluatorInput threads every shared context field and fails closed on an absent one", () => {
@@ -3369,6 +3395,14 @@ test("buildSharedEvaluatorInput threads every shared context field and fails clo
     [true, true, "success", 3, 4, true, true, true, "requested", true, true, true],
   );
   assert.equal(build({ ...absent, prData: { state: "MERGED" } }).prMerged, true);
+  const unread = build({ ...absent, staleGateRoundThreadsOnly: "not read", postConvergenceReviewSuppressed: "not read", copilotRequestNotObservableUnread: true });
+  assert.deepEqual([unread.staleGateRoundThreadsOnly, unread.postConvergenceReviewSuppressed, unread.copilotRequestNotObservable], ["not read", "not read", "not read"]);
+  // A verdict fact that a failed read leaves without a verdict is not read; a fact that the list does not name keeps its value.
+  const verdicts = build({ ...absent, gateEvidence: { ...gateEvidence, unreadVerdicts: ["preApprovalGate", "preApprovalGateMarker"] } });
+  assert.deepEqual(
+    [verdicts.draftGate, verdicts.draftGateMarker, verdicts.preApprovalGate, verdicts.preApprovalGateMarker],
+    [{ verdict: "clean" }, { visible: true }, "not read", "not read"],
+  );
 });
 
 // #1441: resolvePostConvergenceReviewSuppressed is the real function
@@ -3442,6 +3476,17 @@ describe("resolvePostConvergenceReviewSuppressed (#1441)", () => {
       );
       assert.equal(suppressed.carried, false);
       assert.equal(calls.length, 0, "must not call gh when no marker is present");
+      // A missing marker is a read answer; a marker that cannot be parsed is not.
+      let unreadCalls = 0;
+      const read = () => resolvePostConvergenceReviewSuppressed(
+        { repo: "owner/repo", pr: 17, currentHeadSha: "newsha", ...snapshot },
+        { env: {}, ghCommand: "gh", runChild, checkpointDir, onUnread: () => { unreadCalls += 1; } },
+      );
+      await read();
+      assert.equal(unreadCalls, 0);
+      await writeFile(path.join(checkpointDir, "post-convergence-review-suppression.json"), "{ not json", "utf8");
+      assert.equal((await read()).carried, false);
+      assert.equal(unreadCalls, 1);
     });
   });
 
@@ -4836,6 +4881,11 @@ test("3749: one loadPrGateCoordinationContext run resolves the authenticated log
     const context = await loadPrGateCoordinationContext({ repo: "owner/repo", pr: 10 }, { ...runtime, runChild });
     assert.equal(context.resolvedGateThreads.length, 1, "the resolved marker thread reached the second login reader");
     assert.equal(loginLookups, 1);
+    assert.equal(context.resolvedGateThreadsUnread, false);
+    // A failed lookup is reported: the declined set was not read.
+    const failing = buildMockRuntime(await capFixedDetectorEnv(fixture.tempDir, { isDraft: true, headSha: fixture.headSha, draftGateBody: "no verdict", resolvedThreads: [declinedThread(ACT)] }), { repoRoot: fixture.tempDir });
+    const unread = await loadPrGateCoordinationContext({ repo: "owner/repo", pr: 10 }, { ...failing, runChild: async (cmd, args, ...rest) => cmd === "gh" && args[0] === "api" && args[1] === "user" ? { code: 1, stdout: "", stderr: "HTTP 500" } : failing.runChild(cmd, args, ...rest) });
+    assert.deepEqual([unread.resolvedGateThreads, unread.resolvedGateThreadsUnread], [[], true]);
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
@@ -4997,6 +5047,10 @@ test("3309: a base-only merge head keeps the cap-round body-only list of the cap
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
     assert.match(result.agentRemedy.command, new RegExp(`--head-sha ${fixture.headSha} .*fixerCommit \\(${fixture.headSha}\\)`));
     assert.equal(await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 1, baseOnlyMerge: merge(false) }), null);
+    // The production merge test fails on the unknown heads, so the empty answer counts as not read.
+    let unread = false;
+    assert.equal(await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 1, onUnread: () => { unread = true; } }), null);
+    assert.equal(unread, true);
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
@@ -5016,6 +5070,10 @@ test("3691: a merges-only head after a decided round past the cap carries the ro
     assert.ok(seen.every((from) => from === fixture.headSha));
     // No merges-only round (a non-merge commit since the round head, or a merge that does not advance the base): the new round stands.
     assert.equal(await resolve({ baseMergeRound: stub(false) }), null);
+    // A git error in the merges-only test reaches the caller, so the empty answer counts as not read.
+    let unread = false;
+    assert.equal(await resolve({ baseMergeRound: async ({ onUnread }) => { onUnread(); return false; }, onUnread: () => { unread = true; } }), null);
+    assert.equal(unread, true);
     // The operator has not decided the list: the forced round stands.
     assert.equal(await resolve({ operatorCleared: false, baseMergeRound: stub(true) }), null);
     // Below the cap the list is not carried.
@@ -5065,6 +5123,12 @@ test("3691: resolveCapBrakes reads the latest round at a ledgerless conflicted-m
     // A focus file that misses one fingerprint clears nothing, and an undecided merges-only head keeps the forced round.
     assert.equal(await brakes(merged, await focus(fingerprints.slice(0, 1), "partial.json")), null);
     assert.equal(await brakes(merged), null);
+    // A "no" from git reports no failed read; a base ref that git cannot resolve does.
+    for (const [baseRefName, expected] of [["main", 0], ["missing", 1]]) {
+      let unreadCalls = 0;
+      await resolveCapBrakes({ ...ctx(merged), prData: { isDraft: true, baseRefName } }, { repoRoot: dir, config: { version: 1 }, onUnread: () => { unreadCalls += 1; } });
+      assert.equal(unreadCalls, expected, baseRefName);
+    }
     // A non-merge commit since the round head: no merges-only round, so no facts.
     git("checkout", "-q", "-b", "later", merged);
     const later = await commit("own.txt", "own change");
@@ -5464,6 +5528,11 @@ describe("GATE-EXEC-BASE-REFRESH coordination", () => {
     const result = await runBaseFreshnessFixture({ ...fixture, readOnly: true });
     assert.deepEqual(result.conflictFiles, []);
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL, result.reason);
+    // A failed git status is not a read without conflicts.
+    for (const failedStatus of [async () => ({ code: 1, stdout: "", stderr: "" }), async () => { throw new Error("spawn failed"); }]) {
+      const context = await runBaseFreshnessFixture({ ...fixture, invoke: (runtime) => loadPrGateCoordinationContext({ repo: "owner/repo", pr: 10 }, { ...runtime, runChild: (cmd, args, ...rest) => cmd === "git" && args.includes("status") ? failedStatus() : runtime.runChild(cmd, args, ...rest) }) });
+      assert.equal(context.conflictFiles, "not read");
+    }
   });
 
   it("base_current leaves the action unchanged", async () => {
@@ -5951,6 +6020,12 @@ test("resolveBodyOnlyRetire reads the gate of the PR state, the live and the ret
     assert.equal(await resolveBodyOnlyRetire(ctx(head, true, undefined), { repoRoot: tempDir }), false);
     assert.equal(await resolveBodyOnlyRetire(ctx("not-a-sha", true, "Edited body"), { repoRoot: tempDir }), false);
     assert.equal(await resolveBodyOnlyRetire(ctx("2".repeat(40), true, "Edited body"), { repoRoot: tempDir }), false);
+    // A probe that throws is not read.
+    const sealed = path.join(tempDir, "tmp", "gate-findings", "owner-repo", "pr-10", `draft_gate-${"7".repeat(40)}.json`);
+    await writeSealed(sealed, "{}");
+    await writeFile(sealed, "tampered", "utf8");
+    assert.equal(await resolveBodyOnlyRetire(ctx("7".repeat(40), true, "Edited body"), { repoRoot: tempDir }), "not read");
+    await rm(sealed);
     // A code act item keeps the fixer route.
     await write("draft_gate", "3".repeat(40), [bodyItem, codeItem]);
     assert.equal(await resolveBodyOnlyRetire(ctx("3".repeat(40), true, "Edited body"), { repoRoot: tempDir }), false);
@@ -5969,6 +6044,10 @@ test("resolveBodyOnlyRetire reads the gate of the PR state, the live and the ret
       await writeFile(file, JSON.stringify({ resolvedAngles: angles }), "utf8");
     };
     assert.equal(await resolveBodyOnlyRetire(ctx(head, true, "Edited body"), { repoRoot: tempDir, config }), false, "no context");
+    const brokenContext = path.join(tempDir, buildGateContextPath({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha: head, tmpRoot: "tmp" }));
+    await mkdir(path.dirname(brokenContext), { recursive: true });
+    await writeFile(brokenContext, "{ not json", "utf8");
+    assert.equal(await resolveBodyOnlyRetire(ctx(head, true, "Edited body"), { repoRoot: tempDir, config }), "not read", "unreadable context");
     await writeContext(["pr-description"]);
     assert.equal(await resolveBodyOnlyRetire(ctx(head, true, "Edited body"), { repoRoot: tempDir, config }), true);
     await writeContext([]);
@@ -6073,7 +6152,7 @@ test("resolveCapBrakes does not count a pre_approval_gate round forced by a base
 // The approval-directory entries of a makeRoundGrantEnv() env, spread into the raw env that buildMockRuntime turns into the runtime env.
 const grantEnvOf = (grantEnv) => ({ DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: grantEnv.DEVLOOPS_APPROVAL_DIR });
 
-async function detectWithPriorLedger(headSummary, { tamper = false, corrupt = false, pastCap = false, freshRounds = 0, withFocusFile = false, grant = null } = {}) {
+async function detectWithPriorLedger(headSummary, { tamper = false, corrupt = false, pastCap = false, freshRounds = 0, withFocusFile = false, grant = null, noFindings = null, truncateNewest = false } = {}) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-cap-brakes-warning-"));
   try {
     initGitFixture(tempDir, { branch: "main" });
@@ -6100,6 +6179,11 @@ async function detectWithPriorLedger(headSummary, { tamper = false, corrupt = fa
       const file = path.join(findings, `draft_gate-${"1".repeat(40)}.json`);
       await writeFile(file, (await readFile(file, "utf8")).replace("2026-11-15", "2026-11-14"));
     }
+    // Sealed, so the newest ledger reads as unparseable and never as an out-of-band edit.
+    if (truncateNewest) await writeSealed(path.join(findings, `${gate}-${String(freshRounds).repeat(40)}.json`), "{ not json");
+    // No findings directory: `"file"` puts a file in its place (readdir fails with ENOTDIR), `"absent"` removes it.
+    if (noFindings) await rm(findings, { recursive: true, force: true });
+    if (noFindings === "file") await writeFile(findings, "not a directory");
     const body = renderGateReviewCommentBody({ gate: freshRounds ? "draft_gate" : gate, headSha, verdict: freshRounds ? "clean" : "findings_present", findingsSummary: "1 finding", nextAction: "fix" });
     const env = await capFixedDetectorEnv(tempDir, { isDraft: !pastCap, headSha, draftGateBody: body });
     // `grant` ({ env, grant, round }) signs the operator grant of `round` of the gate for the head the detector reads.
@@ -6346,7 +6430,7 @@ test("an operator focus file deciding every act fingerprint clears the scoped-fi
 
 // GATE-EXEC-CAP-BRAKES: one operator-clear predicate feeds the refusal and the fixer route of a draft PR.
 // `sets` are the act keys of each round, one head per entry; with `forcedLast` the last head is a pure base merge of the one before, so it is a forced round (effective latest set: the one before).
-async function detectDraftPastScope({ sets, fresh = false, forcedLast = false, decide, grant = null }) {
+async function detectDraftPastScope({ sets, fresh = false, forcedLast = false, decide, grant = null, truncateNewest = false }) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-draft-past-scope-"));
   try {
     initGitFixture(tempDir, { branch: "main", commit: null });
@@ -6379,6 +6463,7 @@ async function detectDraftPastScope({ sets, fresh = false, forcedLast = false, d
     const ctx = { repo: "owner/repo", pr: 10, currentHeadSha: headSha, prData: { isDraft: true, baseRefName: "main" } };
     const brakes = await resolveCapBrakes(ctx, { repoRoot: tempDir, config: { version: 1, gates: { draft: { maxReviewRounds: 1 } } } });
     const fingerprints = brakes.items.map((item) => item.slice(0, 16));
+    if (truncateNewest) await writeSealed(path.join(findings, `draft_gate-${headSha}.json`), "{ not json");
     let operatorFocusFile;
     if (decide) {
       operatorFocusFile = path.join(tempDir, "focus.json");
@@ -6408,6 +6493,12 @@ test("the draft detector reports recovery at cap+3 and an exhausted focus file a
   assert.match(result.reason, /no longer clears/);
   assertCeilingRecovery(result);
   assert.match(result.recovery, /no longer clears.*maxReviewRounds.*retiring/);
+  // A truncated newest ledger still counts, so the refusal stays; it names no act item of an older round (AC8).
+  const truncated = (await detectDraftPastScope({ fresh: true, sets: [["a"], ["b"], ["c"]], truncateNewest: true })).result;
+  assert.equal(truncated.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, truncated.reason);
+  assert.doesNotMatch(truncated.reason, /Open act items:/);
+  assert.match(truncated.reason, /open act items could not be read/);
+  assert.doesNotMatch(truncated.reason, /no longer clears/);
 });
 
 test("a fresh ready head after cap+2 requires a covering focus file for one more pre-approval round", async () => {
@@ -6416,6 +6507,11 @@ test("a fresh ready head after cap+2 requires a covering focus file for one more
   assert.equal(stopped.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, stopped.reason);
   assert.match(stopped.reason, /pre_approval_gate.*round_cap_reached.*Open act items: [a-f0-9]{16}/);
   assertCeilingRecovery(stopped);
+  const truncated = await detectWithPriorLedger("x", { ...options, truncateNewest: true });
+  assert.equal(truncated.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, truncated.reason);
+  assert.doesNotMatch(truncated.reason, /Open act items:/);
+  assert.match(truncated.reason, /open act items could not be read/);
+  assert.doesNotMatch(truncated.reason, /no longer clears/);
   const cleared = await detectWithPriorLedger("x", { ...options, withFocusFile: true });
   assert.equal(cleared.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, cleared.reason);
   const spent = await detectWithPriorLedger("x", { ...options, freshRounds: 5, withFocusFile: true });
@@ -6507,6 +6603,11 @@ test("a cap-brakes read over an unreadable prior ledger leaves the brakes uneval
   const corrupt = await detectWithPriorLedger("x", { corrupt: true });
   assert.match(corrupt.capBrakesWarning, /^GATE-EXEC-CAP-BRAKES \(advisory\): .*prior round ledger draft_gate-1+\.json is unreadable/);
   assert.equal(corrupt.nextAction, healthy.nextAction, "the route is unchanged");
+  // An unreadable ledger directory is not an empty one (AC8).
+  const absent = await detectWithPriorLedger("x", { noFindings: "absent" });
+  const notDir = await detectWithPriorLedger("x", { noFindings: "file" });
+  assert.match(notDir.capBrakesWarning, /^GATE-EXEC-CAP-BRAKES \(advisory\): .*prior round ledger directory is unreadable/);
+  assert.equal(notDir.nextAction, absent.nextAction, "the route is unchanged");
 });
 
 test("a cap-brakes read that meets a tampered sealed ledger propagates OUT_OF_BAND_WRITE", async () => {
@@ -6678,7 +6779,7 @@ describe("onlyStaleGateRoundThreadsOpen", () => {
     comments: { nodes: [{ author: { login: author }, body: `${buildFindingMarker({ fp: fingerprintFinding(FINDING), severity, angle: "perf", round: 1 })}\n**${severity}** (\`perf\`): ${FINDING.summary}` }] },
   });
 
-  async function staleCase(ledgers, { threads = [threadNode()], postedAtCurrentHead = false, postedVerdict = "clean", history = ["fix"] } = {}) {
+  async function staleCase(ledgers, { threads = [threadNode()], postedAtCurrentHead = false, postedVerdict = "clean", history = ["fix"], unreadable = false } = {}) {
     const repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-stale-threads-"));
     try {
       initGitFixture(repoRoot);
@@ -6694,6 +6795,7 @@ describe("onlyStaleGateRoundThreadsOpen", () => {
         const file = buildLogPath({ repo: REPO, pr: PR, gate, headSha: heads[head], tmpRoot });
         await mkdir(path.dirname(file), { recursive: true });
         await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate, headSha: heads[head], verdict, loggedAt, findings }), "utf8");
+        if (unreadable) await writeFile(file, "{ not json", "utf8");
       }
       const runChild = async () => ({ code: 0, stdout: JSON.stringify({ login: GATE_LOGIN }), stderr: "" });
       return await onlyStaleGateRoundThreadsOpen({ threadsPayload: threads, repo: REPO, pr: PR, currentHeadSha: b, preApprovalGate: postedAtCurrentHead ? { visible: true, headSha: b.slice(0, 7), verdict: postedVerdict } : { visible: false }, runtime: { repoRoot, env: {}, ghCommand: "gh", runChild } });
@@ -6720,8 +6822,9 @@ describe("onlyStaleGateRoundThreadsOpen", () => {
     assert.equal(await staleCase([ACT_AT_A], { history: ["merge", "fix"] }), true);
   });
 
-  it("is false when git cannot read the range from the act head", async () => {
-    assert.equal(await staleCase([{ ...ACT_AT_A, head: "X" }]), false);
+  it("is not read when git cannot read the range from the act head", async () => {
+    assert.equal(await staleCase([{ ...ACT_AT_A, head: "X" }]), "not read");
+    assert.equal(await staleCase([ACT_AT_A], { unreadable: true }), "not read", "nor when its ledger is unreadable");
   });
 
   it("is false for a question thread", async () => {
@@ -6805,7 +6908,7 @@ test("renderCliText renders the launcher but keeps a quoted --title value byte-i
 
 // GATE-EXEC-NO-DEAD-END low-only draft exit: round head A posted findings_present, fixed head F without a draft round of its own.
 const LOW_ACT = { severity: "low", summary: "rename x", file: "src/x.mjs", line: 3, judgeDisposition: "act" };
-async function detectLowOnly({ earlierRounds = 0, findings = [LOW_ACT], postedVerdict = "findings_present", fixed = true, ci, converged = false, laterHead = false, resolvedThreads = [], openRecord = false, retainedAtReviewed = false, focus } = {}) {
+async function detectLowOnly({ earlierRounds = 0, findings = [LOW_ACT], postedVerdict = "findings_present", fixed = true, ci, converged = false, laterHead = false, resolvedThreads = [], openRecord = false, retainedAtReviewed = false, focus, exitOnly = false, corrupt, compareFails = false, unreadDraftGate = false } = {}) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-low-only-"));
   try {
     initGitFixture(tempDir, { branch: "main" });
@@ -6833,7 +6936,7 @@ async function detectLowOnly({ earlierRounds = 0, findings = [LOW_ACT], postedVe
     const runtime = buildMockRuntime(env, { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness: async () => ({ ok: true }) });
     const inner = runtime.runChild;
     runtime.runChild = async (cmd, args, ...rest) => {
-      if (cmd === "gh" && args.join(" ").includes("/compare/")) return { code: 0, stdout: '{"status":"ahead"}\n', stderr: "" };
+      if (cmd === "gh" && args.join(" ").includes("/compare/")) return compareFails ? { code: 1, stdout: "", stderr: "boom" } : { code: 0, stdout: '{"status":"ahead"}\n', stderr: "" };
       // The login lookup is order-independent here: its position moves with the resolved threads.
       if (cmd === "gh" && args.join(" ") === "api user") return { code: 0, stdout: '{"login":"dev-loops-gate[bot]"}\n', stderr: "" };
       return inner(cmd, args, ...rest);
@@ -6844,11 +6947,39 @@ async function detectLowOnly({ earlierRounds = 0, findings = [LOW_ACT], postedVe
       operatorFocusFile = path.join(tempDir, "focus.json");
       await writeFile(operatorFocusFile, JSON.stringify({ items: focus }), "utf8");
     }
+    if (corrupt) {
+      const file = path.join(tempDir, "tmp", corrupt);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, "{");
+    }
+    if (exitOnly) {
+      const gateEvidence = unreadDraftGate ? { draftGate: { visible: false }, unreadVerdicts: ["draftGate"] } : { draftGate: { verdict: postedVerdict, headSha: reviewed } };
+      const context = { repo: "owner/repo", pr: 10, currentHeadSha: head, prData: { isDraft: true }, gateEvidence };
+      return { reviewed, head, exit: await resolveLowOnlyDraftExit(context, { repoRoot: tempDir, runtime }) };
+    }
     return { reviewed, head, result: await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10, operatorFocusFile }, runtime) };
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
 }
+
+test("the low-only draft exit is not read after a failed compare, delivery or context read, and null without one", async () => {
+  const exitOf = async (opts) => (await detectLowOnly({ ...opts, exitOnly: true })).exit;
+  const delivery = "gate-fixer/owner-repo/pr-10";
+  const body = { ...LOW_ACT, summary: "body", remedyKind: "pr_body" };
+  assert.equal(await exitOf({ fixed: false }), null, "a missing plan is an answer");
+  assert.equal(await exitOf({ findings: [LOW_ACT, body] }), null, "a missing context is an answer");
+  for (const [label, opts] of [
+    ["compare", { compareFails: true }],
+    ["plan", { corrupt: `${delivery}/fixer-emit-plan.json` }],
+    ["handoff", { corrupt: `${delivery}/f1-0000abcd/fixer-disposition.json` }],
+    ["receipt", { corrupt: path.relative("tmp", pullReceiptPath("tmp", "gate-fixer/f1-0000abcd", "f1-0000abcd")) }],
+    ["context", { findings: [LOW_ACT, body], corrupt: path.relative("tmp", buildGateContextPath({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha: "a1".repeat(20), tmpRoot: "tmp" })) }],
+    ["reviews", { unreadDraftGate: true }],
+  ]) {
+    assert.equal(await exitOf(opts), "not read", label);
+  }
+});
 
 test("a low-only round with an operator-deferred medium names the converged post with the focus file", async () => {
   const medium = { ...LOW_ACT, summary: "deferred medium", severity: "medium" };
