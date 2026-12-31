@@ -43,15 +43,6 @@ type ReviewSummary = ReturnType<typeof summarizeCopilotReviews>;
 
 const SNAPSHOT_FIELDS = ["headRefOid", "isDraft", "state", "number", "reviews", "statusCheckRollup", "mergeable", "mergeStateStatus", "baseRefName"];
 
-async function fetchPrView({ repo, pr }: Target, { env, runChild }: Seams) {
-  try {
-    return await readPrGateFacts({ repo, pr, fields: SNAPSHOT_FIELDS }, { env, runChild });
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    if (/no pull requests found/i.test(detail) || /could not find pull request/i.test(detail)) return null;
-    throw error;
-  }
-}
 function extractPrVisibleCheckNames(statusCheckRollup: unknown) {
   if (!Array.isArray(statusCheckRollup)) return [];
   return (statusCheckRollup as RollupEntry[])
@@ -235,10 +226,7 @@ export async function autoDetectSnapshot(
   { repo, pr, draftGateResetAtMs, checkpointDir }: Target & { draftGateResetAtMs?: number | null; checkpointDir?: string },
   { env = process.env, ghCommand = "gh", runChild = defaultRunChild, cwd }: Partial<Seams> & { cwd?: string } = {},
 ) {
-  const prData = await fetchPrView({ repo, pr }, { env, ghCommand, runChild });
-  if (prData === null) {
-    return normalizeSnapshot({ prExists: false });
-  }
+  const prData = await readPrGateFacts({ repo, pr, fields: SNAPSHOT_FIELDS }, { env, runChild });
   const prState = typeof prData.state === "string" ? prData.state.toUpperCase() : "OPEN";
   const prMerged = prState === "MERGED";
   const prClosed = prState === "CLOSED";

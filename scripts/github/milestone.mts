@@ -42,7 +42,7 @@ Error output (stderr, JSON):
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
-  1  Argument error, refusal or gh failure
+  1  Argument error, refusal or GitHub failure
   2  Invalid --jq filter`.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);
 

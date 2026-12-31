@@ -435,13 +435,8 @@ export async function detectRecentHumanComments({ repo, pr, claimedAtMs }: { rep
 // PR's changed files. Fetched only when the interpreter already resolved
 // ROUND_CAP_CLEAN_FALLBACK, so this extra call is off the hot path.
 
-async function fetchReopenCycleFacts({ repo, pr }: { repo: string; pr: number }, { env = process.env, runChild }: Runtime = {}): Promise<ReopenFacts | null> {
-  try {
-    return await readPrGateFacts({ repo, pr, fields: ["headRefOid", "reviews", "files"] }, { env, runChild });
-  } catch {
-    // A failed read reads as unavailable facts.
-    return null;
-  }
+async function fetchReopenCycleFacts({ repo, pr }: { repo: string; pr: number }, { env = process.env, runChild }: Runtime = {}): Promise<ReopenFacts> {
+  return readPrGateFacts({ repo, pr, fields: ["headRefOid", "reviews", "files"] }, { env, runChild });
 }
 
 // A PR whose base has diverged into a merge conflict reports mergeable
@@ -733,9 +728,8 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
   // mislabeled as requested, as detect-copilot-loop-state.mjs's own fallback
   // notes. Proceeding to pre_approval_gate on a real in-flight review would skip
   // it, and detect-pr-gate-coordination-state gates pre-approval here. The reopen escape
-  // hatch below can only recover the wait verdict via a SECOND, fail-silent gh
-  // fetch (fetchReopenCycleFacts) whose failure silently drops back to
-  // "proceed", diverging from detect (which reused already-validated facts).
+  // hatch below can only recover the wait verdict via a SECOND read
+  // (fetchReopenCycleFacts), diverging from detect (which reused already-validated facts).
   // Fail closed instead: while the in-flight evidence stands, wait for it to
   // resolve rather than stop. If it never lands, a --watch-status refresh
   // (which skips this branch) re-resolves to the clean fallback, so this never
@@ -817,7 +811,7 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
   if (!internalOnlySkipCopilot
       && options.watchStatus !== undefined
       && interpretation.state === STATE.READY_TO_REREQUEST_REVIEW) {
-    const facts = await fetchReopenCycleFacts(options, { env, ghCommand, runChild });
+    const facts = await fetchReopenCycleFacts(options, { env, ghCommand, runChild }).catch(() => null);
     if (facts === null) {
       // Keep the state, but mark the projection unverified against the requester.
       carryUnverified = "carry facts unavailable";

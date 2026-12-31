@@ -438,24 +438,6 @@ test("detect-copilot-loop-state auto-detect returns done for merged PR", async (
   assert.equal(output.state, "done");
 });
 
-test("detect-copilot-loop-state auto-detect returns no_pr when gh reports PR not found", async () => {
-  const { env } = await writeGhStub([
-    {
-      assertArgs: ["pr", "view", "99", "--repo", "owner/repo"],
-      stderr: "no pull requests found for branch\n",
-      exitCode: 1,
-    },
-  ]);
-
-  const result = await runNode(["--repo", "owner/repo", "--pr", "99"], { env });
-
-  assert.equal(result.code, 0);
-
-  const output = JSON.parse(result.stdout);
-  assert.equal(output.state, "no_pr");
-  assert.equal(output.snapshot.prExists, false);
-});
-
 
 test("detect-copilot-loop-state auto-detect detects CI pending status", async () => {
   const { env } = await writeAutoDetectGhStub({

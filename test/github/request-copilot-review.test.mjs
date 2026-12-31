@@ -203,6 +203,26 @@ test("a lost answer of the request counts as requested only when the read-back l
   await assert.rejects(() => lost("[]"), /Something went wrong\. Read the requested reviewers of owner\/repo#17 before a retry/);
 });
 
+test("a lost answer of the request counts as requested when a review request is only observable via GraphQL", async () => {
+  const observable = { data: { repository: { pullRequest: { reviewRequests: { nodes: [{ requestedReviewer: { login: "copilot-pull-request-reviewer" } }] }, reviews: { nodes: [] } } } } };
+  const unlisted = [
+    { assertArgs: REQUESTED_REVIEWERS_ARGS, stdout: '{"users":[],"teams":[]}\n' },
+    { assertArgs: PR_VIEW_ARGS, stdout: '{"reviews":[]}\n' },
+  ];
+  const graphql = { assertArgs: ["api", "graphql"], stdout: JSON.stringify(observable) };
+  const { result, calls } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], [
+    ...unlisted,
+    { assertArgs: REQUEST_COPILOT_ARGS, exitCode: 1, stderr: "Something went wrong\n" },
+    { assertArgs: REQUESTED_REVIEWERS_ARGS, stdout: '{"users":[],"teams":[]}\n' },
+    graphql,
+    // The verification read and cross-check after a counted request.
+    ...unlisted,
+    graphql,
+  ]);
+  assert.equal(result.status, "requested");
+  assert.equal(calls.filter(isCopilotRequestCall).length, 1);
+});
+
 test("request-copilot-review does not count a copilot-x requested reviewer as requested", async () => {
   const { result, calls } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], [
       { assertArgs: REQUESTED_REVIEWERS_ARGS, stdout: '{"users":[{"login":"copilot-x"}],"teams":[]}\n' },

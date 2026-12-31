@@ -289,7 +289,7 @@ async function detectRoundCapAutoRerequestEligibility(options: PrTarget, runtime
     return false;
   }
 }
-async function requestCopilotReview({ repo, pr }: PrTarget, { env, runChild }: Runtime) {
+async function requestCopilotReview({ repo, pr, headSha }: PrTarget & { headSha: string | null }, { env, runChild }: Runtime) {
   // REST requested_reviewers with the app-style `[bot]`-suffixed login:
   // `gh pr edit --add-reviewer @copilot` / the GraphQL requestReviews
   // mutation silently register no reviewer on repos whose Copilot reviewer is
@@ -299,8 +299,10 @@ async function requestCopilotReview({ repo, pr }: PrTarget, { env, runChild }: R
     await requestReviewers({ repo, pr, reviewers: [COPILOT_REVIEWER_BOT_LOGIN] }, { env, runChild });
   } catch (error) {
     const { writeReason, cause } = error as { writeReason?: string; cause?: Error };
-    // A lost answer: the read-back decides a request that is listed; otherwise it stays unknown.
-    if (writeReason === "unknown" && await fetchCopilotRequested({ repo, pr }, { env, runChild }).catch(() => false)) {
+    // A lost answer: the read-back decides a request that is listed or observable (a started review leaves
+    // the list); otherwise it stays unknown.
+    if (writeReason === "unknown" && (await fetchCopilotRequested({ repo, pr }, { env, runChild }).catch(() => false)
+      || await isCopilotReviewObservableViaGraphql({ repo, pr, headSha }, { env, runChild }))) {
       return { ok: true, status: "requested", repo, pr, reviewer: "Copilot" };
     }
     if (writeReason === "not requestable") {
@@ -680,7 +682,9 @@ async function performRequest(
     const flags = [...(options.lightweight ? ["--lightweight"] : []), ...(options.forceRerequestReview ? ["--force-rerequest-review"] : [])];
     await withdrawCopilotRequest(options, { ...runtime, delayImpl, rerun: [scriptCommand(import.meta.url), "--repo", options.repo, "--pr", options.pr, ...flags].join(" ") });
   }
-  const requestResult = await requestCopilotReview(options, runtime);
+  // A review that was on the head before the request is no proof of the request.
+  const headSha = before.hasSubmittedReviewOnCurrentHead ? null : currentHeadSha;
+  const requestResult = await requestCopilotReview({ ...options, headSha }, runtime);
   if (requestResult.status === "unavailable") {
     const after = await fetchCopilotReviewState(options, runtime);
     if (after.requested || after.hasPendingReviewOnCurrentHead || after.hasSubmittedReviewOnCurrentHead) {

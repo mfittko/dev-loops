@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createLabel } from "@dev-loops/core/github/issue-writes";
-import{ buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseCommandArgs } from "@dev-loops/core/cli/primitives";
 import { assertLabelsAllowed, loadLabelAllowlist } from "@dev-loops/core/config/label-allowlist";
@@ -27,7 +27,7 @@ Error output (stderr, JSON):
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success (created or already exists)
-  1  Argument error, label allowlist refusal, config load failure or gh failure
+  1  Argument error, label allowlist refusal, config load failure or GitHub failure
   2  Wrong --jq or --fields selector`.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);
 

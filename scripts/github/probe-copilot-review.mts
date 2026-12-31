@@ -67,7 +67,7 @@ Diagnostic output (stderr):
     { "ok": false, "error": "..." }
 Exit codes:
   0  Success
-  1  Argument error or gh failure
+  1  Argument error or GitHub failure
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 const COPILOT_ACTIVITY_QUERY_LINES = [
@@ -206,7 +206,7 @@ function normalizeBody(body: unknown) {
 function extractCopilotNodes(payload: ActivityPayload, connection: "reviews" | "comments") {
   const nodes = payload?.data?.repository?.pullRequest?.[connection]?.nodes;
   if (!Array.isArray(nodes)) {
-    return [];
+    throw new Error(`The Copilot activity payload holds no ${connection} nodes`);
   }
   return nodes
     .filter((node) => isSanctionedCopilotReviewerLogin(normalizeAuthorLogin(node?.author)) && isTrustedGraphqlComment(node, { allowCopilot: true }))

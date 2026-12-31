@@ -37,15 +37,6 @@ interface RequestedReviewers {
   users?: Array<{ login?: string }>;
 }
 
-async function fetchPrView({ repo, pr }: ReviewerTarget, { env }: Deps) {
-  try {
-    return (await viewPr({ repo, pr, fields: "isDraft,state,number,headRefOid" }, { env })).pr;
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    if (/no pull requests found/i.test(detail) || /could not find pull request/i.test(detail)) return null;
-    throw error;
-  }
-}
 function reviewAuthorLogin(review: Review) {
   return typeof review?.user?.login === "string"
     ? review.user.login
@@ -113,8 +104,7 @@ async function readLocalState(pathname: string | undefined) {
 export async function autoDetectReviewerSnapshot(
   { repo, pr, reviewerLogin, reviewRequestedOverride, localStatePath }: ReviewerTarget, deps: Deps,
 ) {
-  const prView = await fetchPrView({ repo, pr }, deps);
-  if (prView === null) return normalizeReviewerSnapshot({ prExists: false, reviewerLogin });
+  const prView = (await viewPr({ repo, pr, fields: "isDraft,state,number,headRefOid" }, { env: deps.env })).pr;
   let effectiveReviewerLogin = reviewerLogin;
   let requestedPayload;
   if (effectiveReviewerLogin === undefined) {
