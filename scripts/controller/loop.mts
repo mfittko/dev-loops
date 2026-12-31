@@ -1,0 +1,132 @@
+// The controller loop (record 2996, sections 4 and 6): per managed target, read the state, run one action, and read
+// again at the next pass. It stores no phase and no next action. A wait that it must not retry is held in memory.
+import { keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
+import { PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/gate-actions";
+import { ROUTINE_NEXT_ACTIONS } from "../loop/_coordinator-handback.mts";
+import type { Target } from "../loop/_pr-claim-rules.mts";
+import { startCoordinatorRun, type Options, type Outcome, type Started } from "./coordinator-run.mts";
+import type { openClaimStore } from "./store.mts";
+
+type Store = ReturnType<typeof openClaimStore>;
+type Managed = ReturnType<Store["controllerTargets"]>[number];
+type PrTarget = { repo: string; pr: number };
+/** Why nothing runs for a target. `name` is a next action, a refusal or one of the names of this file. */
+export type Wait = { repo: string; issue: number | null; pr: number | null; name: string; detail: string };
+export type LoopOptions = Pick<Options, "commands" | "claudeBin" | "env"> & {
+  /** The next-action read. It must run in this process: the gate command releases the claim at a terminal action. */
+  readState: (target: PrTarget, worktree: string) => Promise<{ nextAction?: string }>;
+  /** The GitHub read of a pull request, with `closingIssuesReferences` and `body`. */
+  readPr: (target: PrTarget) => Promise<unknown>;
+  worktreeOf: (target: Target) => string | Promise<string>;
+};
+
+/** A bind adds a pull request to the claim of an issue, so the issue number names that claim for its whole life. */
+const keyOf = ({ repo, issue, pr }: Managed): string => (issue === null ? `${repo}#pr${pr}` : `${repo}#issue${issue}`);
+const waitOf = ({ repo, issue, pr }: Managed, name: string, detail: string): Wait => ({ repo, issue, pr, name, detail });
+
+export function createControllerLoop(store: Store, options: LoopOptions) {
+  const running = new Map<string, { run: Started; settled: Promise<void> }>();
+  const held = new Map<string, Wait>();
+  let current: Promise<Wait[]> | null = null;
+  let closed = false;
+
+  function track(key: string, claim: Managed, run: Started): void {
+    const hold = (name: string, detail: string) => void held.set(key, waitOf(claim, name, detail));
+    const settled = run.done.then(
+      (outcome: Outcome) => {
+        // A run without a packet waits in the store, so it needs no hold here.
+        if (!outcome.ok) return;
+        const { packet } = outcome;
+        if (packet.openQuestions?.length) hold("open_questions", JSON.stringify(packet.openQuestions));
+        else if (claim.pr === null && packet.pr == null) hold("pre_pr_handback", `Run ${outcome.runId} handed back without a pull request (next action ${packet.nextAction}).`);
+      },
+      (error: Error) => hold("run_failed", error.message),
+    ).finally(() => void running.delete(key));
+    running.set(key, { run, settled });
+  }
+
+  /** One action for an idle target. Returns why it waits, or null when it started a run or left the controller. */
+  async function act(key: string, claim: Managed): Promise<Wait | null> {
+    const hold = (name: string, detail: string): Wait => {
+      const wait = waitOf(claim, name, detail);
+      held.set(key, wait);
+      return wait;
+    };
+    const target: Target = claim.pr === null ? { repo: claim.repo, issue: claim.issue as number } : { repo: claim.repo, pr: claim.pr };
+    let worktree: string;
+    let linkedIssue: number | null = null;
+    try {
+      worktree = await options.worktreeOf(target);
+      // An issue without a pull request has no gate state: its action is a coordinator.
+      if (claim.pr !== null) {
+        const prTarget = { repo: claim.repo, pr: claim.pr };
+        const { nextAction } = await options.readState(prTarget, worktree);
+        if (!nextAction) return hold("read_failed", "The state read named no next action.");
+        if (nextAction === PR_CHECKPOINT_ACTION.REPORT_DONE) {
+          const dropped = store.drop(prTarget);
+          return dropped.ok ? null : hold(dropped.error as string, dropped.message as string);
+        }
+        if (nextAction === PR_CHECKPOINT_ACTION.WAIT_FOR_CI || !(ROUTINE_NEXT_ACTIONS as readonly string[]).includes(nextAction)) {
+          return waitOf(claim, nextAction, `The next action is ${nextAction}.`);
+        }
+        const facts = keepSameRepoClosingRefs(await options.readPr(prTarget), claim.repo);
+        try {
+          linkedIssue = selectPrClosingIssue(facts) ?? null;
+        } catch (error) {
+          return hold("several_closing_issues", (error as Error).message);
+        }
+      }
+    } catch (error) {
+      return hold("read_failed", (error as Error).message);
+    }
+    if (closed) return null;
+    try {
+      const run = await startCoordinatorRun(store, target, { commands: options.commands, claudeBin: options.claudeBin, env: options.env, worktree, linkedIssue });
+      if (!run.ok) return hold(run.error as string, run.message as string);
+      track(key, claim, run);
+      return null;
+    } catch (error) {
+      return hold("start_failed", (error as Error).message);
+    }
+  }
+
+  async function readAll(): Promise<Wait[]> {
+    const claims = store.controllerTargets();
+    const managed = new Set(claims.map(keyOf));
+    for (const key of held.keys()) if (!managed.has(key)) held.delete(key);
+    const unconfirmed = store.pendingRuns();
+    const waits: Wait[] = [];
+    for (const claim of claims) {
+      if (closed) break;
+      const key = keyOf(claim);
+      if (running.has(key)) continue;
+      const pending = unconfirmed.find((run) => run.repo === claim.repo && ((claim.pr !== null && run.pr === claim.pr) || (claim.issue !== null && run.issue === claim.issue)));
+      const wait = pending ? waitOf(claim, "unconfirmed_run", pending.message)
+        : held.get(key)
+          ?? (claim.active ? waitOf(claim, "run_active", "A run that this loop did not start holds the claim.") : await act(key, claim));
+      if (wait) waits.push(wait);
+    }
+    return waits;
+  }
+
+  /** Resolves when no run of this loop is left. */
+  const settled = async (): Promise<void> => void (await Promise.all([...running.values()].map((entry) => entry.settled)));
+
+  return {
+    /** One read and at most one action per target. A call during a pass gets that pass, so no target starts twice. */
+    pass: (): Promise<Wait[]> => {
+      if (closed) return Promise.resolve([]);
+      current ??= readAll().finally(() => { current = null; });
+      return current;
+    },
+    settled,
+    /** Starts nothing more, then waits for the coordinators or stops them, as the operator chooses. */
+    shutdown: async (mode: "wait" | "stop"): Promise<void> => {
+      closed = true;
+      // A start that is under way ends first, so its run is in `running`. Its own caller gets its error.
+      await current?.catch(() => {});
+      if (mode === "stop") await Promise.all([...running.values()].map((entry) => entry.run.stop()));
+      await settled();
+    },
+  };
+}
