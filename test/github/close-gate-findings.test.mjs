@@ -2872,7 +2872,7 @@ const inlineVerdict = (head, { gate = "pre_approval_gate", mode = "inline_single
 });
 
 // `rounds` are the current-head inline ledgers written in order; each one is followed by the close calls of `closes`.
-async function inlineCase({ threads = [ACT_THREADS[0]], rounds = [{ priorItems: [addressed(0)] }], prior = {}, priorPriorItems, history = ["fix"], comments = (head) => [inlineVerdict(head)], devloops, repeats = 1 }) {
+async function inlineCase({ threads = [ACT_THREADS[0]], rounds = [{ priorItems: [addressed(0)] }], prior = {}, priorPriorItems, history = ["fix"], comments = (head) => [inlineVerdict(head)], devloops, repeats = 1, focusItems }) {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "close-gate-findings-inline-"));
   try {
     initGitFixture(repoRoot);
@@ -2892,6 +2892,11 @@ async function inlineCase({ threads = [ACT_THREADS[0]], rounds = [{ priorItems: 
     const ledgerPath = path.join(findingsDir, `pre_approval_gate-${head}.json`);
     const resolved = new Set();
     const results = [];
+    let operatorFocusFile;
+    if (focusItems) {
+      operatorFocusFile = path.join(repoRoot, "focus.json");
+      await writeFile(operatorFocusFile, JSON.stringify({ items: focusItems }), "utf8");
+    }
     for (const round of rounds) {
       await writeFile(ledgerPath, JSON.stringify(makeLedger({ headSha: head, verdict: "clean", executionMode: "inline_single_agent", ...round })), "utf8");
       for (let n = 0; n < repeats; n += 1) {
@@ -2900,7 +2905,7 @@ async function inlineCase({ threads = [ACT_THREADS[0]], rounds = [{ priorItems: 
         // Each thread may take one reply and one resolve; the claims mock leaves them unused when the thread stays open.
         for (const t of threads) entries.push({ ...postReplyEntry(t.commentId, { id: t.commentId + 1000 }), matchByClaims: true }, resolveThreadEntry(t.id));
         const { runChild, calls } = makeGhMock(entries, { matchMode: "claims" });
-        const result = await closeGateFindings({ ledgerPath }, { env: runIdFreeEnv(), ghCommand: "gh", runChild, repoRoot });
+        const result = await closeGateFindings({ ledgerPath, operatorFocusFile }, { env: runIdFreeEnv(), ghCommand: "gh", runChild, repoRoot });
         const replies = calls.filter((c) => c.args.some((arg) => arg.endsWith("/replies"))).map((c) => c.stdinText);
         for (const t of threads) if (calls.some((c) => c.args.some((arg) => arg.includes(t.id)))) resolved.add(t.id);
         results.push({ ...result, replies });
@@ -3006,6 +3011,16 @@ test("inline round: a second ledger at the same head that records the thread clo
 test("inline round: a record of an earlier head closes nothing", async () => {
   const [result] = await inlineCase({ priorPriorItems: [addressed(0)], rounds: [{}] });
   assertOpen(result);
+});
+
+test("inline round: a thread that the operator focus file defers or rejects is skipped with no close and no failure", async () => {
+  const [deferred, rejected] = INLINE_ACTS.map(fingerprintFinding);
+  const [result] = await inlineCase({
+    threads: ACT_THREADS,
+    focusItems: [{ fingerprint: deferred, decision: "defer" }, { fingerprint: rejected, decision: "reject: not a defect" }],
+  });
+  assertOpen(result, 2);
+  assert.deepEqual(errorsOf(result), []);
 });
 
 // The same holds for the CURRENT ledger.

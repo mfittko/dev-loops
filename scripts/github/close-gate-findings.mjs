@@ -149,7 +149,7 @@ Output (stdout, JSON):
     "unresolvedGateThreadCount": <gate-authored threads still unresolved after the defer, reject-close, evidence-only, PR-body act, fixed-act and converged closes; the gate-close assertion (fetchDraftGateEvidence / ready-for-review) refuses ready-for-review while non-zero (#1585); folded findings (#2263) never create a thread, so they never enter this count>,
     "foldedFiled": <#2263: folded (below gates.<gate>.inlineSeverityFloor) non-nit findings the judge disposed defer, newly listed in the deferral comment this pass, from the ledger directly (they carry no thread of their own); on a PR target no comment is posted and it counts the folded entries recorded in the verdict body's Details block under any group (Deferred, Rejected or Not judged; only a Deferred-group marker carries issue=<pr>); a nit is never filed>,
     "followUpIssueNumber"?: <the deferral target number (the linked spec issue the comment goes to, or the PR itself, which gets no comment); present when the round had a fileable thread target OR a fileable folded finding>,
-    "dispositionFailures"?: [ { "commentId": ..., "threadId": "...", "severity": "...", "angle": "...", "error": "..." } ] <present only when a target's reply could not be built/posted, or a PR-body act candidate's recorded or live PR body digest could not be read (body_read_unrecorded, body_read_failed), or git could not read the commit range after the act head (the error names the fetch recovery), or an inline round left an act thread unrecorded or not_addressed (the error names the recovery);that thread stays unresolved rather than deadlocking the batch (#1882)> }
+    "dispositionFailures"?: [ { "commentId": ..., "threadId": "...", "severity": "...", "angle": "...", "error": "..." } ] <present only when a target's reply could not be built/posted, or a PR-body act candidate's recorded or live PR body digest could not be read (body_read_unrecorded, body_read_failed), or git could not read the commit range after the act head (the error names the fetch recovery), or an inline round left an act thread unrecorded or not_addressed (the error names the recovery); that thread stays unresolved rather than deadlocking the batch (#1882)> }
 
 ${JQ_OUTPUT_USAGE}
 Exit codes:
@@ -688,7 +688,8 @@ async function runEvidenceOnlyClosePass({ repo, pr, gate, headSha, round, thread
 // carries stays with the fixer, and the two remedy kinds above keep their own passes.
 // An inline draft_gate or pre_approval_gate round has no provenance: it closes a thread only on its own `addressed` record in priorItems,
 // with the posted inline clean verdict at this head, and names the recovery for an act thread it has not recorded as addressed.
-async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, verdict, provenance, executionMode, priorItems, records, allowedRefs = [] }, gh) {
+// An inline round skips a thread the operator deferred or rejected (`closed`).
+async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, verdict, provenance, executionMode, priorItems, records, closed: operatorClosed, allowedRefs = [] }, gh) {
   const inline = executionMode === "inline_single_agent" && (gate === "draft_gate" || gate === "pre_approval_gate");
   if (verdict !== "clean" && (inline || verdict !== "findings_present")) return { fixedActClosed: 0, dispositionFailures: [] };
   // Reviews carry submitted_at only; the newest comment of this gate at this full head wins.
@@ -699,7 +700,7 @@ async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, s
   const FIXER_ORDER = `emit a full-phase fixer order with \`scripts/loop/emit-fixer-work-order.mjs --phase full --threads-file <capture>\` for this thread (capture it with \`scripts/github/capture-review-threads.mjs --repo ${repo} --pr ${pr} --unresolved --bodies\`), push, and run the next gate round`;
   const selectInline = async (thread, marker) => {
     const members = fixedActThreadMembers(thread.body, marker);
-    if (members.some((m) => m.malformed)) return false;
+    if (members.some((m) => m.malformed || operatorClosed.has(m.fp))) return false;
     // Only a thread whose every marker an earlier head accepted as a code act is this pass's to close or to report.
     for (const { fp } of members) {
       const prior = await findJudgeDispositionForFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp });
@@ -1354,7 +1355,7 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
   );
   const records = filterTrustedRoundInputs([...reviews.filter((r) => r.state !== "PENDING"), ...issueComments], login);
   const { fixedActClosed, dispositionFailures: fixedActFailures } = await runFixedActClosePass(
-    { repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, verdict, provenance, executionMode: ledger.executionMode, priorItems: ledger.priorItems, records, allowedRefs: options.allowedRefs ?? [] },
+    { repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, verdict, provenance, executionMode: ledger.executionMode, priorItems: ledger.priorItems, records, closed: operatorClosed, allowedRefs: options.allowedRefs ?? [] },
     gh,
   );
   const { convergedActClosed, dispositionFailures: convergedFailures } = await runConvergedActClosePass(

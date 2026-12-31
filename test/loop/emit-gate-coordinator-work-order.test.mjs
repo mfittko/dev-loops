@@ -102,7 +102,7 @@ test("the inline step of both lifecycle gates checks and records each unresolved
       assert.match(step, /capture-review-threads\.mjs --repo "\$R" --pr "\$N" --unresolved --bodies/);
       assert.match(step, /check each gate finding thread at `\$H`/);
       assert.match(step, /"status": "addressed", "evidence": "<one sentence>" \}` to `priorItems` when all its findings are fixed/);
-      assert.match(step, /else add it as `not_addressed` and repeat the finding with the same file and severity/);
+      assert.match(step, /else add the same entry, `evidence` included, with status `not_addressed` and repeat the finding with the same file, summary and severity/);
     }
   });
 });

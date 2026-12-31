@@ -16,6 +16,7 @@ The fixed-act close learns which angles were reviewed from the provenance of the
 2. The writer keeps these entries in an inline ledger of both lifecycle gates. A fan-out ledger of these gates holds no `priorItems`.
 3. The close resolves a thread from an inline ledger only on an `addressed` record, with a clean ledger verdict and a newest trusted verdict comment of the same gate and head that is `clean` and inline. The reply quotes the evidence.
 4. An act thread with no such record stays open, and `dispositionFailures` names its recovery.
+5. A thread with a finding that the operator focus file defers or rejects is skipped, with no close and no failure.
 
 Rejected: instruction text alone (a missed thread and a checked thread give the same ledger), a comparison of files between new findings and threads, provenance in inline ledgers (other readers use it as proof of a fan-out round), and a full fan-out for every pull request with open act threads.
 
