@@ -61,6 +61,7 @@ const COMMANDS = [
   ["projects/list-parked-unrefined-items", BOARD],
   ["projects/resolve-active-board-item", BOARD],
   ["projects/reconcile-queue", BOARD],
+  ["projects/sync-item-status", ["--repo", "o/r", "--item", "1", "--to-column", "Done"]],
 ];
 
 function answer(script, args, files) {
@@ -99,7 +100,9 @@ function answer(script, args, files) {
       timeout: 30_000,
       env: { ...env, PATH: `${path.join(dir, "bin")}${path.delimiter}${env.PATH}`, HOME: dir, GH_TOKEN: "", GITHUB_TOKEN: "" },
     });
-    return `${run.status}${run.status !== 0 && REFUSAL.test(`${run.stdout}${run.stderr}`) ? "R" : ""}${existsSync(ghCalled) ? "g" : ""}`;
+    // The best-effort board sync refuses with exit 0 and a skip.
+    const refused = (run.status !== 0 || run.stdout.includes('"skipped":true')) && REFUSAL.test(`${run.stdout}${run.stderr}`);
+    return `${run.status}${refused ? "R" : ""}${existsSync(ghCalled) ? "g" : ""}`;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -140,6 +143,7 @@ const EXPECTED = {
   "projects/remove-queue-item": "2R 2R 2R 2g 2R",
   "projects/reorder-queue-item": "2R 2R 2R 2g 2R",
   "projects/resolve-active-board-item": "2R 2R 2R 2g 2R",
+  "projects/sync-item-status": "0R 0R 0R 0 0R",
   "refine/promote-plan": "1R 1R 1R 1 1R",
 };
 

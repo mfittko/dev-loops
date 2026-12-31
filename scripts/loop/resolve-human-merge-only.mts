@@ -5,8 +5,8 @@
  * Prints the effective `autonomy.humanMergeOnly` invariant for the repo at `cwd` as `true`/`false`
  * on stdout. Used by the Claude PreToolUse bash-gate hook to enforce STOP-HUMAN-MERGE-001:
  * the hook bundle is self-contained and cannot import `@dev-loops/core`, so it defers this one
- * config resolution to this repo-root script and fails open (`false`) when the script or config
- * is unavailable. The loop-level merge safety already refuses merge under humanMergeOnly regardless
+ * config resolution to this repo-root script and fails open (`false`) when the script is
+ * unavailable. A config that does not load prints `true`. The loop-level merge safety already refuses merge under humanMergeOnly regardless
  * (lifecycle-state + handoff stopRules); this script lets the Bash gate add the same bound.
  */
 import { loadSettingsForReport, resolveHumanMergeOnly } from "@dev-loops/core/config";

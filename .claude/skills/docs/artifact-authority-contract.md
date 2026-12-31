@@ -171,7 +171,7 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/loop/run-post-merge-actions.mjs` | Fail closed: `config_load_failed`, no action runs |
 | `scripts/loop/spec-context.mjs` | Fail closed: `config_load_failed` |
 | `scripts/loop/ui-review-drive.mjs` | Fail closed: `config_load_failed` |
-| `scripts/loop/ui-review-provision.mjs` | Fail closed: `config_load_failed` |
+| `scripts/loop/ui-review-provision.mjs` | Fail closed: stop with `run-recipe-unreadable` before the dependency install |
 | `scripts/loop/usability-report.mjs` | Not a gate decision: usability study personas and rules; a load error stops `brief` |
 | `scripts/loop/ui-review-teardown.mjs` | Report read (`loadSettingsForReport`): cleanup must run while the reviewed branch's settings are broken |
 | `scripts/loop/usability-driver.mjs` | Fail closed: `config_load_failed` |

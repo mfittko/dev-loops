@@ -1651,6 +1651,11 @@
           "exclusiveMinimum": 0,
           "description": "Archive done board items older than this many days."
         },
+        "nonSuccessStatus": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Park column display name for an item that is not ready for pickup, used by queue add --auto, queue parked-unrefined and queue reconcile. Default \"Backlog\"."
+        },
         "statusColumns": {
           "type": "object",
           "properties": {

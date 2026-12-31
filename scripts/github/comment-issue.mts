@@ -5,8 +5,8 @@ import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { assertIssuePromotable, commentIssue as coreCommentIssue, resolveCommentBody, viewIssue } from "@dev-loops/core/github/issue-ops";
 import { createPiAdapter } from "@dev-loops/core/harness";
-import { labelToLevel, resolvePriorities } from "@dev-loops/core/config";
-import { readDevloopsSettings, requireDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
+import { labelToLevel, loadDevLoopConfigStrict, resolvePriorities } from "@dev-loops/core/config";
+import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import { openBoard } from "@dev-loops/core/projects/projects-access";
 import { resolveColumnRef } from "@dev-loops/core/projects/board-columns";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/harness-detect";
@@ -271,7 +271,7 @@ async function postAndPromote(options: CommentIssueOptions, { env, ghCommand, ru
   if (!options.operatorInput && firstLine(body) === GRILL_RESULTS_HEADING) {
     // The board step after the post reads the settings, so a broken file refuses first. A comment
     // with no grill results reads none: it is how a lane reports the broken file.
-    await requireDevloopsSettings(resolveRepoRoot(cwd));
+    await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(cwd) });
     await assertIssuePromotable({ issueNumber: issue, repo, env, runChild: (_gh: string, args: string[]) => run(ghCommand, args, env) });
   }
   const result = await commentIssue({ ...options, body, bodyFile: undefined }, { env, ghCommand, run });

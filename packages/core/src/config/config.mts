@@ -820,6 +820,7 @@ const QueueConfig = z.strictObject({
   reDispatchMaxRetries: z.number().int().min(0).max(10).default(QUEUE_DEFAULTS.reDispatchMaxRetries).describe("Accepted; no command reads it."),
   ghMinIntervalMs: z.number().int().min(0).max(10000).default(QUEUE_DEFAULTS.ghMinIntervalMs).describe("Minimum milliseconds between gh calls across the local dev-loops processes that share one main checkout (separate clones do not share pacing; a process outside a git checkout fails closed with GH_THROTTLE_UNAVAILABLE); 0 disables."),
   archiveOlderThanDays: z.number().int().positive().describe("Archive done board items older than this many days.").optional(),
+  nonSuccessStatus: z.string().trim().min(1).describe("Park column display name for an item that is not ready for pickup, used by queue add --auto, queue parked-unrefined and queue reconcile. Default \"Backlog\".").optional(),
   statusColumns: z
     .strictObject({
       next_up: z.string().trim().min(1).optional(),

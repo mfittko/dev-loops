@@ -3,6 +3,7 @@ import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { syncBoardStatus as realSyncBoardStatus, loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { validateProjectsRepo, classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
+import { requireDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import type { runChild as runChildType } from "../_cli-primitives.mts";
@@ -127,9 +128,8 @@ function resolveItemNumber(args: Args) {
 
 // --to-column takes the configured, default or old name of a column; --logical-column resolves through
 // the .devloops statusColumns mapping, so a board that renamed e.g. Done still
-// converges. Exactly one of the two must be given. On a config read/parse
-// error loadStateColumnMap falls back to the default names and syncBoardStatus
-// surfaces the same error as its own best-effort skip, so no guard is needed.
+// converges. Exactly one of the two must be given. loadStateColumnMap does not
+// throw on a broken file; main() refuses it before any board call.
 function resolveTargetColumn(args: Args, cwd: string): string {
   const toColumn = (args.toColumn ?? "").trim();
   const logical = (args.logicalColumn ?? "").trim();
@@ -156,6 +156,8 @@ async function main(args: Args, { env = process.env, runChild, cwd = process.cwd
   const repo = validateProjectsRepo(args.repo);
   const item = resolveItemNumber(args);
   const toColumn = resolveTargetColumn(args, cwd);
+  // A broken settings file must not move a card to a default column; operate() reports it as the skip reason.
+  await requireDevloopsSettings(cwd);
 
   // syncBoardStatus owns the fail-open contract: a not-configured board, an
   // item not on the board, or any gh/API failure resolves to a skipped/failure

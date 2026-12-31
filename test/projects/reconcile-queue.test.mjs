@@ -1,5 +1,6 @@
 import { afterAll, describe, it } from "bun:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -141,11 +142,22 @@ it("refuses a broken settings file with an explicit project, before any read", a
   }
 });
 
+it("refuses a broken root settings file from a subdirectory", async () => {
+  const root = tmp();
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  execFileSync("git", ["init", "-q"], { cwd: root, env, timeout: 30_000 });
+  writeFileSync(path.join(root, ".devloops"), "tracker: [");
+  const cwd = path.join(root, "sub");
+  mkdirSync(cwd);
+  await assert.rejects(main({ repo: "o/r", project: "9" }, { cwd, listItems: async () => assert.fail("read the board") }), { code: "CONFIG_ERROR" });
+});
+
 it("uses configured destination columns with an explicit project", async () => {
   const cwd = tmp();
   writeFileSync(path.join(cwd, ".devloops"), `
 version: 1
 queue:
+  nonSuccessStatus: Blocked
   statusColumns:
     done: Finished
 `);
@@ -162,7 +174,7 @@ queue:
     moveItem: async ({ project, item, toColumn }) => { moves.push([project, item, toColumn]); },
   });
   assert.equal(result.moved, 2);
-  assert.deepEqual(moves, [["9", "I_open", "Backlog"], ["9", "I_closed", "Finished"]]);
+  assert.deepEqual(moves, [["9", "I_open", "Blocked"], ["9", "I_closed", "Finished"]]);
 });
 
 // Run main() with fully injected deps so no network / gh / .devloops is needed.

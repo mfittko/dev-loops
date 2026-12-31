@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { chooseConfigFile, loadDevLoopConfigStrict } from "../config/config.mts";
+import { resolveRepoRoot } from "../loop/git-env.mts";
 import type { ItemRef, ProjectRef, ProjectSelector } from "./board-access.mts";
 
 export type { ItemRef, ProjectRef, ProjectSelector };
@@ -11,7 +12,6 @@ interface DevloopsSettings {
   settings?: any;
   tracker?: any;
   priorities?: any;
-  trackerError?: string;
   error?: string;
 }
 
@@ -19,7 +19,7 @@ interface DevloopsSettings {
 // (priorities raw, for resolvePriorities), { error } when that file is unusable, and nulls when
 // no file exists. The one `.devloops` reader for the queue tooling. It does not throw: the
 // best-effort board steps report `error` after their command has written.
-// A malformed tracker reports trackerError separately from usable queue settings.
+// A malformed tracker gives `tracker: null` beside the usable queue settings.
 export function readDevloopsSettings(repoRoot: string): DevloopsSettings {
   let file = path.join(repoRoot, ".devloops");
   try {
@@ -33,7 +33,7 @@ export function readDevloopsSettings(repoRoot: string): DevloopsSettings {
     }
     const { queue, tracker, priorities } = settings;
     if (tracker !== undefined && (!tracker || typeof tracker !== "object" || Array.isArray(tracker))) {
-      return { settings: queue ?? null, tracker: null, priorities, trackerError: `${file}: tracker must be an object` };
+      return { settings: queue ?? null, tracker: null, priorities };
     }
     return { settings: queue ?? null, tracker: tracker ?? null, priorities };
   } catch (err) {
@@ -44,7 +44,8 @@ export function readDevloopsSettings(repoRoot: string): DevloopsSettings {
 // The loader's verdict (parse, file schema, every layer) for a command that must not write on a broken settings file.
 async function requireDevloopsSettings(repoRoot: string): Promise<void> {
   try {
-    await loadDevLoopConfigStrict({ repoRoot });
+    // The loader does no upward walk, so a subdirectory needs the root here.
+    await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
   } catch (err) {
     // The queue commands map CONFIG_ERROR to exit 2.
     throw Object.assign(err as Error, { code: "CONFIG_ERROR" });
