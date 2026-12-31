@@ -7,7 +7,6 @@
   "scripts/github/build-adjacent-bundle.mjs": 4,
   "scripts/github/compose-reviewer-prompt.mjs": 1,
   "scripts/github/detect-checkpoint-evidence.mjs": 4,
-  "scripts/github/edit-comment.mjs": 1,
   "scripts/github/edit-pr.mjs": 1,
   "scripts/github/emit-reviewer-blocked.mjs": 1,
   "scripts/github/merge-pr.mjs": 2,

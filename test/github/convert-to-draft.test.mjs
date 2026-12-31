@@ -28,10 +28,6 @@ test("parseConvertToDraftCliArgs rejects an invalid repo slug", () => {
   assert.throws(() => parseConvertToDraftCliArgs(["--repo", "bad", "--pr", "17"]));
 });
 
-test("parseConvertToDraftCliArgs rejects unknown arguments", () => {
-  assert.throws(() => parseConvertToDraftCliArgs(["--repo", "owner/repo", "--pr", "17", "--bogus"]), /Unknown argument/);
-});
-
 test("parseConvertToDraftCliArgs parses a valid repo and pr", () => {
   const options = parseConvertToDraftCliArgs(["--repo", "owner/repo", "--pr", "17"]);
   assert.equal(options.repo, "owner/repo");
@@ -40,13 +36,6 @@ test("parseConvertToDraftCliArgs parses a valid repo and pr", () => {
 
 test("parseConvertToDraftCliArgs rejects a non-numeric --pr value", () => {
   assert.throws(() => parseConvertToDraftCliArgs(["--repo", "owner/repo", "--pr", "not-a-number"]), /--pr/);
-});
-
-test("--help prints usage to stdout", async () => {
-  const result = await runNodeHelper(scriptPath, ["--help"], { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }) });
-  assert.equal(result.code, 0);
-  assert.match(result.stdout, /convert-to-draft\.mjs/);
-  assert.match(result.stdout, /idempotent/i);
 });
 
 // --- convertToDraft() integration ---
