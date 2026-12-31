@@ -3048,6 +3048,34 @@ for (const [name, args, given] of [
   });
 }
 
+// The value of a string option never counts as a flag, so each create below stays a draft with the default base and assignee.
+for (const flag of ["--draft", "--ready", "--assignee", "--help", "-h", "--base", "--lightweight", "--allow-cross-issue", "--allow-empty-body", "--issue", "--spike-file", "--allow-replacement-pr", "--recover"]) {
+  test(`create-pr forwards ${flag} as the value of --title`, async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "create-flag-value-"));
+    try {
+      const { env, ghLogPath } = await writeGhStub(dir, [{}]);
+      const result = await runNode(["--repo", "owner/repo", "--body", "notes", "--title", flag], { env, cwd: dir });
+      assert.equal(result.code, 0, result.stderr);
+      assert.deepEqual(await readGhCalls(ghLogPath), [[
+        "pr", "create", "--repo", "owner/repo", "--body", "notes", "--title", flag,
+        "--base", await resolveBaseDefault(dir), "--assignee", "@me", "--draft",
+      ]]);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+}
+
+test("create-pr refuses a string option without a value with exit 1 before any GitHub call", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "create-missing-value-"));
+  try {
+    const { env, ghLogPath } = await writeGhStub(dir, []);
+    const result = await runNode(["--repo", "owner/repo", "--body", "notes", "--assignee", "@me", "--title"], { env, cwd: dir, noRecord: true });
+    assert.equal(result.code, 1, result.stderr);
+    assert.match(JSON.parse(result.stderr).error, /--title requires a value/u);
+    assert.deepEqual(await readGhCalls(ghLogPath), []);
+    assert.throws(() => buildCreatePrArgs(["--title"]), /--title requires a value/u);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 // One row for each supported option of `pr create`: what reaches the fake GitHub as the create call.
 const CREATE_URL = { stdout: "https://github.com/owner/repo/pull/17\n" };
 for (const [option, args, extra = {}] of [
