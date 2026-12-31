@@ -112,6 +112,7 @@ export const RISK_PATH_DENYLIST_DEFAULT = Object.freeze([
   "packages/core/src/config/ui-review-recipes.m*s",
   "packages/core/src/config/extension-defaults.yaml",
   "scripts/loop/check-size-budget.m*s",
+  "packages/core/src/loop/size-budget.m*s",
   "scripts/loop/check-adr-tripwire.m*s",
   "scripts/loop/_adr-tripwire.m*s",
   "scripts/loop/resolve-gate-dispatch.m*s",

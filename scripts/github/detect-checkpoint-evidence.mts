@@ -174,7 +174,7 @@ Output (stdout, JSON; always includes preMergeGateCheck):
   means a visible current-head comment carries a bad verdict, or another
   pre-merge check failed. Present on both success and failure output.)
   (sizeOutcome is "pass"|"escalate"|"block"|null, sizeTouchesT1 is boolean|null:
-  the PR's size-budget result (check-size-budget.mjs's computeSizeBudget),
+  the PR's size-budget result (@dev-loops/core/loop/size-budget's computeSizeBudget),
   round-tripped through the verdict comment. sizeWaiverGranted (boolean|null)
   and sizeWaiverApprovedBy (string|null) appear on every gate summary and
   marker object: non-null only for a verdict posted before the waiver line was
