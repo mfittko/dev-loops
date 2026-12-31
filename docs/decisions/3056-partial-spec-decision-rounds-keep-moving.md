@@ -6,6 +6,8 @@ Accepted, 2026-12-24 ([issue 3056](https://github.com/mfittko/dev-loops/issues/3
 
 Amends [ADR 0060](./0060-immutable-spec-authority.md) decision 3 and [ADR 4171](./4171-open-human-decision-record.md) decision 2.
 
+Amended by [4832](./4832-pending-decision-ends-when-no-spec-source-holds-it.md): decision 6 releases an operator route only when neither spec source yields the round's `specDigest`.
+
 ## Context
 
 One `spec_cannot_decide` cluster stopped the whole judged round. `judge-pass.mjs` wrote no act list and no ledger, `write-gate-findings-log.mjs` refused the write, and the decidable act clusters waited for the human answer.

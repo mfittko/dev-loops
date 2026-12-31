@@ -313,7 +313,8 @@ export async function listPriorFindingsLogHeads({ repo, pr, gate, headSha, tmpRo
   }
   for (const entry of entries) {
     if (!entry.startsWith(prefix) || !entry.endsWith(".json")) continue;
-    const sha = entry.slice(prefix.length, -".json".length).toLowerCase();
+    // A retained `<gate>-<sha>.round-<n>.json` counts too: a stop after a retirement leaves only that copy.
+    const sha = entry.slice(prefix.length, -".json".length).replace(/\.round-\d+$/, "").toLowerCase();
     if (!/^[0-9a-f]{7,64}$/.test(sha) || sha === want) continue;
     // Do NOT trust the filename alone: a stale or arbitrary `<gate>-<sha>.json`
     // in this directory must not count as a real prior round (that would let a
