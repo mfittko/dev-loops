@@ -13,7 +13,7 @@ import { resolveGateAnglesDynamic } from "@dev-loops/core/loop/gate-angle-select
 import { resolveGateTier } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { resolveAngleCarryForward, resolveConvergenceCarryForward } from "@dev-loops/core/loop/gate-carry-forward";
 
-import { computeSizeBudget as sizeBudget } from "../../scripts/loop/check-size-budget.mts";
+import { computeSizeBudget as sizeBudget } from "@dev-loops/core/loop/size-budget";
 import { HOOK_BUNDLE_TARGETS } from "../../scripts/claude/generate-claude-assets.mts";
 import { isCommentLine } from "../../scripts/lib/comment-line.mts";
 import { isNotableChange } from "../../scripts/lib/changelog-completeness.mts";

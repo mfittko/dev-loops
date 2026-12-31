@@ -601,7 +601,7 @@ function rejectInvalidFanoutSizeTiers(val: any, ctx: z.RefinementCtx) {
   });
 }
 
-// Fail-closed PR size budget (see check-size-budget.mjs's pure computation).
+// Fail-closed PR size budget (see the pure computation in loop/size-budget.mts).
 // `patterns` classifies a changed file into t1/t3 by path glob; the default
 // tier is implicit (no `patterns`). `sliceHardLoc` (t1 only) caps the T1-slice
 // LOC, not the whole-PR LOC. t3's softLoc/waiverLoc replace the default

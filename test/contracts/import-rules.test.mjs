@@ -478,7 +478,6 @@ const LISTED = {
       "scripts/github/_gate-finding-surface.mts -> ./_review-writes.mts",
     ],
     "poster-rest": ["scripts/github/upsert-checkpoint-verdict.mts -> ./_verdict-body.mts"],
-    "size-decision": ["scripts/loop/check-size-budget.mts -> @dev-loops/core/analysis/diff-analyzer"],
     "none named": [
       "extension/index.ts -> ./sync-packaged-agents.ts",
       "extension/post-merge-update.ts -> @dev-loops/core/loop/bash-command-classify",

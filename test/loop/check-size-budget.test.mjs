@@ -5,13 +5,15 @@ import os from "node:os";
 import path from "node:path";
 import { initSizeBudgetFixtureRepo, runGitFixture, repeatedLinesContent } from "../_helpers.mjs";
 
+import { matchesGlob } from "@dev-loops/core/analysis/diff-analyzer";
 import {
   computeSizeBudget as sizeBudget,
   countCommentChangedLinesByFile as countComments,
-  matchesGlob,
-  parseCheckSizeBudgetCliArgs,
   parseNumstatZ,
   resolveFileTier,
+} from "@dev-loops/core/loop/size-budget";
+import {
+  parseCheckSizeBudgetCliArgs,
   evaluatePrSizeBudget,
   runCli,
 } from "../../scripts/loop/check-size-budget.mts";

@@ -14,7 +14,7 @@ import { buildAdjacentBundle, classifyStripReason } from "../../scripts/github/b
 import { captureDiffFromBase } from "../../scripts/lib/git-delta.mts";
 import { parseDiffFileBlocks, resolveDiffScope } from "../../scripts/github/write-gate-context.mts";
 import { captureChangedFilesBetween, captureMainRelativeChangedFilesSince, parseChangedFiles } from "../../scripts/lib/git-delta.mts";
-import { computeSizeBudget, countCommentChangedLinesByFile, parseNumstatZ } from "../../scripts/loop/check-size-budget.mts";
+import { computeSizeBudget, countCommentChangedLinesByFile, parseNumstatZ } from "../../packages/core/src/loop/size-budget.mts";
 import { isCommentLine } from "../../scripts/lib/comment-line.mts";
 import { evaluateCommentDiscipline } from "../../scripts/loop/check-comment-discipline.mts";
 import { evaluateSpawnTimeout } from "../../scripts/loop/check-spawn-timeout.mts";
