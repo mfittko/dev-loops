@@ -141,7 +141,7 @@ export function run({ root, out, libraries = LIBRARY_MODULES, timeoutMs = DEFAUL
 
 const SHELL: CommandShell<OutputOptions, Report> = {
   ...REPORT_SHELL,
-  usage: "Usage: node scripts/docs/lint-command-usage.mjs\nRun every command with --help and check its help text; exit 1 on a failed check.\n",
+  usage: "Usage: node scripts/docs/lint-command-usage.mts\nRun every command with --help and check its help text; exit 1 on a failed check.\n",
   operate: () => collectReport((out) => run({ root: fileURLToPath(new URL("../../", import.meta.url)), out })),
 };
 

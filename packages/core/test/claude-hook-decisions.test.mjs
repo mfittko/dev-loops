@@ -375,7 +375,7 @@ test("decideBashGate denies raw gh pr create in the target repo", () => {
   const d = decideBashGate({ command: "gh pr create --title x --body y", repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET });
   assert.equal(d.decision, "deny");
   assert.match(d.reason, /gh pr create blocked/);
-  assert.match(d.reason, /create-pr\.mjs/);
+  assert.match(d.reason, /dev-loops-run --repo-root <checkout> cli\/index\.mjs pr create/);
 });
 
 test("decideBashGate denies raw gh pr create --draft too (wrapper is the only path)", () => {
