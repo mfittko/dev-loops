@@ -62,7 +62,6 @@ const ROWS = {
     "claude-launch": ["scripts/loop/claude-launch.mjs", "Start Claude Code with .devloops extraTools delivered to developer/fixer/refiner"],
     "watch-ci": ["scripts/github/probe-ci-status.mjs", "Block-wait on provider-agnostic CI (CircleCI/Actions/external)"],
     handoff: ["scripts/loop/copilot-pr-handoff.mjs", "Copilot PR handoff"],
-    "watch-initial": ["scripts/loop/watch-initial-copilot-pr.mjs", "Watch initial Copilot PR"],
     "loop-state": ["scripts/loop/detect-copilot-loop-state.mjs", "Detect Copilot loop state"],
     "reviewer-state": ["scripts/loop/detect-reviewer-loop-state.mjs", "Detect reviewer loop state"],
     "gate-coordination": ["scripts/loop/detect-pr-gate-coordination-state.mjs", "Detect PR gate coordination state"],

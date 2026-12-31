@@ -17,7 +17,7 @@ test("the record holds the help and wrong-option call of each command, the help 
   const { commands, exceptions, codeOnly } = JSON.parse(text);
   assert.deepEqual(exceptions, EXCEPTIONS);
   assert.deepEqual(codeOnly, CODE_ONLY);
-  assert.ok(Object.keys(commands).length >= 195, "commands");
+  assert.ok(Object.keys(commands).length >= 192, "commands");
   for (const [command, calls] of Object.entries(commands)) {
     assert.ok(calls["--help"] && calls["--no-such-option"], command);
     assert.ok(!Object.hasOwn(exceptions, command), command);

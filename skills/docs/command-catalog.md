@@ -117,8 +117,6 @@ Output filtering:
 - `scripts/loop/detect-agent-stall.mjs`: ` Usage: detect-agent-stall.mjs --repo <owner/name> [--pr <n>] [--status <path> | --session <path>] [--threshold-min <n>] [--pending-request] `
 - `scripts/loop/detect-change-scope.mjs`: ` Usage: detect-change-scope.mjs [--base <ref>] [--head <ref>] `
 - `scripts/loop/detect-copilot-loop-state.mjs` (`loop loop-state`: Detect Copilot loop state): ` Usage: detect-copilot-loop-state.mjs --repo <owner/name> --pr <number> | detect-copilot-loop-state.mjs --input <path> `
-- `scripts/loop/detect-copilot-session-activity.mjs`: ` Usage: detect-copilot-session-activity.mjs --repo <owner/name> --branch <name> [--limit <number>] `
-- `scripts/loop/detect-initial-copilot-pr-state.mjs`: ` Usage: detect-initial-copilot-pr-state.mjs --repo <owner/name> --issue <number> `
 - `scripts/loop/detect-internal-only-pr.mjs`: ` Usage: detect-internal-only-pr.mjs --repo <owner/name> --pr <number> `
 - `scripts/loop/detect-issue-refinement-artifact.mjs` (`loop issue-refinement`: Detect issue refinement artifact): ` Usage: detect-issue-refinement-artifact.mjs --repo <owner/name> --issue <number> | detect-issue-refinement-artifact.mjs --input <path> `
 - `scripts/loop/detect-pr-gate-coordination-state.mjs` (`loop gate-coordination`: Detect PR gate coordination state): ` Usage: detect-pr-gate-coordination-state.mjs --repo <owner/name> --pr <number> `
@@ -188,7 +186,6 @@ Output filtering:
 - `scripts/loop/visual-grill-capture.mjs` (`loop visual-grill-capture`: Drive a headless browser to a described screen and capture it for loop-grill): ` Usage: visual-grill-capture.mjs --repo-root <p> --app-url <url> --output-dir <p> --descriptor <json|@file> `
 - `scripts/loop/wait-for-gate-units.mjs` (`gate wait-for-units`: Block until a gate round's dispatched reviewer or judge units are done, or (--artifact, requires --after &lt;reference file>) a single child's hand-back file is final: it parses with its terminal field (outcome, or headSha on a fixer handoff) or stays unchanged for 10 seconds (read-only)): ` Usage: wait-for-gate-units.mjs (--emit-plan <path> [--unit <scope>]... | --judge-plan <path>) [--tmp-root <dir>] [--timeout <seconds>] `
 - `scripts/loop/wait-until.mjs` (`loop wait-until`: Wait in the foreground, bounded by --timeout, until a local probe command exits 0 (no GitHub state; PR, CI and Copilot waits keep their capped probes)): ` Usage: wait-until.mjs --timeout <seconds> -- <command> [args...] `
-- `scripts/loop/watch-initial-copilot-pr.mjs` (`loop watch-initial`: Watch initial Copilot PR): ` Usage: watch-initial-copilot-pr.mjs --repo <owner/name> --issue <number> [--timeout <seconds>] `
 - `scripts/projects/add-queue-item.mjs` (`queue add`: Add issue/PR to queue board): ` Usage: queue add --repo <owner/name> [--project <number|id>] --item <number> `
 - `scripts/projects/archive-done-items.mjs` (`queue archive-done`: Archive closed Done items older than a duration): ` Usage: queue archive-done --repo <owner/name> [--project <number|id|board-uri>] [--older-than <duration>] [--dry-run] `
 - `scripts/projects/ensure-queue-board.mjs` (`queue ensure`: Create/repair queue board bootstrap surface): ` Usage: queue ensure --repo <owner/name> [--project <number>] [--title <title>] [--link-repo <owner/name>] [--repair-rename] `

@@ -236,7 +236,6 @@ test("evaluateRetrospectiveGate: fail-closed reconcile result keeps stable routi
 
   assert.equal(result.executionMode, "bounded_handoff");
   assert.equal(result.waitSemantics, "default");
-  assert.equal(result.issueAssignmentSeam, "not_applicable");
 });
 
 test("evaluateRetrospectiveGate: called with no arguments returns a fail-closed reconcile result", () => {

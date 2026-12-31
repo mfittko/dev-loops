@@ -71,7 +71,7 @@ For a status/progress/readiness/merge-state/next-step question (including “wha
 
 ### Step 2: Confirm issue scope before execution
 
-Before Copilot handoff or follow-up fixes, summarize the issue number/title, parent
+Before implementation or follow-up fixes, summarize the issue number/title, parent
 epic if present, milestone, labels, exact acceptance criteria, intended narrow scope
 and non-goals inferred from the issue/plan.
 
@@ -104,15 +104,14 @@ Use this heuristic:
 - authorization for GitHub state changes has not been given yet
 - the issue/PR state is unclear and needs inspection first
 
-### Step 4: Copilot handoff rules
+### Step 4: Implementation handoff rules
 
 Use the GitHub issue as authority; preserve its acceptance criteria and narrow scope,
 without adjacent backlog work. Prefer one issue per PR unless the user requests bundling.
 
 Before any GitHub mutation such as assigning the issue, posting instructions, or changing labels, confirm first unless explicitly authorized.
 
-Assign `copilot-swe-agent`, referencing the issue and acceptance criteria in
-implementation-focused, test-aware instructions.
+Implement the issue as [Issue Intake Procedure](issue-intake-procedure.md) Phase 4 describes, with implementation-focused, test-aware changes.
 
 ## PR description contract
 
@@ -213,7 +212,7 @@ or local notes to determine "where we left off."
 
 ## Hard rule: no agent-authored shell polling
 
-Helper-owned sleep inside `run-watch-cycle.mjs`, `probe-copilot-review.mjs`, or `watch-initial-copilot-pr.mjs` is allowed and is not a blocker. Agent-authored shell polling (`sleep`, `for`, `while`, `timeout` wrappers around tool invocations) is a contract breach. The one exception is the bounded local loop of `COPILOT-FOLLOWUP-WAIT-TOOLS`; the [copilot-pr-followup skill](../copilot-pr-followup/SKILL.md) owns its limits. This rule applies to ALL repos using the dev-loop workflow.
+Helper-owned sleep inside `run-watch-cycle.mjs` or `probe-copilot-review.mjs` is allowed and is not a blocker. Agent-authored shell polling (`sleep`, `for`, `while`, `timeout` wrappers around tool invocations) is a contract breach. The one exception is the bounded local loop of `COPILOT-FOLLOWUP-WAIT-TOOLS`; the [copilot-pr-followup skill](../copilot-pr-followup/SKILL.md) owns its limits. This rule applies to ALL repos using the dev-loop workflow.
 
 ## Runner handoff teardown
 

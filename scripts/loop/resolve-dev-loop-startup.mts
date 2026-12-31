@@ -731,7 +731,6 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
         artifactState: "not_applicable",
         issueLinkageResolution: "not_applicable",
         issueReadiness: "not_applicable",
-        issueAssignmentState: "not_applicable",
         loopState: "implementation_pending",
         currentState: {
           target: { kind: "local_phase", issue, pr: null, linkedPr: null, branch: null, phase: `issue-${issue}` },
@@ -812,12 +811,10 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
     // Classification here uses `classifyOwnership(assignees, null)` — never
     // the viewer login — because the copilot check short-circuits before any
     // viewer comparison, so this is always safe regardless of gate/bypass
-    // state and is enough to derive issueAssignmentState (which only
-    // distinguishes copilot vs not-copilot; see the comment below). The real
-    // ownership-gate enforcement (which does need the viewer login to tell
-    // assigned_to_me from assigned_to_other) is deferred below, after peeking
-    // the strategy the pure routing evaluator would select for this
-    // canonical state.
+    // state and is enough for the claim below. The real ownership-gate
+    // enforcement (which does need the viewer login to tell assigned_to_me
+    // from assigned_to_other) is deferred below, after peeking the strategy
+    // the pure routing evaluator would select for this canonical state.
     let assignees = [];
     let assigneesRead = false;
     try {
@@ -825,19 +822,9 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
       assignees = assigneesJson.assignees || [];
       assigneesRead = true;
     } catch {
-      warnings.push('issueAssignmentState: using default "unassigned" — gh issue view failed');
+      warnings.push("assignees: using default [] — gh issue view failed");
     }
     const routingOwnership = classifyOwnership(assignees, null);
-    // Only assigned_to_me and assigned_to_copilot pass the gate below. The pure
-    // routing evaluator's issueAssignmentState authoritative issue-state input
-    // (not a variation parameter — see public-dev-loop-contract.md) only
-    // distinguishes copilot vs not-copilot (DEV_LOOP_ISSUE_ASSIGNMENT_STATE has
-    // no assigned_to_me value) — assigned_to_me is passed through as
-    // "unassigned" for that purpose; the gate below already proves the viewer
-    // is the sole human owner whenever it applies.
-    const issueAssignmentState = routingOwnership.state === OWNERSHIP_STATE.ASSIGNED_TO_COPILOT
-      ? "assigned_to_copilot"
-      : "unassigned";
     const loopState = uxRefine ? "issue_ux_refine_start" : "issue_intake_start";
     const result = {
       intent: uxRefine ? "refine_issue_ux" : "start_issue_locally",
@@ -849,7 +836,6 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
       ...(issueReadinessReason ? { issueReadinessReason } : {}),
       ...(grillState ? { grillState } : {}),
       ...(issueBaseBranch ? { issueBaseBranch } : {}),
-      issueAssignmentState,
       loopState,
       warnings: warnings.length > 0 ? warnings : undefined,
       currentState: {
@@ -1270,7 +1256,6 @@ export function buildLightweightIssuelessInput({ config, cwd, base, key }: { con
     artifactState: "not_applicable",
     issueLinkageResolution: "not_applicable",
     issueReadiness: "not_applicable",
-    issueAssignmentState: "not_applicable",
     loopState: "implementation_pending",
     canonicalSpecSource: "pr_body",
     planFileExempt: true,

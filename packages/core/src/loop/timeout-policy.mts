@@ -60,17 +60,6 @@ function enforceTimeoutPolicy(policy: TimeoutPolicy, { timeoutMs = policy.defaul
   return timeoutMs;
 }
 
-export function enforcePersistentInternalWaitTimeout(options: TimeoutRequest = {}) {
-  return enforceTimeoutPolicy(
-    PERSISTENT_INTERNAL_WAIT_TIMEOUT_POLICY,
-    {
-      contextLabel: "Persistent internal wait",
-      contractLabel: "persistent internal",
-      ...options,
-    },
-  );
-}
-
 export function enforceExternalHealthyWaitTimeout(options: TimeoutRequest = {}) {
   return enforceTimeoutPolicy(
     EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY,

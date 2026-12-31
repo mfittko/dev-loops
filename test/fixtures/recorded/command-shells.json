@@ -8193,105 +8193,6 @@
     "stderr": "{\"ok\":false,\"error\":\"Provide either --input <path> or --repo <owner/name> --pr <number>\",\"hint\":\"run with --help for usage\"}\n"
    }
   },
-  "scripts/loop/detect-copilot-session-activity.mjs": {
-   "--help": {
-    "code": 0,
-    "stdout": "Usage: detect-copilot-session-activity.mjs --repo <owner/name> --branch <name> [--limit <number>]\nDetect Copilot GitHub Actions session activity on a branch.\nRequired:\n  --repo <owner/name>   Repository slug (e.g. owner/repo)\n  --branch <name>       Branch to inspect workflow runs on\nOptional:\n  --limit <number>      Number of recent runs to inspect (default: 20)\nActivity values:\n  active      Matching Copilot workflow run is currently in progress\n  concluded   Most recent matching Copilot workflow run completed, or the latest\n              matching run is approval-gated in \"action_required\" and should be\n              treated as a non-blocking observational signal\n  idle        No matching Copilot workflow run found on this branch\nSuccess output (stdout, JSON):\n  {\n    \"ok\": true,\n    \"activity\": \"active\"|\"concluded\"|\"idle\",\n    \"runId\": 123456|null,\n    \"runName\": \"...\"|null,\n    \"runStatus\": \"queued\"|\"in_progress\"|\"pending\"|\"requested\"|\"waiting\"|\"action_required\"|\"completed\"|null,\n    \"runConclusion\": string|null,\n    \"runCreatedAt\": \"...\"|null,\n    \"branch\": \"...\",\n    \"confidence\": \"high\"\n  }\nError output (stderr, JSON):\n  Argument/usage errors:\n    { \"ok\": false, \"error\": \"...\", \"usage\": \"...\" }\n  gh/runtime failures:\n    { \"ok\": false, \"error\": \"...\" }\nOutput filtering:\n  --jq <filter>             Apply a jq-subset filter to the result and print it\n                            (field access, .[]/.[N], pipes, select(...), ==,!=,<,<=,>,>=, length, keys).\n                            Invalid filter fails closed (stderr + exit 2).\n  --silent, -s              Suppress stdout; map result to exit code only\n                            (0 = pass/truthy, 1 = fail/falsy). Composes with --jq as a predicate.\n  --fields <a,b,c>          Print the named top-level scalar fields as one\n                            tab-separated line in the requested order, directly\n                            shell-consumable. Use `cut -f<n>` when a field may\n                            be null/empty: it handles an empty/leading cell\n                            correctly. `IFS=$'\\t' read -r A B C` is safe only\n                            when every cell is known non-empty (empty/leading\n                            tabs are IFS whitespace and get collapsed, so a\n                            null cell misbinds the rest).\n                            Unknown/non-scalar field, or combining with\n                            --jq/--silent, fails closed (stderr + exit 2).\n",
-    "stderr": ""
-   },
-   "--no-such-option": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Unknown argument: --no-such-option\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--repo": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Missing value for --repo\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--branch": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Missing value for --branch\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--limit": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Missing value for --limit\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--jq": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Missing value for --jq\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--silent=false": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"detect-copilot-session-activity requires both --repo <owner/name> and --branch <name>\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--fields": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--branch missing-branch": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"detect-copilot-session-activity requires both --repo <owner/name> and --branch <name>\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--repo o/r": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"detect-copilot-session-activity requires both --repo <owner/name> and --branch <name>\",\"hint\":\"run with --help for usage\"}\n"
-   }
-  },
-  "scripts/loop/detect-initial-copilot-pr-state.mjs": {
-   "--help": {
-    "code": 0,
-    "stdout": "Usage: detect-initial-copilot-pr-state.mjs --repo <owner/name> --issue <number>\nDetect whether an assigned issue is still on the bootstrap-only Copilot draft PR\nor has moved into normal linked-PR follow-up.\nRequired:\n  --repo <owner/name>   Repository slug (e.g. owner/repo)\n  --issue <number>      Issue number\nStates:\n  no_linked_pr\n  prior_linked_pr_closed_unmerged\n  copilot_session_active\n  waiting_for_initial_copilot_implementation\n  linked_pr_ready_for_followup\nSuccess output (stdout, JSON):\n  {\n    \"ok\": true,\n    \"repo\": \"owner/name\",\n    \"issue\": 59,\n    \"state\": \"no_linked_pr\"|\"prior_linked_pr_closed_unmerged\"|\"copilot_session_active\"|\"waiting_for_initial_copilot_implementation\"|\"linked_pr_ready_for_followup\",\n    \"prNumber\": 79|null,\n    \"prUrl\": \"...\"|null,\n    \"headBranch\": \"...\"|null,\n    \"authorLogin\": \"Copilot\"|null,\n    \"isDraft\": true|false|null,\n    \"changedFiles\": 0|null,\n    \"commitCount\": 1|null,\n    \"soleCommitHeadline\": \"Initial plan\"|null,\n    \"sessionActivity\": \"active\"|\"concluded\"|\"idle\"|null,\n    \"sessionRunId\": 123|null,\n    \"sessionRunName\": \"...\"|null,\n    \"sessionRunStatus\": \"...\"|null,\n    \"sessionRunConclusion\": string|null,\n    \"sessionRunCreatedAt\": \"...\"|null,\n    \"sessionConfidence\": \"high\"|null\n  }\nError output (stderr, JSON):\n  Argument/usage errors:\n    { \"ok\": false, \"error\": \"...\", \"usage\": \"...\" }\n  gh/runtime failures:\n    { \"ok\": false, \"error\": \"...\" }\nOutput filtering:\n  --jq <filter>             Apply a jq-subset filter to the result and print it\n                            (field access, .[]/.[N], pipes, select(...), ==,!=,<,<=,>,>=, length, keys).\n                            Invalid filter fails closed (stderr + exit 2).\n  --silent, -s              Suppress stdout; map result to exit code only\n                            (0 = pass/truthy, 1 = fail/falsy). Composes with --jq as a predicate.\n  --fields <a,b,c>          Print the named top-level scalar fields as one\n                            tab-separated line in the requested order, directly\n                            shell-consumable. Use `cut -f<n>` when a field may\n                            be null/empty: it handles an empty/leading cell\n                            correctly. `IFS=$'\\t' read -r A B C` is safe only\n                            when every cell is known non-empty (empty/leading\n                            tabs are IFS whitespace and get collapsed, so a\n                            null cell misbinds the rest).\n                            Unknown/non-scalar field, or combining with\n                            --jq/--silent, fails closed (stderr + exit 2).\n",
-    "stderr": ""
-   },
-   "--no-such-option": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Unknown argument: --no-such-option\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--repo": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Missing value for --repo\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--issue": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Missing value for --issue\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--jq": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Missing value for --jq\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--silent=false": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"detect-initial-copilot-pr-state requires both --repo <owner/name> and --issue <number>\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--fields": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--issue 1": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"detect-initial-copilot-pr-state requires both --repo <owner/name> and --issue <number>\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--repo o/r": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"detect-initial-copilot-pr-state requires both --repo <owner/name> and --issue <number>\",\"hint\":\"run with --help for usage\"}\n"
-   }
-  },
   "scripts/loop/detect-internal-only-pr.mjs": {
    "--help": {
     "code": 0,
@@ -11407,7 +11308,7 @@
   "scripts/loop/run-watch-cycle.mjs": {
    "--help": {
     "code": 0,
-    "stdout": "Usage: run-watch-cycle.mjs --repo <owner/name> --pr <number>\nRun one deterministic Copilot wait-cycle boundary.\nRequired:\n  --repo <owner/name>       Repository slug (e.g. owner/repo)\n  --pr <number>             Pull request number\nOptional:\n  --approval-watch <value>  Observe one Codex signed decision using the gate's approvalHandoff.watch value\n                            Prints { ok, repo, pr, approval: { status, ... } } as JSON.\nOutput (stdout, JSON):\n  { \"ok\": true, \"handoffAction\": \"watch\"|\"fix\"|\"stop\", \"state\": \"...\",\n    \"allowedTransitions\": [...], \"nextAction\": \"...\", \"snapshot\": {...},\n    \"requestWatchContract\"?: { ... },\n    \"reviewRequestStatus\"?: \"...\", \"watchArgs\"?: { ... },\n    \"watchTimeoutPolicy\"?: { \"classification\": \"...\", \"minimumTimeoutMs\": N, \"defaultTimeoutMs\": N },\n    \"contractTrace\"?: { ... },\n    \"sessionActivity\"?: { ... },\n    \"watchStatus\"?: \"changed\"|\"timeout\"|\"idle\"|\"no_review_pending\", \"watch\"?: { ... },\n    \"loopDisposition\": \"pending\"|\"unresolved_feedback\"|\"clean_converged\"|\"blocked\"|\"action_required\"|\"done\",\n    \"cycleDisposition\": \"pending\"|\"needs_followup\"|\"terminal\",\n    \"roundCapCleanEligible\": true|false,\n    \"terminal\": true|false }\nCycle disposition:\n  pending         Watch state persists; keep waiting or re-enter later\n  needs_followup  Fresh review activity or fix-state follow-up needs action\n  terminal        No automatic next step remains\nError output (stderr, JSON):\n  Argument/usage errors:\n    { \"ok\": false, \"error\": \"...\", \"usage\": \"...\" }\n  runtime failures:\n    { \"ok\": false, \"error\": \"...\" }\n  An unusable compare answer prints one plain-text line on stderr, before any JSON error, and does not change the exit code.\nConcise mode:\n  --concise, --summary      Human-readable summary: loop state, copilot rounds,\n                            unresolved/actionable thread counts, round-cap-clean\n                            eligibility, CI status, next action, AND the current\n                            round's new Copilot comment bodies.\nOutput filtering:\n  --jq <filter>             Apply a jq-subset filter to the result and print it\n                            (field access, .[]/.[N], pipes, select(...), ==,!=,<,<=,>,>=, length, keys).\n                            Invalid filter fails closed (stderr + exit 2).\n  --silent, -s              Suppress stdout; map result to exit code only\n                            (0 = pass/truthy, 1 = fail/falsy). Composes with --jq as a predicate.\n  --fields <a,b,c>          Print the named top-level scalar fields as one\n                            tab-separated line in the requested order, directly\n                            shell-consumable. Use `cut -f<n>` when a field may\n                            be null/empty: it handles an empty/leading cell\n                            correctly. `IFS=$'\\t' read -r A B C` is safe only\n                            when every cell is known non-empty (empty/leading\n                            tabs are IFS whitespace and get collapsed, so a\n                            null cell misbinds the rest).\n                            Unknown/non-scalar field, or combining with\n                            --jq/--silent, fails closed (stderr + exit 2).\nExit codes:\n  0  Success\n  1  Argument error or runtime failure\n  2  Invalid --jq filter\n  3  Comment trust config refused (stderr JSON with a state field)\n",
+    "stdout": "Usage: run-watch-cycle.mjs --repo <owner/name> --pr <number>\nRun one deterministic Copilot wait-cycle boundary.\nRequired:\n  --repo <owner/name>       Repository slug (e.g. owner/repo)\n  --pr <number>             Pull request number\nOptional:\n  --approval-watch <value>  Observe one Codex signed decision using the gate's approvalHandoff.watch value\n                            Prints { ok, repo, pr, approval: { status, ... } } as JSON.\nOutput (stdout, JSON):\n  { \"ok\": true, \"handoffAction\": \"watch\"|\"fix\"|\"stop\", \"state\": \"...\",\n    \"allowedTransitions\": [...], \"nextAction\": \"...\", \"snapshot\": {...},\n    \"requestWatchContract\"?: { ... },\n    \"reviewRequestStatus\"?: \"...\", \"watchArgs\"?: { ... },\n    \"watchTimeoutPolicy\"?: { \"classification\": \"...\", \"minimumTimeoutMs\": N, \"defaultTimeoutMs\": N },\n    \"contractTrace\"?: { ... },\n    \"watchStatus\"?: \"changed\"|\"timeout\"|\"idle\"|\"no_review_pending\", \"watch\"?: { ... },\n    \"loopDisposition\": \"pending\"|\"unresolved_feedback\"|\"clean_converged\"|\"blocked\"|\"action_required\"|\"done\",\n    \"cycleDisposition\": \"pending\"|\"needs_followup\"|\"terminal\",\n    \"roundCapCleanEligible\": true|false,\n    \"terminal\": true|false }\nCycle disposition:\n  pending         Watch state persists; keep waiting or re-enter later\n  needs_followup  Fresh review activity or fix-state follow-up needs action\n  terminal        No automatic next step remains\nError output (stderr, JSON):\n  Argument/usage errors:\n    { \"ok\": false, \"error\": \"...\", \"usage\": \"...\" }\n  runtime failures:\n    { \"ok\": false, \"error\": \"...\" }\n  An unusable compare answer prints one plain-text line on stderr, before any JSON error, and does not change the exit code.\nConcise mode:\n  --concise, --summary      Human-readable summary: loop state, copilot rounds,\n                            unresolved/actionable thread counts, round-cap-clean\n                            eligibility, CI status, next action, AND the current\n                            round's new Copilot comment bodies.\nOutput filtering:\n  --jq <filter>             Apply a jq-subset filter to the result and print it\n                            (field access, .[]/.[N], pipes, select(...), ==,!=,<,<=,>,>=, length, keys).\n                            Invalid filter fails closed (stderr + exit 2).\n  --silent, -s              Suppress stdout; map result to exit code only\n                            (0 = pass/truthy, 1 = fail/falsy). Composes with --jq as a predicate.\n  --fields <a,b,c>          Print the named top-level scalar fields as one\n                            tab-separated line in the requested order, directly\n                            shell-consumable. Use `cut -f<n>` when a field may\n                            be null/empty: it handles an empty/leading cell\n                            correctly. `IFS=$'\\t' read -r A B C` is safe only\n                            when every cell is known non-empty (empty/leading\n                            tabs are IFS whitespace and get collapsed, so a\n                            null cell misbinds the rest).\n                            Unknown/non-scalar field, or combining with\n                            --jq/--silent, fails closed (stderr + exit 2).\nExit codes:\n  0  Success\n  1  Argument error or runtime failure\n  2  Invalid --jq filter\n  3  Comment trust config refused (stderr JSON with a state field)\n",
     "stderr": ""
    },
    "--no-such-option": {
@@ -13269,63 +13170,6 @@
     "code": 1,
     "stdout": "{\"ok\":false,\"error\":\"missing `--` before the probe command\",\"code\":\"wait_until_usage\",\"recovery\":\"Run `dev-loops-run --repo-root <checkout> scripts/loop/wait-until.mjs --timeout <seconds> -- <command> [args...]`; the probe argv follows a literal `--`.\"}\n",
     "stderr": ""
-   }
-  },
-  "scripts/loop/watch-initial-copilot-pr.mjs": {
-   "--help": {
-    "code": 0,
-    "stdout": "Usage: watch-initial-copilot-pr.mjs --repo <owner/name> --issue <number> [--timeout <seconds>]\nWait for the Copilot-first bootstrap-only draft PR to become substantive.\nPolls detect-initial-copilot-pr-state in a durable loop until the linked PR\nleaves the bootstrap-only draft shape or the watch budget is exhausted.\nBoth waiting_for_initial_copilot_implementation, copilot_session_active, and\nno_linked_pr are healthy non-terminal wait states for this seam.  Quiet poll\ncycles do not surface as errors.  The 1-hour default watch budget matches the\nCopilot-first durable-wait seam from the public dev-loop contract.\nprior_linked_pr_closed_unmerged is a terminal non-wait state: the loop exits\nimmediately so callers can surface a reconcile/block reason.\nRequired:\n  --repo <owner/name>           Repository slug (e.g. owner/repo)\n  --issue <number>              Issue number\nOptional:\n  --timeout <seconds>           Watch budget; 0 = single immediate check. A positive value\n                                must be at least 3600 (persistent-wait floor).\nOne call waits at most 170 seconds (GATE-EXEC-BOUNDED-WAIT-CAP); a longer --timeout\nreturns \"timed_out\" with outcome \"pending\" and a \"reissue\" command (it carries the\ninternal --resumed flag and the remaining --timeout); run it.\nOutput (stdout, JSON):\n  { \"ok\": true, \"status\": \"ready_for_followup\"|\"timed_out\"|\"prior_linked_pr_closed_unmerged\",\n    \"repo\": \"...\", \"issue\": N, \"prNumber\": N|null, \"prUrl\": \"...\"|null,\n    \"attempts\": N, \"elapsedMs\": N }\nStatus values:\n  ready_for_followup               Linked PR has left the bootstrap-only draft shape;\n                                   proceed with PR follow-up using the returned prNumber\n  timed_out                        Watch budget exhausted while linked PR was still\n                                   bootstrap-only; this is an explicit still-waiting timeout\n                                   outcome, not an implementation failure\n  prior_linked_pr_closed_unmerged  A prior linked PR was closed without merging; the issue\n                                   needs human reconciliation before the loop can continue\nError output (stderr, JSON):\n  Argument/usage errors:\n    { \"ok\": false, \"error\": \"...\", \"usage\": \"...\" }\n  gh/runtime failures:\n    { \"ok\": false, \"error\": \"...\" }\nOutput filtering:\n  --jq <filter>             Apply a jq-subset filter to the result and print it\n                            (field access, .[]/.[N], pipes, select(...), ==,!=,<,<=,>,>=, length, keys).\n                            Invalid filter fails closed (stderr + exit 2).\n  --silent, -s              Suppress stdout; map result to exit code only\n                            (0 = pass/truthy, 1 = fail/falsy). Composes with --jq as a predicate.\n  --fields <a,b,c>          Print the named top-level scalar fields as one\n                            tab-separated line in the requested order, directly\n                            shell-consumable. Use `cut -f<n>` when a field may\n                            be null/empty: it handles an empty/leading cell\n                            correctly. `IFS=$'\\t' read -r A B C` is safe only\n                            when every cell is known non-empty (empty/leading\n                            tabs are IFS whitespace and get collapsed, so a\n                            null cell misbinds the rest).\n                            Unknown/non-scalar field, or combining with\n                            --jq/--silent, fails closed (stderr + exit 2).\nExit codes:\n  0  Success (ready_for_followup, timed_out, and prior_linked_pr_closed_unmerged are all ok:true)\n  1  Argument error or gh failure\n  2  Invalid --jq filter\n",
-    "stderr": ""
-   },
-   "--no-such-option": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Unknown argument: --no-such-option\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--repo": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Missing value for --repo\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--issue": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Missing value for --issue\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--timeout": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Missing value for --timeout\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--jq": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Missing value for --jq\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--silent=false": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"watch-initial-copilot-pr requires both --repo <owner/name> and --issue <number>\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--fields": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Missing value for --fields\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--resumed=false": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"watch-initial-copilot-pr requires both --repo <owner/name> and --issue <number>\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--issue 1": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"watch-initial-copilot-pr requires both --repo <owner/name> and --issue <number>\",\"hint\":\"run with --help for usage\"}\n"
-   },
-   "--repo o/r": {
-    "code": 1,
-    "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"watch-initial-copilot-pr requires both --repo <owner/name> and --issue <number>\",\"hint\":\"run with --help for usage\"}\n"
    }
   },
   "scripts/pages/build-site.mjs": {

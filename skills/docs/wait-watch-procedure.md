@@ -19,7 +19,7 @@ required helper is unavailable.
 
 | Current boundary | Command / action |
 | --- | --- |
-| Initial Copilot implementation, no follow-up-ready PR | `node <dev-loops-package-root>/cli/index.mjs loop watch-initial --repo <owner/name> --issue <N>`; preserve the bootstrap budget (its `--timeout <seconds>` accepts `0` or at least `3600`) and exceptions in `FACADE-BOOTSTRAP-WATCH-ROUTE` and its adjacent rules in the public contract. `timed_out` with `outcome: "pending"` means the budget is not exhausted: run `reissue` unchanged per `GATE-EXEC-BOUNDED-WAIT-CAP`. |
+| A state given with `--input` says an issue without a linked PR is waiting | Do not wait. Run `node <dev-loops-package-root>/cli/index.mjs loop startup --issue <n>` and follow its answer. |
 | Current PR | Refresh with `node <dev-loops-package-root>/cli/index.mjs loop loop-state --repo <owner/name> --pr <N>` (add `--lightweight` for a light-dispatched PR so the round cap composes correctly). If the refreshed state remains waiting and preflight below is satisfied, use `node <dev-loops-package-root>/cli/index.mjs loop watch-cycle --repo <owner/name> --pr <N> --concise`. |
 | Pending/absent CI | The cycle routes to the provider-agnostic CI watcher. The direct equivalent is `node <dev-loops-package-root>/cli/index.mjs loop watch-ci --repo <owner/name> --pr <N> --timeout <remaining-budget-seconds>`. Failed CI needs follow-up, not more waiting. |
 
@@ -51,10 +51,9 @@ After a watch settles:
    For `timeout`/`idle`, use `node <dev-loops-package-root>/cli/index.mjs loop handoff --repo <owner/name> --pr <N> --watch-status <status>`
    for the existing timeout refresh. For a light-dispatched PR, pass `--lightweight`
    on these round-cap-consuming refreshes (`loop-state`, `handoff`) so the composed
-   lightweight cap is enforced. Bootstrap
-   waits re-resolve the issue and its linked PR. Use command `--jq`/`--silent`
+   lightweight cap is enforced. Use command `--jq`/`--silent`
    fields or concise output; no inline JSON interpreters.
-2. Run `node <dev-loops-package-root>/cli/index.mjs loop startup --pr <N>` (or `--issue <N>` for bootstrap), preserving
+2. Run `node <dev-loops-package-root>/cli/index.mjs loop startup --pr <N>`, preserving
    the active run's intent/settings and watch outcome. Build the fresh
    envelope with `node <dev-loops-package-root>/cli/index.mjs loop build-envelope --input <startup-output.json>`;
    validate it before consuming it. A failed resolver or invalid envelope stops
@@ -72,8 +71,7 @@ each review watch boundary has a 30-minute maximum budget; a refresh still showi
 `watch timeout — PR #<N> needs manual attention`. Do not evade the exhausted
 boundary by starting another cycle. An extension requires existing user/conductor
 authorization. Quiet observations before exhaustion are healthy waits, not
-blockers. The initial-implementation seam retains its separate one-hour budget
-and public-contract quiet/activity exceptions. Use explicit bounded timeouts on
+blockers. Use explicit bounded timeouts on
 direct probes; zero-timeout probes are only for requested one-shot status checks.
 The cycle helper supplies its bounded policy internally; do not pass it unsupported
 flags such as `--probe-only` or `--poll-interval-ms`. Flag support is command-specific:
