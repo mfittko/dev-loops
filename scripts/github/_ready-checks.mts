@@ -22,7 +22,7 @@ interface Gh {
 }
 type CiCheck = { bucket?: unknown; state?: unknown };
 type Breakdown = { question?: number; nit?: number; other?: number; unreadable?: unknown[] };
-const PR_VIEW_QUERY = `query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { pullRequest(number:$number) { id, isDraft, headRefOid, baseRefOid, baseRefName, state, mergeStateStatus, title, body, closingIssuesReferences(first:10){ nodes{ number } } } } }`;
+const PR_VIEW_QUERY = `query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { pullRequest(number:$number) { isDraft, headRefOid, baseRefOid, baseRefName, title, body, closingIssuesReferences(first:10){ nodes{ number } } } } }`;
 
 // ADR 0088: names only remedies that can actually clear each reported blocking
 // reason — the count alone ("run the disposition pass + fixer triage") was

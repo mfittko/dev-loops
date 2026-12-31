@@ -23,7 +23,6 @@ const root = mkdtempSync(path.join(os.tmpdir(), "ready-checks-"));
 const previousCwd = process.cwd();
 const dirs = {};
 const carriedPrs = {};
-let badConfigHead;
 const NO_CI = "version: 1\ngates:\n  draft:\n    requireCi: false\n";
 
 function repo(name, devloops) {
@@ -48,9 +47,7 @@ function repo(name, devloops) {
 beforeAll(async () => {
   dirs.plain = repo("plain").dir;
   dirs.badTrust = repo("bad-trust", "version: 1\ntrust:\n  githubActionsBot: maybe\n").dir;
-  const bad = repo("bad-config", "gates: [\n");
-  dirs.badConfig = bad.dir;
-  badConfigHead = bad.commit("src/x.mjs", "x\n");
+  dirs.badConfig = repo("bad-config", "gates: [\n").dir;
   dirs.noCi = repo("no-ci", NO_CI).dir;
   await carriedRepo("carried");
   await carriedRepo("carriedNoCi", NO_CI);
@@ -104,8 +101,8 @@ function baseWorld() {
 // Repairs and faults are edits of one world.
 const F = {
   trust: (w) => { w.cwd = "badTrust"; },
-  // The real size budget runs here: it is the config reader of pre-pr-ready-gate.
-  config: (w) => { Object.assign(w, { repoRoot: "badConfig", head: badConfigHead, comments: [badConfigHead], size: undefined }); },
+  // The checks load the config before they read the PR.
+  config: (w) => { w.repoRoot = "badConfig"; },
   prRead: (w) => w.fail.add("pr"),
   prNull: (w) => { w.pr = null; },
   noHead: (w) => { w.pr.headRefOid = null; },
