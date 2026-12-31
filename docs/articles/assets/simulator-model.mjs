@@ -199,7 +199,7 @@ export function createModel() {
       ["G17","fixer","G17 act list only",2,1,{a:"agent",src:"scripts/loop/emit-fixer-work-order.mjs FIXER_PHASES",L:["jobcard","The fixer gets only the act list. The full phase commits."]}],
       ["G18","push, CI wait, handoff","G18 push and handoff",2,2,{a:"agent,code",src:"scripts/loop/emit-fixer-work-order.mjs full phase",L:["output","The fixer pushes, confirms the remote head, waits for CI and writes a handoff (ADR 0337). No delta review runs."]}],
       ["G19","reply / resolve","G19 dispositions",2,3,{a:"agent,code",src:"reply-resolve-review-thread.mjs; verify-fixer-disposition.mjs; GATE-EXEC-FIXER-DISPOSITION-BOUNDARY",L:["evidence","Each thread gets a disposition. fixed needs a contained 40-character SHA."]}],
-      ["G20","gate close","G20 close threads",2,4,{k:"gate",a:"code",src:"scripts/github/close-gate-findings.mjs; _gate-finding-surface.mjs isDeferredAtRound",L:["budget","Threads close by severity and round. A medium closes only after the fix window."]}],
+      ["G20","gate close","G20 close threads",2,4,{k:"gate",a:"code",src:"scripts/github/close-gate-findings.mjs; _gate-finding-text.mjs isDeferredAtRound",L:["budget","Threads close by severity and round. A medium closes only after the fix window."]}],
       ["exit_escalate","escalate","stop for a human",3,1,{k:"ret exit",w:150}],
       ["exit_clean","clean","next boundary",3,4,{k:"ret",w:150}],
       ["exit_new_head","new head","fresh round from G1",3,5,{k:"ret",w:150}],

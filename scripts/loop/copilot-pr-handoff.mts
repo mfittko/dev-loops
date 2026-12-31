@@ -12,6 +12,7 @@ import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug"
 import { listIssueComments, readPrGateFacts } from "@dev-loops/core/github/pr-reads";
 import { resolveRunId, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { fanoutUnavailableError } from "@dev-loops/core/loop/gate-fanin";
+import { gatePolicyKey } from "@dev-loops/core/loop/gates";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveRefinement } from "@dev-loops/core/config";
@@ -584,7 +585,7 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
       const { pr } = read("../github/view-pr.mts", [...target, "--json", "headRefOid,baseRefName,labels"]);
       // A moved head goes through ordinary handoff and final runbook rechecks, never a stale refusal.
       if (pr.headRefOid === route.currentHeadSha) {
-        const dispatch = read("./resolve-gate-dispatch.mts", ["--gate", gate === "draft_gate" ? "draft" : "preApproval",
+        const dispatch = read("./resolve-gate-dispatch.mts", ["--gate", gatePolicyKey(gate),
           "--base", `origin/${pr.baseRefName}`, "--head", pr.headRefOid, ...target,
           ...(pr.labels.some((label: { name: string }) => label.name.toLowerCase() === "gate:full") ? ["--full-label"] : [])]);
         if (dispatch.ok === true && dispatch.mode === "full_fanout") {

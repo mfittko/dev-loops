@@ -16,6 +16,7 @@
  * Split into a pure selector (network-free, unit-tested) and a thin IO runner.
  */
 
+import { isLifecycleGate } from "@dev-loops/core/loop/gates";
 import { parseReviewHeaderMarker } from "./_finding-markers.mts";
 import type { runChild as defaultRunChild } from "../_cli-primitives.mts";
 
@@ -130,7 +131,7 @@ export async function minimizeSupersededGateReviews(
 ) {
   // Only the two persisted gates stack verdicts across heads; `review` posts no
   // head-keyed summary that supersedes, so it is a no-op here.
-  if (gate !== "draft_gate" && gate !== "pre_approval_gate") {
+  if (!isLifecycleGate(gate)) {
     return { ok: true, minimized: 0, overflow: 0 };
   }
   const io = { env, runChild, ghGraphqlImpl };

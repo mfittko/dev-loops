@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, rm, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { fingerprintFinding } from "../scripts/github/_gate-finding-surface.mts";
+import { fingerprintFinding } from "../scripts/github/_gate-finding-text.mts";
 import { pullReceiptPath, templateReceiptPath, workOrderDigest } from "../scripts/github/_work-order-protocol.mts";
 
 // ADR 0106 delivery evidence of the act-list draft_gate fixer order of head `reviewed`: the canonical plan, its act list of `actList` findings,

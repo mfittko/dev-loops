@@ -1,7 +1,7 @@
 import { GATE_ACTION_TRAITS } from "./gate-actions.mts";
+import { LIFECYCLE_GATES } from "./gates.mts";
 
 const WINDOW_MS = 24 * 60 * 60 * 1000;
-const GATES = ["draft_gate", "pre_approval_gate"];
 const UNIT_CONCURRENCY = 8;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -76,7 +76,7 @@ export async function buildLoopBoard({ now = Date.now(), readOpenPrs, readCoordi
       unit.headSha = result.currentHeadSha ?? null;
       unit.mergeStateStatus = result.mergeStateStatus ?? null;
       unit.rounds = {};
-      for (const gate of GATES) unit.rounds[gate] = await countGate(countRounds, pr, gate, unit.headSha);
+      for (const gate of LIFECYCLE_GATES) unit.rounds[gate] = await countGate(countRounds, pr, gate, unit.headSha);
       // A blocked result without `blockedOn` is for the agent to clear.
       // An unknown action gives no row, which the optional chain skips.
       const action = result.nextAction === "report_blocked" && !result.blockedOn ? null : GATE_ACTION_TRAITS[result.nextAction as keyof typeof GATE_ACTION_TRAITS]?.boardLabel;

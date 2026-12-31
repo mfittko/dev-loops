@@ -20,7 +20,8 @@ import { resolveDraftRoundCap } from "../../scripts/github/_gate-round-cap.mts";
 import { resolveDraftOpenActList } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { buildGateArtifactPath, buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { existsSync } from "node:fs";
-import { fingerprintFinding, isFindingsLogName, readGateFindingsLedger, resolveGateRound } from "../../scripts/github/_gate-finding-surface.mts";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
+import { isFindingsLogName, readGateFindingsLedger, resolveGateRound } from "../../scripts/github/_round-ledger.mts";
 import { findJudgeDispositionForFingerprint } from "../../scripts/github/_round-ledger.mts";
 import { QUESTION_DEFER_REASON, toFindingsLogShape } from "@dev-loops/core/loop/gate-fanin";
 import { initGitFixture, runGitFixture, runNode as runNodeHelper, seedFaninProvenance } from "../_helpers.mjs";
@@ -3533,7 +3534,7 @@ test("writeGateFindingsLog records the operator disposition of a resurfaces repe
 test("writeGateFindingsLog keeps resurfaces of a low-floor wrapped operator defer and drops a forged operator reason (3577)", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-resurfaces-floor-"));
   try {
-    const { fingerprintFinding } = await import("../../scripts/github/_gate-finding-surface.mts");
+    const { fingerprintFinding } = await import("../../scripts/github/_gate-finding-text.mts");
     const { buildGateArtifactPath } = await import("../../scripts/github/_gate-artifact-paths.mts");
     const prior = { severity: "low", angle: "correctness", summary: "guard missing", files: ["src/a.mjs"], line: 4, judgeDisposition: "act" };
     const decided = fingerprintFinding(prior);

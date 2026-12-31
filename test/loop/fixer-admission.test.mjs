@@ -2,10 +2,10 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { CI_ACT_RETRY, Refusal, admitFixerItems, admitFixerSources } from "../../scripts/loop/_fixer-admission.mts";
-import { buildFindingMarker } from "../../scripts/github/_gate-finding-surface.mts";
+import { buildFindingMarker } from "../../scripts/github/_gate-finding-text.mts";
 import { HUMAN_DECISION_RECOVERY } from "@dev-loops/core/loop/spec-authority";
 import { OperatorFocusRefusal } from "../../scripts/loop/_operator-focus.mts";
-import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
 
 const REPO = "o/r";
 const PR = 7;
