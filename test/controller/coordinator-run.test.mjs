@@ -139,41 +139,83 @@ test("a controller that finds a run without an end never adopts it", async () =>
 test("a run that waits also blocks its pull request after a drop of the claim", async () => {
   const { root, store } = checkout();
   const begin = (target, runId, worktree = path.join(root, "bin"), linkedIssue = null) => store.beginRun(target, { runId, worktree, linkedIssue, startCommit: "b".repeat(40), clean: true });
-  begin(ISSUE, "a", root);
-  store.bindPr(ISSUE, 7, { runId: "a" });
-  store.handoff(ISSUE, { runId: "a" });
-  store.endRun("a", "crashed");
-  assert.equal(store.drop(ISSUE).ok, true);
-  // Another worktree, so only the target of the run can block these.
-  assert.equal(begin(PR, "b").error, "unconfirmed_run");
-  assert.equal(begin(ISSUE, "b").error, "unconfirmed_run");
-  // The run is bound to PR 7, so its issue does not block another pull request of that issue.
-  assert.equal(begin({ repo: "o/r", pr: 8 }, "p8", path.join(root, "bin"), ISSUE.issue).ok, true);
-
-  // An issue run that crashed before its hand-back never bound its pull request. The linked issue blocks it.
-  const [first, second] = ["first", "second"].map((name) => path.join(root, name));
-  mkdirSync(first);
-  mkdirSync(second);
-  const PR11 = { repo: "o/r", pr: 11 };
-  assert.equal(begin({ repo: "o/r", issue: 9 }, "i", first).ok, true);
-  for (const refused of [begin(PR11, "c", second, 9), begin(PR11, "c", first)]) {
-    assert.equal(refused.error, "run_active");
-    assert.match(refused.message, /Run i of issue o\/r#9 still runs in worktree .*first\./);
+  const issue = (number) => ({ repo: "o/r", issue: number });
+  const pr = (number) => ({ repo: "o/r", pr: number });
+  const bind = (I, P, runId) => assert.equal(store.bindPr(issue(I), P, { runId }).ok, true);
+  const handoff = (I, runId) => assert.equal(store.handoff(issue(I), { runId }).ok, true);
+  /** A first run of issue I opens PR P and hands back, so the claim of I covers P. */
+  const cover = (I, P, id) => {
+    assert.equal(begin(issue(I), id).ok, true);
+    bind(I, P, id);
+    handoff(I, id);
+    store.endRun(id, "handback");
+  };
+  // Each row has issue I, PR P of its claim and another PR Q. `run` leaves the earlier run `id` without an end.
+  // A start is [target, linked issue]. It runs in another worktree, so only the target of the earlier run can block it.
+  const rows = {
+    "issue run, claim without PR": {
+      run: (I, P, Q, id, dir) => begin(issue(I), id, dir),
+      blocked: (I, P, Q) => [[issue(I)], [pr(Q), I]],
+      free: (I, P, Q) => [[pr(Q)]],
+    },
+    "second issue run, claim with PR": {
+      run: (I, P, Q, id, dir) => { cover(I, P, `${id}0`); return begin(issue(I), id, dir); },
+      blocked: (I, P, Q) => [[issue(I)], [pr(P)], [pr(Q), I]],
+      free: (I, P, Q) => [[pr(Q)]],
+    },
+    "issue run that bound its PR": {
+      run: (I, P, Q, id, dir) => { begin(issue(I), id, dir); bind(I, P, id); },
+      blocked: (I, P) => [[issue(I)], [pr(P)]],
+      free: (I, P, Q) => [[pr(Q), I]],
+    },
+    "issue run, claim that got its PR without that run": {
+      run: (I, P, Q, id, dir) => { begin(issue(I), id, dir); handoff(I, id); store.controllerClaim(issue(I), { runId: `${id}z` }); bind(I, P, `${id}z`); },
+      blocked: (I, P, Q) => [[issue(I)], [pr(P)], [pr(Q), I]],
+      free: (I, P, Q) => [[pr(Q)]],
+    },
+    "PR run, claim without PR": {
+      run: (I, P, Q, id, dir) => begin(pr(Q), id, dir, I),
+      blocked: (I, P, Q) => [[issue(I)], [pr(Q)]],
+      free: (I, P) => [[pr(P), I]],
+    },
+    "PR run of the claim's PR": {
+      run: (I, P, Q, id, dir) => { cover(I, P, `${id}0`); return begin(pr(P), id, dir); },
+      blocked: (I, P) => [[issue(I)], [pr(P)]],
+      free: (I, P, Q) => [[pr(Q), I]],
+    },
+    "PR run of another PR, claim with PR": {
+      run: (I, P, Q, id, dir) => { cover(I, P, `${id}0`); return begin(pr(Q), id, dir, I); },
+      blocked: (I, P, Q) => [[issue(I)], [pr(Q)]],
+      free: (I, P) => [[pr(P), I]],
+    },
+    "second issue run, after a drop of the claim": {
+      run: (I, P, Q, id, dir) => { cover(I, P, `${id}0`); begin(issue(I), id, dir); handoff(I, id); assert.equal(store.drop(issue(I)).ok, true); },
+      blocked: (I, P) => [[issue(I)], [pr(P)]],
+      free: (I, P, Q) => [[pr(Q)]],
+    },
+  };
+  for (const [index, [name, row]] of Object.entries(rows).entries()) {
+    const numbers = [1, 2, 3].map((offset) => 100 * (index + 1) + offset);
+    const id = `r${index}`;
+    const dir = path.join(root, id);
+    mkdirSync(dir);
+    row.run(...numbers, id, dir);
+    const check = (error) => {
+      for (const [target, linked] of row.blocked(...numbers)) {
+        const refused = begin(target, `${id}x`, undefined, linked);
+        assert.equal(refused.error, error, `${name}: ${JSON.stringify(target)}`);
+        assert.match(refused.message, new RegExp(`Run ${id} of `), name);
+      }
+      assert.equal(begin(pr(9000 + index), `${id}w`, dir).error, error, `${name}: the same worktree`);
+    };
+    check("run_active");
+    store.endRun(id, "crashed");
+    check("unconfirmed_run");
+    for (const [count, [target, linked]] of row.free(...numbers).entries()) {
+      assert.equal(begin(target, `${id}f${count}`, undefined, linked).ok, true, `${name}: ${JSON.stringify(target)}`);
+      store.endRun(`${id}f${count}`, "handback");
+    }
   }
-  store.endRun("i", "crashed");
-  assert.equal(begin(PR11, "c", second, 9).error, "unconfirmed_run");
-  assert.equal(begin(PR11, "c", second).ok, true);
-
-  // The other direction: the run of a pull request blocks its linked issue, but no second pull request of that issue.
-  const [third, fourth] = ["third", "fourth"].map((name) => path.join(root, name));
-  mkdirSync(third);
-  mkdirSync(fourth);
-  const ISSUE20 = { repo: "o/r", issue: 20 };
-  assert.equal(begin({ repo: "o/r", pr: 21 }, "d", third, 20).ok, true);
-  assert.equal(begin(ISSUE20, "e", fourth).error, "run_active");
-  store.endRun("d", "crashed");
-  assert.equal(begin(ISSUE20, "e", fourth).error, "unconfirmed_run");
-  assert.equal(begin({ repo: "o/r", pr: 22 }, "f", fourth, 20).ok, true);
 });
 
 test("a crashed issue run blocks a pull request in its worktree, and only the issue target resumes it", async () => {
