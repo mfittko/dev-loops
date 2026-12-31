@@ -4821,7 +4821,7 @@ test("4832: an edited linked issue keeps the operator route until the descriptio
   try {
     const stale = await fixture.detect({}, { linkedIssueBody: OTHER_ISSUE_BODY });
     assertAsksOperator(stale);
-    for (const step of ["the agent", "scripts/github/edit-pr.mjs --repo owner/repo --pr 10 --sync-checklists", "the same edit in the issue and in the description", "gate coordination again"]) {
+    for (const step of ["the agent", "`dev-loops-run --repo-root <checkout> scripts/github/edit-pr.mjs --repo owner/repo --pr 10 --sync-checklists`", "the same edit in the issue and in the description", "gate coordination again"]) {
       assert.ok(stale.reason.includes(step), `${step}: ${stale.reason}`);
     }
     const prBody = renderPrChecklistSections({ prBody: FIXTURE_PR_BODY, issueBody: OTHER_ISSUE_BODY, issue: 900 });
