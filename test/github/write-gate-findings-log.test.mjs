@@ -389,6 +389,31 @@ test("writeGateFindingsLog stamps a zero-finding unjudged draft_gate write compl
   }
 });
 
+test("writeGateFindingsLog keeps priorItems of an inline lifecycle-gate round only when addressed or not_addressed with evidence", async () => {
+  await withAngleContractRepo(async (dir) => {
+    const priorItems = [
+      { id: "T1", status: "addressed", evidence: "guard added" },
+      { id: "T2", status: "not_addressed", evidence: "still unguarded" },
+      { id: "T3", status: "unknown", evidence: "x" },
+      { id: "T4", status: "not_checked", evidence: "x" },
+      { id: "T5", status: "addressed" },
+    ];
+    const cases = [
+      { gate: "draft_gate", executionMode: "inline_single_agent", kept: ["T1", "T2"] },
+      { gate: "pre_approval_gate", executionMode: "inline_single_agent", kept: ["T1", "T2"] },
+      { gate: "draft_gate", executionMode: "fanout_fanin", kept: [] },
+    ];
+    for (const [index, { gate, executionMode, kept }] of cases.entries()) {
+      const options = { repo: "a/b", pr: index + 1, gate, headSha: "abc1234500000000000000000000000000000000", verdict: "clean", findings: JSON.stringify({ findings: [], priorItems }), tmpRoot: dir, contextTmpRoot: dir };
+      const result = await writeGateFindingsLog(executionMode === "fanout_fanin"
+        ? await seedFaninProvenance({ ...options, provenance: { distinctReviewers: 1, perAngle: [{ angle: "pr-description", reviewer: "review-a" }] } }, { repoRoot: dir })
+        : { ...options, executionMode }, { repoRoot: dir });
+      assert.equal(result.log.executionMode, executionMode);
+      assert.deepEqual((result.log.priorItems ?? []).map((item) => item.id), kept, `${gate} ${executionMode}`);
+    }
+  });
+});
+
 test("writeGateFindingsLog retains a finished clean same-head ledger with zero findings", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "wgfl-retain-clean-"));
   try {
@@ -4616,10 +4641,11 @@ test("writeGateFindingsLog records a review follow-up's carried angles, priorIte
     const ledger = await readGateFindingsLedger(result.path);
     assert.deepEqual(ledger.priorItems, log.priorItems);
     assert.equal(ledger.followUpFromHead, from);
-    // Other gates and a round without items record neither.
+    // An inline lifecycle-gate round keeps only the checked item with evidence, and no followed head.
     const { provenance: _omitted, ...withoutProvenance } = wrapper;
     const draft = JSON.parse(await readFile((await run("draft_gate", withoutProvenance)).path, "utf8"));
-    assert.equal("priorItems" in draft, false);
+    assert.deepEqual(draft.priorItems, [{ id: "T1", status: "not_addressed", evidence: "open", summary: "Close the cursor" }]);
+    assert.equal("followUpFromHead" in draft, false);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

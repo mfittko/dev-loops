@@ -297,6 +297,8 @@ const KNOWN_INTENTIONAL_DUPLICATE_SENTENCES = new Set([
   "Never pass or , run the merge script, or write or request an line.",
   // The review, judge and fixer templates share the structural-quality guidance sentence verbatim.
   "A diff that adds a hard guardrail, refusal or required hand-back must answer the three questions of <!-- rule-ref: PURPOSE-GUIDANCE-FIRST --> ; when the third answer is yes, that is a finding.",
+  // The state graph names the silent act-thread cases of an inline round in the words of the fixer contract (ADR 4802).
+  "An act thread of an inline round stays open with no entry only in these cases: the inline ledger verdict is not ; defers or rejects every one of its findings; a finding marker of the thread is malformed; the earlier local ledgers of this gate do not record every finding of the thread as a judge with no at one head other than this head (an entry is missing or ambiguous, or has another disposition or a ); or the thread is recorded as and either the newest trusted verdict comment of this gate at this head is not a clean inline one (a converged comment does not count) or no commit of the pull request follows the act head.",
 ]);
 
 const USAGE = `Usage: validate-rule-ownership.mjs [--help]
