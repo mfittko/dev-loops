@@ -97,7 +97,7 @@ test("AC1: the runbook pins the exact command sequence and each contract-owned i
   assert.equal(SUBCOMMAND_ROUTES.gate.runbook, undefined, "gate runbook is no longer a command");
   const names = runbookCommands().map((c) => c.name);
   assert.deepEqual(names, [
-    "resolve-validation", "capture-review-threads", "resolve-gate-dispatch", "write-findings-log", "write-gate-context", "spec-context", "resolve-angle-carry-forward",
+    "resolve-validation", "capture-review-threads", "resolve-gate-dispatch", "capture-review-threads", "write-findings-log","write-gate-context", "spec-context", "resolve-angle-carry-forward",
     "wait-pr-checks", "emit-fanout-dispatch", "emit-fanout-dispatch", "resolve-role", "resolve-role", "wait-for-units", "consolidate-fanin",
     "run-second-model-review", "wait-for-units", "emit-judge-work-order", "resolve-role", "wait-for-units", "spec-context", "judge-pass", "write-findings-log",
   ]);
@@ -168,7 +168,7 @@ test("AC1: the inline path prints its prerequisites, escalation check and a writ
   for (const flag of ["--verdict clean", "--execution-mode inline_single_agent", '--inline-reason "$REASON"', '--findings-file "<F>/inline-findings.json"', "--spec-authority"]) assert.ok(write.includes(flag), `inline write lacks ${flag}`);
   assert.doesNotMatch(step, /\$VERDICT|`VERDICT`/);
   assert.ok(step.indexOf("do steps 3 and 4") < step.indexOf("inline-findings.json") && step.indexOf("--inline-severities") < step.indexOf(write), "the inline prerequisites and escalation check precede the write");
-  assert.match(step, /\{ "findings": \[\.\.\.\], "verifiedItems": \[\.\.\.\] \}/);
+  assert.match(step, /\{ "findings": \[\.\.\.\], "verifiedItems": \[\.\.\.\], "priorItems": \[\.\.\.\] \}/);
   assert.ok(step.indexOf(`REASON="$(jq -r '.reason + (if .source then " (" + .source + ")" else "" end)' "<F>/dispatch.json")"`) < step.indexOf(write), "REASON is set before the write uses it");
   assert.match(commandOf("resolve-gate-dispatch").span, /> "<F>\/dispatch\.json"/);
   assert.match(runbook, /\nREASON=<resolver reason>\n/);
@@ -326,10 +326,10 @@ test("AC1: the runbook states the emit-once rule and how to read the saved emitt
   assert.match(step, /Never re-run it to view output, `--jq` or not: that breaks the round\./);
 });
 
-test("AC4: every runbook command and prose flag appears in its CLI usage, every --help exits 0, and the template source stays within 23,500 characters", () => {
+test("AC4: every runbook command and prose flag appears in its CLI usage, every --help exits 0, and the template source stays within 24,000 characters", () => {
   // The source (the runbook with its dispatch, result and boundary sections) carries no checkout path, so its length is the budget.
   const length = readFileSync(TEMPLATE_SOURCE, "utf8").length;
-  assert.ok(length <= 23500, `the template source is ${length} characters`);
+  assert.ok(length <= 24000, `the template source is ${length} characters`);
   const commands = runbookCommands();
   assert.ok(commands.every((c) => c.script && c.script !== "..."), "the launcher placeholder is not a command");
   const usage = new Map();

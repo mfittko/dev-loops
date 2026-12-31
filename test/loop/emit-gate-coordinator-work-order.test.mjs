@@ -92,6 +92,21 @@ test("an invalid gate or head makes the emitter refuse invalid_gate_round", asyn
   });
 });
 
+test("the inline step of both lifecycle gates checks and records each unresolved gate thread", async () => {
+  await withRoot(async (root) => {
+    for (const gate of ["draft_gate", "pre_approval_gate"]) {
+      await emitIn(root, ARGS.map((arg, i) => (ARGS[i - 1] === "--gate" ? gate : arg)), { run: prBase("issue-1") });
+      const { workOrder } = JSON.parse(readFileSync(path.join(root, "tmp/gate-coordinator-work-orders/o-r-x/pr-7", `${gate}-${HEAD}`, "current.json"), "utf8"));
+      const text = readFileSync(workOrder.roleTemplate.path, "utf8");
+      const step = text.slice(text.indexOf("2b. Dispatch mode"), text.indexOf("3. Context (Phase 1"));
+      assert.match(step, /capture-review-threads\.mjs --repo "\$R" --pr "\$N" --unresolved --bodies/);
+      assert.match(step, /check each gate finding thread at `\$H`/);
+      assert.match(step, /"status": "addressed", "evidence": "<one sentence>" \}` to `priorItems` when all its findings are fixed/);
+      assert.match(step, /else add it as `not_addressed` and repeat the finding with the same file and severity/);
+    }
+  });
+});
+
 test("the emitted context pins the template keys of its own gate and none of another gate's", async () => {
   await withRoot(async (root) => {
     for (const gate of ["draft_gate", "pre_approval_gate", "review"]) {
