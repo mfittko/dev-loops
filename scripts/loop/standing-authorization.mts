@@ -38,7 +38,8 @@ function resolveDefaultBranch({ repoRoot = process.cwd(), git = defaultGit } = {
  */
 export function readDefaultBranchConfig({ repoRoot = process.cwd(), defaultBranch, git = defaultGit, fetchOrigin = defaultFetchOrigin } = {}) {
   const branch = defaultBranch ?? resolveDefaultBranch({ repoRoot, git });
-  const refuse = (state, detail, extra?: object) =>({ ok: false, state, detail, defaultBranch: branch, ...extra });
+  // `any` keeps the return type open: callers read `parsed`, `state` and `detail` without a discriminant.
+  const refuse = (state, detail, extra?: any) => ({ ok: false, state, detail, defaultBranch: branch, ...extra });
   if (!branch) return refuse("default_branch_unresolved", "refs/remotes/origin/HEAD is unset; refusing to guess the default branch");
   try {
     fetchOrigin(branch, { repoRoot });
