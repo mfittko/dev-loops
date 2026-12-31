@@ -55,7 +55,6 @@
   "scripts/loop/ui-review-provision.mjs": 8,
   "scripts/loop/ui-review-teardown.mjs": 5,
   "scripts/loop/validate-coordinator-handback.mjs": 2,
-  "scripts/loop/validation-record.mjs": 1,
   "scripts/loop/visual-grill-capture.mjs": 12,
   "scripts/loop/wait-for-gate-units.mjs": 1,
   "scripts/lib/format-cli-error.mjs": 1,
@@ -80,7 +79,6 @@
   "packages/core/src/loop/spike-exit-contract.mjs": 2,
   "packages/core/src/loop/ui-review-drive.mjs": 2,
   "packages/core/src/loop/ui-review-provision.mjs": 1,
-  "packages/core/src/loop/validation-record.mjs": 1,
   "packages/core/src/loop/watcher-exclusivity.mjs": 1,
   "packages/core/src/loop/worktree-guard.mjs": 5,
   "packages/gh-wire/src/gh.ts": 1
