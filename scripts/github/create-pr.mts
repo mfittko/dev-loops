@@ -115,7 +115,7 @@ Notes:
   - The linked-PR duplicate guard runs for any closing keyword/\`--issue\` and fails closed on ambiguity when the probe cannot run.
 Exit codes:
   0  \`gh pr create\` succeeded
-  1  argument error, wrapper refusal, broken settings file, unreadable body file,git or GitHub read failure, \`gh\` could not be spawned, or an unconfirmed create after a \`Something went wrong\` error
+  1  argument error, wrapper refusal, broken settings file, unreadable body file, git or GitHub read failure, \`gh\` could not be spawned, or an unconfirmed create after a \`Something went wrong\` error
   2  unsupported option or positional argument
   N  same non-zero exit code returned by \`gh pr create\``.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);
