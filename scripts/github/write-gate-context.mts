@@ -3443,7 +3443,7 @@ export async function main(
     if (typeof prBase !== "string" || !prBase) throw new Error(`base_unresolved: PR #${options.pr} in ${options.repo} reports no baseRefName; refusing to dispatch without a base freshness check.`);
     const freshness: Freshness = await checkBaseFreshness({ base: prBase, head: options.headSha, cwd: repoRoot, env, trusted: true });
     // GATE-EXEC-BASE-REFRESH scopes the stale-head refusal to pre_approval_gate (ADR 0326). A draft_gate run continues on base_stale_integrate_first only: after base_fetch_failed or base_head_unresolved the base diff would use a stale local origin/<base>. A review run records any non-current result and continues.
-    const refuses = options.gate === "pre_approval_gate" || (options.gate === "draft_gate" && freshness.error !== "base_stale_integrate_first");
+    const refuses = isLifecycleGate(options.gate) && !(options.gate === "draft_gate" && freshness.error === "base_stale_integrate_first");
     if (refuses && !freshness.ok) {
       // A same-head retry that finds the base advanced must not leave the earlier base_current context or emit plan for emit-fanout-dispatch to consume.
       const key = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || "tmp" };
