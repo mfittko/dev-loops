@@ -14,8 +14,10 @@ export const RECOMMENDATION_CAP = 500;
 // The poster's bound on posted gate comment text; the writer applies it to --inline-reason.
 export const MAX_GATE_COMMENT_TEXT_LENGTH = 2000;
 
+type Json = any; // parsed JSON: a reviewer or ledger finding
+
 // Marks each index of `text` that lies inside a code span or code fence.
-function codeMask(text) {
+function codeMask(text: string) {
   const mask = new Array(text.length).fill(false);
   let i = 0;
   while (i < text.length) {
@@ -42,7 +44,7 @@ const ABBREVIATION_TAIL = /(?:^|[.!?]\s+)\d+$|(?:^|\n)[ \t]*\d+$|(?:^|\s)(?:e\.g
 
 // Indices just after each sentence end: `.`, `!` or `?` outside code, followed
 // by whitespace or the end of the text.
-function sentenceEnds(text) {
+function sentenceEnds(text: string) {
   const mask = codeMask(text);
   const ends = [];
   for (let i = 0; i < text.length; i += 1) {
@@ -62,7 +64,7 @@ function sentenceEnds(text) {
 }
 
 // The first sentence of `text`, or all of it when no sentence end exists. Skips code spans and abbreviations.
-export function firstSentence(text) {
+export function firstSentence(text: string) {
   const [end] = sentenceEnds(text);
   return end === undefined ? text : text.slice(0, end);
 }
@@ -70,7 +72,7 @@ export function firstSentence(text) {
 // Cuts `text` to at most `cap` characters at the last sentence boundary that
 // fits. Never splits a code span or fence. With no sentence boundary inside the
 // cap, cuts at the last whitespace outside code and appends an ellipsis.
-export function cutAtSentence(text, cap) {
+export function cutAtSentence(text: unknown, cap: number) {
   const trimmed = String(text).trim();
   if (trimmed.length <= cap) return { text: trimmed, cut: false };
   const fitting = sentenceEnds(trimmed).filter((end) => end <= cap);
@@ -104,7 +106,7 @@ const FILLER_PATTERNS = [
   /\blet me know\b/i,
 ];
 
-export function lintFillerPhrases(text) {
+export function lintFillerPhrases(text: unknown) {
   const source = String(text);
   const matches = [];
   for (const pattern of FILLER_PATTERNS) {
@@ -116,7 +118,7 @@ export function lintFillerPhrases(text) {
 
 // The one summary normalization fingerprintFinding and isSameDefect share:
 // lowercase, every non-alphanumeric run collapsed to one space, trimmed.
-export function normalizeFindingSummary(summary) {
+export function normalizeFindingSummary(summary: unknown) {
   return String(summary).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
@@ -129,8 +131,8 @@ export function normalizeFindingSummary(summary) {
 //   5. both carry an equal defectKey, or neither carries one and their
 //      normalized summaries are identical. A key on one finding only blocks it.
 // The rule is conservative: a missed merge only costs an extra thread.
-const hasDefectKey = (finding) => typeof finding.defectKey === "string" && finding.defectKey.length > 0;
-export function isSameDefect(a, b) {
+const hasDefectKey = (finding: Json) => typeof finding.defectKey === "string" && finding.defectKey.length > 0;
+export function isSameDefect(a: Json, b: Json) {
   const fileA = resolveFindingFile(a);
   if (!fileA || fileA !== resolveFindingFile(b)) return false;
   const lineA = Number.isInteger(a.line) ? a.line : null;
@@ -150,8 +152,8 @@ export function isSameDefect(a, b) {
 // `mergedFindings` (every member, in input order), so the renderer keeps each
 // member's fingerprint and angle.
 export const MAX_MERGED_MEMBERS = 8;
-export function mergeSameDefectFindings(findings) {
-  const groups = [];
+export function mergeSameDefectFindings(findings: Json[]) {
+  const groups: Json[][] = [];
   for (const finding of findings) {
     // Cap group size so every member marker stays inside the thread-body excerpt the suppression read uses.
     const group = groups.find((members) => members.length < MAX_MERGED_MEMBERS && isSameDefect(members[0], finding));
@@ -178,7 +180,7 @@ export function mergeSameDefectFindings(findings) {
 // inertness: findMarkedComment matches the RAW comment body for a line
 // starting with the marker BEFORE markdown rendering, so a code-span value
 // landing as the first token on its own line must never be able to forge one.
-export function sanitizeCodeSpan(value) {
+export function sanitizeCodeSpan(value: unknown) {
   return String(value)
     .replace(/`/g, "")
     .replace(/\s+/g, " ")
@@ -196,7 +198,7 @@ export function sanitizeCodeSpan(value) {
 // Every neutralization is an HTML entity, never a backslash-escape, so a
 // value's own literal character can never absorb the escape and turn live
 // again. The findings comment and the verdict body share this exact function.
-export function sanitizeInline(value) {
+export function sanitizeInline(value: unknown) {
   return wrapInert(sanitizeCodeSpan(value)
     .replace(/</g, "&lt;")
     // Handle plain `[` (not part of `![`) before the image-form pass below,
@@ -208,7 +210,7 @@ export function sanitizeInline(value) {
 // Callers delete or encode every original backtick first, so a backslash run before a backtick here
 // would escape a wrap delimiter and let the next code span render as live HTML. A summon token counts
 // as a backtick: sanitizeCopilotSummonTokens wraps it later.
-function wrapInert(text) {
+function wrapInert(text: string) {
   return wrapOperatorOwnedPhrases(text).replace(/\\+(?=`|@copilot|\/copilot)/gi, (run) => "&#92;".repeat(run.length));
 }
 
@@ -229,11 +231,11 @@ const CLOSES_WITH_DELIMITER_RE = /(?:`|(?<=^|\W)(?:@copilot|\/copilot[a-z0-9_-]*
 // backslash-escaped opener is literal text in CommonMark, so it never opens one.
 export const BALANCED_CODE_SPAN_RE =/(?<![`\\])(`+)(?!`)(?!\s)([\s\S]*?[^`])\1(?!`)/g;
 
-function neutralizeMarkerDelimiters(text) {
+function neutralizeMarkerDelimiters(text: string) {
   return text.replace(/\s+/g, " ").replace(/<!--/g, "&lt;!--").replace(/-->/g, "--&gt;");
 }
 
-function escapeOutsideCodeSpan(segment) {
+function escapeOutsideCodeSpan(segment: string) {
   return wrapInert(neutralizeMarkerDelimiters(segment)
     .replace(/`/g, "&#96;")
     .replace(/</g, "&lt;")
@@ -241,7 +243,7 @@ function escapeOutsideCodeSpan(segment) {
     .replace(/!\[/g, "!&#91;"));
 }
 
-export function escapeProse(value) {
+export function escapeProse(value: unknown) {
   const text = String(value);
   let out = "";
   let last = 0;
@@ -273,7 +275,7 @@ export function escapeProse(value) {
 // free-text findings-summary/next-action/--findings-file paths below, which
 // render with newlines preserved and no other escaping. The same free text also
 // gets every bare operator-owned phrase wrapped in a code span (ADR 0258).
-export function encodeMachineArtifactMarkerDelimiters(value) {
+export function encodeMachineArtifactMarkerDelimiters(value: string) {
   return wrapOperatorOwnedPhrases(value.replace(/<!--/gu, "&lt;!--").replace(/-->/gu, "--&gt;"));
 }
 // Blockquote-prefix every continuation line (2nd line onward) of a newline-preserving
@@ -284,7 +286,7 @@ export function encodeMachineArtifactMarkerDelimiters(value) {
 // own logical line and match a field regex. Applied AFTER
 // truncation/marker-delimiter-encoding so the blockquote markers themselves never
 // count against the field's length budget or get re-encoded.
-export function blockquoteContinuationLines(value) {
+export function blockquoteContinuationLines(value: string) {
   const lines = String(value).split(/\r?\n/u);
   if (lines.length <= 1) {
     return value;
@@ -292,7 +294,7 @@ export function blockquoteContinuationLines(value) {
   return [lines[0], ...lines.slice(1).map((line) => `> ${line}`)].join("\n");
 }
 // Neutralize every HTML comment delimiter (HTML5 also closes a comment on `--!>`).
-export function hideCommentDelimiters(text) {
+export function hideCommentDelimiters(text: string) {
   return text.replaceAll("-->", "--&gt;").replaceAll("--!>", "--!&gt;").replaceAll("<!--", "&lt;!--");
 }
 
@@ -301,7 +303,7 @@ export function hideCommentDelimiters(text) {
 // ---------------------------------------------------------------------------
 
 // Label for an act finding whose remedy is evidence, not a file change; shared by every finding renderer (GATE-COMMENT-SINGLE-SURFACE).
-export function renderEvidenceOnlyLabel({ judgeDisposition, remedyKind }) {
+export function renderEvidenceOnlyLabel({ judgeDisposition, remedyKind }: Json) {
   return judgeDisposition === "act" && remedyKind === "evidence_only"
     ? " (evidence only, no file change; its criterion stays unproven until the evidence lands)"
     : "";
@@ -310,7 +312,7 @@ export function renderEvidenceOnlyLabel({ judgeDisposition, remedyKind }) {
 // The defer target and judge reason that follow a rendered disposition: ` (follow-up N) - <reason>` (no `#`: the issue-id guard refuses a bare id in a posted body).
 // The reason loses every `judge:` token, so the last ` judge: <word>` on a line stays the genuine disposition
 // (the inline-header parser reads the greedy last match; the legacy suffix parser never matches a detail-bearing line).
-export function renderJudgeDetail({ judgeReason, followUpIssueNumber }) {
+export function renderJudgeDetail({ judgeReason, followUpIssueNumber }: Json) {
   const target = Number.isInteger(followUpIssueNumber) && followUpIssueNumber > 0 ? ` (follow-up ${followUpIssueNumber})` : "";
   const reason = typeof judgeReason === "string" && judgeReason.trim().length > 0
     ? ` - ${escapeProse(neutralizeBareIssuePrIds(judgeReason)).replace(/judge:/gi, "judge -")}`
@@ -329,7 +331,7 @@ export function renderJudgeDetail({ judgeReason, followUpIssueNumber }) {
 // sanitizeInline. normalizeSeverity alone does not neutralize hostile
 // characters, so it is applied in addition to, never instead of,
 // sanitizeInline.
-export function renderFindingLine({ severity, angle, summary, judgeDisposition, judgeReason, followUpIssueNumber, remedyKind }) {
+export function renderFindingLine({ severity, angle, summary, judgeDisposition, judgeReason, followUpIssueNumber, remedyKind }: Json) {
   const safeSeverity = sanitizeInline(normalizeSeverity(severity));
   const judgeSuffix = typeof judgeDisposition === "string" && judgeDisposition.trim().length > 0
     ? ` — judge: ${sanitizeInline(judgeDisposition)}${renderJudgeDetail({ judgeReason, followUpIssueNumber })}${renderEvidenceOnlyLabel({ judgeDisposition, remedyKind })}`
@@ -338,7 +340,7 @@ export function renderFindingLine({ severity, angle, summary, judgeDisposition, 
 }
 
 // The severity dot: the label of a human-mode text and the collapsed block both use it. An unknown severity has none.
-export const SEVERITY_EMOJI = Object.freeze({
+export const SEVERITY_EMOJI: Readonly<Record<string, string>> = Object.freeze({
   high: "🔴",
   medium: "🟠",
   low: "🟡",
@@ -346,14 +348,14 @@ export const SEVERITY_EMOJI = Object.freeze({
   question: "🔵",
 });
 
-const HUMAN_LEADS = { high: "High (blocking):", medium: "Medium:", low: "Low:", nit: "Nit:", question: "Question:" };
+const HUMAN_LEADS: Record<string, string> = { high: "High (blocking):", medium: "Medium:", low: "Low:", nit: "Nit:", question: "Question:" };
 
 // The label a human-mode text opens with: the severity dot and the bold severity word, or null for a severity with no lead.
-export const humanLeadLabel = (severity) => (Object.hasOwn(HUMAN_LEADS, severity) ? `${SEVERITY_EMOJI[severity]} **${HUMAN_LEADS[severity]}**` : null);
-export const stripHumanLead = (summary) => String(summary).replace(/^\s*(?:blocking|suggestion|nit|question):\s*/iu, "");
+export const humanLeadLabel = (severity: Json) => (Object.hasOwn(HUMAN_LEADS, severity) ? `${SEVERITY_EMOJI[severity]} **${HUMAN_LEADS[severity]}**` : null);
+export const stripHumanLead = (summary: unknown) => String(summary).replace(/^\s*(?:blocking|suggestion|nit|question):\s*/iu, "");
 
 // Prose of one human-mode sentence: the text cut at its cap (a cut remainder stays in the ledger), ended with a full stop and prose-escaped.
-export const humanSentence = (text, cap) => {
+export const humanSentence = (text: unknown, cap: number) => {
   const cut = cutAtSentence(String(text).replace(/\s+/g, " "), cap).text;
   return escapeProse(/[.!?…]$/u.test(cut) ? cut : `${cut}.`);
 };
@@ -364,7 +366,7 @@ export const humanSentence = (text, cap) => {
 // thread from disposition and the unresolved-thread gate check.
 const MARKER_FIELD_MAX_CHARS = 40;
 
-function slugForMarker(value) {
+function slugForMarker(value: unknown) {
   const slug = String(value).trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
   const bounded = slug.length > MARKER_FIELD_MAX_CHARS ? slug.slice(0, MARKER_FIELD_MAX_CHARS) : slug;
   return bounded.length > 0 ? bounded : "unknown";
@@ -374,7 +376,7 @@ function slugForMarker(value) {
 // comment target) only when the judge disposed its cluster `defer`. Severity
 // and round never decide: the medium fix window is a judge input. An
 // unjudged finding, or any other judge disposition, is never deferred here.
-export function isDeferredAtRound(judgeDisposition) {
+export function isDeferredAtRound(judgeDisposition: unknown) {
   return judgeDisposition === "defer";
 }
 
@@ -425,7 +427,7 @@ export function buildFindingMarker({ fp, severity, angle, round, operatorVisible
 // cross-severity re-raise of the same underlying finding must still dedupe).
 // files[0] is trimmed here too (readGateFindingsLedger also normalizes it)
 // for any other caller of this function.
-export function fingerprintFinding(finding) {
+export function fingerprintFinding(finding: Json) {
   const filePath = Array.isArray(finding.files) && finding.files.length > 0 ? String(finding.files[0]).trim() : "";
   const normalizedSummary = normalizeFindingSummary(finding.summary);
   return createHash("sha256").update(`${filePath}|${normalizedSummary}`).digest("hex").slice(0, 16);

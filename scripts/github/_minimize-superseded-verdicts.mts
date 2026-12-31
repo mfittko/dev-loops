@@ -17,6 +17,15 @@
  */
 
 import { parseReviewHeaderMarker } from "./_finding-markers.mts";
+import type { runChild as defaultRunChild } from "../_cli-primitives.mts";
+
+type Json = any; // parsed JSON: a GraphQL response or review node
+type Target = { owner: string; name: string; pr: number };
+type Io = {
+  env: NodeJS.ProcessEnv;
+  runChild?: typeof defaultRunChild;
+  ghGraphqlImpl?: (query: string, variables: Record<string, unknown>, env: NodeJS.ProcessEnv, runChild?: typeof defaultRunChild) => Promise<Json>;
+};
 
 // The round-bearing marker `renderGateReviewCommentBody` embeds, and the visible
 // header a bare (round-less) verdict post carries. Either identifies a gate
@@ -33,10 +42,8 @@ export const DEFAULT_MAX_SUPERSEDED_MINIMIZE = 50;
  * Identify a review body as a gate verdict and extract its gate + reviewed head.
  * Prefers the machine marker; falls back to the visible header so a round-less
  * bare verdict post is still recognized.
- * @param {string} body
- * @returns {{ gate: string, headSha: string } | null}
  */
-export function parseGateReviewHeadAndGate(body) {
+export function parseGateReviewHeadAndGate(body: unknown) {
   if (typeof body !== "string" || body.length === 0) {
     return null;
   }
@@ -55,7 +62,7 @@ export function parseGateReviewHeadAndGate(body) {
 // Two head SHAs name the same head when one is a prefix of the other. Marker
 // heads are full SHAs, so this is exact in practice; the prefix tolerance only
 // guards a caller that passed an abbreviated current head.
-function sameHead(a, b) {
+function sameHead(a: unknown, b: unknown) {
   if (typeof a !== "string" || typeof b !== "string" || a.length === 0 || b.length === 0) {
     return false;
   }
@@ -67,15 +74,8 @@ function sameHead(a, b) {
  * than the current one, not already minimized. The just-posted current-head
  * verdict is excluded by the head check, and the OTHER gate's verdicts by the
  * gate check.
- *
- * @param {object} params
- * @param {Array<{ id: string, isMinimized: boolean, viewerDidAuthor: boolean, body: string }>} params.reviews
- * @param {string} params.gate - "draft_gate" | "pre_approval_gate"
- * @param {string} params.currentHeadSha
- * @param {number} [params.max]
- * @returns {{ ids: string[], overflow: number }}
  */
-export function selectSupersededGateReviewIds({ reviews, gate, currentHeadSha, max = DEFAULT_MAX_SUPERSEDED_MINIMIZE }) {
+export function selectSupersededGateReviewIds({ reviews, gate, currentHeadSha, max = DEFAULT_MAX_SUPERSEDED_MINIMIZE }: { reviews: Json; gate: string; currentHeadSha: string; max?: number }) {
   if (!Array.isArray(reviews) || typeof gate !== "string" || typeof currentHeadSha !== "string" || currentHeadSha.length === 0) {
     return { ids: [], overflow: 0 };
   }
@@ -101,30 +101,24 @@ export function selectSupersededGateReviewIds({ reviews, gate, currentHeadSha, m
 const LIST_REVIEWS_QUERY = `query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name){pullRequest(number:$pr){reviews(first:100){nodes{id isMinimized viewerDidAuthor body}}}}}`;
 const MINIMIZE_MUTATION = `mutation($id:ID!){minimizeComment(input:{subjectId:$id,classifier:OUTDATED}){minimizedComment{isMinimized}}}`;
 
-async function defaultListReviews({ owner, name, pr }, { env, runChild, ghGraphqlImpl }) {
-  const payload = await ghGraphqlImpl(LIST_REVIEWS_QUERY, { owner, name, pr }, env, runChild);
+async function defaultListReviews({ owner, name, pr }: Target, { env, runChild, ghGraphqlImpl }: Io): Promise<Json[]> {
+  // cast: the poster passes ghGraphqlImpl; without it the call throws and the sweep returns its warning.
+  const payload = await ghGraphqlImpl!(LIST_REVIEWS_QUERY, { owner, name, pr }, env, runChild);
   const nodes = payload?.data?.repository?.pullRequest?.reviews?.nodes;
   return Array.isArray(nodes) ? nodes : [];
 }
 
-async function defaultMinimize(id, { env, runChild, ghGraphqlImpl }) {
-  await ghGraphqlImpl(MINIMIZE_MUTATION, { id }, env, runChild);
+async function defaultMinimize(id: string, { env, runChild, ghGraphqlImpl }: Io) {
+  // cast: same as in defaultListReviews.
+  await ghGraphqlImpl!(MINIMIZE_MUTATION, { id }, env, runChild);
 }
 
 /**
  * Fold the same gate's prior-head verdict reviews as OUTDATED. Best-effort and
  * fail-open: returns `{ ok, minimized, overflow, warning }` and never throws.
- *
- * @param {object} target
- * @param {string} target.owner
- * @param {string} target.name
- * @param {number} target.pr
- * @param {string} target.gate
- * @param {string} target.currentHeadSha
- * @param {object} [deps]
  */
 export async function minimizeSupersededGateReviews(
-  { owner, name, pr, gate, currentHeadSha },
+  { owner, name, pr, gate, currentHeadSha }: Target & { gate: string; currentHeadSha: string },
   {
     env = process.env,
     runChild,
@@ -132,7 +126,7 @@ export async function minimizeSupersededGateReviews(
     listReviewsImpl = defaultListReviews,
     minimizeImpl = defaultMinimize,
     max = DEFAULT_MAX_SUPERSEDED_MINIMIZE,
-  } = {},
+  }: Partial<Io> & { listReviewsImpl?: typeof defaultListReviews; minimizeImpl?: typeof defaultMinimize; max?: number } = {},
 ) {
   // Only the two persisted gates stack verdicts across heads; `review` posts no
   // head-keyed summary that supersedes, so it is a no-op here.
