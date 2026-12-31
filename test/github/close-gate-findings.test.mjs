@@ -2865,6 +2865,7 @@ test("the fixed-act close records a dispositionFailure for a thread with no vali
 const SECOND_ACT = { severity: "worth-fixing-now", angle: "correctness", summary: "missing lock on write" };
 const INLINE_ACTS = [FIXED_ACT_FINDING, SECOND_ACT];
 const ACT_THREADS = INLINE_ACTS.map((f, i) => ({ id: `THREAD_${i}`, commentId: 6004 + i, finding: f }));
+const UNLEDGERED_THREAD = { ...ACT_THREADS[0], member: { ...SECOND_ACT, summary: "no earlier ledger holds this" } };
 const addressed = (i, evidence = `checked thread ${i} at the head`) => ({ id: `THREAD_${i}`, status: "addressed", evidence });
 const inlineVerdict = (head, { gate = "pre_approval_gate", mode = "inline_single_agent", verdict = "clean", at = "2026-09-20T00:00:00Z", association = "MEMBER", login = "maintainer" } = {}) => ({
   id: Date.parse(at), updated_at: at, author_association: association, user: { login, type: "User" },
@@ -2986,6 +2987,9 @@ for (const [name, options] of [
   ["only a base merge follows the act head", { history: ["merge"] }],
   ["the ledger verdict is not clean", { rounds: [{ verdict: "findings_present", priorItems: [{ ...addressed(0), status: "not_addressed" }] }] }],
   ["a finding marker of the thread is malformed", { threads: [{ ...ACT_THREADS[0], extra: "<!-- dev-loops:finding abc123 broken -->" }] }],
+  ["no earlier ledger holds a second finding of the recorded thread", { threads: [UNLEDGERED_THREAD] }],
+  // Without a record, only the earlier-ledger check keeps this thread out of the report.
+  ["no earlier ledger holds a second finding of the unrecorded thread", { threads: [UNLEDGERED_THREAD], rounds: [{}] }],
 ]) {
   test(`inline round: a recorded or reported thread stays open with no failure when ${name}`, async () => {
     const [result] = await inlineCase(options);
