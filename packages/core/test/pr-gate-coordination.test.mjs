@@ -4769,6 +4769,7 @@ test("issue 3473: internal_only waits for pending or missing required CI before 
 
 const NO_CI_TEXT = /report blocked and ask the operator/i;
 const noCiEvaluate = (overrides) => evaluatePrGateCoordination({
+  repo: "o/r",
   pr: 4808,
   currentHeadSha: "abc123456789",
   prDraft: false,
