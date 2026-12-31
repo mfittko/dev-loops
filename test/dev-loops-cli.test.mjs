@@ -350,6 +350,20 @@ test("CLI rejects unknown inspect actions with the inspect usage line", async ()
   assert.match(stderr.read(), /Unknown subcommand 'launch' for 'inspect'/);
 });
 
+test("CLI answers an old loop validation-record call with the unknown-subcommand message that names the help", async () => {
+  const stderr = createBufferStream();
+
+  const exitCode = await runCli({
+    argv: ["loop", "validation-record"],
+    runtime: createInspectRuntime({}),
+    stdout: createBufferStream().stream,
+    stderr: stderr.stream,
+  });
+
+  assert.equal(exitCode, 1);
+  assert.match(stderr.read(), /Unknown subcommand 'validation-record' for 'loop'\..* Run 'dev-loops loop --help' for usage\./);
+});
+
 test("inspect category help lists both routed subcommands and lifecycle actions", async () => {
   const stdout = createBufferStream();
   const stderr = createBufferStream();
