@@ -7,6 +7,7 @@ import {
   TARGET_REPO_SLUG,
   trimToNull,
   normalizeGitHubRepoSlug,
+  isCleanRepoSlug,
   isMergeCapableCommand,
   isGhPrReadyCommand,
   extractPrNumberFromGhPrReady,
@@ -561,9 +562,22 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
         }
 
         const prNumber = extractPrNumberFromGhPrReady(event.command);
-        const refusal = readyTargetRefusal(prNumber, repoContext.repoSlug);
+        const refusal = readyTargetRefusal(prNumber);
         if (refusal !== null) {
           return { result: { output: refusal, exitCode: 1, cancelled: false, truncated: false } };
+        }
+
+        // The repo slug reaches a `bash -lc` interpolation: fail closed unless it is a clean `owner/name`.
+        // A null slug renders as the inert word "null".
+        if (repoContext.repoSlug && !isCleanRepoSlug(repoContext.repoSlug)) {
+          return {
+            result: {
+              output: 'gh pr ready blocked: resolved repo identity is not a valid owner/name — refusing to run the draft-gate check.',
+              exitCode: 1,
+              cancelled: false,
+              truncated: false,
+            },
+          };
         }
 
         // Run draft-gate evidence check

@@ -4,7 +4,7 @@
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { commandContainsGhApiMerge, commandContainsGhPrMerge, explicitRepoProvenForeign, deriveInManagedRepo, isCleanRepoSlug, extractRepoFlagFromGhPrMergeAnywhere, trimToNull, waitUntilProbeCommands } from '@dev-loops/core/loop/bash-command-classify';
+import { commandContainsGhApiMerge, commandContainsGhPrMerge, explicitRepoProvenForeign, deriveInManagedRepo,extractRepoFlagFromGhPrMergeAnywhere, trimToNull, waitUntilProbeCommands } from '@dev-loops/core/loop/bash-command-classify';
 import { withHookMarker } from '@dev-loops/core/loop/bash-gate-decisions';
 
 export type PiDenial = { block: true; reason: string };
@@ -78,16 +78,16 @@ export function normalizeMaxSubagentDepth(value: unknown): number | undefined {
   return typeof depth === 'number' && Number.isInteger(depth) && depth >= 0 ? depth : undefined;
 }
 
-export function subagentDepthRefusal(configuredDepth: number | undefined, configPath: string): string | undefined {
+export function subagentDepthRefusal(configuredDepth: number | undefined, configPath: string, depthEnv: string): string | undefined {
   const depth = configuredDepth ?? DEFAULT_SUBAGENT_MAX_DEPTH;
   if (depth >= GATE_MIN_SUBAGENT_DEPTH) return undefined;
   const ceiling = configuredDepth === undefined
     ? `The hook could not verify the configured ceiling and is using fallback ceiling ${depth}.`
     : `The hook found a configured ceiling ${depth}.`;
   return `GATE-EXEC-GATE-COORDINATOR: dev-loop requires subagent nesting depth ${GATE_MIN_SUBAGENT_DEPTH}. ${ceiling} `
-    + `Set PI_SUBAGENT_MAX_DEPTH=${GATE_MIN_SUBAGENT_DEPTH} and restart Pi. `
+    + `Set ${depthEnv}=${GATE_MIN_SUBAGENT_DEPTH} and restart Pi. `
     + `Alternatively, set maxSubagentDepth to ${GATE_MIN_SUBAGENT_DEPTH} in ${configPath} and restart Pi. `
-    + `The file option works only if the active loader accepts the file and no PI_SUBAGENT_MAX_DEPTH override takes precedence.`;
+    + `The file option works only if the active loader accepts the file and no ${depthEnv} override takes precedence.`;
 }
 
 // pi-subagents 0.90.0 and earlier only: they strip literal "null" from direct tool parameters and options.
@@ -163,14 +163,9 @@ export function passesThrough(explicitRepo: string | null | undefined, repo: { i
   return !deriveInManagedRepo({ inManagedContext: repo.inManagedContext, managedRepoSlug, repoSlug: repo.repoSlug });
 }
 
-/**
- * Refuses a `gh pr ready` whose target cannot go into the gate command, else null. The repository reaches a
- * `bash -lc` interpolation, so a value that is no clean `owner/name` fails closed; null renders as the inert word "null".
- */
-export function readyTargetRefusal(prNumber: number | null, repoSlug: string | null): string | null {
-  if (prNumber === null) return 'gh pr ready blocked: could not determine PR number from command. Include the PR number explicitly.';
-  if (repoSlug && !isCleanRepoSlug(repoSlug)) return 'gh pr ready blocked: resolved repo identity is not a valid owner/name — refusing to run the draft-gate check.';
-  return null;
+/** Refuses a `gh pr ready` without a readable PR number, else null. */
+export function readyTargetRefusal(prNumber: number | null): string | null {
+  return prNumber === null ? 'gh pr ready blocked: could not determine PR number from command. Include the PR number explicitly.' : null;
 }
 
 export function readyGateRefusal(stderr: string | undefined, prNumber: number): string {

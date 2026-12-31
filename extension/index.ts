@@ -83,7 +83,7 @@ async function devLoopDepthRefusal(pi: ExtensionAPI): Promise<string | undefined
   // reads the live config file; a Pi restart is still needed for pi-subagents to load it.
   const configuredDepth = normalizeMaxSubagentDepth(process.env.PI_SUBAGENT_MAX_DEPTH)
     ?? await readConfiguredSubagentDepth(pi);
-  return subagentDepthRefusal(configuredDepth, configPath);
+  return subagentDepthRefusal(configuredDepth, configPath, 'PI_SUBAGENT_MAX_DEPTH');
 }
 
 // `syncPackagedAgents` remaps the harness-neutral `tools:` frontmatter to Pi
