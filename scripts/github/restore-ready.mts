@@ -25,8 +25,8 @@ Required:
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success — PR is marked ready again
-  1  Argument error, gh failure, or a ready-for-review.mjs guard refused
-  2  Invalid --jq filter
+  1  Argument error, config load failure, gh or git failure, or a ready-for-review.mjs guard refused
+  2  Wrong --jq or --fields selector
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);
 

@@ -34,7 +34,7 @@ ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success (including disabled no-op offer)
   1  Argument error or gh failure
-  2  Invalid --jq filter`.trim();
+  2  Wrong --jq or --fields selector`.trim();
 
 const parseError = (message: string) => buildParseError(USAGE)(message);
 

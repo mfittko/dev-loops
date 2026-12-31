@@ -158,7 +158,6 @@ const DIFFERENCES = {
   ...Object.fromEntries([
     ["resolve-tracker-local-spec", ["--help"], (help) => help],
     ["detect-linked-issue-pr", ["--help"], (help) => help],
-    ["convert-to-draft", ["--help"], (help) => help],
     ["manage-sub-issues", ["--help", "list --help", "add --help", "reorder --help", "verify --help"],
       (help) => help.replace('gh/runtime failures:\n    { "ok": false, "error": "..." }', 'gh/runtime failures:\n    { "ok": false, "error": "...", "recovery"?: "..." }')],
   ].flatMap(([script, calls, runtime]) => calls.map((args) => [`scripts/github/${script}.mjs ${args}`, {
@@ -173,7 +172,20 @@ const DIFFERENCES = {
 // Withdraw writes the suppression marker before the removal and deletes it when nothing was withdrawn.
 // A withdrawal failure of the request command names the next command in "recovery".
 // The hand-back usage names the recovery of an unknown option.
+// The exit-code lines of the view and handoff commands name each cause.
+const SELECTOR = "Wrong --jq or --fields selector";
+const selectorExit = (help) => help.replace("2  Invalid --jq filter", `2  ${SELECTOR}`);
 const HELP_CHANGES = {
+  "scripts/github/view-pr.mjs": selectorExit,
+  "scripts/github/view-issue.mjs": selectorExit,
+  "scripts/github/list-issues.mjs": selectorExit,
+  "scripts/github/create-label.mjs": selectorExit,
+  "scripts/github/offer-human-handoff.mjs": selectorExit,
+  // The record also names a `usage` key that an argument error does not print.
+  "scripts/github/convert-to-draft.mjs": (help) => selectorExit(help).replace('"error": "...", "usage": "..."', '"error": "...", "recovery"?: "...", "hint"?: "..."'),
+  "scripts/github/edit-comment.mjs": (help) => selectorExit(help).replace("1  Argument error or gh failure", "1  Argument error, unreadable body file, refused body (empty, `null`, issue/PR id or operator-owned line) or gh failure"),
+  "scripts/github/restore-ready.mjs": (help) => selectorExit(help).replace("Argument error, gh failure, or", "Argument error, config load failure, gh or git failure, or"),
+  "scripts/github/resolve-handoff-candidates.mjs": (help) => selectorExit(help).replace("1  Argument error", "1  Argument error or a failed operation"),
   "scripts/loop/validate-coordinator-handback.mjs": (help) => help.replace("or {ok:false, error} for a usage error", "or {ok:false, error[, recovery on an unknown option or argument]} for a usage error"),
   "scripts/loop/info.mjs": (help) => help.replace("(--jq/--silent only apply together with --json; the default text output is unaffected.)", "(A valid filter and --silent change only the --json output. A wrong --jq or --fields exits 2 with or without --json.)"),
   "scripts/github/probe-copilot-review.mjs": (help) => help.replace("\n  3  Comment trust", "\n  2  Invalid --jq filter\n  3  Comment trust"),

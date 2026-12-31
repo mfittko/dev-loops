@@ -28,7 +28,7 @@ ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success (created or already exists)
   1  Argument error, label allowlist refusal, config load failure or gh failure
-  2  Invalid --jq filter`.trim();
+  2  Wrong --jq or --fields selector`.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);
 
 interface Label {

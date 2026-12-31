@@ -45,8 +45,8 @@ Output (stdout, JSON):
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success (including disabled no-op and fail-soft per-source skips)
-  1  Argument error
-  2  Invalid --jq filter`.trim();
+  1  Argument error or a failed operation
+  2  Wrong --jq or --fields selector`.trim();
 
 const parseError = (message: string) => buildParseError(USAGE)(message);
 
