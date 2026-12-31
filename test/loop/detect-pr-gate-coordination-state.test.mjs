@@ -4834,7 +4834,9 @@ test("4832: two linked issues keep the decision open", async () => {
   const fixture = await pendingFixture();
   try {
     const envExtra = { linkedIssueBody: OTHER_ISSUE_BODY, laterIssueBody: OTHER_ISSUE_BODY, prBody: editNonGoals(FIXTURE_PR_BODY) };
-    assertAsksOperator(await fixture.detect({}, envExtra));
+    const result = await fixture.detect({}, envExtra);
+    assertAsksOperator(result);
+    assert.ok(result.reason.includes("operator: answer the decision"), result.reason);
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 

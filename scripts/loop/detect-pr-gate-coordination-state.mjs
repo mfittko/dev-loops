@@ -480,7 +480,7 @@ export function resolveLinkedIssuesFromPr(prData) {
   return slice?.keyword === "Refs" ? dedupe([slice.issue]) : [];
 }
 
-// The digests the spec sources have now: the single linked issue body and the PR description, each when it holds a formal spec. A round may have used either, so a pending human decision is answered only when its digest differs from both. Empty when the issue was not read or several are linked, so it stays open.
+// The digests the spec sources have now: the single linked issue body and the PR description, the issue when it holds a formal spec, the description when it holds a formal or scope-only spec. A round may have used either, so a pending human decision is answered only when its digest differs from both. Empty when the issue was not read or several are linked, so it stays open.
 function currentSpecDigests(prData, issueBodies) {
   const linked = resolveLinkedIssuesFromPr(prData);
   if (linked.length > 1 || linked.some((n) => !issueBodies.has(n))) return [];
@@ -1542,7 +1542,7 @@ export function declineClosedActFps(context, logs, items) {
  * Draft rules (ADR 0288):
  * Null when the head has no live ledger with an open act item, past the ceiling (cap > 0 and round > cap + 2) unless `operatorCleared` (then `{ operatorCleared: true }`, which routes the fixer with `--operator-focus-file`), and when every open item is a nit outside draft round 1.
  * At every round up to the ceiling an all-PR-body list is `{ bodyOnly: true }`: its exit is the body-only converged post (GATE-EXEC-NO-DEAD-END, ADR 0332).
- * An all-PR-body list beside a pending human decision is not `bodyOnly`: its `blockers` are `pending_human_decision`, and it is null past the ceiling or once the spec digest changed.
+ * An all-PR-body list beside a pending human decision is not `bodyOnly`: its `blockers` are `pending_human_decision`, and it is null past the ceiling or once neither the linked issue nor the PR description yields the recorded spec digest.
  * On either gate, a list whose every decidable act item is closed (deferred, rejected or declined) beside a pending human decision carries the same blockers, with `openActCount` the number of pending items, under the same two null conditions.
  * A head with no live ledger that is a base-only merge of the reviewed head carries that list as `carriedToHead` at every round up to the ceiling (ADR 0294, ADR 0332 decision 4).
  * Past the cap round, with `operatorCleared`, a head that follows the reviewed head by merges only (a conflicted merge included, `isBaseMergeRound`) carries the decided list the same way, as `{ carriedToHead, operatorCleared: true }`.
