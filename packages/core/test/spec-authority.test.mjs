@@ -1037,6 +1037,14 @@ describe("resolveAffectedCriteria (AC7, issue 2008)", () => {
       ["src/**.mjs", "src/a/b.mjs", true],
       ["src/*/**", "src/a/b.mjs", true],
       ["src\\*.mjs", "src/a.mjs", true],
+      ["src\\*.mjs", "src\\a.mjs", false],
+      ["src\\a.mjs", "src\\a.mjs", false],
+      ["src\\a.mjs", "src/a.mjs", true],
+      ["src\\x/**", "src\\x/a.mjs", false],
+      ["src\\x/**", "src/x/a.mjs", true],
+      ["src/a**", "src/a/b.mjs", true],
+      ["src/d**/*", "src/d", true],
+      ["src/***.mjs", "src/a/b.mjs", true],
     ];
     const answers = table.map(([glob, changedPath]) => [glob, changedPath, resolveAffectedCriteria({ changedPaths: [changedPath], criterionCoverage: { "ac:0": [glob] } }).affectedCriteria.length === 1]);
     assert.deepEqual(answers, table);
