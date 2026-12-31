@@ -308,6 +308,11 @@ async function runTypedMergeSteps(
     if (main.resolved && fastForward?.status === 'not_on_main' && fastForward.diagnostic) {
       notifyNotOnMain(ctx, fastForward.diagnostic.message);
     }
+    // A step can finish and still leave work to the operator (a deferral follow-up without a release issue).
+    const manual = (results.deferralFollowUp as { ok?: boolean; recovery?: string | null } | undefined);
+    if (manual?.ok !== false && manual?.recovery) {
+      notify(ctx, `Post-merge deferred findings of PR #${merge.pr} need a manual step: ${manual.recovery}`, 'warning');
+    }
     if (unfinished.length === 0) {
       notify(ctx, `Post-merge steps completed for PR #${merge.pr}`, 'info');
       return;

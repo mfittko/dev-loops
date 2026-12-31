@@ -156,6 +156,14 @@ test.each([
   assert.ok(message.includes(text) && message.includes("gh pr merge 5"), message);
 });
 
+test("a finished deferral step that needs a manual step shows it", async () => {
+  fakePr(MERGED);
+  const { steps } = recordingSteps();
+  const session = typedHook({ postMergeSteps: { ...steps, deferralFollowUp: async () => ({ ok: true, recovery: "post the bullets by hand" }) } });
+  await typedMerge(session);
+  assert.ok(session.notes.some(([level, message]) => level === "warning" && message.includes("post the bullets by hand")));
+});
+
 test("a typed merge without a PR number names the recovery", async () => {
   const session = typedHook();
   await session.hook.onUserBash({ command: "gh pr merge --squash", cwd: managed }, session.ctx);
