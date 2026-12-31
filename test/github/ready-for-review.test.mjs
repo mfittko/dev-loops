@@ -22,7 +22,9 @@ function passingCommentDiscipline() {
   return { ok: true, outcome: "pass", findings: [], reasons: [] };
 }
 
-import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY, describeUnresolvedGateThreadReasons, fetchCiStatus, normalizeCheckBucket, parseReadyForReviewCliArgs, readyForReview } from "../../scripts/github/ready-for-review.mts";
+import { describeUnresolvedGateThreadReasons, fetchCiStatus, normalizeCheckBucket } from "../../scripts/github/_ready-checks.mts";
+import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY } from "../../scripts/github/_ready-recoveries.mts";
+import { parseReadyForReviewCliArgs, readyForReview } from "../../scripts/github/ready-for-review.mts";
 import { formatCliError } from "../../scripts/_core-helpers.mts";
 import { verifyPolicyChangeApproval as realVerifyPolicyChangeApproval } from "../../scripts/github/_policy-change-approval.mts";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";

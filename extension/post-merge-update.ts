@@ -556,7 +556,7 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
 
           if (gateResult.code !== 0) {
             const stderr = `${gateResult.stderr ?? ''}`.trim();
-            let message = `gh pr ready blocked: no visible clean draft_gate checkpoint verdict comment found for PR #${prNumber}.`;
+            let message = `gh pr ready blocked: the readiness checks did not pass for PR #${prNumber}. Run \`dev-loops-run --repo-root <checkout> scripts/loop/pre-pr-ready-gate.mjs --repo <owner/name> --pr ${prNumber}\` to print the refusal.`;
             try {
               const parsed = JSON.parse(stderr);
               if (parsed.error) {
