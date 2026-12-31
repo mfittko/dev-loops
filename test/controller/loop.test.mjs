@@ -286,12 +286,12 @@ test("shutdown stops the coordinators or waits for them, and starts nothing more
     assert.deepEqual(await loop.pass(), [], choice);
     assert.equal(reads.length, 1, choice);
   }
-  // An end that the store cannot record does not reject the shutdown.
+  // An end that the store cannot record rejects the shutdown with its error.
   const broken = checkout();
   manage(broken.store, PR);
   const failing = loopOn(broken, { mode: "sleep", store: { ...broken.store, endRun: down } });
   await failing.loop.pass();
-  await failing.loop.shutdown("stop");
+  await assert.rejects(failing.loop.shutdown("stop"), { message: "GitHub is down" });
   // A shutdown that arrives during the state read starts nothing.
   const site = checkout();
   manage(site.store, PR);
