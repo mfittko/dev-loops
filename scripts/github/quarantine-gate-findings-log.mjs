@@ -205,7 +205,7 @@ export async function main(argv = process.argv.slice(2)) {
   try {
     process.exitCode = emitResult(await quarantineGateFindingsLog(options), {});
   } catch (error) {
-    process.stderr.write(`${JSON.stringify({ ok: false, code: error?.code, error: error instanceof Error ? error.message : String(error), recovery: error?.recovery })}\n`);
+    process.stderr.write(`${JSON.stringify({ ok: false, code: error?.code, error: error instanceof Error ? error.message : String(error), ...(typeof error?.recovery === "string" ? { recovery: error.recovery } : {}) })}\n`);
     process.exitCode = 1;
   }
 }

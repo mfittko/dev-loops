@@ -508,7 +508,7 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
     } catch (err) {
       if (err && err.code === "ENOENT") {
         // A matching quarantine audit means the log was moved on purpose: record the fresh fallback
-        // plan (GATE-EXEC-FINDINGS-LOG-QUARANTINE). An unaudited missing log stays an operational failure.
+        // plan (GATE-EXEC-FINDINGS-LOG-QUARANTINE).
         if (await isQuarantinedHead({ repo: options.repo, pr: options.pr, gate: options.gate, tmpRoot: path.resolve(repoRoot, tmpRootForLog), prevHead: options.prevHead })) {
           throw Object.assign(
             new Error(`prior gate findings-log at ${logPath} was quarantined — nothing to carry forward (fail-closed)`),
