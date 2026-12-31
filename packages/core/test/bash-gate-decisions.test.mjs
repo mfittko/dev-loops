@@ -44,7 +44,7 @@ const PUSH_REASON = "git push blocked: a subagent does not run a force push, a d
 const MAIN_PUSH_REASON = "git push blocked (MAIN-AGENT-ORCHESTRATOR-PUSH): a main agent push never bypasses the default-branch guard, so drop `DEVLOOPS_ALLOW_MAIN=`, `--no-verify` and any `core.hooksPath` override. Push a release tag with `git push origin v<version>`. The operator runs the push of a rewritten lane branch.";
 const MAIN_PUSH_STOP = "stop: escalate; MAIN-AGENT-ORCHESTRATOR-PUSH; authority: a main agent push never bypasses the default-branch guard, and the operator runs the push of a rewritten lane branch.";
 const REQUEST_HELPER_REASON = "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY: ad-hoc review requests are blocked. Request Copilot via scripts/github/request-copilot-review.mjs. The orchestrator requests a human reviewer via `dev-loops-run cli/index.mjs gate offer-human-handoff --request-review <login> --repo <owner/name> --pr <n>` after operator confirmation. Do not write requested_reviewers or post a literal /copilot comment.";
-const API_MERGE_REASON = "gh api merge blocked: a merge runs only through `scripts/github/merge-pr.mjs`, which the orchestrator runs. The `pulls/<n>/merge` and `merges` endpoints and the `mergePullRequest`, `enablePullRequestAutoMerge`, `enqueuePullRequest` and `mergeBranch` mutations bypass its preconditions (RAW-GH-PR-MERGE-BYPASS).";
+const API_MERGE_REASON = "gh api merge blocked: a merge runs only through `dev-loops-run --repo-root <checkout> scripts/github/merge-pr.mjs`, which the orchestrator runs. The `pulls/<n>/merge` and `merges` endpoints and the `mergePullRequest`, `enablePullRequestAutoMerge`, `enqueuePullRequest` and `mergeBranch` mutations bypass its preconditions (RAW-GH-PR-MERGE-BYPASS).";
 
 /**
  * One triggering fixture per registered rule, in EVALUATION ORDER — one entry per reason VARIANT, so
@@ -137,7 +137,7 @@ const RULE_FIXTURES = [
   {
     id: "OPS-DRAFT-FIRST-PR",
     facts: { ...BASE, command: "gh pr create --fill" },
-    reason: "gh pr create blocked: open PRs via the canonical wrapper `node scripts/github/create-pr.mjs` (a.k.a. `dev-loops-run cli/index.mjs pr create`), which always creates a draft and self-assigns. Raw `gh pr create` defaults to ready-for-review and bypasses the draft-first contract (workflow.requireDraftFirst).",
+    reason: "gh pr create blocked: open PRs via the canonical wrapper `dev-loops-run --repo-root <checkout> cli/index.mjs pr create`, which always creates a draft and self-assigns. Raw `gh pr create` defaults to ready-for-review and bypasses the draft-first contract (workflow.requireDraftFirst).",
   },
   {
     id: "RAW-GH-PR-MERGE-BYPASS",

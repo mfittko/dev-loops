@@ -691,7 +691,7 @@ function decideBashGateDenyUnmarked(facts) {
     return {
       ruleId: "RAW-GH-PR-MERGE-BYPASS",
       reason:
-        "gh api merge blocked: a merge runs only through `scripts/github/merge-pr.mjs`, which the orchestrator runs. " +
+        "gh api merge blocked: a merge runs only through `dev-loops-run --repo-root <checkout> scripts/github/merge-pr.mjs`, which the orchestrator runs. " +
         "The `pulls/<n>/merge` and `merges` endpoints and the `mergePullRequest`, `enablePullRequestAutoMerge`, `enqueuePullRequest` and `mergeBranch` mutations bypass its preconditions (RAW-GH-PR-MERGE-BYPASS).",
     };
   }
@@ -726,8 +726,8 @@ function decideBashGateDenyUnmarked(facts) {
       return {
         ruleId: "OPS-DRAFT-FIRST-PR",
         reason:
-          "gh pr create blocked: open PRs via the canonical wrapper `node scripts/github/create-pr.mjs` " +
-          "(a.k.a. `dev-loops-run cli/index.mjs pr create`), which always creates a draft and self-assigns. Raw `gh pr create` " +
+          "gh pr create blocked: open PRs via the canonical wrapper `dev-loops-run --repo-root <checkout> cli/index.mjs pr create`, " +
+          "which always creates a draft and self-assigns. Raw `gh pr create` " +
           "defaults to ready-for-review and bypasses the draft-first contract (workflow.requireDraftFirst).",
       };
     }

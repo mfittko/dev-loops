@@ -83,3 +83,54 @@ test("AGENTS.md names no launcher without --repo-root", () => {
 test("no AGENTS.md, skill, agent or Claude asset doc names the bare `dev-loops <ns>` form", () => {
   assert.deepEqual(hitsOf(DOC_FILES, new RegExp(BARE_DEV_LOOPS_NS_SOURCE)), []);
 });
+
+// A maintenance command (scripts/claude, scripts/docs, scripts/pages, scripts/release,
+// scripts/generate-config-schema.mts) prints `node scripts/<path>` because contributors and CI
+// run it in the source checkout, where `dev-loops-run` can be missing from PATH. Outside those
+// files, an agent-facing text must print the launcher form instead. Either way, the named file
+// MUST exist in the source tree (#4750).
+const MAINTENANCE_DIRS = ["scripts/claude/", "scripts/docs/", "scripts/pages/", "scripts/release/"];
+const MAINTENANCE_FILES = new Set(["scripts/generate-config-schema.mts"]);
+const isMaintenanceFile = (file) => MAINTENANCE_FILES.has(file) || MAINTENANCE_DIRS.some((dir) => file.startsWith(dir));
+const BARE_NODE_SCRIPTS_RE = /\bnode\s+(scripts\/(?:[a-z0-9-]+\/)+[A-Za-z0-9._-]+\.m[tj]s)\b/g;
+// Block comments become same-length blank text (line numbers stay accurate); a `//`-led line is blanked too.
+const stripComments = (source) =>
+  source.replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, " "))
+    .split("\n").map((line) => (line.trim().startsWith("//") ? "" : line)).join("\n");
+function bareNodeScriptsHits(files, root = repoRoot) {
+  const hits = [];
+  for (const file of files) {
+    const lines = stripComments(fs.readFileSync(path.join(root, file), "utf8")).split("\n");
+    lines.forEach((line, idx) => {
+      for (const match of line.matchAll(BARE_NODE_SCRIPTS_RE)) hits.push({ file, line: idx + 1, named: match[1] });
+    });
+  }
+  return hits;
+}
+function bareNodeScriptsViolation(files, root = repoRoot) {
+  for (const hit of bareNodeScriptsHits(files, root)) {
+    if (!isMaintenanceFile(hit.file)) return `${hit.file}:${hit.line}: \`node ${hit.named}\` is not a maintenance command — print the launcher form instead`;
+    if (!fs.existsSync(path.join(root, hit.named))) return `${hit.file}:${hit.line}: \`node ${hit.named}\` names a file that does not exist in the source tree`;
+  }
+  return null;
+}
+
+test("every printed `node scripts/<path>` is a maintenance command naming a file that exists in the source tree", () => {
+  const files = listFiles(["scripts", "packages/core/src"], isSourceModule);
+  assert.equal(bareNodeScriptsViolation(files), null);
+  assert.ok(bareNodeScriptsHits(files).length > 0, "the scan finds the maintenance commands' usage lines");
+});
+
+test("the scan refuses a new `node scripts/<path>` text outside the maintenance files, naming the file and the line", () =>
+  withFiles({ "scripts/github/new-wrapper.mts": "const USAGE = \"Usage: node scripts/github/new-wrapper.mjs\";\n" }, (root) => {
+    const violation = bareNodeScriptsViolation(["scripts/github/new-wrapper.mts"], root);
+    assert.match(violation, /scripts\/github\/new-wrapper\.mts:1:/);
+    assert.match(violation, /not a maintenance command/);
+  }));
+
+test("the scan refuses a maintenance command's `node scripts/<path>` text when the named file is missing, naming the file and the line", () =>
+  withFiles({ "scripts/release/new-tool.mts": "const USAGE = \"Usage: node scripts/release/missing-tool.mjs\";\n" }, (root) => {
+    const violation = bareNodeScriptsViolation(["scripts/release/new-tool.mts"], root);
+    assert.match(violation, /scripts\/release\/new-tool\.mts:1:/);
+    assert.match(violation, /does not exist in the source tree/);
+  }));

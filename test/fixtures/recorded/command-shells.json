@@ -43,7 +43,7 @@
   "scripts/claude/generate-claude-assets.mjs": {
    "--help": {
     "code": 0,
-    "stdout": "Usage: node scripts/claude/generate-claude-assets.mjs [--check] [--repo-root <path>] [--help]\n",
+    "stdout": "Usage: node scripts/claude/generate-claude-assets.mts [--check] [--repo-root <path>] [--help]\n",
     "stderr": ""
    },
    "--no-such-option": {
@@ -61,32 +61,32 @@
    "--help": {
     "code": 1,
     "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"unknown argument: --help\",\"hint\":\"Usage: node scripts/claude/headless-dev-loop.mjs [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]\"}\n"
+    "stderr": "{\"ok\":false,\"error\":\"unknown argument: --help\",\"hint\":\"Usage: node scripts/claude/headless-dev-loop.mts [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]\"}\n"
    },
    "--no-such-option": {
     "code": 1,
     "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"unknown argument: --no-such-option\",\"hint\":\"Usage: node scripts/claude/headless-dev-loop.mjs [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]\"}\n"
+    "stderr": "{\"ok\":false,\"error\":\"unknown argument: --no-such-option\",\"hint\":\"Usage: node scripts/claude/headless-dev-loop.mts [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]\"}\n"
    },
    "--issue": {
     "code": 1,
     "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Missing value for --issue\",\"hint\":\"Usage: node scripts/claude/headless-dev-loop.mjs [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]\"}\n"
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --issue\",\"hint\":\"Usage: node scripts/claude/headless-dev-loop.mts [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]\"}\n"
    },
    "--pr": {
     "code": 1,
     "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Missing value for --pr\",\"hint\":\"Usage: node scripts/claude/headless-dev-loop.mjs [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]\"}\n"
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --pr\",\"hint\":\"Usage: node scripts/claude/headless-dev-loop.mts [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]\"}\n"
    },
    "--claude-bin": {
     "code": 1,
     "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Missing value for --claude-bin\",\"hint\":\"Usage: node scripts/claude/headless-dev-loop.mjs [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]\"}\n"
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --claude-bin\",\"hint\":\"Usage: node scripts/claude/headless-dev-loop.mts [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]\"}\n"
    },
    "--prompt": {
     "code": 1,
     "stdout": "",
-    "stderr": "{\"ok\":false,\"error\":\"Missing value for --prompt\",\"hint\":\"Usage: node scripts/claude/headless-dev-loop.mjs [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]\"}\n"
+    "stderr": "{\"ok\":false,\"error\":\"Missing value for --prompt\",\"hint\":\"Usage: node scripts/claude/headless-dev-loop.mts [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]\"}\n"
    }
   },
   "scripts/claude/headless-info-smoke.mjs": {
@@ -114,7 +114,7 @@
   "scripts/docs/generate-command-catalog.mjs": {
    "--help": {
     "code": 0,
-    "stdout": "Usage: node scripts/docs/generate-command-catalog.mjs [--check]\n",
+    "stdout": "Usage: node scripts/docs/generate-command-catalog.mts [--check]\n",
     "stderr": ""
    },
    "--no-such-option": {
@@ -13332,22 +13332,22 @@
    "--help": {
     "code": 1,
     "stdout": "",
-    "stderr": "Unknown argument: --help\nUsage: node scripts/pages/build-site.mjs [--out <dir>] [--repo-root <dir>]\n"
+    "stderr": "Unknown argument: --help\nUsage: node scripts/pages/build-site.mts [--out <dir>] [--repo-root <dir>]\n"
    },
    "--no-such-option": {
     "code": 1,
     "stdout": "",
-    "stderr": "Unknown argument: --no-such-option\nUsage: node scripts/pages/build-site.mjs [--out <dir>] [--repo-root <dir>]\n"
+    "stderr": "Unknown argument: --no-such-option\nUsage: node scripts/pages/build-site.mts [--out <dir>] [--repo-root <dir>]\n"
    },
    "--repo-root": {
     "code": 1,
     "stdout": "",
-    "stderr": "Missing value for --repo-root\nUsage: node scripts/pages/build-site.mjs [--out <dir>] [--repo-root <dir>]\n"
+    "stderr": "Missing value for --repo-root\nUsage: node scripts/pages/build-site.mts [--out <dir>] [--repo-root <dir>]\n"
    },
    "--out": {
     "code": 1,
     "stdout": "",
-    "stderr": "Missing value for --out\nUsage: node scripts/pages/build-site.mjs [--out <dir>] [--repo-root <dir>]\n"
+    "stderr": "Missing value for --out\nUsage: node scripts/pages/build-site.mts [--out <dir>] [--repo-root <dir>]\n"
    }
   },
   "scripts/projects/add-queue-item.mjs": {
@@ -14809,22 +14809,22 @@
    "--help": {
     "code": 2,
     "stdout": "",
-    "stderr": "Unknown argument: --help\nUsage: node scripts/release/bump-version.mjs <target-version> [--repo-root <path>] [--jq <filter>] [--silent]\n"
+    "stderr": "Unknown argument: --help\nUsage: node scripts/release/bump-version.mts <target-version> [--repo-root <path>] [--jq <filter>] [--silent]\n"
    },
    "--no-such-option": {
     "code": 2,
     "stdout": "",
-    "stderr": "Unknown argument: --no-such-option\nUsage: node scripts/release/bump-version.mjs <target-version> [--repo-root <path>] [--jq <filter>] [--silent]\n"
+    "stderr": "Unknown argument: --no-such-option\nUsage: node scripts/release/bump-version.mts <target-version> [--repo-root <path>] [--jq <filter>] [--silent]\n"
    },
    "--repo-root": {
     "code": 2,
     "stdout": "",
-    "stderr": "Missing value for --repo-root\nUsage: node scripts/release/bump-version.mjs <target-version> [--repo-root <path>] [--jq <filter>] [--silent]\n"
+    "stderr": "Missing value for --repo-root\nUsage: node scripts/release/bump-version.mts <target-version> [--repo-root <path>] [--jq <filter>] [--silent]\n"
    },
    "--jq": {
     "code": 2,
     "stdout": "",
-    "stderr": "Missing value for --jq\nUsage: node scripts/release/bump-version.mjs <target-version> [--repo-root <path>] [--jq <filter>] [--silent]\n"
+    "stderr": "Missing value for --jq\nUsage: node scripts/release/bump-version.mts <target-version> [--repo-root <path>] [--jq <filter>] [--silent]\n"
    }
   },
   "scripts/release/extract-changelog-section.mjs": {

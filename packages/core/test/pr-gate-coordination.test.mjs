@@ -1616,6 +1616,41 @@ test("local git conflict files trigger the conflict-resolution boundary even wit
   assert.deepEqual(result.conflictFiles, [".pi/dev-loop/defaults.yaml"]);
 });
 
+test("the conflict-resolution reason names the dev-loops-run launcher form identically with and without the Claude Code marker (#4750)", () => {
+  const facts = {
+    pr: 370,
+    currentHeadSha: "deadbeef1234",
+    prDraft: false,
+    lifecycleState: STATE.READY_TO_REREQUEST_REVIEW,
+    loopDisposition: DISPOSITION.CLEAN_CONVERGED,
+    sameHeadCleanConverged: true,
+    mergeStateStatus: "DIRTY",
+    conflictFiles: ["config.test.mjs"],
+    draftGate: gate({ visible: true, headSha: "deadbee", verdict: "clean" }),
+    draftGateMarker: gate({ visible: true, headSha: "deadbee", verdict: "clean", contractComplete: true }),
+    preApprovalGate: gate({ visible: true, headSha: "deadbee", verdict: "clean" }),
+    preApprovalGateMarker: gate({ visible: true, headSha: "deadbee", verdict: "clean", contractComplete: true }),
+  };
+  const expected =
+    "The current branch conflicts with the base branch, so resolve the conflict locally on the PR branch " +
+    "(run `dev-loops-run --repo-root <checkout> scripts/loop/resolve-pr-conflicts.mjs --push` for the safe additive-CHANGELOG and root lockfile cases), " +
+    "rerun validation, rerun gate detection, and only then resume the normal gate path. GitHub mergeStateStatus: DIRTY. Conflicting files: config.test.mjs.";
+
+  const withoutMarker = evaluatePrGateCoordination(facts).reason;
+  assert.equal(withoutMarker, expected);
+
+  const previous = process.env.CLAUDECODE;
+  process.env.CLAUDECODE = "1";
+  try {
+    const withMarker = evaluatePrGateCoordination(facts).reason;
+    assert.equal(withMarker, expected);
+    assert.equal(withMarker, withoutMarker, "the launcher form is harness-independent; no renderCliText rewrite applies");
+  } finally {
+    if (previous === undefined) delete process.env.CLAUDECODE;
+    else process.env.CLAUDECODE = previous;
+  }
+});
+
 test("normalizeConflictFiles preserves opaque path strings while still rejecting blank entries", () => {
   const result = evaluatePrGateCoordination({
     pr: 370,

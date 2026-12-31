@@ -55,7 +55,7 @@ const refreshRefusal = (error) => `${JSON.stringify({ ok: false, error, recovery
 
 // The listed differences of the recorded stderr, next to the `Unknown flag` text: the shared parser and the one
 // unknown-option text.
-const HEADLESS_HINT = "Usage: node scripts/claude/headless-dev-loop.mjs [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]";
+const HEADLESS_HINT = "Usage: node scripts/claude/headless-dev-loop.mts [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]";
 const DIFFERENCES = {
   "scripts/claude/headless-dev-loop.mjs --help": unknown("--help", NO_HELP, { hint: HEADLESS_HINT }),
   "scripts/claude/headless-dev-loop.mjs --no-such-option": unknown("--no-such-option", NO_HELP, { hint: HEADLESS_HINT }),

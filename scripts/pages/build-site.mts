@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { buildStateAtlasHtml } from './build-state-atlas.mts';
 import { PAGES, SITE, publishedName, sitePages, type Page, type SitePages } from './pages.mts';
 
-const USAGE = 'Usage: node scripts/pages/build-site.mjs [--out <dir>] [--repo-root <dir>]';
+const USAGE = 'Usage: node scripts/pages/build-site.mts [--out <dir>] [--repo-root <dir>]';
 const OUTPUT_MARKER = '.dev-loops-pages-output';
 const OUTPUT_MARKER_CONTENT = 'owned by scripts/pages/build-site.mjs\n';
 

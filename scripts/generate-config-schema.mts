@@ -102,7 +102,7 @@ export function renderConfigJsonSchema(): string {
   return `${JSON.stringify(generateConfigJsonSchema(), null, 2)}\n`;
 }
 
-const USAGE = "Usage: node scripts/generate-config-schema.mjs [--check] [--help]";
+const USAGE = "Usage: node scripts/generate-config-schema.mts [--check] [--help]";
 
 interface Options extends OutputOptions {
   check?: boolean;
