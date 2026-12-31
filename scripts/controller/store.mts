@@ -272,11 +272,15 @@ export function openClaimStore(cwd: string = process.cwd()) {
     openWrites: (): Write[] => withDatabase(file, (db) => (db.prepare(`SELECT id, repo, pr, base, kind, head, state, detail FROM writes WHERE ${OPEN_WRITE} ORDER BY id`).all() as Write[]).map((row) => ({ ...row })), "DEFERRED"),
     /**
      * The operator answered a stopped pull request: its open writes end, and nothing is repeated. The rows stay, so a
-     * call that is still in flight ends its own row, and an unknown result opens it again.
+     * call that is still in flight ends its own row, and an unknown result opens it again. The release of an open merge
+     * also ends the permission for its base, so a new merge needs a new grant.
      */
     releaseWrites: (target: Target): void => {
       const { repo, pr } = pullRequest(target);
-      withDatabase(file, (db) => void db.prepare(`UPDATE writes SET state = 'rejected', detail = 'released by the operator' WHERE repo = ? AND pr = ? AND ${OPEN_WRITE}`).run(repo, pr));
+      withDatabase(file, (db) => {
+        db.prepare(`DELETE FROM permissions WHERE repo = ? AND pr = ? AND base IN (SELECT base FROM writes WHERE repo = ? AND pr = ? AND kind = 'merge' AND ${OPEN_WRITE})`).run(repo, pr, repo, pr);
+        db.prepare(`UPDATE writes SET state = 'rejected', detail = 'released by the operator' WHERE repo = ? AND pr = ? AND ${OPEN_WRITE}`).run(repo, pr);
+      });
     },
     /** The pull request that the run of an issue claim opened. */
     bindPr: (issue: Target, pr: number, options: Options): Result => update(issue, options, (db, row, request) => {

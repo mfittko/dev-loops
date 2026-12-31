@@ -318,13 +318,27 @@ test("a merge without an answer blocks its base and is repeated only while GitHu
 
   const released = checkout();
   manage(released.store, PR);
+  let sends = 0;
   const during = async (_options, runtime) => {
+    sends += 1;
     send(runtime);
     released.store.releaseWrites(PR);
     throw lost();
   };
-  await stubbed(released.store, { commands: { merge: during } }).order.pass();
+  const open = stubbed(released.store, { commands: { merge: during } }).order;
+  await open.pass();
   assert.deepEqual(rows(released.store), [["merge", "unknown"]], "a release during the call keeps its result");
+  released.store.releaseWrites(PR);
+  await open.pass();
+  assert.deepEqual([released.store.mergePermissions(), sends], [[], 1], "a released merge needs a new grant");
+
+  // Another base keeps its permission, and so does a release without an open merge.
+  released.store.grantMerge(PR, { base: "release", approvedBy: "human" });
+  for (const kind of ["merge", "push"]) {
+    released.store.beginWrite({ ...PR, base: "main", kind, head: HEAD });
+    released.store.releaseWrites(PR);
+    assert.equal(released.store.mergePermissions().length, 1, kind);
+  }
 });
 
 test("a changed base or a closed pull request ends the permission while the merge has no result", async () => {
