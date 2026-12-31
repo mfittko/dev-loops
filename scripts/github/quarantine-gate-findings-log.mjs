@@ -121,7 +121,7 @@ export async function quarantineGateFindingsLog({ repo, pr, gate, prevHead, tmpR
     log = JSON.parse(await readSealed(logPath));
     failure = integrityFailure(log, prevHead);
   } catch (err) {
-    if (err?.code === "ENOENT") throw typedError("quarantine_log_not_found", `no prior gate findings-log at ${logPath}`);
+    if (err?.code === "ENOENT") throw Object.assign(typedError("quarantine_log_not_found", `no prior gate findings-log at ${logPath}`), { recovery: "nothing is left to quarantine at this path; run the gate round again" });
     if (err?.code === OUT_OF_BAND_WRITE) failure = err.message;
     else if (err instanceof SyntaxError) failure = `prior gate findings-log is not valid JSON: ${err.message}`;
     else throw err;
@@ -205,7 +205,7 @@ export async function main(argv = process.argv.slice(2)) {
   try {
     process.exitCode = emitResult(await quarantineGateFindingsLog(options), {});
   } catch (error) {
-    process.stderr.write(`${JSON.stringify({ ok: false, code: error?.code, error: error instanceof Error ? error.message : String(error) })}\n`);
+    process.stderr.write(`${JSON.stringify({ ok: false, code: error?.code, error: error instanceof Error ? error.message : String(error), ...(typeof error?.recovery === "string" ? { recovery: error.recovery } : {}) })}\n`);
     process.exitCode = 1;
   }
 }

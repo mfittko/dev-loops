@@ -6,6 +6,8 @@ Accepted, 2026-12-22 ([issue 4241](https://github.com/mfittko/dev-loops/issues/4
 
 Amends [4142](./4142-draft-gate-emitter-reads-ci-and-names-the-carry-resolver.md) for decision 4.
 
+Amended by [issue 4726](https://github.com/mfittko/dev-loops/issues/4726), 2026-12-31: one more fallback case. When `--prev-head` has no live log but a retained closed `.round-<n>.json` log, the resolver records the `ok: false, fallback: true` plan, and the emitter counts a retained log of another head as a prior head.
+
 ## Context
 
 A re-gate after an `inline_single_agent` round stopped with `carry_forward_refused`, and only an operator could clear it. The resolver treated the inline ledger, which records no `provenance.perAngle` by design, as a corrupt log. The emitter guard counted blocked and unfinished ledgers as prior rounds, while `gate prior-heads` lists closed rounds only. A lane then had no head to pass to the resolver.
