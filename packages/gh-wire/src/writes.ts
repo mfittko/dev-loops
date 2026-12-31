@@ -134,12 +134,14 @@ async function resolveFields(client: GitHubClient, target: RepoTarget, fields: I
 
 interface Resolved { milestone?: number | null; add: string[]; remove: string[] }
 
+// An empty or dot name changes the request path: removing label "" would remove every label.
+const changesPath = (name: string) => name === "" || name === "." || name === "..";
+
 async function lookUpFields(client: GitHubClient, { owner, repo }: RepoTarget, fields: IssueFields): Promise<Rejected | Resolved> {
   // A missing repository also answers 404, so a miss reads the repository before it names the field.
   const missing = async (message: string) =>
     rejected("not found", await exists(client, "GET /repos/{owner}/{repo}", { owner, repo }) ? message : `repository ${owner}/${repo} not found`);
-  // An empty or dot name changes the request path: removing label "" would remove every label.
-  const unsafe = [...(fields.addLabels ?? []), ...(fields.removeLabels ?? []), ...(fields.addAssignees ?? [])].find((name) => name === "" || name === "." || name === "..");
+  const unsafe = [...(fields.addLabels ?? []), ...(fields.removeLabels ?? []), ...(fields.addAssignees ?? [])].find(changesPath);
   if (unsafe !== undefined) return rejected("invalid", `'${unsafe}' is not a label or user name`);
   for (const name of [...(fields.addLabels ?? []), ...(fields.removeLabels ?? [])]) {
     if (!await exists(client, "GET /repos/{owner}/{repo}/labels/{name}", { owner, repo, name })) return missing(`label '${name}' not found`);
@@ -439,6 +441,7 @@ export interface LabelFields { name: string; color: string; description?: string
 
 /** Without `force`, a label that exists is rejected with `already exists`. With it, the label gets these fields. */
 export async function createLabel(client: GitHubClient, { owner, repo, name, color, description, force }: RepoTarget & LabelFields & { force?: boolean }): Promise<WriteOutcome<object>> {
+  if (changesPath(name)) return rejected("invalid", `'${name}' is not a label name`);
   const fields = { color, ...(description !== undefined && { description }) };
   const holds: Check<object> = async () => {
     const label = await rest(client, "GET /repos/{owner}/{repo}/labels/{name}", { owner, repo, name });

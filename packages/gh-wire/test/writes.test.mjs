@@ -149,6 +149,11 @@ test("an unknown label, assignee or milestone is refused before any write", asyn
     }
     assert.deepEqual(sent, []);
   }
+  for (const name of ["", ".", ".."]) {
+    const { client, sent } = await github(known);
+    const outcome = await wire.createLabel(client, { ...at, name, color: "d73a4a", force: true });
+    assert.deepEqual([outcome.result, outcome.reason, sent], ["rejected", "invalid", []], JSON.stringify(name));
+  }
 });
 
 test("an edit sends its parts in order, and a failure after the first one is partial", async () => {

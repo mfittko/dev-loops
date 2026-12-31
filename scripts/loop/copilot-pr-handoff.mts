@@ -122,13 +122,13 @@ Watch defaults:
 Error output (stderr, JSON):
   Argument/usage errors:
     { "ok": false, "error": "...", "usage": "..." }
-  gh/runtime failures:
+  GitHub/runtime failures:
     { "ok": false, "error": "..." }
   An unusable compare answer prints one plain-text line on stderr, before any JSON error, and does not change the exit code.
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
-  1  Argument error, gh failure or FANOUT_UNAVAILABLE
+  1  Argument error, GitHub failure or FANOUT_UNAVAILABLE
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 type Env = NodeJS.ProcessEnv;
