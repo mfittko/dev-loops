@@ -129,6 +129,7 @@ async function judgeLedgerClears({ repo, pr, headSha, reviewId, binding }: PrTar
   try {
     checkouts = runtime.ledgerCheckouts ?? resolveLedgerCheckouts(runtime.cwd ?? runtime.repoRoot ?? process.cwd());
   } catch {
+    runtime.onUnread?.();
     return false;
   }
   let passing = 0;
@@ -146,6 +147,7 @@ async function judgeLedgerClears({ repo, pr, headSha, reviewId, binding }: PrTar
         findings = JSON.parse(await readSealed(path.resolve(root, ledgerPath)))?.findings;
       } catch (error: any) {
         if (error?.code === "ENOENT") continue;
+        runtime.onUnread?.();
         return false;
       }
       if (!Array.isArray(findings)) return false;

@@ -451,7 +451,16 @@ describe("copilot-body-disposition record format and trust rule", () => {
       compareEntry(PRIOR, FIX, "ahead"),
       compareEntry(FIX, HEAD, "diverged"),
     ]);
-    assert.equal((await resolveCopilotBodyDisposition({ repo: REPO, pr: PR, headSha: HEAD, reviewId: "R1", reviewCommitSha: PRIOR }, { runChild: uncontained.runChild })).cleared, false);
+    let unread = 0;
+    const onUnread = () => { unread += 1; };
+    assert.equal((await resolveCopilotBodyDisposition({ repo: REPO, pr: PR, headSha: HEAD, reviewId: "R1", reviewCommitSha: PRIOR }, { runChild: uncontained.runChild, onUnread })).cleared, false);
+    assert.equal(unread, 0, "a diverged compare is an answer");
+    const failedCompare = makeGhMock([
+      { matchByClaims: true, assertArgs: ["api", `repos/${REPO}/issues/${PR}/comments`], stdout: line(dispositionComment({ reviewId: "R1", kind: FIX })) },
+      { matchByClaims: true, assertArgs: ["api", `repos/${REPO}/compare/${PRIOR}...${FIX}`], exitCode: 1, stdout: "", stderr: "boom" },
+    ]);
+    assert.equal((await resolveCopilotBodyDisposition({ repo: REPO, pr: PR, headSha: HEAD, reviewId: "R1", reviewCommitSha: PRIOR }, { runChild: failedCompare.runChild, onUnread })).cleared, false);
+    assert.equal(unread, 1);
   });
 
   it("does not clear when the comment stream holds a malformed line beside a trusted operator record", async () => {

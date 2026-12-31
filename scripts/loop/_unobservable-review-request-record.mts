@@ -75,7 +75,7 @@ export async function readRequestNotObservable({ repo, pr, headSha, baseRef, rep
   if (record.headSha === headSha) return true;
   if (!isHead(record.headSha) || !baseRef) return false;
   try {
-    return (await baseOnlyMerge({ originHead: record.headSha, headSha, baseRef, repoRoot })) === true;
+    return (await baseOnlyMerge({ originHead: record.headSha, headSha, baseRef, repoRoot }, { onUnread })) === true;
   } catch {
     onUnread?.();
     return false;

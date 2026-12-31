@@ -109,11 +109,11 @@ export async function carryGateMarker(marker: any, { gate, currentHeadSha, baseR
  * coordination detector and the unobservable-review-request record): true only when a verdict posted at
  * `originHead` may stand for `headSha` because every PR blob is identical at both heads (no conflict hunks).
  * It records nothing and returns no verdict marker; `carryGateMarker` is the seam that records an entry.
- * Any failure is false.
+ * Any failure is false; a failed git read also calls `onUnread`.
  */
-export async function fixerEmitCarryAccepts({ originHead, headSha, baseRef, repoRoot }: { originHead?: string | null; headSha?: string | null; baseRef?: string | null; repoRoot: string }) {
+export async function fixerEmitCarryAccepts({ originHead, headSha, baseRef, repoRoot }: { originHead?: string | null; headSha?: string | null; baseRef?: string | null; repoRoot: string }, { onUnread }: { onUnread?: () => void } = {}) {
   if (!originHead || !headSha || !baseRef) return false;
-  const evidence = await computeBaseMergeCarry({ prevHead: originHead, headSha, baseRef, repoRoot });
+  const evidence = await computeBaseMergeCarry({ prevHead: originHead, headSha, baseRef, repoRoot, onUnread });
   return evidence.decision === "carry_verdict"
     && validateBaseMergeCarryEvidence(evidence, { expectedSourceHead: originHead, expectedNewHead: headSha }).ok;
 }

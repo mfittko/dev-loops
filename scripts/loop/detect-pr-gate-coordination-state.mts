@@ -217,7 +217,7 @@ interface DetectOptions {
 }
 /** A run of one PR; every other option is optional. */
 type DetectTarget = Partial<DetectOptions> & { repo: string; pr: number };
-type BaseOnlyMerge = (merge: { fromHead: string; head: string; mainRef: string; repoRoot: string }) => Promise<boolean>;
+type BaseOnlyMerge = (merge: { fromHead: string; head: string; mainRef: string; repoRoot: string }, read?: { onUnread?: () => void }) => Promise<boolean>;
 type ThreadsInput = ReturnType<typeof parseReviewThreads>;
 interface FixerDispositionArgs {
   repo: string;
@@ -1637,7 +1637,7 @@ export function declineClosedActFps(context: Json, logs: Json[], items: Json[]) 
  * `blockers` are the GATE-EXEC-SOFT-CAP blockers (those past the round cap, plus the blocked items of a body-only list at any round; below the cap every other act item goes to the fixer), or the `pending_human_decision` blockers above.
  * A hand-edited sealed ledger throws OUT_OF_BAND_WRITE.
  */
-export async function resolveDraftOpenActList(context: Json, { repoRoot, cap, operatorCleared = false, deferred = new Set(), gate = "draft_gate", baseMergeRound = isBaseMergeRound, baseOnlyMerge = ({ fromHead, head, mainRef, repoRoot: root }) => fixerEmitCarryAccepts({ originHead: fromHead, headSha: head, baseRef: mainRef, repoRoot: root }), onUnread }: { repoRoot: string; cap: number; operatorCleared?: boolean; deferred?: Set<string>; gate?: string; baseMergeRound?: typeof isBaseMergeRound; baseOnlyMerge?: BaseOnlyMerge; onUnread?: () => void }) {
+export async function resolveDraftOpenActList(context: Json, { repoRoot, cap, operatorCleared = false, deferred = new Set(), gate = "draft_gate", baseMergeRound = isBaseMergeRound, baseOnlyMerge = ({ fromHead, head, mainRef, repoRoot: root }, read) => fixerEmitCarryAccepts({ originHead: fromHead, headSha: head, baseRef: mainRef, repoRoot: root }, read), onUnread }: { repoRoot: string; cap: number; operatorCleared?: boolean; deferred?: Set<string>; gate?: string; baseMergeRound?: typeof isBaseMergeRound; baseOnlyMerge?: BaseOnlyMerge; onUnread?: () => void }) {
   const head = String(context.currentHeadSha ?? "").trim().toLowerCase();
   if (!/^[0-9a-f]{40,64}$/.test(head)) return null;
   const options = { repo: context.repo, pr: context.pr, gate, headSha: head };
@@ -1692,7 +1692,7 @@ export async function resolveDraftOpenActList(context: Json, { repoRoot, cap, op
       const priorOpen = notDeferred(listOpenActItems(prior.findings));
       if (from === head || priorOpen.length === 0) continue;
       const merge = { fromHead: from, head, mainRef: `origin/${baseRefName}`, repoRoot };
-      const baseOnly = await baseOnlyMerge(merge);
+      const baseOnly = await baseOnlyMerge(merge, { onUnread });
       // Issue 3691: an operator-decided list is carried across any merges-only round, a conflicted merge included; the past-cap return below keeps the carry to heads past the cap.
       if ((baseOnly && priorOpen.every(isDeltaBodyItem)) || (operatorCleared && await baseMergeRound({ ...merge, onUnread }))) { log = prior; open = priorOpen; ledgerHead = from; break; }
       if (baseOnly) break;
@@ -1723,7 +1723,7 @@ export async function resolveDraftOpenActList(context: Json, { repoRoot, cap, op
 /**
  * GATE-EXEC-NO-DEAD-END low-only draft exit: the current head F has no draft round of its own, and the newest draft round at head A, posted
  * findings_present, holds only low and nit accepted findings whose fix was delivered (checkLowOnlyDraftExit). Returns `{ headSha: A, fixedHeadSha: F }` or null.
- * An unreadable ledger is null, so the draft round runs as before.
+ * An unreadable ledger is null, so the draft round runs as before. A null after a failed delivery or PR-body read is NOT_READ.
  */
 export async function resolveLowOnlyDraftExit(context: Json, { repoRoot, deferred = new Set(), runtime = {} }: { repoRoot: string; deferred?: Set<string>; runtime?: DetectRuntime }) {
   const head = String(context.currentHeadSha ?? "").trim().toLowerCase();
@@ -1737,8 +1737,9 @@ export async function resolveLowOnlyDraftExit(context: Json, { repoRoot, deferre
   // Accepted: not deferred or rejected by the operator and not declined by the coordinator.
   const closed = new Set([...deferred, ...declineClosedActFps({ ...context, currentHeadSha: reviewed }, [last], open)]);
   const actItems = closed.size === 0 ? open : open.filter((f) => !closed.has(fingerprintFinding(f)));
-  const exit = await checkLowOnlyDraftExit({ repo: context.repo, pr: context.pr, reviewedHeadSha: reviewed, fixedHeadSha: head, findings: last.findings, actItems, /* RoundLog does not declare specAuthority; a ledger can hold it. */ specDigest: (last as { specAuthority?: { specDigest?: string } }).specAuthority?.specDigest }, { repoRoot, runtime });
-  return exit.ok ? { headSha: reviewed, fixedHeadSha: head, ...(deferred.size > 0 ? { operatorFocus: true } : {}) } : null;
+  let unread = false;
+  const exit = await checkLowOnlyDraftExit({ repo: context.repo, pr: context.pr, reviewedHeadSha: reviewed, fixedHeadSha: head, findings: last.findings, actItems, /* RoundLog does not declare specAuthority; a ledger can hold it. */ specDigest: (last as { specAuthority?: { specDigest?: string } }).specAuthority?.specDigest }, { repoRoot, runtime: { ...runtime, onUnread: () => { unread = true; } } });
+  return exit.ok ? { headSha: reviewed, fixedHeadSha: head, ...(deferred.size > 0 ? { operatorFocus: true } : {}) } : unread ? NOT_READ : null;
 }
 
 /**

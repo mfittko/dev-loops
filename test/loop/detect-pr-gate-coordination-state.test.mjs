@@ -14,7 +14,7 @@ import { claimRunnerOwnership, loadRunnerCoordinationState } from "../../scripts
 
 import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
-import { main, detectPrGateCoordinationState, onlyStaleGateRoundThreadsOpen, resolveFixerDispositionInput, loadPrGateCoordinationContext, parseDetectPrGateCoordinationCliArgs, fetchPrFactsWithSettledMergeable, parseGitStatusConflictFiles, extractChangedFiles, deriveUiE2ePassed, deriveUiDesignerReviewExempt, loadRecordedDesignerEvidence, loadRefinementArtifact, resolveRoundCapCleanFallback, fetchCopilotEverFormallyRequested, buildGateCoordinationEvaluatorInput, buildSharedEvaluatorInput, countPrChangedLines, resolveBodyOnlyRetire, resolveCapBrakes, resolveDraftOpenActList, TERMINAL_RUNNER_RELEASE_ACTIONS, writePrGateCoordinationSnapshot, deletePrGateCoordinationSnapshot, loadPrGateCoordinationContextReusingSnapshot,PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
+import { main, detectPrGateCoordinationState, onlyStaleGateRoundThreadsOpen, resolveFixerDispositionInput, loadPrGateCoordinationContext, parseDetectPrGateCoordinationCliArgs, fetchPrFactsWithSettledMergeable, parseGitStatusConflictFiles, extractChangedFiles, deriveUiE2ePassed, deriveUiDesignerReviewExempt, loadRecordedDesignerEvidence, loadRefinementArtifact, resolveRoundCapCleanFallback, fetchCopilotEverFormallyRequested, buildGateCoordinationEvaluatorInput, buildSharedEvaluatorInput, countPrChangedLines, resolveBodyOnlyRetire, resolveCapBrakes, resolveDraftOpenActList, resolveLowOnlyDraftExit, TERMINAL_RUNNER_RELEASE_ACTIONS, writePrGateCoordinationSnapshot, deletePrGateCoordinationSnapshot, loadPrGateCoordinationContextReusingSnapshot,PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mts";
 import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mts";
 import { detectPostConvergenceSignificantChange } from "../../scripts/loop/_post-convergence-change.mts";
@@ -5020,6 +5020,10 @@ test("3309: a base-only merge head keeps the cap-round body-only list of the cap
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
     assert.match(result.agentRemedy.command, new RegExp(`--head-sha ${fixture.headSha} .*fixerCommit \\(${fixture.headSha}\\)`));
     assert.equal(await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 1, baseOnlyMerge: merge(false) }), null);
+    // The production merge test fails on the unknown heads, so the empty answer counts as not read.
+    let unread = false;
+    assert.equal(await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 1, onUnread: () => { unread = true; } }), null);
+    assert.equal(unread, true);
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
@@ -6855,7 +6859,7 @@ test("renderCliText renders the launcher but keeps a quoted --title value byte-i
 
 // GATE-EXEC-NO-DEAD-END low-only draft exit: round head A posted findings_present, fixed head F without a draft round of its own.
 const LOW_ACT = { severity: "low", summary: "rename x", file: "src/x.mjs", line: 3, judgeDisposition: "act" };
-async function detectLowOnly({ earlierRounds = 0, findings = [LOW_ACT], postedVerdict = "findings_present", fixed = true, ci, converged = false, laterHead = false, resolvedThreads = [], openRecord = false, retainedAtReviewed = false, focus } = {}) {
+async function detectLowOnly({ earlierRounds = 0, findings = [LOW_ACT], postedVerdict = "findings_present", fixed = true, ci, converged = false, laterHead = false, resolvedThreads = [], openRecord = false, retainedAtReviewed = false, focus, exitOnly = false, corrupt, compareFails = false } = {}) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-low-only-"));
   try {
     initGitFixture(tempDir, { branch: "main" });
@@ -6883,7 +6887,7 @@ async function detectLowOnly({ earlierRounds = 0, findings = [LOW_ACT], postedVe
     const runtime = buildMockRuntime(env, { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness: async () => ({ ok: true }) });
     const inner = runtime.runChild;
     runtime.runChild = async (cmd, args, ...rest) => {
-      if (cmd === "gh" && args.join(" ").includes("/compare/")) return { code: 0, stdout: '{"status":"ahead"}\n', stderr: "" };
+      if (cmd === "gh" && args.join(" ").includes("/compare/")) return compareFails ? { code: 1, stdout: "", stderr: "boom" } : { code: 0, stdout: '{"status":"ahead"}\n', stderr: "" };
       // The login lookup is order-independent here: its position moves with the resolved threads.
       if (cmd === "gh" && args.join(" ") === "api user") return { code: 0, stdout: '{"login":"dev-loops-gate[bot]"}\n', stderr: "" };
       return inner(cmd, args, ...rest);
@@ -6894,11 +6898,37 @@ async function detectLowOnly({ earlierRounds = 0, findings = [LOW_ACT], postedVe
       operatorFocusFile = path.join(tempDir, "focus.json");
       await writeFile(operatorFocusFile, JSON.stringify({ items: focus }), "utf8");
     }
+    if (corrupt) {
+      const file = path.join(tempDir, "tmp", corrupt);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, "{");
+    }
+    if (exitOnly) {
+      const context = { repo: "owner/repo", pr: 10, currentHeadSha: head, prData: { isDraft: true }, gateEvidence: { draftGate: { verdict: postedVerdict, headSha: reviewed } } };
+      return { reviewed, head, exit: await resolveLowOnlyDraftExit(context, { repoRoot: tempDir, runtime }) };
+    }
     return { reviewed, head, result: await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10, operatorFocusFile }, runtime) };
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
 }
+
+test("the low-only draft exit is not read after a failed compare, delivery or context read, and null without one", async () => {
+  const exitOf = async (opts) => (await detectLowOnly({ ...opts, exitOnly: true })).exit;
+  const delivery = "gate-fixer/owner-repo/pr-10";
+  const body = { ...LOW_ACT, summary: "body", remedyKind: "pr_body" };
+  assert.equal(await exitOf({ fixed: false }), null, "a missing plan is an answer");
+  assert.equal(await exitOf({ findings: [LOW_ACT, body] }), null, "a missing context is an answer");
+  for (const [label, opts] of [
+    ["compare", { compareFails: true }],
+    ["plan", { corrupt: `${delivery}/fixer-emit-plan.json` }],
+    ["handoff", { corrupt: `${delivery}/f1-0000abcd/fixer-disposition.json` }],
+    ["receipt", { corrupt: path.relative("tmp", pullReceiptPath("tmp", "gate-fixer/f1-0000abcd", "f1-0000abcd")) }],
+    ["context", { findings: [LOW_ACT, body], corrupt: path.relative("tmp", buildGateContextPath({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha: "a1".repeat(20), tmpRoot: "tmp" })) }],
+  ]) {
+    assert.equal(await exitOf(opts), "not read", label);
+  }
+});
 
 test("a low-only round with an operator-deferred medium names the converged post with the focus file", async () => {
   const medium = { ...LOW_ACT, summary: "deferred medium", severity: "medium" };
