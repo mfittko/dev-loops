@@ -31,6 +31,10 @@ for (const humanMergeOnly of [true, false]) {
       // the script must emit a single-line binary contract the hook compares with === "true"
       assert.match(r.stdout.trim(), /^(true|false)$/);
       assert.equal(r.stdout.trim(), String(humanMergeOnly));
+      // A subdirectory run reads the root file; the shipped default alone would print `true`.
+      await mkdir(path.join(fixture, "sub"));
+      const fromSub = spawnSync((Bun.which("node") ?? "node"), [scriptPath], { cwd: path.join(fixture, "sub"), encoding: "utf8", timeout: 30_000, env: { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined } });
+      assert.equal(fromSub.stdout.trim(), String(humanMergeOnly), fromSub.stderr);
       // and the hook-decisions gate must agree: a raw `gh pr merge` in the target repo is ALWAYS
       // denied (raw merges are forbidden — route through the wrapper). Under humanMergeOnly it is
       // refused actor-independently with STOP-HUMAN-MERGE-001; otherwise with the forbidden/wrapper

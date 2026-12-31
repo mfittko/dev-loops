@@ -7,7 +7,7 @@
  * not be able to change.
  */
 import { execFileSync } from "node:child_process";
-import { parse as parseYaml } from "yaml";
+import { parseConfigContent } from "@dev-loops/core/config";
 
 import { DEVLOOPS_CONFIG_PATHS } from "../lib/gate-config-sources.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
@@ -73,12 +73,10 @@ export function readDefaultBranchConfig({ repoRoot = process.cwd(), defaultBranc
   if (source === null) return refuse("missing", `no .devloops on origin/${branch}`, { noConfigFile: true });
   let parsed;
   try {
-    parsed = sourceName.endsWith(".json") ? JSON.parse(source) : parseYaml(source);
-  } catch {
-    return refuse("malformed", `${sourceName} on origin/${branch} does not parse`);
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return refuse("malformed", `${sourceName} on origin/${branch} is not a mapping`);
+    parsed = parseConfigContent(source, sourceName);
+  } catch (error: any) {
+    const shape = error.code === "EMPTY_FILE" || error.code === "NOT_AN_OBJECT";
+    return refuse("malformed", `${sourceName} on origin/${branch} ${shape ? "is not a mapping" : "does not parse"}`);
   }
   return { ok: true, parsed, defaultBranch: branch, sourceName };
 }

@@ -121,8 +121,8 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/github/write-gate-findings-log.mjs` | Fail closed: `config_load_failed` |
 | `scripts/github/resolve-angle-carry-forward.mjs` | Fail closed: `config_load_failed` |
 | `scripts/loop/resolve-gate-dispatch.mjs` | Fail closed: `config_load_failed` |
-| `scripts/loop/run-second-model-review.mjs` | Fail closed: no model call, `status: failed` with `internal_error`, and the gate continues |
-| `scripts/loop/ask-second-refiner.mjs` | Fail closed: no model call, `status: failed` with `config_load_failed`, and the grill continues |
+| `scripts/loop/run-second-model-review.mjs` | Fail closed: no model call, `status: failed` with `internal_error`, stderr names the file and the repair, and the gate continues |
+| `scripts/loop/ask-second-refiner.mjs` | Fail closed: no model call, `status: failed` with `config_load_failed`, stderr names the file and the repair, and the grill continues |
 | `scripts/github/detect-checkpoint-evidence.mjs` | Fail closed: `config_load_failed`. Sole exception (ADR 0234): a head-only unknown key listed in `--head-declared-keys` is stripped and the head config reloaded, and only when `--head-declared-keys-sha` equals the evaluated head SHA (any other value yields the empty set); every other error still fails with `config_load_failed` |
 | `scripts/github/emit-fanout-dispatch.mjs` | Fail closed: `config_load_failed` |
 | `scripts/github/reconcile-draft-gate.mjs` | Fail closed: `config_load_failed` |
@@ -145,7 +145,7 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/loop/claude-launch.mjs` | Fail closed: `fail()` |
 | `scripts/claude/headless-dev-loop.mjs` | Fail closed: `ok: false` |
 | `scripts/controller/coordinator-run.mjs` | Fail closed: no coordinator starts (`coordinator_not_started`) |
-| `scripts/loop/resolve-reviewer-role.mjs` | Fail closed: `ok: false` |
+| `scripts/loop/resolve-reviewer-role.mjs` | Fail closed: `ok: false`, and stderr names the file and the repair |
 | `scripts/loop/emit-coordinator-work-order.mjs` | Fail closed: `ok: false` before materialization |
 | `scripts/loop/detect-change-scope.mjs` | Fail closed: `config_load_failed` |
 | `scripts/github/post-gate-findings.mjs` | Fail closed: `config_load_failed` |
@@ -181,7 +181,16 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/loop/visual-grill-capture.mjs` | Fail closed: stop reason names the broken file, no browser starts |
 | `scripts/refine/promote-plan.mjs` | Fail closed: `config_load_failed` before the first write |
 
-The queue commands load the settings through `requireDevloopsSettings`: a load error ends them with `CONFIG_ERROR` and exit 2, and `sync-item-status` skips without a write.
+The queue commands load the settings through `requireDevloopsSettings`: a load error ends them with `CONFIG_ERROR` and exit 2, and `sync-item-status` skips without a write. Two other callers go on: the board move after a merge skips each target with the error as its reason and the merge stays reported as merged, and the coordinator hand-back parks no card and writes one failure line.
+
+Other readers have no table row, because they do not call the loader themselves:
+
+- `create-issue`, `create-label` and `edit-issue` read the label allowlist through `loadLabelAllowlist`, which refuses with `config_load_failed` before a label write.
+- `resolve-validation` and `validation-record` read the `validation` block of the checkout file and of the default-branch file, and end `incomplete` with a reason that names the file and the repair.
+- `emit-worker-work-order` reads `validation.paths` through `readValidationPaths`, which refuses a broken file.
+- Each command that loads the comment trust config reads the default-branch file and refuses with exit 3, naming the file and the repair.
+- `inspect-run` is a report: it drops the Copilot evidence with the reason `config_load_failed`.
+- `check-adr-tripwire` is a diff scan and loads no settings. It parses base and head text as YAML, and unparsable text blocks with the path and asks for a decision record.
 
 The loader, the queue reader, startup and `readValidationPaths` choose one settings file for each base name: the first of the bare name, `.yaml`, `.yml` and `.json` that exists. A broken chosen file is refused and no later variant replaces it.
 

@@ -2821,10 +2821,11 @@ test("gate_evidence_run loads the merge policy again after a wait and refuses a 
   const bad = withRunReads([[RUN(2, "in_progress", null)], [RUN(2, "completed", "success")]]);
   let badLoads = 0;
   const badBase = bad.runtime.loadConfig;
-  bad.runtime.loadConfig = async (arg) => { badLoads += 1; return badLoads === 1 ? badBase(arg) : { config: {}, errors: [{ path: ".devloops", message: "gates: unknown key" }] }; };
+  bad.runtime.loadConfig = async (arg) => { badLoads += 1; return badLoads === 1 ? badBase(arg) : { config: {}, errors: [{ path: ".devloops", message: "gates: unknown key" }, { path: "<merged>", layer: "merged", message: "Config validation failed: x" }] }; };
   const badThrew = await mergePr(baseOptions(), bad.runtime).catch((e) => e);
   assert.equal(badThrew.mergePrFailure.configError, true);
   assert.match(badThrew.message, /\.devloops: gates: unknown key/);
+  assert.match(badThrew.message, /\.devloops or \.pi\/dev-loop\/defaults: Config validation failed: x/);
   assert.match(badThrew.message, /fix the named file on branch \S+, run `git fetch origin \S+`, then call merge-pr again/);
   assert.equal(mergeCalls(bad.calls).length, 0);
 });

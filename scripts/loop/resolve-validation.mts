@@ -129,7 +129,10 @@ const validationIssues = (error: { issues: { path: PropertyKey[]; message: strin
 // resolved block or a refusal reason.
 export function readBaseValidation(repoRoot: string) {
   const base = readDefaultBranchConfig({ repoRoot });
-  if (!base.ok && !base.noConfigFile) return { reason: `cannot read the base branch validation config: ${base.detail}`, state: base.state };
+  if (!base.ok && !base.noConfigFile) {
+    const repair = base.state === "malformed" ? `; fix the file on ${base.defaultBranch}, run \`git fetch origin\`, then run the command again` : "";
+    return { reason: `cannot read the base branch validation config: ${base.detail}${repair}`, state: base.state };
+  }
   const parsed = ValidationConfig.optional().safeParse(base.ok ? (base.parsed as { validation?: unknown }).validation : undefined);
   if (!parsed.success) {
     // Only a read file fails: an absent block parses.

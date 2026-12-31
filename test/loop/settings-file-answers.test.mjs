@@ -154,7 +154,8 @@ test("each command's answer for a bad or missing settings file", () => {
 }, 240_000);
 
 test("each command without --repo-root refuses a broken root settings file from a subdirectory", () => {
-  const rows = COMMANDS.filter(([, args]) => !args.includes("--repo-root"));
+  // A command that never refuses cannot show from here which file it read.
+  const rows = COMMANDS.filter(([script, args]) => !args.includes("--repo-root") && EXPECTED[script].split(" ")[0].includes("R"));
   const actual = Object.fromEntries(rows.map(([script, args]) => [script, answer(script, args, STATES.broken, "sub")]));
   assert.deepEqual(actual, Object.fromEntries(rows.map(([script]) => [script, EXPECTED[script].split(" ")[0]])));
 }, 240_000);

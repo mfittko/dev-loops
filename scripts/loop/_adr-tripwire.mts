@@ -183,6 +183,8 @@ export function parseNameStatus(output: unknown): ChangedFile[] {
 // Pure computation
 // ---------------------------------------------------------------------------
 
+// The tripwire is a diff scan and loads no settings. It parses base and head text with YAML alone, so an
+// empty override reads as no fields, and unparsable text fails closed with the path and the decision-record repair.
 function gateDecisions(raw: string) {
   const config = parseYaml(raw);
   if (!config?.gates || typeof config.gates !== "object" || Array.isArray(config.gates)) return config;

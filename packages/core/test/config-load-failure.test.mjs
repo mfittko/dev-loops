@@ -121,6 +121,12 @@ test("assertConfigLoaded passes a clean load and throws a typed error otherwise"
       return true;
     });
   });
+  // Only the merged settings fail: the message names the files that were merged.
+  await withRepo("version: 1\nmodels:\n  roleTiers:\n    review: nope\n", async (dir) => {
+    const load = await loadDevLoopConfig({ repoRoot: dir });
+    assert.deepEqual(load.errors.map((e) => e.layer), ["merged"]);
+    assert.throws(() => assertConfigLoaded(load), /\.devloops or \.pi\/dev-loop\/defaults: Config validation failed/);
+  });
 });
 
 test("a parent that is not a directory refuses under the base path, never a guessed variant", async () => {

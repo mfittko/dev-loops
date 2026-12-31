@@ -1529,7 +1529,8 @@ export function configLoadFailure(loadResult: { errors?: ConfigLoadError[]; chec
   if (errors.length === 0) return null;
   return {
     reason: "config_load_failed",
-    errors: errors.map((e) => e?.message ?? String(e)),
+    // A merged-layer error has no file of its own, so it names the two files that were merged.
+    errors: errors.map((e) => `${e?.layer === "merged" ? ".devloops or .pi/dev-loop/defaults: " : ""}${e?.message ?? String(e)}`),
     unknownKeys: errors.flatMap((e) => e?.unknownKeys ?? []),
     runningVersion: RUNNING_VERSION,
     // `!`: errors exist, so a load result exists
@@ -1697,7 +1698,7 @@ function mergeAngleArrays(targetRaw: unknown, sourceRaw: unknown): AngleEntry[] 
  *
  * `filePath` serves only its extension and the error messages.
  */
-function parseConfigContent(raw: string, filePath: string): RawConfig {
+export function parseConfigContent(raw: string, filePath: string): RawConfig {
   if (raw.trim() === "") {
     throw configError("Config file is empty", "EMPTY_FILE", filePath);
   }
@@ -1790,7 +1791,7 @@ async function findConfigFile(basePaths: string | string[]): Promise<{ path: str
   return { path: candidates[0] + ".yaml", data: null };
 }
 
-const CONFIG_VARIANTS = ["", ".yaml", ".yml", ".json"];
+export const CONFIG_VARIANTS = Object.freeze(["", ".yaml", ".yml", ".json"]);
 
 // A dangling symlink is an entry, so it is chosen and then refused as unreadable.
 const onDisk = (filePath: string) => lstatSync(filePath, { throwIfNoEntry: false }) !== undefined;

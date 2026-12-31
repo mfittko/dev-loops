@@ -171,6 +171,7 @@ export async function inspectRun(options: InspectRunOptions, { env = process.env
     copilotLiveStatus = "ok";
   } catch (error: any) {
     // A config error is not a GitHub fetch failure: name it and keep the evidence dropped (no default refinement).
+    // Report read: the inspection writes nothing and still answers; the strict commands name the file and the repair.
     if (error?.code === "config_load_failed") copilotFailureReason = "config_load_failed";
   }
   let reviewerEvidence: ReviewerEvidence | null = null;

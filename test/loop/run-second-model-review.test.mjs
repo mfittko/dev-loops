@@ -222,7 +222,9 @@ test("a Codex lane, an absent tier value and an absent label each send nothing",
     const unreadable = await run(dir, "pi", {}, { readPr: async () => { throw new Error("gh token ghp_secret"); } });
     assert.deepEqual([unreadable.status, unreadable.reason], ["failed", "pr_unreadable"]);
     await writeFile(path.join(dir, ".devloops"), "version: nope\n");
-    assert.equal((await run(dir, "claude", { headSha: "d".repeat(40) })).reason, "internal_error");
+    const err = [];
+    assert.equal((await run(dir, "claude", { headSha: "d".repeat(40) }, { stderr: { write: (s) => err.push(s) } })).reason, "internal_error");
+    assert.match(err.join(""), /^config_load_failed: .*\.devloops.*Fix or remove.*\n$/);
     assert.equal(await calls(dir, "pi") + await calls(dir, "claude"), 0);
   });
 });

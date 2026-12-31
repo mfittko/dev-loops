@@ -1,5 +1,6 @@
 // The committed config of a ref, read with `git show`.
 import { execFileSync } from "node:child_process";
+import { CONFIG_VARIANTS } from "@dev-loops/core/config";
 import { gitEnvNoDirOverrides } from "@dev-loops/core/loop/git-env";
 
 // A committed `.devloops` is a small hand-authored config file; 8 MiB is
@@ -31,7 +32,7 @@ const HEAD_DEVLOOPS_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
  */
 // `Exclude<boolean, true>` is the false type. check-refusal-recovery reads a literal false member in a type as a refusal site.
 export function readHeadDevloopsSource(repoRoot: string, headSha: string, baseName = ".devloops"): { ok: true; raw: string | null; path: string } | { ok: Exclude<boolean, true>; raw?: undefined; path?: undefined } {
-  for (const ext of ["", ".yaml", ".yml", ".json"]) {
+  for (const ext of CONFIG_VARIANTS) {
     const relPath = `${baseName}${ext}`;
     const ref = `${headSha}:${relPath}`;
     try {

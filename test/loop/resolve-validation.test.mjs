@@ -936,7 +936,7 @@ test("an unreadable or malformed base validation block resolves incomplete and r
       await writeFile(path.join(repoRoot, ".devloops"), good(path.join(repoRoot, "MARKER")));
       execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qam", "valid block"], { cwd: repoRoot });
     }, { origin: true, base: "version: 1\nvalidation:\n  mode: sometimes\n" }],
-    ["non-object base file", /cannot read the base branch validation config: \.devloops on origin\/main is not a mapping/, async (repoRoot) => {
+    ["non-object base file", /cannot read the base branch validation config: \.devloops on origin\/main is not a mapping; fix the file on main, run `git fetch origin`, then run the command again/, async (repoRoot) => {
       await writeFile(path.join(repoRoot, ".devloops"), good(path.join(repoRoot, "MARKER")));
       execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qam", "valid block"], { cwd: repoRoot });
     }, { origin: true, base: "- a\n- b\n" }],
