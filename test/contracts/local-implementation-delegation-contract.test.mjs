@@ -4,7 +4,7 @@ import {
   test,
 } from "../imported-assets-helpers.mjs";
 import { assertRuleOwned, assertRulePresent } from "./_rule-helpers.mjs";
-import { parseMarkdownSections } from "../../packages/core/src/loop/issue-refinement-artifact.mts";
+import { parseMarkdownSections } from "../../packages/core/src/loop/markdown-sections.mts";
 import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mts";
 
 const SKILL_PATH = "skills/local-implementation/SKILL.md";

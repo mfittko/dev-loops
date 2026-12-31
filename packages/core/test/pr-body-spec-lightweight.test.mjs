@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { validatePrBodySpec, parseMarkdownSections } from "../src/loop/issue-refinement-artifact.mts";
+import { validatePrBodySpec } from "../src/loop/pr-body-spec.mts";
+import { parseMarkdownSections } from "../src/loop/markdown-sections.mts";
 import {
   buildDevLoopHandoffEnvelope,
   validateHandoffEnvelope,

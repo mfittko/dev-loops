@@ -48,9 +48,9 @@ import { detectScope, detectWorkingTreeChangedFiles } from "./detect-change-scop
 import { evaluateWorkingTreeSizeBudget } from "./check-size-budget.mts";
 import { createPiAdapter } from "@dev-loops/core/harness";
 import { buildPlanFileInput, buildSpikeInput } from "./_local-startup-input.mts";
-import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
 import {
   GRILL_STATE,
+  buildGrillFactsSnapshot,
   SPEC_CHANGED_SINCE_GRILL_REASON,
   buildSpecChangeFactsGhArgs,
   interpretRefinementGrillState,

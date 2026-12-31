@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { useGhBridge } from "../_helpers.mjs";
-import { extractSliceRef } from "@dev-loops/core/github/closing-ref-guard";
+import { extractSliceRef } from "@dev-loops/core/github/issue-references";
 import { loadRefinementArtifact, resolveLinkedIssuesFromPr } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 
 const ISSUE_BODY = "## Acceptance criteria\n\n- [ ] First AC\n\n## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the feature works end to end | a focused test proves the feature works |\n\n## Non-goals\n\n- None.\n";
@@ -41,8 +41,8 @@ test("an uppercase REFS slice line is accepted", () => {
   assert.deepEqual(extractSliceRef("REFS #7 [slice: a]"), { issue: 7, keyword: "Refs", sliceId: "a" });
 });
 
-test("a code-span Closes body with no closing references still resolves its issue", () => {
-  assert.deepEqual(resolveLinkedIssuesFromPr({ body: "`Closes #12`", closingIssuesReferences: [] }), [12]);
+test("a code-span Closes body with no closing references resolves no issue", () => {
+  assert.deepEqual(resolveLinkedIssuesFromPr({ body: "`Closes #12`", closingIssuesReferences: [] }), []);
 });
 
 test("a Refs slice body with a code-span Closes resolves the slice issue", () => {
@@ -52,8 +52,8 @@ test("a Refs slice body with a code-span Closes resolves the slice issue", () =>
   assert.deepEqual(resolveLinkedIssuesFromPr({ body: "Refs #900 [slice: m1]\nCloses #12", closingIssuesReferences: [] }), [12]);
 });
 
-test("a Refs slice body with a closing word outside the raw regex still resolves the slice issue", () => {
-  assert.deepEqual(resolveLinkedIssuesFromPr({ body: "Refs #900 [slice: m1]\nFixed #12", closingIssuesReferences: [] }), [900]);
+test("a Refs slice body with any closing keyword resolves the closed issue", () => {
+  assert.deepEqual(resolveLinkedIssuesFromPr({ body: "Refs #900 [slice: m1]\nFixed #12", closingIssuesReferences: [] }), [12]);
 });
 
 test("extractSliceRef rejects issue 0 and a blank slice id", () => {

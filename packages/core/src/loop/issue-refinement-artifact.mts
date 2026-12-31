@@ -8,7 +8,7 @@
  * the matrix). Interactive issue-side AC/DoD checklists are NOT a substitute
  * for the matrix; the PR carries the derived self-contained list-form
  * checklists (`derivePrChecklistsFromIssueMatrix`; the PR body is validated by
- * `validateTrackerBackedPrBodySpec`, never this predicate).
+ * `validateTrackerBackedPrBodySpec` in pr-body-spec.mts, never this predicate).
  *
  * Detection validates the structural PRESENCE and SHAPE of the mapping table,
  * not its semantic truthfulness (a reviewer responsibility). A matrix that is
@@ -18,26 +18,9 @@
  * carrying only checklists and no matrix fails closed and is re-grilled; no
  * compatibility alias is retained.
  */
-import { existsSync } from "node:fs";
-import path from "node:path";
-import { extractSection, stepFence, stripFencedCode, unfencedLines } from "./markdown-sections.mts";
-import {
-  SPEC_CHANGED_SINCE_GRILL_REASON,
-  detectGrillProvenance,
-  detectSpecChangedSinceGrill,
-  fetchSpecChangeFacts,
-  normalizeGrillSnapshot,
-  readSimplicityReview,
-} from "./refinement-grill-state.mts";
+import { flattenSectionDeep, normalizeHeadingName, parseMarkdownSections, stepFence, unfencedLines, type Section } from "./markdown-sections.mts";
 
-interface Section {
-  level: number;
-  name: string;
-  line: number;
-  bodyLines: string[];
-}
-
-interface ChecklistItem {
+export interface ChecklistItem {
   text: string;
   checked: boolean | null;
 }
@@ -81,8 +64,6 @@ interface LinkedDoc {
 }
 
 type SpecFamily = "acceptanceCriteria" | "definitionOfDone" | "nonGoals";
-
-type EnqueueDecision = { action: "enqueue" } | { action: "block" | "divert"; reason: string; missing: string[] };
 
 /**
  * This module owns:
@@ -143,7 +124,7 @@ export const MALFORMED_AC_DOD_MATRIX_FINDING = "malformed_ac_dod_matrix";
  *   - one AC section (Acceptance criteria)
  *   - one DoD-style section (DoD or Definition of Done)
  */
-const ACCEPTANCE_SECTION_PATTERNS = Object.freeze([
+export const ACCEPTANCE_SECTION_PATTERNS = Object.freeze([
   // Index 0 is the exact-canonical ANCHOR (`^acceptance criteria\b`); the rest
   // are aliases. A decorated-variant canonical heading (`## Acceptance criteria
   // (v2)`) still lands in the exact bucket rather than matching no pattern. The
@@ -153,7 +134,7 @@ const ACCEPTANCE_SECTION_PATTERNS = Object.freeze([
   /^ac\b.*$/i,
 ]);
 
-const DOD_SECTION_PATTERNS = Object.freeze([
+export const DOD_SECTION_PATTERNS = Object.freeze([
   // Same anchor-family widening as the AC family. A decorated-variant alias
   // heading (`## DoD (v2)`) must land in the alias bucket, not in no bucket: a
   // `$`-anchored alias silently disarms the PR-side DoD read and false-blocks
@@ -163,29 +144,9 @@ const DOD_SECTION_PATTERNS = Object.freeze([
   /^done\b.*$/i,
 ]);
 
-/**
- * Normalize a heading name before section-pattern matching. Strip
- * harmless decoration once, at the parse boundary, so decorated canonical
- * headings (`## **Acceptance criteria**`, `## Acceptance criteria:`) still
- * match their pattern family instead of silently disarming the AC/DoD reads.
- * Exact-vs-alias precedence stays intact: a normalized `Acceptance criteria`
- * still matches the exact pattern, a decorated alias still matches its alias
- * family. Strips surrounding emphasis/backtick runs (bold and single-char
- * italic), trailing `:`, closing ATX `#`, and surrounding whitespace.
- * NOT touched: interior text, and leading `#` (never reaches `match[2]`).
- */
-function normalizeHeadingName(name: string) {
-  if (typeof name !== "string") return name;
-  return name
-    // trailing decoration first: closing `##` ATX-style, colons, whitespace
-    .replace(/\s*:*\s*$/u, "")
-    .replace(/\s*#+\s*$/u, "")
-    // surrounding emphasis/backtick runs (any length, must pair; a run may be
-    // single-char italic `*`/`_` as well as bold `**`/`__`)
-    .replace(/^[*_`]+/u, "")
-    .replace(/[*_`]+$/u, "")
-    .trim();
-}
+/** The in-scope and non-goals headings of a spec or PR body. */
+export const IN_SCOPE_SECTION_PATTERNS = Object.freeze([/^in[- ]?scope\b/iu, /^scope\b/iu]);
+export const NON_GOAL_SECTION_PATTERNS = Object.freeze([/^non[- ]?goals\b/iu, /^explicit non[- ]?goals\b/iu, /^out of scope\b/iu]);
 
 // Exact canonical headings (pattern index 0 in each family) must outrank loose
 // aliases (`/^ac\b/`, `/^dod\b/`) so a matrix-shaped heading (`## AC/DoD
@@ -198,7 +159,7 @@ const EXACT_PATTERN_INDEX = 0;
  * precedence: the first EXACT canonical match (index 0) wins over any
  * earlier alias-only match. Falls back to the first alias match, else null.
  */
-function findSectionByPatterns(sections: Section[], patterns: readonly RegExp[]) {
+export function findSectionByPatterns(sections: Section[], patterns: readonly RegExp[]) {
   return findAllSectionsByPatterns(sections, patterns)[0] ?? null;
 }
 
@@ -207,7 +168,7 @@ function findSectionByPatterns(sections: Section[], patterns: readonly RegExp[])
  * Shares `findSectionByPatterns`'s precedence semantics so single-section and
  * union consumers (PR-body unchecked-box extraction) cannot drift.
  */
-function findAllSectionsByPatterns(sections: Section[], patterns: readonly RegExp[]) {
+export function findAllSectionsByPatterns(sections: Section[], patterns: readonly RegExp[]) {
   const exact = patterns[EXACT_PATTERN_INDEX];
   const exactMatches: Section[] = [];
   const aliasMatches: Section[] = [];
@@ -227,89 +188,6 @@ function findAllSectionsByPatterns(sections: Section[], patterns: readonly RegEx
 }
 
 /**
- * Flatten a section into a body string that extends past `###` sub-headings
- * by joining the section and every following DEEPER-level section up to the
- * next same-or-shallower heading, so nested checklist items stay visible to
- * consumers that must see ALL of a canonical section's boxes. The optional
- * `skip(index)` predicate drops a matching deeper section and its deeper
- * descendants; the walk then continues.
- */
-function flattenSectionDeep(sections: Section[], startIndex: number, skip: (index: number) => boolean = () => false) {
-  const start = sections[startIndex];
-  // Anti-spoof: the raw sub-heading NAME is NEVER re-injected into the text the
-  // checklist parser re-parses. A fence-opening name (`### ``` `) would corrupt
-  // fence state and eat real boxes (fail-open); a checkbox-shaped name
-  // (`### - [ ] fake`) would count as a phantom unchecked item (fail-closed).
-  // Only already-classified bodyLines are joined; real boxes under sub-headings
-  // stay visible because their bodyLines still join normally.
-  const parts = [start.bodyLines.join("\n")];
-  let skipLevel = Infinity;
-  for (let i = startIndex + 1; i < sections.length; i += 1) {
-    const { level } = sections[i];
-    if (level <= start.level) break;
-    if (level <= skipLevel) skipLevel = skip(i) ? level : Infinity;
-    if (skipLevel !== Infinity) continue;
-    parts.push(sections[i].bodyLines.join("\n"));
-  }
-  return parts.join("\n");
-}
-
-/**
- * Extract `## ...` heading boundaries from a Markdown body.
- * Returns a sorted array of { level, name, bodyLines } records.
- *
- * Headings inside a fenced code span (``` or ~~~) are NOT treated as headings —
- * otherwise a body could spoof the refinement/spec gate with real-looking
- * headings that carry no real spec (gate integrity).
- */
-export function parseMarkdownSections(body: unknown): Section[] {
-  if (typeof body !== "string" || body.length === 0) {
-    return [];
-  }
-
-  const lines = body.split(/\r?\n/u);
-  const sections: Section[] = [];
-  let current: Section | null = null;
-  let fence = null;
-
-  for (const [index, line] of lines.entries()) {
-    const step = stepFence(fence, line);
-    fence = step.fence;
-    if (step.insideFence) {
-      if (current) current.bodyLines.push(line);
-      continue;
-    }
-    const match = /^(#{1,6})\s+(.+?)\s*$/u.exec(line);
-    if (match) {
-      if (current) {
-        sections.push(current);
-      }
-      current = {
-        level: match[1].length,
-        // Normalize the captured name so decorated canonical headings
-        // (`## **Acceptance criteria**`) match the section patterns. The raw
-        // form is never re-parsed as body text, so it is not retained.
-        name: normalizeHeadingName(match[2]),
-        // 0-based heading line; the body is the next bodyLines.length lines.
-        line: index,
-        bodyLines: [],
-      };
-      continue;
-    }
-    if (current) {
-      current.bodyLines.push(line);
-    }
-  }
-
-  if (current) {
-    sections.push(current);
-  }
-
-  return sections;
-}
-
-
-/**
  * Parse bullet/checkbox items from a section body into item states. A checkbox
  * item — any GFM/CommonMark task-list marker (`-`/`*`/`+` bullets, ordered
  * `N.`/`N)`, blockquote-nested `> - [ ]`; marker grammar as in
@@ -326,7 +204,7 @@ export function parseMarkdownSections(body: unknown): Section[] {
  * Only called on an already-recognized AC/DoD section, so counting
  * plain bullets never affects prose sections.
  */
-function parseChecklistItems(sectionBody: unknown) {
+export function parseChecklistItems(sectionBody: unknown) {
   if (typeof sectionBody !== "string" || sectionBody.length === 0) {
     return [];
   }
@@ -336,7 +214,7 @@ function parseChecklistItems(sectionBody: unknown) {
   for (const line of unfencedLines(sectionBody.split(/\r?\n/u))) {
     // Checklist item: GFM/CommonMark task-list markers (`-`/`*`/`+` bullets,
     // ordered `N.`/`N)`, blockquote-nested `> - [ ]`) — marker grammar as in
-    // CHECKBOX_ROW_RE (this file); the gate parser keeps its own `.+?` label
+    // CHECKBOX_ROW_RE (pr-body-spec.mts); the gate parser keeps its own `.+?` label
     // group. Push only when the line carries text, so
     // empty placeholders are skipped. The tick state comes from the CAPTURED
     // marker group, never a second whole-line re-test: an unanchored
@@ -688,9 +566,9 @@ function selectSliceRows(rows: MatrixRow[], slice: SliceRef | null) {
   return slice.keyword === "Closes" ? rows.filter((r) => names(r) || r.slice === "") : own;
 }
 
-const checklistSection = (heading: string, items: string[], ticked = new Set<string>()) =>
+export const checklistSection = (heading: string, items: string[], ticked = new Set<string>()) =>
   `## ${heading}\n\n${items.map((t) => `- [${ticked.has(t) ? "x" : " "}] ${t}`).join("\n")}\n`;
-const outcomeProse = (gateOutcomes: string[]) => gateOutcomes.length > 0
+export const outcomeProse = (gateOutcomes: string[]) => gateOutcomes.length > 0
   ? `\nGate and merge outcomes are not checkboxes; the gates and merge-pr enforce them: ${gateOutcomes.map((t) => t.replace(/[.;]+$/, "")).join("; ")}.\n`
   : "";
 
@@ -734,58 +612,6 @@ export function derivePrChecklistsFromIssueMatrix({ matrix = null, body = "", sl
   }
   const markdown = `${checklistSection("Acceptance criteria", acChecklist)}\n${checklistSection("Definition of done", dodChecklist)}${outcomeProse(gateOutcomes)}`;
   return { acChecklist, dodChecklist, gateOutcomes, markdown };
-}
-
-const MERGE_CONDITIONS_LINE_RE = /^Merge conditions, outside the checklist:.*$/mu;
-
-// Replace the section a pattern family names with `text`, or append `text` when the body has none. The old section runs to the next heading of the same or a shallower level.
-function replaceOrAppendSection(body: string, patterns: readonly RegExp[], text: string) {
-  const lines = body.split(/\r?\n/u);
-  const sections = parseMarkdownSections(body);
-  const index = findSpecSectionIndex(sections, patterns);
-  if (index === -1) return `${body.trimEnd()}\n\n${text.trimEnd()}\n`;
-  const next = sections.slice(index + 1).find((s) => s.level <= sections[index].level);
-  const end = next ? next.line : lines.length;
-  // Keep what the render does not own: a closing or slice reference line, a spike marker, other prose.
-  let afterDropped = false;
-  const kept: string[] = [];
-  for (const line of lines.slice(sections[index].line + 1, end)) {
-    const isRow = /^\s*[-*+]\s/u.test(line) || CHECKBOX_ROW_RE.test(line);
-    // An indented line right after a dropped row continues that row.
-    const drop: boolean = isRow || (afterDropped && /^\s+\S/u.test(line)) || line.startsWith("Gate and merge outcomes are not checkboxes;");
-    afterDropped = drop;
-    // Keep one blank line between kept lines; the ends are trimmed below.
-    if (!drop && (line.trim() !== "" || (kept.length > 0 && kept.at(-1) !== ""))) kept.push(line.trim() === "" ? "" : line);
-  }
-  while (kept.at(-1) === "") kept.pop();
-  return [...lines.slice(0, sections[index].line), ...text.trimEnd().split("\n"), ...(kept.length > 0 ? ["", ...kept] : []), "", ...lines.slice(end)].join("\n");
-}
-
-/**
- * Render the `## Acceptance criteria` and `## Definition of done` sections of a PR body from the issue matrix,
- * with the issue's `Merge conditions, outside the checklist:` line, replacing or appending each. The PR's own
- * `[slice: <id>]` line selects the rows ({@link derivePrChecklistsFromIssueMatrix}). A label the PR body already
- * ticks stays ticked while the render still holds it. Pure; throws the derive errors.
- *
- * When `issue` is given, a slice line that names another issue is ignored: the PR renders as one without a slice line.
- *
- * @param {{ prBody: string, issueBody: string, issue?: number }} input
- * @returns {string}
- */
-export function renderPrChecklistSections({ prBody, issueBody, issue }: { prBody: string; issueBody: string; issue?: number }) {
-  const ref = extractSliceRef(prBody);
-  const slice = issue === undefined || ref?.issue === Number(issue) ? ref : null;
-  const { acChecklist, dodChecklist, gateOutcomes } = derivePrChecklistsFromIssueMatrix({ body: issueBody, slice });
-  const sections = parseMarkdownSections(prBody);
-  const ticked = (patterns: readonly RegExp[]) => {
-    const section = sections[findSpecSectionIndex(sections, patterns)];
-    return new Set(section ? parseChecklistItems(section.bodyLines.join("\n")).filter((item) => item.checked === true).map((item) => item.text) : []);
-  };
-  const mergeConditions = MERGE_CONDITIONS_LINE_RE.exec(issueBody)?.[0];
-  const withoutMergeLine = prBody.split(/\r?\n/u).filter((line) => !MERGE_CONDITIONS_LINE_RE.test(line)).join("\n");
-  const ac = checklistSection("Acceptance criteria", acChecklist, ticked(ACCEPTANCE_SECTION_PATTERNS));
-  const dod = `${checklistSection("Definition of done", dodChecklist, ticked(DOD_SECTION_PATTERNS))}${outcomeProse(gateOutcomes)}${mergeConditions ? `\n${mergeConditions}\n` : ""}`;
-  return replaceOrAppendSection(replaceOrAppendSection(withoutMergeLine, ACCEPTANCE_SECTION_PATTERNS, ac), DOD_SECTION_PATTERNS, dod);
 }
 
 /**
@@ -1046,164 +872,6 @@ export function detectIssueRefinementArtifact({ body = "", resolveLinkedDoc = nu
   };
 }
 
-/**
- * PR-body-as-spec invariant sections (lightweight path).
- *
- * When a lightweight session uses the PR description itself as the
- * spec-of-record (no committed phase/plan doc), the PR body must still carry
- * the same invariants a durable spec doc would. AC/DoD reuse the checklist
- * patterns above; these are the narrative sections not covered by those.
- * Key order = validation/report order. Each key maps to its distinct
- * `missing_*` code (mirrors `checkBaseSections` in _refine-helpers.mjs).
- */
-export const PR_BODY_SPEC_NARRATIVE_SECTIONS = Object.freeze({
-  objective: {
-    code: "missing_objective",
-    label: "Objective/why",
-    patterns: [/^objective\b/iu, /^why\b/iu, /^goals?\b/iu, /^summary\b/iu, /^problem\b/iu],
-  },
-  in_scope: {
-    code: "missing_in_scope",
-    label: "In scope",
-    patterns: [/^in[- ]?scope\b/iu, /^scope\b/iu],
-  },
-  non_goals: {
-    code: "missing_explicit_non_goals",
-    label: "Explicit non-goals",
-    patterns: [/^non[- ]?goals\b/iu, /^explicit non[- ]?goals\b/iu, /^out of scope\b/iu],
-  },
-  open_questions: {
-    code: "missing_open_questions",
-    label: "Open questions/risks",
-    patterns: [/^open questions\b/iu, /^risks?\b/iu, /^questions\b/iu],
-  },
-});
-
-/**
- * GitHub's accepted closing-keyword issue references (close/closes/closed,
- * fix/fixes/fixed, resolve/resolves/resolved), case-insensitive, followed by
- * `#N` or the cross-repo `owner/repo#N` form. Required linkage on the PR body:
- * five lightweight PRs merged without this and none auto-closed their issue.
- */
-export const CLOSING_ISSUE_REFERENCE_PATTERN =
-  /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(?:[\w.-]+\/[\w.-]+)?#(\d+)/giu;
-
-export function extractClosingIssueNumbers(body: string) {
-  const text = stripFencesAndCodeSpans(body);
-  const seen = new Set<number>();
-  const numbers: number[] = [];
-  for (const match of text.matchAll(CLOSING_ISSUE_REFERENCE_PATTERN)) {
-    const n = Number(match[1]);
-    if (Number.isInteger(n) && n > 0 && !seen.has(n)) {
-      seen.add(n);
-      numbers.push(n);
-    }
-  }
-  return numbers;
-}
-
-/** The body text GitHub scans for closing keywords: fenced blocks and inline code spans removed. */
-export function stripFencesAndCodeSpans(body: string) {
-  // Same fence-skip as sectionHasBody: a `Closes #N` line quoted inside a
-  // ```fenced``` example (e.g. a PR-template sample) must not spoof the gate.
-  const unfenced = unfencedLines(body.split("\n"));
-  // Inline `code` spans don't auto-close on GitHub either: blank out any
-  // backtick-run-delimited span (equal-length runs pair, so ``a `b` c`` works).
-  // ponytail: not full CommonMark span matching; an unbalanced stray backtick
-  // over-strips toward fail-closed, which is the safe direction for this gate.
-  // Revisit with a real CommonMark span parser only if valid closing refs in
-  // backtick-heavy bodies start being over-stripped into false negatives.
-  return unfenced.join("\n").replace(/(`+)[\s\S]*?\1/gu, " ");
-}
-
-const SLICE_REF_LINE = /^[ \t]*(Refs|Closes)[ \t]+#(\d+)[ \t]+\[slice:[ \t]*([^\]\s][^\]\n]*?)[ \t]*\]/gimu;
-
-// The single `Refs|Closes #<n> [slice: <id>]` line of a slice PR body, or null
-// when the body has none or more than one. The slice id is not verified here.
-export function extractSliceRef(body: unknown) {
-  if (!body || typeof body !== "string") return null;
-  const matches = [...stripFencesAndCodeSpans(body).matchAll(SLICE_REF_LINE)];
-  if (matches.length !== 1) return null;
-  const [, keyword, issue, sliceId] = matches[0];
-  if (!(Number(issue) > 0)) return null;
-  return { issue: Number(issue), keyword: keyword[0].toUpperCase() + keyword.slice(1).toLowerCase(), sliceId };
-}
-
-// The issue number of the body's `Refs` slice line when the body has no closing
-// keyword, else null: a lone `Refs` line is then the PR's closing reference.
-export function extractLoneRefsIssue(body: string) {
-  const slice = extractSliceRef(body);
-  return slice?.keyword === "Refs" && extractClosingIssueNumbers(body).length === 0 ? slice.issue : null;
-}
-
-function sectionHasBody(section: Section | null | undefined) {
-  // A real body needs >=1 non-whitespace line OUTSIDE any fenced code span —
-  // a section whose only content is a ```fenced``` block is treated as empty so
-  // it cannot spoof the narrative-invariant gate (same stepFence as
-  // parseMarkdownSections + extractChecklistItems).
-  if (!section) return false;
-  return unfencedLines(section.bodyLines).some((line: string) => line.trim().length > 0);
-}
-
-// A top-level list marker line (any GFM/CommonMark family: `-`/`*`/`+`,
-// ordered `N.`/`N)`, optional leading blockquote `>` runs) with NO checkbox.
-// `validatePrBodySpec`-local: unlike `parseChecklistItems` (whose
-// `checked: null` state fires ONLY for the bare-dash form — see its
-// docstring), this recognizes every marker family, so a mixed AC/DoD section
-// (`- [ ] works` next to `* plain`) cannot escape detection just because the
-// plain line used a non-dash marker. No leading-space match before the
-// marker/blockquote keeps this top-level only: an indented continuation
-// (`  - detail`) is sub-content and is not matched. The negative lookahead
-// excludes a real checkbox line so `- [ ] works` is never double-counted; the
-// lookahead treats end-of-line as a checkbox terminator too (`(?:\s|$)`), so
-// an empty checkbox placeholder (`- [ ]`/`- [x]`, no trailing text) is
-// excluded rather than mis-caught as a plain bullet — `parseChecklistItems`
-// already documents empty placeholders as skipped, and this scan must not
-// contradict that.
-const TOP_LEVEL_NON_CHECKBOX_BULLET_PATTERN = /^(?:>\s*)*(?:[-*+]|\d+[.)])\s+(?!\[[ xX]\](?:\s|$))(.+?)\s*$/u;
-
-// A spaced Markdown thematic break (`* * *`, `- - -`) also matches
-// `TOP_LEVEL_NON_CHECKBOX_BULLET_PATTERN` (marker, whitespace, more marker
-// text) but is a divider, not a bullet — `parseChecklistItems` never treats
-// it as an item, so counting it here would reject a legitimate AC/DoD
-// section over a divider line. `***`/`---` (no spaces) already fail the
-// bullet pattern's `\s+` requirement, so only the spaced form needs this
-// guard. Same-marker-only via the backreference, and only `-`/`*`/`_` per
-// the CommonMark thematic-break rule (3+ of the SAME char, optional spaces,
-// nothing else) — `+` is NOT a valid thematic-break marker, so `+ + +`
-// stays correctly counted as a real (single-item) plain bullet.
-const THEMATIC_BREAK_RE = /^([-*_])(?:[ \t]*\1){2,}[ \t]*$/u;
-
-/**
- * Scan a flattened section body for top-level non-checkbox bullet lines
- * (`TOP_LEVEL_NON_CHECKBOX_BULLET_PATTERN`). Fence-skipped via the shared
- * `unfencedLines` so a fenced fake bullet cannot spoof this check. Thematic-break
- * divider lines (`THEMATIC_BREAK_RE`) are excluded — see its docstring.
- */
-function scanTopLevelNonCheckboxBulletLines(text: unknown) {
-  if (typeof text !== "string" || text.length === 0) return [];
-  const found: string[] = [];
-  for (const line of unfencedLines(text.split(/\r?\n/u))) {
-    const match = TOP_LEVEL_NON_CHECKBOX_BULLET_PATTERN.exec(line);
-    if (!match || match[1].trim().length === 0) continue;
-    const strippedLine = line.replace(/^(?:>\s*)*/u, "").trim();
-    if (THEMATIC_BREAK_RE.test(strippedLine)) continue;
-    found.push(match[1].trim());
-  }
-  return found;
-}
-
-/**
- * Run `parse` over every section matching `patterns`, deep-flattened past `###`
- * sub-headings: the same section union `extractPrBodyUncheckedChecklistItems`
- * reads. A checkbox or plain bullet under a sub-heading or a duplicate heading
- * therefore counts, and the two surfaces cannot diverge.
- */
-function collectDeep<T>(sections: Section[], patterns: readonly RegExp[], parse: (text: string) => T[]): T[] {
-  const matched = findAllSectionsByPatterns(sections, patterns);
-  return sections.flatMap((section, i) => (matched.includes(section) ? parse(flattenSectionDeep(sections, i)) : []));
-}
-
 // ---------------------------------------------------------------------------
 // Grill sub-loop body predicates (GRILL-SUBLOOP-*)
 // ---------------------------------------------------------------------------
@@ -1246,147 +914,6 @@ export function detectGrillEmbedHeading(body = "") {
   return null;
 }
 
-/**
- * Validate that a PR body carries every invariant required to serve as the
- * lightweight spec-of-record: Objective/why, in-scope, explicit non-goals,
- * testable Acceptance criteria (>=1 checkbox item), Definition of done
- * (>=1 checkbox item), Open questions/risks, and — unless issue-less mode is
- * requested — a GitHub closing-keyword issue reference. Reuses the generic
- * markdown logic so there is no parallel validator. Fails closed: every missing
- * invariant is reported under its distinct `missing_*` code (plus the two
- * `*_not_checkboxes` codes for a plain-bullet AC/DoD section). Pure; no I/O.
- *
- * Issue-less mode (`issueLess: true`): the closing-issue linkage flips from
- * REQUIRED to FORBIDDEN (the PR is the sole artifact), failing closed under
- * `unexpected_closing_issue_reference` — distinct from
- * `missing_closing_issue_reference` (tracker-backed, the default).
- * `expectedIssue` and `issueLess` are mutually exclusive; callers pick exactly
- * one mode.
- *
- * `requireOpenQuestions` (default `true`): the tracker-backed PR-description
- * contract does not name an Open questions/risks section; pass `false` (see
- * `validateTrackerBackedPrBodySpec`) to skip that check without touching any
- * other invariant.
- *
- * @param {{ body?: string, expectedIssue?: number, issueLess?: boolean, requireOpenQuestions?: boolean }} input
- * @returns {{ checker: "validate-pr-body-spec", ok: boolean, errors: { code: string, message: string }[], sections: string[], acItems: string[], dodItems: string[], closesIssues: number[] }}
- */
-export function validatePrBodySpec({ body = "", expectedIssue = null, issueLess = false, requireOpenQuestions = true }: { body?: string; expectedIssue?: number | null; issueLess?: boolean; requireOpenQuestions?: boolean } = {}) {
-  if (issueLess && Number.isInteger(expectedIssue)) {
-    // Fail closed at the library boundary too (not just the CLI): the two modes
-    // are contradictory and silently preferring one would hide caller bugs.
-    throw new Error("validatePrBodySpec: issueLess and expectedIssue are mutually exclusive; pass exactly one issue-linkage mode");
-  }
-  const bodyText = typeof body === "string" ? body : "";
-  const sections = parseMarkdownSections(bodyText);
-  const errors: Array<{ code: string; message: string }> = [];
-
-  for (const [key, { code, label, patterns }] of Object.entries(PR_BODY_SPEC_NARRATIVE_SECTIONS)) {
-    if (key === "open_questions" && !requireOpenQuestions) continue;
-    // Non-goals is read as the refinement floor reads it, so the two cannot drift.
-    const present = key === "non_goals" ? hasNonGoalsContent(bodyText) : sectionHasBody(findSectionByPatterns(sections, patterns));
-    if (!present) {
-      errors.push({ code, message: `Missing or empty ${label} section.` });
-    }
-  }
-
-  // Checkbox markers are REQUIRED (not just any bullet): the completeness
-  // block (extractPrBodyUncheckedChecklistItems) only ever sees checkbox
-  // items, so a plain bullet here would fail-open the completeness check
-  // even though this validator accepted it. The plain-bullet scan reads the
-  // SAME section set the completeness block reads (collectDeep), not just the
-  // first section. The plain-bullet scan runs INDEPENDENTLY of the checkbox
-  // parse and is checked FIRST: an AC/DoD section made entirely of non-dash
-  // plain bullets (`* plain`, `1. plain`) yields zero parsed checkbox items, so
-  // gating the scan on "items found" would misreport that case as
-  // missing_acceptance_criteria/missing_definition_of_done instead of the
-  // distinct *_not_checkboxes code.
-  const checkChecklist = (patterns: readonly RegExp[], label: string, [plainCode, missingCode]: [string, string], missingMessage: string) => {
-    const parsed = collectDeep(sections, patterns, parseChecklistItems);
-    const plainBullets = collectDeep(sections, patterns, scanTopLevelNonCheckboxBulletLines);
-    if (plainBullets.length > 0) {
-      errors.push({
-        code: plainCode,
-        message: `${label} must use checkbox markers ('- [ ]'/'- [x]'), not plain bullets (found ${plainBullets.length} plain bullet(s)); plain bullets fail-open the completeness block.`,
-      });
-    } else if (parsed.length === 0) {
-      errors.push({ code: missingCode, message: missingMessage });
-    }
-    return parsed.filter((item) => item.checked !== null).map((item) => item.text);
-  };
-  const acItems = checkChecklist(
-    ACCEPTANCE_SECTION_PATTERNS,
-    "Acceptance criteria",
-    ["acceptance_criteria_not_checkboxes", "missing_acceptance_criteria"],
-    "Missing testable Acceptance criteria (no checkbox items found).",
-  );
-  const dodItems = checkChecklist(
-    DOD_SECTION_PATTERNS,
-    "Definition of done",
-    ["definition_of_done_not_checkboxes", "missing_definition_of_done"],
-    "Missing Definition of done (no checkbox items found).",
-  );
-
-  const closesIssues = extractClosingIssueNumbers(bodyText);
-  // A `Refs #<n> [slice: <id>]` line is the closing reference of a slice PR body only when no closing keyword is present.
-  const loneRefsIssue = extractLoneRefsIssue(bodyText);
-  if (!issueLess && loneRefsIssue !== null) closesIssues.push(loneRefsIssue);
-  if (issueLess) {
-    if (closesIssues.length > 0) {
-      errors.push({
-        code: "unexpected_closing_issue_reference",
-        message: `Issue-less PR body MUST NOT carry a closing reference to an issue that doesn't back it (found ${closesIssues.map((n) => `#${n}`).join(", ")}).`,
-      });
-    }
-  } else if (closesIssues.length === 0) {
-    errors.push({
-      code: "missing_closing_issue_reference",
-      message: "Missing a GitHub closing-keyword issue reference (e.g. `Closes #123`) or a `Refs #123 [slice: <id>]` slice line.",
-    });
-  // `!`: Number.isInteger proved the number.
-  } else if (Number.isInteger(expectedIssue) && !closesIssues.includes(expectedIssue!)) {
-    errors.push({
-      code: "closes_wrong_issue",
-      message: `PR body closes ${closesIssues.map((n) => `#${n}`).join(", ")}, not the expected #${expectedIssue}.`,
-    });
-  }
-
-  return {
-    checker: "validate-pr-body-spec",
-    ok: errors.length === 0,
-    errors,
-    sections: sections.map((s) => s.name),
-    acItems,
-    dodItems,
-    closesIssues,
-  };
-}
-
-/**
- * Validate a TRACKER-BACKED PR's own body against the PR-description contract
- * (skills/docs/copilot-loop-operations.md "PR description contract"):
- * Acceptance criteria + Definition of done checklists, an explicit
- * Non-goals section, and a `Closes #N`/`Fixes #N` reference — regardless of
- * whether the linked issue itself already carries a refinement artifact. A
- * linked issue with real ACs is necessary but not sufficient: the PR body is
- * the portable spec-of-record a tracker-agnostic consumer reads.
- *
- * Thin wrapper over `validatePrBodySpec`, not a second divergent checker:
- * `requireOpenQuestions: false` because the tracker-backed contract, unlike
- * the lightweight PR-body-as-spec path, does not require an Open
- * questions/risks section. `expectedIssue` is only checked when the PR closes
- * exactly ONE issue — an umbrella PR closing several is not required to name
- * any single one of them in the `expectedIssue` slot (each linked issue's
- * refinement is verified separately by the caller).
- *
- * @param {{ body?: string, closingIssues?: number[] }} input
- * @returns {ReturnType<typeof validatePrBodySpec>}
- */
-export function validateTrackerBackedPrBodySpec({ body = "", closingIssues = [] }: { body?: string; closingIssues?: number[] } = {}) {
-  const expectedIssue = Array.isArray(closingIssues) && closingIssues.length === 1 ? closingIssues[0] : null;
-  return validatePrBodySpec({ body, expectedIssue, requireOpenQuestions: false });
-}
-
 // The exact section names, each anchored to the whole heading name. Array order
 // is the name priority (`Definition of done` before `DoD`). An exact name wins
 // over another accepted form (`findAcceptedSectionIndex`). Three intended
@@ -1417,7 +944,7 @@ function specHeadingLevelRank(level: number) {
  * `## Context` never outranks a real `## Acceptance criteria` later in the
  * body. -1 when none matches.
  */
-function findSpecSectionIndex(sections: Section[], patterns: readonly RegExp[]) {
+export function findSpecSectionIndex(sections: Section[], patterns: readonly RegExp[]) {
   let bestIndex = -1;
   let bestLevelRank = Infinity;
   let bestNameRank = Infinity;
@@ -1442,7 +969,7 @@ function findSpecSectionIndex(sections: Section[], patterns: readonly RegExp[]) 
 const ACCEPTED_SECTION_PATTERNS = Object.freeze({
   acceptanceCriteria: ACCEPTANCE_SECTION_PATTERNS,
   definitionOfDone: DOD_SECTION_PATTERNS,
-  nonGoals: PR_BODY_SPEC_NARRATIVE_SECTIONS.non_goals.patterns,
+  nonGoals: NON_GOAL_SECTION_PATTERNS,
 });
 
 // The section of one family: an exact name first, then the decorated first accepted name, then an alias.
@@ -1522,260 +1049,6 @@ export function readSpecSectionBodies(body: unknown) {
 }
 
 /**
- * Extract the UNCHECKED AC/DoD checkbox items from a PR body's own
- * Acceptance criteria / Definition of done checklists — the derived,
- * self-contained checklist that mirrors the linked issue's AC/DoD/Non-goals
- * matrix. Any unchecked `- [ ]` in those sections means an acceptance
- * criterion or definition-of-done item is still open, and the deterministic
- * pre-approval block (`upsert-checkpoint-verdict.mjs`) fails the gate closed:
- * the round is `blocked` and the PR cannot reach approval with an open
- * acceptance criterion. This enforces COMPLETENESS (nothing left
- * unchecked/forgotten), not truthfulness — a dishonestly-ticked `[x]` passes
- * this mechanical check and remains the reviewer/judge's responsibility
- * (ACCEPT-CRITERIA-VERIFY-AND-REFLECT). Composes with
- * `tick-verified-checkboxes.mjs`: a box the gate could not verify stays
- * unchecked and therefore blocks.
- *
- * Pure; no I/O. Reuses the shared section patterns and checklist parser
- * (same `parseMarkdownSections` + `extractUncheckedChecklistItems` seams as
- * `detectIssueRefinementArtifact` / `validatePrBodySpec`) so no parallel
- * parser can drift. Sections absent from the body contribute no items — the
- * draft-exit `validateTrackerBackedPrBodySpec` check already owns
- * requiring the sections to EXIST.
- *
- * @param {{ body?: string }} input
- * @returns {{ uncheckedAcItems: string[], uncheckedDodItems: string[] }}
- */
-export function extractPrBodyUncheckedChecklistItems({ body = "" } = {}) {
-  const unchecked = (item: ChecklistItem) => item.checked === false;
-  return {
-    uncheckedAcItems: collectPrBodyChecklistItems(body, ACCEPTANCE_SECTION_PATTERNS, unchecked),
-    uncheckedDodItems: collectPrBodyChecklistItems(body, DOD_SECTION_PATTERNS, unchecked),
-  };
-}
-
-// Union the items accepted by `keep` across ALL sections matching each pattern
-// family (exact-first ordered), flattening each section past its deeper
-// sub-headings: a body nesting ACs under `###` subsections, or
-// repeating an AC/DoD heading, must not hide unchecked boxes from the
-// deterministic completeness block. Deduped by text (same box re-read in a
-// duplicate section is the same box).
-function collectPrBodyChecklistItems(body: unknown, patterns: readonly RegExp[], keep: (item: ChecklistItem) => boolean) {
-  if (typeof body !== "string" || body.length === 0) return [];
-  const items = collectDeep(parseMarkdownSections(body), patterns, parseChecklistItems).filter(keep).map((item) => item.text);
-  return [...new Set(items)];
-}
-
-/**
- * The trimmed label of every checkbox row (`- [ ]` and `- [x]`) in a PR body's
- * Acceptance criteria and Definition of done sections, read with the same
- * sections and deep flattening as {@link extractPrBodyUncheckedChecklistItems}.
- * A plain bullet has no checkbox and is not a label. Pure.
- *
- * @param {{ body?: string }} input
- * @returns {string[]}
- */
-export function extractPrBodyChecklistLabels({ body = "" } = {}) {
-  const hasCheckbox = (item: ChecklistItem) => item.checked !== null;
-  return [...new Set([
-    ...collectPrBodyChecklistItems(body, ACCEPTANCE_SECTION_PATTERNS, hasCheckbox),
-    ...collectPrBodyChecklistItems(body, DOD_SECTION_PATTERNS, hasCheckbox),
-  ])];
-}
-
-/**
- * The entries of a reviewer's `verifiedItems` array whose trimmed text is not
- * one of `labels` (the poster's exact trimmed match). A non-string entry is
- * returned as its JSON text. Pure.
- *
- * @param {unknown} verifiedItems
- * @param {string[]} labels
- * @returns {string[]}
- */
-export function findUnknownVerifiedItems(verifiedItems: unknown, labels: readonly string[]) {
-  if (!Array.isArray(verifiedItems)) return [];
-  const known = new Set(labels);
-  return verifiedItems
-    .filter((item) => !(typeof item === "string" && known.has(item.trim())))
-    .map((item) => (typeof item === "string" ? item : JSON.stringify(item)));
-}
-
-/**
- * 0-based line indices (of `body.split("\n")`) inside the Acceptance criteria
- * sections and, unless `acOnly`, the Definition of done sections. Uses the
- * same section union and deep flattening as
- * {@link extractPrBodyUncheckedChecklistItems}. Heading lines are excluded.
- *
- * @param {string} body
- * @param {{ acOnly?: boolean }} [options]
- * @returns {Set<number>}
- */
-export function checklistSectionLineIndices(body: unknown, { acOnly = false } = {}) {
-  const sections = parseMarkdownSections(body);
-  const families = acOnly ? [ACCEPTANCE_SECTION_PATTERNS] : [ACCEPTANCE_SECTION_PATTERNS, DOD_SECTION_PATTERNS];
-  const matched = new Set(families.flatMap((patterns) => findAllSectionsByPatterns(sections, patterns)));
-  const indices = new Set<number>();
-  for (let i = 0; i < sections.length; i += 1) {
-    if (!matched.has(sections[i])) continue;
-    for (let j = i; j < sections.length && (j === i || sections[j].level > sections[i].level); j += 1) {
-      for (let k = 1; k <= sections[j].bodyLines.length; k += 1) indices.add(sections[j].line + k);
-    }
-  }
-  return indices;
-}
-
-/**
- * The one GFM checkbox-row grammar (CHECKLIST-SCOPE-ONE-MODEL): optional indent, blockquote
- * prefix, a `-*+` or `N.`/`N)` marker, a `[ ]`/`[x]` box, then the label and an optional `\r`.
- * Groups: 1 indent, 2 quote, 3 marker, 4 mark, 5 rest, 6 cr.
- */
-export const CHECKBOX_ROW_RE = /^(\s*)((?:>\s*)*)([-*+]|\d+[.)])\s+\[([ xX])\]\s+([^\r]*?)(\r?)$/u;
-
-/**
- * Per-line checklist scope of a body, indexed like `body.split(/\r?\n/)`:
- * "ac" or "dod" for a line under an Acceptance criteria / Definition of done
- * section (nearest matching ancestor wins, so a `### Definition of done`
- * nested under `## Acceptance criteria` is "dod"), null for any other line,
- * undefined for a line inside fenced code. One scope model for every
- * tick-integrity consumer (CHECKLIST-SCOPE-ONE-MODEL).
- *
- * @param {string} body
- * @returns {Array<"ac"|"dod"|null|undefined>}
- */
-export function checklistLineScopes(body: unknown) {
-  const lines = typeof body === "string" ? body.split(/\r?\n/u) : [];
-  const scopes: Array<"ac" | "dod" | null | undefined> = new Array(lines.length).fill(undefined);
-  const sections = parseMarkdownSections(body);
-  const mark = (from: number, texts: string[], scope: "ac" | "dod" | null) => {
-    let fence: ReturnType<typeof stepFence>["fence"] = null;
-    texts.forEach((text, k) => {
-      const step = stepFence(fence, text);
-      fence = step.fence;
-      if (!step.insideFence) scopes[from + k] = scope;
-    });
-  };
-  mark(0, lines.slice(0, sections[0]?.line ?? lines.length), null);
-  const stack: Array<{ level: number; scope: "ac" | "dod" | null }> = [];
-  for (const section of sections) {
-    // `!`: the length check proved an entry.
-    while (stack.length > 0 && stack.at(-1)!.level >= section.level) stack.pop();
-    const own = ACCEPTANCE_SECTION_PATTERNS.some((p) => p.test(section.name))
-      ? "ac"
-      : DOD_SECTION_PATTERNS.some((p) => p.test(section.name)) ? "dod" : (stack.at(-1)?.scope ?? null);
-    stack.push({ level: section.level, scope: own });
-    mark(section.line + 1, section.bodyLines, own);
-  }
-  return scopes;
-}
-
-/**
- * Decide what an enqueue caller should do with a refinement-artifact result,
- * so an un-refined item never lands in the Next Up pickup column in the first
- * place. The draft gate remains the backstop for whatever slips through.
- *
- * Pure decision table, no I/O:
- *   - target isn't the pickup column, or the artifact is present → enqueue
- *     as requested.
- *   - pickup target, artifact missing, interactive caller → block (caller
- *     throws; no mutation).
- *   - pickup target, artifact missing, headless/auto caller → divert (caller
- *     parks the item in the non-pickup column instead of failing the run).
- *
- * A complete artifact whose spec changed after the latest grill
- * (`specChangedSinceGrill`, GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL) is treated
- * like a missing artifact.
- *
- * @param {{ artifact: ReturnType<typeof detectIssueRefinementArtifact>, targetIsPickup: boolean, auto?: boolean, specChangedSinceGrill?: boolean }} input
- * @returns {{ action: "enqueue" } | { action: "block"|"divert", reason: string, missing: string[] }}
- */
-export function decideEnqueueRefinementGate({ artifact, targetIsPickup, auto = false, specChangedSinceGrill = false }: { artifact: { finding: string | null }; targetIsPickup: boolean; auto?: boolean; specChangedSinceGrill?: boolean }): EnqueueDecision {
-  if (!targetIsPickup) {
-    return { action: "enqueue" };
-  }
-  // `artifact.finding === null` is the explicit "passes the full refinement
-  // check" signal (a valid AC→DoD mapping matrix + an explicit Non-goals
-  // section, or a resolvable linked refinement doc + Non-goals), clearer than
-  // reading `hasACs`, whose name understates what it covers.
-  if (artifact.finding === null) {
-    if (!specChangedSinceGrill) return { action: "enqueue" };
-    const reason =
-      `Issue spec changed after the latest grill (${SPEC_CHANGED_SINCE_GRILL_REASON}): a comment or body edit came after what the latest "🔬 Grill / refinement results" comment covers. ` +
-      "Re-grill the issue so the new content is folded into the body and its AC / DoD matrix " +
-      "(rule GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL; e.g. run `/dev-loops:loop-grill <issue> --auto` (or `/loop-grill <issue> --auto` in the dev-loops repo itself)) — refusing to enqueue a spec the grill has not seen.";
-    return { action: auto ? "divert" : "block", reason, missing: ["grill pass after the latest spec change"] };
-  }
-  // artifact present but the contract-mandated Non-goals section is
-  // absent/empty — a distinct failure with its own guidance.
-  if (artifact.finding === MISSING_EXPLICIT_NON_GOALS_FINDING) {
-    const reason =
-      "Issue carries a refinement artifact but no explicit Non-goals section. " +
-      "Add an explicit `## Non-goals` section to the issue body " +
-      "(rule ARTIFACT-TRACKER-ISSUE-REFINEMENT-FLOOR; e.g. run `/dev-loops:loop-grill <issue> --auto` (or `/loop-grill <issue> --auto` in the dev-loops repo itself)) — refusing to enqueue without an explicit Non-goals section.";
-    return { action: auto ? "divert" : "block", reason, missing: ["explicit Non-goals section"] };
-  }
-  // matrix present but empty/malformed/identifier-only — name the shape
-  // defect so the fix targets the mapping table, not a missing section.
-  if (artifact.finding === MALFORMED_AC_DOD_MATRIX_FINDING) {
-    const reason =
-      "Issue carries an AC→DoD mapping matrix but it is empty, malformed, or identifier-only/tautological (e.g. `AC1 → D1`). " +
-      "Rewrite the mapping table so each row maps a concrete acceptance-criterion outcome to concrete completion evidence " +
-      "(rule ARTIFACT-TRACKER-ISSUE-REFINEMENT-FLOOR; e.g. run `/dev-loops:loop-grill <issue> --auto` (or `/loop-grill <issue> --auto` in the dev-loops repo itself)) — refusing to enqueue on a malformed matrix.";
-    return { action: auto ? "divert" : "block", reason, missing: ["valid AC→DoD mapping matrix"] };
-  }
-  // matrix absent (whether or not the body carries duplicate issue-side
-  // checklists) — the mapping table is the authoritative issue artifact.
-  if (artifact.finding === MISSING_AC_DOD_MATRIX_FINDING) {
-    const reason =
-      "Issue carries Acceptance criteria / Definition of done content but no authoritative AC→DoD mapping matrix — under matrix-on-issue/checklist-on-PR the mapping table is the authoritative issue artifact (#1951). " +
-      "Add a semantic AC→DoD mapping table to the issue body (each acceptance-criterion outcome mapped to its required completion evidence), and an explicit Non-goals section if one is not already present " +
-      "(rule ARTIFACT-TRACKER-ISSUE-REFINEMENT-FLOOR; e.g. run `/dev-loops:loop-grill <issue> --auto` (or `/loop-grill <issue> --auto` in the dev-loops repo itself)) — refusing to enqueue without the mapping matrix.";
-    return { action: auto ? "divert" : "block", reason, missing: ["AC→DoD mapping matrix"] };
-  }
-  const missing = [...REFINEMENT_ARTIFACT_SOURCES];
-  const reason =
-    `Issue has no refinement artifact (none of: ${missing.join(", ")}). ` +
-    "Refine the issue to the authoritative AC→DoD mapping matrix (a criterion and evidence table, with a Slice column on a multi-slice issue, mapping each acceptance-criterion outcome to its required completion evidence) plus an explicit Non-goals section — " +
-    "or link a refinement doc (tmp/refinement/*.md), which is a complete artifact on its own " +
-    "(e.g. run `/dev-loops:loop-grill <issue> --auto` (or `/loop-grill <issue> --auto` in the dev-loops repo itself), or the refiner) — before it enters the pickup queue.";
-  return { action: auto ? "divert" : "block", reason, missing };
-}
-
-/**
- * Apply the pickup-column refinement gate to one issue: fetch the issue body,
- * its comments and its body `lastEditedAt` (GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL), run `decideEnqueueRefinementGate`, and throw the canonical `GH_API_ERROR` /
- * `MISSING_REFINEMENT_ARTIFACT` on failure. This is the single
- * gate-application orchestration shared by `queue add` (enqueue-time) and
- * `queue move` (move-time) — never a second copy. It returns the gate decision
- * so add-only (divert/park) and move-only (refined-flag) handling stays with
- * each caller.
- *
- * @param {{ issueNumber: number, repo: string, env: object, runChild: Function, auto?: boolean }} input
- * @returns {Promise<{ action: "enqueue" } | { action: "divert"|"block", reason: string, missing: string[] }>}
- */
-export async function runPickupRefinementGate({ issueNumber, repo, env, runChild, auto = false, repoRoot = null }: { issueNumber: number; repo: string; env: object; runChild: Function; auto?: boolean; repoRoot?: string | null }) {
-  const { body, lastEditedAt, comments, commentsTruncated } = await fetchSpecChangeFacts({ repo, number: issueNumber, env, runChild });
-  // a linked refinement doc satisfies the gate only when it actually
-  // resolves. Paths follow the `tmp/refinement/*.md` convention and are
-  // anchored to the caller's repo root (`repoRoot` option, falling back to
-  // process.cwd()) — never the ambient cwd of whichever subdirectory the
-  // gate happened to run from.
-  const docAnchor = repoRoot ?? process.cwd();
-  const artifact = detectIssueRefinementArtifact({
-    body,
-    resolveLinkedDoc: (p: string) => existsSync(path.isAbsolute(p) ? p : path.resolve(docAnchor, p)),
-  });
-  const specChangedSinceGrill = detectSpecChangedSinceGrill({ comments, bodyLastEditedAt: lastEditedAt, commentsTruncated });
-  const decision = decideEnqueueRefinementGate({ artifact, targetIsPickup: true, auto, specChangedSinceGrill });
-  if (decision.action === "block") {
-    throw Object.assign(new Error(decision.reason), {
-      code: "MISSING_REFINEMENT_ARTIFACT",
-      missing: decision.missing,
-    });
-  }
-  return decision;
-}
-
-/**
  * Comparable items of a spec section body: each list item with its wrapped continuation lines joined.
  * Prose paragraphs, rules and comments are not items. Fenced code is skipped. Empty checkbox placeholders yield no item.
  */
@@ -1798,11 +1071,10 @@ function extractComparableItems(body: string) {
   return items.filter((item) => item.length > 0);
 }
 
-const NON_GOAL_PATTERNS = PR_BODY_SPEC_NARRATIVE_SECTIONS.non_goals.patterns;
-const SECTION_FAMILIES = [PR_BODY_SPEC_NARRATIVE_SECTIONS.in_scope.patterns, ACCEPTANCE_SECTION_PATTERNS, DOD_SECTION_PATTERNS, NON_GOAL_PATTERNS];
+const SECTION_FAMILIES = [IN_SCOPE_SECTION_PATTERNS, ACCEPTANCE_SECTION_PATTERNS, DOD_SECTION_PATTERNS, NON_GOAL_SECTION_PATTERNS];
 
 // Flatten deeper sub-headings into the section, skipping sub-sections another family selected.
-function sectionItems(sections: Section[], patterns: readonly RegExp[], skipFamilies: ReadonlyArray<readonly RegExp[]> = SECTION_FAMILIES) {
+export function sectionItems(sections: Section[], patterns: readonly RegExp[], skipFamilies: ReadonlyArray<readonly RegExp[]> = SECTION_FAMILIES) {
   const index = findSpecSectionIndex(sections, patterns);
   if (index === -1) return [];
   const selected = new Set(skipFamilies.map((family) => findSpecSectionIndex(sections, family)).filter((i) => i !== -1));
@@ -1811,7 +1083,7 @@ function sectionItems(sections: Section[], patterns: readonly RegExp[], skipFami
 }
 
 /**
- * The non-goal items of a spec body, read exactly as `diffPrBodyAgainstIssue` reads them:
+ * The non-goal items of a spec body, read exactly as `diffPrBodyAgainstIssue` (pr-body-spec.mts) reads them:
  * the merged canonical non-goals headings, descendant headings flattened, sub-sections another
  * family selects skipped, checkbox and blockquote markers stripped. Pure.
  *
@@ -1819,77 +1091,5 @@ function sectionItems(sections: Section[], patterns: readonly RegExp[], skipFami
  * @returns {string[]}
  */
 export function readNonGoalItems(body: unknown) {
-  return sectionItems(parseMarkdownSections(typeof body === "string" ? body : ""), NON_GOAL_PATTERNS);
-}
-
-const normalizeSpecItem = (text: unknown) =>
-  String(text).replace(/^\s*(?:[-*+]|\d+[.)])\s+/u, "").replace(/^\[[ xX]\]\s*/u, "").replace(/\s+/gu, " ").trim().toLowerCase();
-
-/**
- * Compare the PR body's In scope and Non-goals items with the linked issue body. Returns
- * stale-surface-shaped hits `{ kind: "pr-body", side, needle, file, line, site }`
- * for every PR item the issue lacks and every issue item the PR lacks. `file` is `pr-body/<section-slug>`
- * for a PR-side hit and `issue-body/<section-slug>` for an issue-side hit, so the two sides never share a
- * site. `line` is the 1-based index in the list that holds the item, `site` is `file:line`. The AC and DoD
- * sections are not compared: `pr create` renders them from the issue matrix. An issue without a valid
- * matrix yields one `issue-body/issue-matrix` hit. Pure.
- *
- * @param {{ prBody?: string, issueBody?: string }} input
- */
-export function diffPrBodyAgainstIssue({ prBody = "", issueBody = "" } = {}) {
-  const prSections = parseMarkdownSections(prBody);
-  const issueSections = parseMarkdownSections(issueBody);
-  const inScopePatterns = PR_BODY_SPEC_NARRATIVE_SECTIONS.in_scope.patterns;
-  const nonGoalPatterns = NON_GOAL_PATTERNS;
-  // The issue side reads only in-scope and non-goals from sections (AC/DoD come from the matrix), so only those families are skipped there.
-  const prList = (patterns: readonly RegExp[]) => sectionItems(prSections, patterns);
-  const issueList = (patterns: readonly RegExp[]) => sectionItems(issueSections, patterns, [inScopePatterns, nonGoalPatterns]);
-  const hits: Array<{ kind: "pr-body"; side: string; needle: string; file: string; line: number; site: string }> = [];
-  const compare = (slug: string, prItems: string[], issueItems: string[]) => {
-    const add = (side: string, prefix: string, items: string[], other: string[]) => {
-      const file = `${prefix}/${slug}`;
-      const known = new Set(other.map(normalizeSpecItem));
-      items.forEach((needle, index) => {
-        if (!known.has(normalizeSpecItem(needle))) hits.push({ kind: "pr-body", side, needle, file, line: index + 1, site: `${file}:${index + 1}` });
-      });
-    };
-    add("pr", "pr-body", prItems, issueItems);
-    add("issue", "issue-body", issueItems, prItems);
-  };
-  if (findSpecSectionIndex(issueSections, inScopePatterns) !== -1) {
-    compare("in-scope", prList(inScopePatterns), issueList(inScopePatterns));
-  }
-  try {
-    derivePrChecklistsFromIssueMatrix({ body: issueBody });
-  } catch (error) {
-    hits.push({ kind: "pr-body", side: "issue", needle: (error as Error).message /* the derive call throws Error only */, file: "issue-body/issue-matrix", line: 0, site: "issue-body/issue-matrix" });
-  }
-  compare("non-goals", readNonGoalItems(prBody), issueList(nonGoalPatterns));
-  return hits;
-}
-
-/**
- * The one reader of grill facts: startup and the grill detector both build
- * their snapshot here, so both see the same comments and the same open-gap
- * count (GRILL-SUBLOOP-SIMPLICITY-REVIEW). Pure.
- *
- * @param {{body?: string, comments?: Array, bodyLastEditedAt?: string|null, commentsTruncated?: boolean, surface?: string, resolveLinkedDoc?: (path: string) => boolean}} input
- */
-export function buildGrillFactsSnapshot({ body = "", comments = [], bodyLastEditedAt = null, commentsTruncated = false, surface = "issue", resolveLinkedDoc }: { body?: string; comments?: unknown[]; bodyLastEditedAt?: string | null; commentsTruncated?: boolean; surface?: string; resolveLinkedDoc?: (path: string) => boolean } = {}) {
-  const provenance = detectGrillProvenance(comments);
-  const review = readSimplicityReview(comments);
-  return normalizeGrillSnapshot({
-    loaded: true,
-    detectRan: true,
-    surface,
-    openGapCount: detectIssueRefinementArtifact({ body, resolveLinkedDoc }).finding ? 1 : 0,
-    unresolvedGapCount: 0,
-    provenanceRecorded: provenance.provenanceRecorded,
-    provenanceBypass: provenance.bypass,
-    simplestDesign: Boolean(extractSection(stripFencedCode(body), "Simplest design")),
-    simplicityReview: review.reason === null,
-    simplicityReviewFinding: review.reason === null ? null : review,
-    // `comments` is `unknown[]` here. detectSpecChangedSinceGrill checks each comment.
-    specChangedSinceGrill: detectSpecChangedSinceGrill({ comments, bodyLastEditedAt, commentsTruncated } as unknown as Parameters<typeof detectSpecChangedSinceGrill>[0]),
-  });
+  return sectionItems(parseMarkdownSections(typeof body === "string" ? body : ""), NON_GOAL_SECTION_PATTERNS);
 }

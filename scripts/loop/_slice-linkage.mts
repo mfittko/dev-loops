@@ -1,7 +1,6 @@
 // SPEC-SLICE-PR-KEEPS-CLOSING-REF: the slice-PR linkage rule, shared by the spec context, the judge work order and the judge pass.
 import { resolvePrDescriptionSpec } from "@dev-loops/core/loop/spec-authority";
-import { stripFencesAndCodeSpans } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { extractSliceRef } from "@dev-loops/core/github/closing-ref-guard";
+import { extractSliceRef, stripFencesAndCodeSpans } from "@dev-loops/core/github/issue-references";
 
 export const SLICE_LINKAGE_RULE_ID = "SPEC-SLICE-PR-KEEPS-CLOSING-REF";
 export const SLICE_LINKAGE_SENTENCE = `${SLICE_LINKAGE_RULE_ID}: a slice PR that closes its issue keeps its closing reference (Closes #N) and its Non-goals reopen line; changing Closes to Refs is never a judge remedy, because the swap goes through the operator. A slice PR links with the line Refs #<n> [slice: <id>] and has spec authority through the linked issue, or it keeps Closes #N with a Non-goals reopen line. A Refs #<n> line without the slice line has no spec authority.`;
