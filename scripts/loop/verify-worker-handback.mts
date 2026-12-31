@@ -2,36 +2,59 @@
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { isDirectCliRun } from "../_core-helpers.mts";
-import { EMITTED_WORKER_ROLES, verifyExecutionReceipts } from "../github/_work-order-protocol.mts";
-import { emitResult, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE } from "../lib/jq-output.mts";
+import { EMITTED_WORKER_ROLES, verifyExecutionReceipts, type ReceiptCheck } from "../github/_work-order-protocol.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts } from "./_repo-root-resolver.mts";
-import "./emit-worker-work-order.mts";
+import "../github/_worker-work-order.mts"; // registers the worker role adapters
 
 const USAGE = `Usage: verify-worker-handback.mjs --role <${EMITTED_WORKER_ROLES.join("|")}> <executionIdentity>\n\n${JQ_OUTPUT_USAGE}`;
 
-export async function runCli(argv = process.argv.slice(2), { cwd = process.cwd(), stdout = process.stdout, stderr = process.stderr } = {}) {
-  let values = {};
-  let result;
-  try {
-    const parsed = parseArgs({
-      args: argv, allowPositionals: true, options: { role: { type: "string" }, help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS },
-    });
-    ({ values } = parsed);
-    const [execution, ...extra] = parsed.positionals;
-    if (values.help) {
-      stdout.write(`${USAGE}\n`);
-      return 0;
-    }
-    if (!EMITTED_WORKER_ROLES.includes(values.role) || !execution || extra.length) throw new Error(USAGE);
-    result = await verifyExecutionReceipts({
-      role: values.role, execution, cwd, tmpRoots: resolveLedgerCheckouts(cwd).map((root) => path.join(root, "tmp")),
-      receiptTmpRoot: resolveGateArtifactTmpRoot(cwd),
-    });
-  } catch (error) {
-    result = { ok: false, reason: error.refusal ?? "worker_handback_failed", error: error.message, recovery: error.recovery };
-  }
-  const status = emitResult(result, { jq: values.jq, silent: values.silent, fields: values.fields, stdout, stderr });
-  return status === 0 && !result.ok ? 1 : status;
+interface Options extends OutputOptions {
+  role?: string;
+  positionals: string[];
+  error?: unknown;
 }
 
-if (isDirectCliRun(import.meta.url)) process.exitCode = await runCli();
+type Result = ReceiptCheck & { error?: string };
+
+// A parser error returns as a value, so that the operation prints it in the result shape.
+function parseCliArgs(argv: string[]): Options {
+  try {
+    const { values, positionals } = parseArgs({
+      args: argv, allowPositionals: true, options: { role: { type: "string" }, help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS },
+    });
+    return { ...values, positionals };
+  } catch (error) {
+    return { positionals: [], error };
+  }
+}
+
+async function verifyHandback({ role, positionals, error: parseError }: Options, { cwd = process.cwd() }: CommandContext): Promise<Result> {
+  try {
+    if (parseError) throw parseError;
+    const [execution, ...extra] = positionals;
+    // cast (`role!`): no list holds a missing role.
+    if (!EMITTED_WORKER_ROLES.includes(role!) || !execution || extra.length) throw new Error(USAGE);
+    return await verifyExecutionReceipts({
+      // cast: the check above refuses a missing role.
+      role: role!, execution, cwd, tmpRoots: resolveLedgerCheckouts(cwd).map((root) => path.join(root, "tmp")),
+      receiptTmpRoot: resolveGateArtifactTmpRoot(cwd),
+    });
+  } catch (error: any) {
+    return { ok: false, reason: error.refusal ?? "worker_handback_failed", error: error.message, recovery: error.recovery };
+  }
+}
+
+const SHELL: CommandShell<Options, Result> = {
+  usage: `${USAGE}\n`,
+  parse: parseCliArgs,
+  operate: verifyHandback,
+  strictPaths: false,
+  exitCode: (result, _options, code) => (code === 0 && !result.ok ? 1 : code),
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

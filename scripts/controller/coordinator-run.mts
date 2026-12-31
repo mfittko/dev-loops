@@ -50,7 +50,10 @@ async function json(run: (out: any) => Promise<unknown>): Promise<any> {
   let text = "";
   // The commands type their streams as the process streams and only write to them.
   const out = new Writable({ write: (chunk, _encoding, done) => { text += chunk; done(); } });
+  // Each command sets the exit code of its process; a refusal must not become the controller's.
+  const previous = process.exitCode;
   await run(out);
+  process.exitCode = previous ?? 0;
   return JSON.parse(text.trim().split("\n")[0] || "{}");
 }
 
@@ -160,12 +163,7 @@ export async function startCoordinatorRun(store: Store, target: Target, options:
         const untrusted = /^(?!\{).*this workspace has not been trusted/m.test(readFileSync(log, "utf8"));
         return fail("crashed", `The output ${log} names no hand-back packet.${untrusted ? " Claude Code ignored the permissions.allow rules of the worktree, because the workspace has not been trusted." : ""}`);
       }
-      const check = await json(async (out) => {
-        // The command sets the exit code of its process; a refused packet must not become the controller's.
-        const previous = process.exitCode;
-        await options.commands.checkHandback(["--packet", file, "--execution", execution], { stdout: out, stderr: out, cwd: worktree, env });
-        process.exitCode = previous ?? 0;
-      });
+      const check = await json((out) => options.commands.checkHandback(["--packet", file, "--execution", execution], { stdout: out, stderr: out, cwd: worktree, env }));
       if (!check.ok) return fail("crashed", `The hand-back packet ${file} is refused: ${check.message ?? check.error}`);
       packet = JSON.parse(readFileSync(file, "utf8"));
       // The claim of an issue covers the pull request that its run opened.

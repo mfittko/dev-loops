@@ -25,7 +25,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { GATE_NAMES, normalizeGate as normalizeGateShared, normalizeHeadSha as normalizeHeadShaShared } from "../github/_gate-names.mts";
 import { assertWorktreeAtHead } from "../lib/git-delta.mts";
 import { buildValidationResultsPath } from "../github/_gate-artifact-paths.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { viewPr } from "../github/view-pr.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import { isInstallableOnHost, parseBunLock, rootWorkspaceDependencyNames } from "../lib/release-bun-lock.mts";
@@ -66,12 +66,21 @@ Exit codes:
 ${JQ_OUTPUT_USAGE}
 `.trim();
 
-const parseError = buildParseError(USAGE);
+const parseError = (message: string) => buildParseError(USAGE)(message);
 
 const normalizeGate = normalizeGateShared;
 const normalizeHeadSha = normalizeHeadShaShared;
 
-export function parseRunGateValidationCliArgs(argv) {
+export interface RunGateValidationOptions extends OutputOptions {
+  repo: string;
+  pr: number;
+  gate: string;
+  headSha: string;
+  suites: string[];
+  tmpRoot: string;
+}
+
+export function parseRunGateValidationCliArgs(argv: readonly string[]): RunGateValidationOptions {
   const { tokens } = parseArgs({
     args: [...argv],
     options: {
@@ -88,7 +97,7 @@ export function parseRunGateValidationCliArgs(argv) {
     strict: false,
     tokens: true,
   });
-  const options = {
+  const options: Partial<RunGateValidationOptions> & Pick<RunGateValidationOptions, "suites" | "tmpRoot"> = {
     repo: undefined,
     pr: undefined,
     gate: undefined,
@@ -104,7 +113,8 @@ export function parseRunGateValidationCliArgs(argv) {
       continue;
     }
     if (token.name === "help") {
-      return { help: true };
+      // cast: a help call reads no other field.
+      return { help: true } as RunGateValidationOptions;
     }
     if (token.name === "repo") {
       const repo = requireTokenValue(token, parseError).trim();
@@ -144,20 +154,19 @@ export function parseRunGateValidationCliArgs(argv) {
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw unknownArgumentError(token.rawName, parseError, { help: true });
   }
-  const missing = ["repo", "pr", "gate", "headSha"].filter((k) => options[k] === undefined);
+  const missing: string[] = (["repo", "pr", "gate", "headSha"] as const).filter((k) => options[k] === undefined);
   if (options.suites.length === 0) missing.push("suite");
   if (missing.length > 0) {
     throw parseError(`Missing required arguments: ${missing.join(", ")}`);
   }
-  return options;
+  // cast: the check above refuses a missing field.
+  return options as RunGateValidationOptions;
 }
 
 /**
  * Trust-boundary guard: every `--suite` name must already be a key of the
  * repo's own `package.json` "scripts" map. Called BEFORE any suite runs, so
  * an unknown name fails closed without executing anything at all.
- * @param {string[]} suites
- * @param {Record<string, string>} scripts
  * @throws {Error} naming every unknown suite
  */
 // A suite name lands verbatim in the per-suite log filename, so beyond being
@@ -166,7 +175,7 @@ export function parseRunGateValidationCliArgs(argv) {
 // script keys are repo-controlled input, not trusted input.
 const SAFE_SUITE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 
-export function validateSuiteNames(suites, scripts) {
+export function validateSuiteNames(suites: readonly string[], scripts: Record<string, string> | null | undefined) {
   const known = new Set(Object.keys(scripts ?? {}));
   const unknown = suites.filter((name) => !known.has(name));
   if (unknown.length > 0) {
@@ -182,10 +191,10 @@ export function validateSuiteNames(suites, scripts) {
   }
 }
 
-export function classifyPackageSuites(suites, scripts) {
+export function classifyPackageSuites(suites: readonly string[], scripts: Record<string, string>) {
   validateSuiteNames(suites, scripts);
-  const commands = [];
-  const visit = (name, stack = []) => {
+  const commands: string[] = [];
+  const visit = (name: string, stack: string[] = []) => {
     if (stack.includes(name)) throw new Error(`Recursive package script: ${[...stack, name].join(" -> ")}`);
     const body = scripts[name];
     if (typeof body !== "string" || !body.trim() || /\$\(|`|[<>|]|(?<!&)&(?!&)/.test(body)) throw new Error(`Cannot classify package script ${name}`);
@@ -211,20 +220,18 @@ export function classifyPackageSuites(suites, scripts) {
  * Read and parse `<repoRoot>/package.json`, returning its `scripts` map (or
  * `{}` when absent/malformed — an empty map rejects every `--suite` name via
  * {@link validateSuiteNames}, which is the correct fail-closed outcome).
- * @param {string} repoRoot
- * @returns {Promise<Record<string, string>>}
  */
-export async function readPackageScripts(repoRoot) {
+export async function readPackageScripts(repoRoot: string): Promise<Record<string, string>> {
   let raw;
   try {
     raw = await readFile(path.join(repoRoot, "package.json"), "utf8");
-  } catch (err) {
+  } catch (err: any) {
     throw new Error(`could not read package.json in ${repoRoot}: ${err?.message ?? err}`);
   }
   let parsed;
   try {
     parsed = JSON.parse(raw);
-  } catch (err) {
+  } catch (err: any) {
     throw new Error(`package.json in ${repoRoot} is not valid JSON: ${err?.message ?? err}`);
   }
   return parsed && typeof parsed.scripts === "object" && parsed.scripts !== null ? parsed.scripts : {};
@@ -234,20 +241,20 @@ export async function readPackageScripts(repoRoot) {
 // every color/style code `bun run`/test reporters actually emit. Not a full
 // ANSI-sequence grammar (OSC hyperlinks, DCS strings) — upgrade to a real
 // ansi-regex dependency if a suite ever emits one of those into its tail.
-export function stripAnsi(text) {
+export function stripAnsi(text: unknown) {
   return String(text).replace(/\x1b\[[0-9;]*[a-zA-Z]/g, "");
 }
+
+interface SuiteRun { name: string; command: string; exitCode: number; output: string }
+type SuiteOptions = { repoRoot: string; env: NodeJS.ProcessEnv };
 
 /**
  * Run one package script suite via `bun run <name>` and capture stdout+stderr.
  * Never rejects: a non-zero exit or a spawn failure is reported as a suite
  * result, not thrown, so one suite's failure never aborts the round.
- * @param {string} name
- * @param {{ repoRoot: string, env: NodeJS.ProcessEnv }} opts
- * @returns {Promise<{ name: string, command: string, exitCode: number, output: string }>}
  */
-function runSuite(name, { repoRoot, env }) {
-  return new Promise((resolve) => {
+function runSuite(name: string, { repoRoot, env }: SuiteOptions) {
+  return new Promise<SuiteRun>((resolve) => {
     execFile(
       "bun",
       ["run", name],
@@ -269,17 +276,18 @@ function runSuite(name, { repoRoot, env }) {
 // Run one suite under a deadline. The suite leads its own process group, so the
 // SIGKILL on expiry also reaches grandchildren (no orphans). Rejects with
 // `timedOut: true` on expiry.
-function runSuiteWithDeadline(name, { repoRoot, env }, remainingMs) {
-  return new Promise((resolve, reject) => {
+function runSuiteWithDeadline(name: string, { repoRoot, env }: SuiteOptions, remainingMs: number) {
+  return new Promise<SuiteRun>((resolve, reject) => {
     const child = spawn("bun", ["run", name], { cwd: repoRoot, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
-    let spawnError = null;
-    const killGroup = () => { try { process.kill(-child.pid, "SIGKILL"); } catch { /* the group already exited */ } };
+    let spawnError: Error | null = null;
+    // cast (`child.pid!`): a failed spawn has no pid, and the kill then throws into the catch.
+    const killGroup = () => { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* the group already exited */ } };
     // Termination of the producer also kills the suite group, so it is never orphaned.
-    const relays = ["SIGINT", "SIGTERM", "SIGHUP"].map((signal) => {
+    const relays = (["SIGINT", "SIGTERM", "SIGHUP"] as const).map((signal) => {
       const relay = () => { killGroup(); cleanup(); process.kill(process.pid, signal); };
       process.on(signal, relay);
-      return [signal, relay];
+      return [signal, relay] as const;
     });
     function cleanup() { for (const [signal, relay] of relays) process.off(signal, relay); }
     const timer = setTimeout(() => {
@@ -295,7 +303,8 @@ function runSuiteWithDeadline(name, { repoRoot, env }, remainingMs) {
     child.on("close", (code) => {
       clearTimeout(timer);
       cleanup();
-      resolve({ name, command: `bun run ${name}`, exitCode: typeof code === "number" ? code : 1, output: output.trim() === "" && spawnError ? spawnError.message : output });
+      // cast: the `error` listener sets it, which the narrowing does not see.
+      resolve({ name, command: `bun run ${name}`, exitCode: typeof code === "number" ? code : 1, output: output.trim() === "" && spawnError ? (spawnError as Error).message : output });
     });
   });
 }
@@ -307,15 +316,16 @@ const PR_TITLE_READ_TIMEOUT_MS = 10_000;
 // ends on its own time limit, so the CLI process can exit some seconds later.
 // DEVLOOPS_SKIP_PR_TITLE_READ=1 skips the read (hermetic tests).
 export async function defaultReadPrTitle(
-  { repo, pr },
-  env = process.env,
-  { read: viewTitle = viewPr, timeoutMs = PR_TITLE_READ_TIMEOUT_MS } = {},
+  { repo, pr }: { repo: string; pr?: number },
+  env: NodeJS.ProcessEnv = process.env,
+  { read: viewTitle = viewPr, timeoutMs = PR_TITLE_READ_TIMEOUT_MS }: { read?: typeof viewPr; timeoutMs?: number } = {},
 ) {
   if (env.DEVLOOPS_SKIP_PR_TITLE_READ === "1") return null;
   let timer;
-  const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); });
+  const timeout = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); });
   try {
-    const read = viewTitle({ repo, pr, fields: "title" }, { env, signal: AbortSignal.timeout(timeoutMs) }).then(({ pr: view }) => view.title).catch(() => null);
+    // cast (`pr!`): without a number the read fails, and the title is null.
+    const read = viewTitle({ repo, pr: pr!, fields: "title" }, { env, signal: AbortSignal.timeout(timeoutMs) }).then(({ pr: view }) => view.title).catch(() => null);
     return await Promise.race([read, timeout]);
   } finally {
     clearTimeout(timer);
@@ -327,16 +337,20 @@ export async function defaultReadPrTitle(
  * to its own log file beside the validation-results artifact, and build the
  * artifact object. No I/O beyond the per-suite log writes; the caller writes
  * the artifact itself.
- * @param {object} input — { repo, pr, gate, headSha, suites, tmpRoot }
- * @param {{ repoRoot: string }} opts
- * @returns {Promise<object>} the artifact (no `ok`/ file-write side effect on the artifact itself)
  */
 export async function buildValidationArtifact(
-  { repo, pr, gate, headSha, suites, tmpRoot },
-  { repoRoot, readPrTitle = defaultReadPrTitle, env = process.env, timeoutMs, logDir },
+  { repo, pr, gate, headSha, suites, tmpRoot }: { repo: string; pr?: number; gate?: string; headSha: string; suites: readonly string[]; tmpRoot: string },
+  { repoRoot, readPrTitle = defaultReadPrTitle, env = process.env, timeoutMs, logDir }: {
+    repoRoot: string;
+    readPrTitle?: (target: { repo: string; pr?: number }, env: NodeJS.ProcessEnv) => unknown;
+    env?: NodeJS.ProcessEnv;
+    timeoutMs?: number;
+    logDir?: string;
+  },
 ) {
   // `logDir` (repo-relative) replaces the gate-context directory, so a caller without a PR or gate builds no gate path.
-  const artifactDir = logDir ?? path.dirname(buildValidationResultsPath({ repo, pr, gate, headSha, tmpRoot }));
+  // casts: such a caller passes `logDir`.
+  const artifactDir = logDir ?? path.dirname(buildValidationResultsPath({ repo, pr: pr!, gate: gate!, headSha, tmpRoot }));
   const deadline = timeoutMs === undefined ? null : Date.now() + timeoutMs;
   await mkdir(path.resolve(repoRoot, artifactDir), { recursive: true });
 
@@ -395,7 +409,7 @@ export async function buildValidationArtifact(
   };
 }
 
-async function readBunStoreManifest(repoRoot, packageName, version) {
+async function readBunStoreManifest(repoRoot: string, packageName: string, version: string) {
   const storeRoot = path.join(repoRoot, "node_modules", ".bun");
   const exact = `${packageName.replace("/", "+")}@${version}`;
   // Bun appends "+<peer-hash>" to the store dir when the package has peers; sorted for a deterministic pick.
@@ -430,10 +444,9 @@ async function readBunStoreManifest(repoRoot, packageName, version) {
  * must not borrow the main checkout's (possibly stale) `node_modules`.
  * The package-lock path likewise reads only repoRoot's own `node_modules/.package-lock.json`.
  *
- * @param {string} repoRoot - Absolute path to the repo (main checkout or worktree).
- * @returns {Promise<{status: string, detail: string}>}
+ * `repoRoot` is the absolute path to the repo (main checkout or worktree).
  */
-async function resolveDepState(repoRoot) {
+async function resolveDepState(repoRoot: string) {
   const bunLockPath = path.join(repoRoot, "bun.lock");
   const bunLockRaw = await readFile(bunLockPath, "utf8").catch(() => null);
   if (bunLockRaw !== null) {
@@ -461,7 +474,7 @@ async function resolveDepState(repoRoot) {
       const identity = entry[0];
       const versionSeparator = identity.lastIndexOf("@");
       const packageName = identity.slice(0, versionSeparator);
-      let expectedVersion = identity.slice(versionSeparator + 1);
+      let expectedVersion: string | undefined = identity.slice(versionSeparator + 1);
       if (expectedVersion.startsWith("workspace:")) {
         expectedVersion = lock.workspaces?.[expectedVersion.slice("workspace:".length)]?.version;
       }
@@ -474,7 +487,8 @@ async function resolveDepState(repoRoot) {
       // Bun's isolated linker keeps transitive packages under node_modules/.bun/node_modules and per-version dirs.
       const installedRaw = await readFile(path.join(repoRoot, "node_modules", relativeManifestPath), "utf8")
         .catch(() => (isRootDep ? null : readFile(path.join(repoRoot, "node_modules", ".bun", "node_modules", relativeManifestPath), "utf8")))
-        .catch(() => (isRootDep ? null : readBunStoreManifest(repoRoot, packageName, expectedVersion)))
+        // cast (`expectedVersion!`): the check above skips a missing version.
+        .catch(() => (isRootDep ? null : readBunStoreManifest(repoRoot, packageName, expectedVersion!)))
         .catch(() => null);
       if (installedRaw === null) {
         missing.push(lockKey);
@@ -519,7 +533,7 @@ async function resolveDepState(repoRoot) {
   } catch {
     return { status: "stale", detail: `node_modules/.package-lock.json unparseable — cannot verify installed deps` };
   }
-  const expected = lock.packages ?? {};
+  const expected: Record<string, any> = lock.packages ?? {};
   const have = installed.packages ?? {};
   const missing = [];
   const mismatched = [];
@@ -544,54 +558,38 @@ async function resolveDepState(repoRoot) {
   return { status: "stale", detail: `installed deps diverge from package-lock.json: ${parts.join(", ")}` };
 }
 
-/**
- * CLI entrypoint.
- * @param {string[]} [argv]
- * @param {{ repoRoot?: string }} [runtime]
- */
-export async function main(argv = process.argv.slice(2), { repoRoot = process.cwd() } = {}) {
-  let options;
-  try {
-    options = parseRunGateValidationCliArgs(argv);
-  } catch (error) {
-    process.stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
-    process.exitCode = 1;
-    return;
+async function runValidation(options: RunGateValidationOptions, { cwd: repoRoot = process.cwd() }: CommandContext) {
+  // The artifact stamps --head-sha as the reviewers' only integrity handle, so
+  // the suites must provably run in a tree checked out at that head; a stale
+  // cwd would otherwise validate a different tree under this head's stamp.
+  assertWorktreeAtHead(options.headSha, { repoRoot });
+  const scripts = await readPackageScripts(repoRoot);
+  if (classifyPackageSuites(options.suites, scripts) === "full-repository") {
+    throw cliError("Full-repository validation must run through `dev-loops gate resolve-validation`");
   }
-  if (options.help) {
-    process.stdout.write(`${USAGE}\n`);
-    return;
-  }
-  try {
-    // The artifact stamps --head-sha as the reviewers' only integrity handle, so
-    // the suites must provably run in a tree checked out at that head; a stale
-    // cwd would otherwise validate a different tree under this head's stamp.
-    assertWorktreeAtHead(options.headSha, { repoRoot });
-    const scripts = await readPackageScripts(repoRoot);
-    if (classifyPackageSuites(options.suites, scripts) === "full-repository") {
-      throw cliError("Full-repository validation must run through `dev-loops gate resolve-validation`");
-    }
 
-    const artifact = await buildValidationArtifact(
-      { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, suites: options.suites, tmpRoot: options.tmpRoot },
-      { repoRoot },
-    );
+  const artifact = await buildValidationArtifact(
+    { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, suites: options.suites, tmpRoot: options.tmpRoot },
+    { repoRoot },
+  );
 
-    const artifactPath = buildValidationResultsPath({
-      repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot,
-    });
-    await writeFile(path.resolve(repoRoot, artifactPath), `${JSON.stringify(artifact, null, 2)}\n`, "utf8");
-
-    process.exitCode = emitResult(artifact, { jq: options.jq, silent: options.silent, fields: options.fields });
-  } catch (error) {
-    process.stderr.write(JSON.stringify({
-      ok: false,
-      error: error instanceof Error ? error.message : String(error),
-    }) + "\n");
-    process.exitCode = 1;
-  }
+  const artifactPath = buildValidationResultsPath({
+    repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot,
+  });
+  await writeFile(path.resolve(repoRoot, artifactPath), `${JSON.stringify(artifact, null, 2)}\n`, "utf8");
+  return artifact;
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  await main();
+const SHELL: CommandShell<RunGateValidationOptions, Awaited<ReturnType<typeof runValidation>>> = {
+  usage: `${USAGE}\n`,
+  parse: parseRunGateValidationCliArgs,
+  operate: runValidation,
+  formatArgumentError: (error) => formatCliError(error, { usage: USAGE }),
+  strictPaths: false,
+};
+
+export async function runCli(argv: string[], io?: CommandIo) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

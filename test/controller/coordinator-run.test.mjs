@@ -223,6 +223,9 @@ test("a coordinator that never started waits for nothing", async () => {
   const refused = await start(PR, "ok", { claudeBin: path.join(root, "missing") });
   assert.equal(refused.error, "coordinator_not_started");
   assert.match(refused.message, /ENOENT/);
+  writeFileSync(path.join(root, ".devloops"), "version: [\n");
+  assert.match((await start(PR)).message, /the work order was refused: /);
+  assert.equal(process.exitCode ?? 0, 0, "a refused work order leaves the exit code of the controller");
   assert.deepEqual(store.pendingRuns(), []);
   assert.equal(store.read(PR).activeRun, null);
 });
