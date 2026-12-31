@@ -182,8 +182,16 @@ const HELP_CHANGES = {
     .replace("invalidates the marker.", "invalidates the marker. When the request is still\nthere afterwards, the marker is deleted. When it is not readable, the marker\nstays."),
   "scripts/loop/emit-coordinator-work-order.mjs": (help) => help.replace("A failure ignores --fields and --jq.", "A malformed or conflicting --fields/--jq selector exits 2 before the command runs. A failure ignores a well-formed selector.")
     .replace("usage on success output.", "usage (before the command runs, or on success output)."),
+  "scripts/github/comment-issue.mjs": (help) => help.replace("ownership refusal or gh failure", "ownership refusal, config load failure of a grill results comment or gh failure"),
 };
 for (const name of Object.keys(HELP_CHANGES)) DIFFERENCES[`${name} --help`] = { stdout: "<help>\n" };
+// The queue commands refuse a broken settings file with exit 2 (issue 4626). Their record holds the help with no final newline.
+for (const command of ["archive-done-items", "list-parked-unrefined-items", "list-queue-items", "reconcile-queue", "remove-queue-item", "resolve-active-board-item"]) {
+  HELP_CHANGES[`scripts/projects/${command}.mjs`] = (help) => help
+    .replace(/^( {2}2 — .*)$/mu, "$1 / malformed .devloops (CONFIG_ERROR)")
+    .replace("1 — usage or config error, including", "1 — usage error, including");
+  DIFFERENCES[`scripts/projects/${command}.mjs --help`] = { stdout: "<help>" };
+}
 
 // The exit codes that differ from the record: the validators ignored a wrong option and now refuse it.
 const CODES = {
