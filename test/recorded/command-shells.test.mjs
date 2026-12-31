@@ -180,6 +180,8 @@ const HELP_CHANGES = {
   "scripts/github/request-copilot-review.mjs": (help) => help.replace('{ "ok": false, "error": "..." }', '{ "ok": false, "error": "...", "recovery"?: "..." }'),
   "scripts/github/withdraw-copilot-review-request.mjs": (help) => help.replace("On success\nthis also writes", "Before the\nremoval this writes")
     .replace("invalidates the marker.", "invalidates the marker. When the request is still\nthere afterwards, the marker is deleted. When it is not readable, the marker\nstays."),
+  "scripts/loop/emit-coordinator-work-order.mjs": (help) => help.replace("A failure ignores --fields and --jq.", "A malformed or conflicting --fields/--jq selector exits 2 before the command runs. A failure ignores a well-formed selector.")
+    .replace("usage on success output.", "usage (before the command runs, or on success output)."),
 };
 for (const name of Object.keys(HELP_CHANGES)) DIFFERENCES[`${name} --help`] = { stdout: "<help>\n" };
 
@@ -231,7 +233,7 @@ function converted({ code, stdout, stderr }, difference, help) {
   return {
     code,
     // A help text that ends a JSON string, before its own newline, is escaped as the rest of the string.
-    stdout: (changed.stdout ?? stdout).replaceAll("<help>\\n\"", () => `${JSON.stringify(help).slice(1, -1)}\\n"`).replaceAll("<help>", () => help),
+    stdout: (changed.stdout ?? stdout).replaceAll("<help>\\n\"", () => `${JSON.stringify(help).slice(1, -1)}\\n"`).replaceAll('"<help>"', () => JSON.stringify(help)).replaceAll("<help>", () => help),
     // A recorded "Unknown argument" that already names its recovery stays as it is.
     stderr: (changed.stderr ?? stderr.replace(/"error":"Unknown (?:flag|argument): ((?:[^"\\]|\\.)*)"(?!,"recovery")/u, (_match, flag) =>
       `"error":"Unknown argument: ${flag}","recovery":"Rerun without ${flag} and any value given with it; ${HELP}."`))
