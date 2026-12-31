@@ -6472,6 +6472,8 @@ test("the draft detector reports recovery at cap+3 and an exhausted focus file a
   const truncated = (await detectDraftPastScope({ fresh: true, sets: [["a"], ["b"], ["c"]], truncateNewest: true })).result;
   assert.equal(truncated.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, truncated.reason);
   assert.doesNotMatch(truncated.reason, /Open act items:/);
+  assert.match(truncated.reason, /open act items could not be read/);
+  assert.doesNotMatch(truncated.reason, /no longer clears/);
 });
 
 test("a fresh ready head after cap+2 requires a covering focus file for one more pre-approval round", async () => {
@@ -6483,6 +6485,8 @@ test("a fresh ready head after cap+2 requires a covering focus file for one more
   const truncated = await detectWithPriorLedger("x", { ...options, truncateNewest: true });
   assert.equal(truncated.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, truncated.reason);
   assert.doesNotMatch(truncated.reason, /Open act items:/);
+  assert.match(truncated.reason, /open act items could not be read/);
+  assert.doesNotMatch(truncated.reason, /no longer clears/);
   const cleared = await detectWithPriorLedger("x", { ...options, withFocusFile: true });
   assert.equal(cleared.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, cleared.reason);
   const spent = await detectWithPriorLedger("x", { ...options, freshRounds: 5, withFocusFile: true });

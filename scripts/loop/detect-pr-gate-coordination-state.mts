@@ -2062,7 +2062,7 @@ export async function detectPrGateCoordinationState(options: DetectTarget, baseR
     // The act items come from the latest ledger that reads, so an unreadable ledger can leave them stale.
     draftRefusedItems: refusalUnread || ledgerUnread ? NOT_READ : items ?? NOT_READ,
     roundGrant: refusalUnread ? NOT_READ : roundGrant,
-    preApprovalRefusal: refusalUnread ? NOT_READ : !isDraft && refused ? { spent, items: ledgerUnread ? [] : items ?? [] } : null,
+    preApprovalRefusal: refusalUnread ? NOT_READ : !isDraft && refused ? { spent, ...(ledgerUnread || items === null ? {} : { items }) } : null,
     draftOpenActList: draftOpenActList ?? (ledgerUnread || actListUnread ? NOT_READ : null),
     bodyOnlyRetire: bodyOnlyRetire || (ledgerUnread ? NOT_READ : false),
     lowOnlyExit: lowOnlyExit ?? (ledgerUnread || context.resolvedGateThreadsUnread ? NOT_READ : null),

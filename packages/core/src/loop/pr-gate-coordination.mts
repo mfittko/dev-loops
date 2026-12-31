@@ -1129,14 +1129,17 @@ const refusedRoundGrant = (input: ReadFacts) => (input.roundGrant ? { ...input.r
  * `grant` is `{ round, headSha, keyProblem }` of the refused round: its filled grant question follows the exits. A null `headSha` (the stop past a posted
  * round, whose next round runs at the head of the fixer push) prints the head as a placeholder.
  */
-function roundRefusalReason(input: ReadFacts, gate: string, spent: boolean | undefined, items: string[] = [], grant: Json | null = null) {
-  const focusFileCleared = !spent && items.length > 0;
+function roundRefusalReason(input: ReadFacts, gate: string, spent: boolean | undefined, items: string[] | undefined, grant: Json | null = null) {
+  const focusFileCleared = !spent && Boolean(items?.length);
+  // Missing items were not read, which is no empty list: a focus file can still clear the round.
   const exit = focusFileCleared
     ? `the operator clears it with an operator focus item whose decision names the open act items by fingerprint, passed as --operator-focus-file <path> to ${OPERATOR_FOCUS_COMMANDS}. Rule: ${ROUND_CAP_ONCE_RULE}`
+    : !spent && !items
+    ? `the open act items could not be read because a round ledger is unreadable; restore the ledger and run the detector again to see the items that a focus file must decide. Rule: ${ROUND_CAP_ONCE_RULE}`
     : `${FOCUS_FILE_SPENT_TEXT}. Commands accepting --operator-focus-file: ${OPERATOR_FOCUS_COMMANDS}`;
   // Cast: `repo` and `pr` are optional facts, and `grant` is a `Json` record, so its spread names no `round`.
   const grantExit = grant ? ` ${describeGrantExit({ gate, repo: input.repo, pr: input.pr, focusFile: focusFileCleared, ...grant } as Parameters<typeof describeGrantExit>[0])}` : "";
-  return `The next \`${gate}\` round is past the two scoped rounds of the round cap (\`round_cap_reached\`, GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision. ${exit}.${items.length ? ` Open act items: ${items.join(", ")}.` : ""}${grantExit}`;
+  return `The next \`${gate}\` round is past the two scoped rounds of the round cap (\`round_cap_reached\`, GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision. ${exit}.${items?.length ? ` Open act items: ${items.join(", ")}.` : ""}${grantExit}`;
 }
 
 /**
@@ -1361,7 +1364,7 @@ function capBrakeStage({ input, capStop, capStopApplies, growthUnread, allowedNe
       // `input.capBrakes!` in this block: capStopApplies and growthUnread are false without brakes.
       recovery: capStop?.reason === "round_cap_reached"
         // The posted round is past the ceiling: its act items need a focus decision before the fixer, and the round after the fix push needs its own grant (head unknown until the push).
-        ? roundRefusalReason(input, input.capBrakes!.gate, isFocusFileSpent(input.capBrakes!.round, input.capBrakes!.cap), input.capBrakes!.items?.map((item: string) => item.split(" ")[0]), { round: input.capBrakes!.round + 1, headSha: null, keyProblem: null, focusFile: isOperatorClearRound(input.capBrakes!.round + 1, input.capBrakes!.cap) })
+        ? roundRefusalReason(input, input.capBrakes!.gate, isFocusFileSpent(input.capBrakes!.round, input.capBrakes!.cap), input.capBrakes!.items?.map((item: string) => item.split(" ")[0]) ?? [], { round: input.capBrakes!.round + 1, headSha: null, keyProblem: null, focusFile: isOperatorClearRound(input.capBrakes!.round + 1, input.capBrakes!.cap) })
         : null,
       // Cast: roundFacts sets capStopApplies only when capStop.action is "operator", which carries `reason` and `numbers`.
       reason: capStopApplies
