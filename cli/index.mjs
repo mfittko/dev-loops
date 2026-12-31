@@ -350,7 +350,7 @@ function resolveSubcommandRoute(args) {
   const scriptPath = routes[subcommand];
   if (!scriptPath) {
     const subs = Object.keys(routes).join(", ");
-    return { error: `Unknown subcommand '${requestedSubcommand}' for '${category}'. Available: ${subs}` };
+    return { error: `Unknown subcommand '${requestedSubcommand}' for '${category}'. Available: ${subs}. Run 'dev-loops ${category} --help' for usage.` };
   }
 
   return {

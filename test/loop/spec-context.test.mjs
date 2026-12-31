@@ -642,3 +642,17 @@ test("--body-file states the slice-linkage rule only when a Non-goals reopen lin
   assert.equal(plain.sliceLinkage, undefined);
 });
 
+test("a broken settings file refuses extract with code, configError and recovery on stderr", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "spec-context-settings-"));
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: repoRoot });
+    await writeFile(path.join(repoRoot, ".devloops"), "version: [\n");
+    const result = await capturePrCli(["--body-file", "b.md", "--content-file", "c.txt"], { repoRoot });
+    assert.equal(result.code, 1);
+    const payload = JSON.parse(result.stderr);
+    assert.equal(payload.code, "config_load_failed");
+    assert.ok(payload.configError);
+    assert.match(payload.recovery, /Fix or remove the named settings file/);
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
+});
+

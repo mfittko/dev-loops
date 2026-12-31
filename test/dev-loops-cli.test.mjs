@@ -347,7 +347,7 @@ test("CLI rejects unknown inspect actions with the inspect usage line", async ()
   // `launch` is neither a routed subcommand nor a lifecycle action, so it falls
   // through to the routed-category error instead of the lifecycle parser.
   assert.equal(exitCode, 1);
-  assert.match(stderr.read(), /Unknown subcommand 'launch' for 'inspect'/);
+  assert.match(stderr.read(), /Unknown subcommand 'launch' for 'inspect'\..* Run 'dev-loops inspect --help' for usage\./);
 });
 
 test("inspect category help lists both routed subcommands and lifecycle actions", async () => {

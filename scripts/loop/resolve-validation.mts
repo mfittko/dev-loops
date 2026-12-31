@@ -189,6 +189,28 @@ export function validationDifferenceRefusal(checkout: Validation, base: Validati
   return "validation config differs from the base branch config, which is read from the default branch (origin/HEAD): a config-source change needs review before validation runs";
 }
 
+interface PathSelection {
+  profile: string;
+  gateSuites: string[];
+}
+
+// Chooses the run from facts the caller read. Without `selected` the request's own profile and suites apply.
+// A selection of full-repository validation or of no gate suite runs the full-repository profile; a PR cannot narrow it.
+function selectValidationRun(request: Request, { mode, fullCommand, hasPackageJson, selected, scripts }: { mode: Validation["mode"]; fullCommand: Validation["fullCommand"]; hasPackageJson: boolean; selected?: PathSelection; scripts: Record<string, string> }) {
+  let run = request;
+  if (selected) {
+    // Under auto, local mode with package.json selects targeted only when the gate suites classify as targeted; a throw (suite missing from package.json) counts as not targeted.
+    let suitesTargeted = true;
+    if (request.profile === "auto" && mode === "local" && hasPackageJson) {
+      try { suitesTargeted = classifyPackageSuites(selected.gateSuites, scripts) === "targeted"; } catch { suitesTargeted = false; }
+    }
+    run = selected.profile === "targeted" && selected.gateSuites.length > 0 && suitesTargeted ? { ...request, profile: "targeted", suites: selected.gateSuites } : { ...request, profile: "full-repository", suites: ["verify"] };
+  }
+  // A declared command also serves a targeted request in a repo without package.json.
+  const command = mode === "local" && (run.profile === "full-repository" || !hasPackageJson) ? fullCommand : undefined;
+  return { run, command };
+}
+
 // Run the declared full command (the base branch's `validation.fullCommand`,
 // never PR content) through `sh -c` and shape its result like a package suite.
 function runDeclaredFullCommand(command: string, { repo, pr, gate, headSha, tmpRoot }: Request, { repoRoot, env }: { repoRoot: string; env: NodeJS.ProcessEnv }) {
@@ -279,15 +301,14 @@ export async function resolveValidation(options: Request, { repoRoot = resolveRe
     }
     const { mode, fullCommand } = trusted;
     // GATE-EXEC-VALIDATION-RESOLUTION: an admitted paths-only difference must not let checkout `paths` choose the suites.
-    // The base paths select the suites for the PR's changed paths. When they select full-repository validation or no gate suite,
-    // the full-repository profile runs, as it does with no difference; a PR cannot narrow it.
-    let runOptions = options;
+    // The base paths select the suites for the PR's changed paths.
+    const hasPackageJson = existsSync(path.join(repoRoot, "package.json"));
+    let selected: PathSelection | undefined;
     // `--profile auto` always selects from the changed paths, in every mode (ADR 0165).
     const auto = options.profile === "auto";
-    if (auto || (mode === "local" && options.profile === "targeted" && existsSync(path.join(repoRoot, "package.json")) && JSON.stringify(own.paths) !== JSON.stringify(trusted.paths))) {
+    if (auto || (mode === "local" && options.profile === "targeted" && hasPackageJson && JSON.stringify(own.paths) !== JSON.stringify(trusted.paths))) {
       const diffBase = options.base ? `refs/remotes/origin/${options.base}` : "origin/HEAD";
       const diff = (...extra: string[]) => execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", ...extra, `${diffBase}...${options.headSha}`], { cwd: repoRoot, encoding: "utf8", env: gitEnv, stdio: ["ignore", "pipe", "ignore"], timeout: 60_000 }).split("\0").filter(Boolean).sort();
-      let selected;
       try {
         const changed = diff();
         // Under auto a deleted path (a rename counts as one under --no-renames) selects full-repository validation (ADR 0165); the explicit-targeted path keeps its behavior.
@@ -299,15 +320,10 @@ export async function resolveValidation(options: Request, { repoRoot = resolveRe
         if (!auto) throw error;
         selected = { profile: "full-repository", gateSuites: [] };
       }
-      // As in validation-record.mjs, local mode with package.json selects targeted only when the gate suites classify as targeted; a throw (suite missing from package.json) counts as not targeted.
-      let suitesTargeted = true;
-      if (auto && mode === "local" && existsSync(path.join(repoRoot, "package.json"))) {
-        try { suitesTargeted = classifyPackageSuites(selected.gateSuites, await readPackageScripts(repoRoot)) === "targeted"; } catch { suitesTargeted = false; }
-      }
-      runOptions = selected.profile === "targeted" && selected.gateSuites.length > 0 && suitesTargeted ? { ...options, profile: "targeted", suites: selected.gateSuites } : { ...options, profile: "full-repository", suites: ["verify"] };
     }
-    // A declared command also serves a targeted request in a repo without package.json.
-    const declared = mode === "local" && fullCommand && (runOptions.profile === "full-repository" || !existsSync(path.join(repoRoot, "package.json"))) && fullCommand;
+    // An unreadable package.json yields no scripts, so no selected suite classifies as targeted.
+    const packageScripts = selected && hasPackageJson ? await readPackageScripts(repoRoot).catch(() => ({})) : {};
+    const { run: runOptions, command: declared } = selectValidationRun(options, { mode, fullCommand, hasPackageJson, selected, scripts: packageScripts });
     let pinned = null;
     let artifact!: Artifact;
     if (mode === "ci-only") {
@@ -354,7 +370,7 @@ export async function resolveValidation(options: Request, { repoRoot = resolveRe
           }
         } catch { /* An unreadable or malformed prior artifact is never reused. */ }
       }
-      artifact ??= { ...await buildValidationArtifact(runOptions, { repoRoot, readPrTitle, timeoutMs: undefined, logDir: undefined }), profile: runOptions.profile, toolchain: pinned };
+      artifact ??= { ...await buildValidationArtifact(runOptions, { repoRoot, readPrTitle }), profile: runOptions.profile, toolchain: pinned };
     }
     if (mode !== "ci-only") {
       // `currentHeadCi` comes from this call only: a reused artifact's value is dropped. It never changes the local result.
