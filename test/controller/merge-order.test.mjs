@@ -198,23 +198,44 @@ test("a base refresh that needs a content decision starts one coordinator run, a
   manage(store, OTHER);
   let start = { ok: false, error: "run_active", message: "another run", recovery: "operator: wait" };
   let starts = 0;
-  let refreshed = { ok: true, action: "coordinator_required", reason: "conflicts_resolved", pushed: false };
-  const { order, calls } = stubbed(store, {
+  const resolved = { ok: true, action: "coordinator_required", reason: "conflicts_resolved", pushed: false };
+  const failed = { ...resolved, reason: "resolver_error", error: "git fetch failed" };
+  let refreshed = resolved;
+  let refreshes = 0;
+  const { order, calls, gh } = stubbed(store, {
     readState: async ({ pr }) => (pr === 7 ? stale : { nextAction: "declare_merge_ready" }),
     startRun: async () => { starts += 1; return start; },
-    commands: { refreshBase: async () => refreshed },
+    commands: { refreshBase: async () => { refreshes += 1; return refreshed; } },
   });
+  const wait = async () => (await order.pass())[0];
   assert.deepEqual(names(await order.pass()), ["7 run_active"]);
   assert.deepEqual(calls, [["merge", 8]]);
   start = { ok: true };
-  assert.equal((await order.pass())[0].name, "coordinator_required");
-  const [waiting] = await order.pass();
-  assert.equal(waiting.name, "coordinator_required");
-  assert.match(waiting.recovery, /resolve the conflict and push/);
+  refreshed = failed;
+  assert.match((await wait()).detail, /git fetch failed/);
+  const other = await wait();
+  assert.equal(other.name, "coordinator_required");
+  assert.match(other.detail, /git fetch failed/);
+  assert.match(other.recovery, /fix the cause; the next pass tries the refresh again/);
+  assert.doesNotMatch(other.recovery, /conflict/);
+  refreshed = { ...failed, conflictFiles: ["a.txt"] };
+  assert.match((await wait()).recovery, /resolve the conflict and push\. Each pass also tries/);
   assert.equal(starts, 2, "a refused start is tried again, and a started run is not repeated");
   refreshed = { ok: true, action: "verdict_current", pushed: true };
   assert.deepEqual(names(await order.pass()), ["7 wait_for_ci"], "the refresh of the same head is tried again");
   assert.equal(starts, 2);
+
+  // A resolved conflict gives the same answer at the same head, so it is not resolved again.
+  for (const [head, total] of [[HEAD, 6], ["b".repeat(40), 7]]) {
+    gh.headRefOid = head;
+    refreshed = resolved;
+    await order.pass();
+    const again = await wait();
+    assert.match(again.detail, /conflicts_resolved/);
+    assert.match(again.recovery, /resolve the conflict and push\.$/);
+    assert.equal(refreshes, total);
+  }
+  assert.equal(starts, 3);
 
   // A push that GitHub shows holds the base through CI, whatever the refresh answers after it.
   for (const answer of [

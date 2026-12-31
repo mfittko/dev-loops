@@ -16,7 +16,7 @@ type RunChild = typeof defaultRunChild;
 type State = { nextAction?: string; preApprovalGate?: { currentHeadClean?: boolean } };
 /** `closingIssuesReferences` and `body` name the linked issue, whose run can block the worktree. */
 type PrView = { state: string; baseRefName: string; headRefOid: string; headRefName: string; closingIssuesReferences: unknown[]; body: string };
-type Refresh = { ok: boolean; action?: string; reason?: string; pushed?: boolean; error?: string; recovery?: string };
+type Refresh = { ok: boolean; action?: string; reason?: string; pushed?: boolean; error?: string; conflictFiles?: string[]; recovery?: string };
 type Started = { ok: boolean; error?: string; message?: string; recovery?: string };
 
 export type MergeOrderOptions = {
@@ -67,8 +67,8 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
   const env = options.env ?? process.env;
   /** The pull request of each base that waits for CI after its base refresh. */
   const turns = new Map<string, { pr: number; deadline: number }>();
-  /** The head for which a coordinator run started, so the same conflict starts one run. */
-  const handedOver = new Map<string, string>();
+  /** The head for which a coordinator run started, so the same conflict starts one run. `resolved`: the answer was `conflicts_resolved`. */
+  const handedOver = new Map<string, { head: string; resolved: boolean }>();
   let waits: Wait[] = [];
   let current: Promise<Wait[]> | null = null;
 
@@ -158,6 +158,16 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
 
   async function refresh(permission: MergePermission, view: PrView, worktree: string): Promise<Turn> {
     const { repo, pr, base } = permission;
+    const repeated = (cause: string | undefined, recovery: string) =>
+      report(permission, "coordinator_required", `A coordinator run started for this head, and the base refresh still needs it: ${cause}.`, recovery);
+    const resolveConflict = "operator: merge the base into the branch, resolve the conflict and push.";
+    const known = handedOver.get(keyOf(permission));
+    const handed = known?.head === view.headRefOid ? known : null;
+    // shortcut: a resolved conflict is thrown away by the refresh, so the same head is not resolved again, also when the base moves.
+    if (handed?.resolved) {
+      repeated("conflicts_resolved", resolveConflict);
+      return "next";
+    }
     const row = (kind: "push" | "rerun", head: string) => store.beginWrite({ repo, pr, base, kind, head });
     let pushedHead = view.headRefOid;
     let wrote = false;
@@ -214,15 +224,20 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
     }
     // A pushed head without a current verdict is a routine action of the loop.
     if (!result.pushed) {
-      // One run for each head. The refresh itself is tried again in every pass, so a clean merge needs no run.
-      if (handedOver.get(keyOf(permission)) === view.headRefOid) {
-        report(permission, "coordinator_required", "A coordinator run started for this head, and the base refresh still needs it.", "operator: merge the base into the branch, resolve the conflict and push. Each pass also tries the refresh again.");
+      // One run for each head. A `resolver_error` refresh is tried again in every pass, so a clean merge needs no run.
+      const resolved = result.reason === "conflicts_resolved";
+      const cause = result.error ?? result.reason;
+      if (handed) {
+        handed.resolved = resolved;
+        const retry = "Each pass also tries the refresh again.";
+        if (resolved) repeated(cause, resolveConflict);
+        else repeated(cause, result.conflictFiles?.length ? `${resolveConflict} ${retry}` : "operator: fix the cause; the next pass tries the refresh again.");
         return wrote ? "hold" : "next";
       }
       const started = await options.startRun({ repo, pr }, worktree);
       if (started.ok) {
-        handedOver.set(keyOf(permission), view.headRefOid);
-        report(permission, "coordinator_required", `The base refresh needs a coordinator run (${result.reason}).`);
+        handedOver.set(keyOf(permission), { head: view.headRefOid, resolved });
+        report(permission, "coordinator_required", `The base refresh needs a coordinator run (${cause}).`);
       } else {
         report(permission, started.error ?? "coordinator_not_started", started.message ?? "The coordinator run for the base refresh did not start.", started.recovery);
       }
