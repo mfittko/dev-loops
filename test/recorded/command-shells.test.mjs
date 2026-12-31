@@ -176,7 +176,6 @@ const DIFFERENCES = {
 const SELECTOR = "Wrong --jq or --fields selector";
 const selectorExit = (help) => help.replace("2  Invalid --jq filter", `2  ${SELECTOR}`);
 const HELP_CHANGES = {
-  "scripts/github/create-pr.mjs": (help) => help.replace("1  wrapper validation failed or `gh` could not be spawned", "1  argument error, wrapper refusal, unreadable body file, git or GitHub read failure, `gh` could not be spawned, or an unconfirmed create after a `Something went wrong` error"),
   "scripts/github/edit-pr.mjs": (help) => selectorExit(help).replace("1  Argument error or gh failure", "1  Argument error, unreadable body file, refused body (empty, `null` or a body guard), failed checklist render or gh failure"),
   "scripts/github/close-pr.mjs": selectorExit,
   "scripts/github/stage-reviewer-draft.mjs": (help) => selectorExit(help).replace("1   Error\n  2   Invalid --jq filter", `1   Argument error, unreadable or invalid review file, refused review text (bare issue/PR id or operator-owned line), gh failure, incomplete draft review answer or unreadable or unwritable local state file\n  2   ${SELECTOR}`),
