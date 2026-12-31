@@ -37,7 +37,8 @@ import { evaluatePrSizeBudget } from "../loop/check-size-budget.mts";
 import { buildLogPath } from "./write-gate-findings-log.mts";
 import { buildGateContextPath } from "./_gate-artifact-paths.mts";
 import { REVIEWER_UNIT_MAX_ANGLES, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
-import { prReviewsApiArgs, prReviewsApiPath } from "./_gate-finding-surface.mts";
+import { prReviewsApiArgs, prReviewsApiPath } from "@dev-loops/core/github/pr-reads";
+import { GATES, LIFECYCLE_GATES, gatePolicyKey, type LifecycleGate } from "@dev-loops/core/loop/gates";
 import { resolveTrustedEvidencePredicate } from "./_finding-markers.mts";
 import { commitResolves, readHeadDevloopsSource } from "./_devloops-source.mts";
 import { flattenPaginatedSlurp } from "./post-gate-findings.mts";
@@ -1210,8 +1211,6 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   // deliberately split across two different config sources.
   // Policy config, never the PR head's: a PR must not opt itself into the lowered reviewer floor.
   const sizeTiersConfigured = Array.isArray(config?.gates?.fanout?.sizeTiers) && config.gates.fanout.sizeTiers.length > 0;
-  const draftGateConfig = resolveGateConfig(config, "draft");
-  const preApprovalGateConfig = resolveGateConfig(config, "preApproval");
   // Shared angle-contract resolver (exclude-filtered mandatory angles +
   // additive-aware pool). The pool matches the write paths; `mandatoryAngles`
   // also includes the base floor, which they do not enforce. The field names here (`mandatoryAngles`/`anglePool`) are exactly what
@@ -1238,14 +1237,11 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
     });
     return { mandatoryAngles: [...new Set([...floor, ...mandatoryAngles])], anglePool: pool, weakenedMandatory };
   };
-  const GATE_ANGLE_CONFIG: Record<string, ReturnType<typeof buildAngleFields>> = {
-    draft_gate: buildAngleFields("draft"),
-    pre_approval_gate: buildAngleFields("preApproval"),
-  };
-  const gateSpecs = [
-    { name: "draft_gate", marker: draftGateMarker, required: draftGateConfig.required },
-    { name: "pre_approval_gate", marker: preApprovalGateMarker, required: preApprovalGateConfig.required },
-  ].filter((spec) => spec.required && spec.marker.visible);
+  const GATE_ANGLE_CONFIG: Record<string, ReturnType<typeof buildAngleFields>> = Object.fromEntries(LIFECYCLE_GATES.map((gate) => [gate, buildAngleFields(GATES[gate].settingsKey)]));
+  const markers: Record<LifecycleGate, Json> = { draft_gate: draftGateMarker, pre_approval_gate: preApprovalGateMarker };
+  const gateSpecs = LIFECYCLE_GATES
+    .map((name) => ({ name, marker: markers[name], required: resolveGateConfig(config, GATES[name].settingsKey).required }))
+    .filter((spec) => spec.required && spec.marker.visible);
   const gates: GateEntry[] = [];
   let lightTrackRead: Promise<LightTrack> | null = null;
   for (const spec of gateSpecs) {
@@ -1301,7 +1297,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
         hasFullLabel,
         versionOnlyManifests: detectVersionOnlyManifests({ base: baseRef, head: scopeHeadSha, cwd: repoRoot }),
       };
-      const dispatchGate = spec.name === "draft_gate" ? "draft" : "preApproval";
+      const dispatchGate = gatePolicyKey(spec.name);
       let dispatch = resolveGateDispatchMode(config, dispatchGate, dispatchFacts);
       // Lazy grant read (GATE-EXEC-PROPORTIONALITY): only an over-threshold verdict whose lifted predicate (the grant assumed) returns inline reads it,
       // once per call; otherwise the over_threshold decision stands and nothing is read. Every floor is measured again with the grant.

@@ -27,11 +27,12 @@
 import { resolveReviewerRole, resolveRoleModel } from "../config/role-routing.mts";
 import { resolveGateAngleContract, resolveGateAngles } from "./gate-dispatch-policy.mts";
 import { GATE_CONFIG_KEY } from "./gate-fanin.mts";
+import { GATE_NAMES } from "./gates.mts";
 
 type DevLoopConfig = Parameters<typeof resolveGateAngles>[0];
 
 /** The closed review-operation vocabulary. Standalone `review` is only ever selected by name, never inferred. */
-export const REVIEW_OPERATIONS = Object.freeze(["draft_gate", "pre_approval_gate", "review", "spike"]);
+export const REVIEW_OPERATIONS: readonly string[] = Object.freeze([...GATE_NAMES, "spike"]);
 
 // GATE_CONFIG_KEY (gate-fanin.mts) has no `spike` entry — other code relies on
 // its absence of review/spike — so this operation-scoped table adds it locally

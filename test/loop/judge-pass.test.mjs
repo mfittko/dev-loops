@@ -15,7 +15,7 @@ import {
   validateCliArgs,
 } from "../../scripts/loop/judge-pass.mts";
 import { trustCommentFixtures, useGhBridge } from "../_helpers.mjs";
-import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
 import { buildDeferredFindingsComment } from "../../scripts/github/_finding-markers.mts";
 import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";

@@ -6,6 +6,7 @@ import { isWithinDirectory } from "../lib/checkpoint-sentinel.mts";
 import { requireAbsolutePlanFilePath, validateCarryForwardPlanShape, validateZeroUnitCarryProof, verifyCarryForwardPlanIdentity } from "./_carried-angles.mts";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
 import { VERIFIED_ITEMS_ANGLES, baseAngleName } from "@dev-loops/core/loop/gate-fanin";
+import { gatePolicyKey } from "@dev-loops/core/loop/gates";
 import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCliTokens, runChild as defaultRunChild, shellQuote } from "../_cli-primitives.mts";
@@ -629,7 +630,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     return 2;
   }
   // The gate's own requireCi false (gates.draft or gates.preApproval) opts it out of the CI stop, as in gate coordination.
-  const ciRequired = resolveGateConfig(config, gate === "draft_gate" ? "draft" : "preApproval").requireCi !== false;
+  const ciRequired = resolveGateConfig(config, gatePolicyKey(gate)).requireCi !== false;
   const waitCommand = `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr} --timeout 0`;
   // A draft_gate without --ci-file reads current-head CI itself; wait-pr-checks prints its JSON on stdout at every exit code (0 green, 1 red, 2 pending), so the exit code is not read.
   const readsCiItself = ciRequired && gate === "draft_gate" && ciFileArg === null;

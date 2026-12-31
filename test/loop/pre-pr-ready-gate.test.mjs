@@ -292,7 +292,7 @@ test("gate handles comment fetch errors gracefully", async () => {
 // #1585 / #1584: gate-close requires 0 unresolved gate-authored threads
 // ---------------------------------------------------------------------------
 
-import { buildFindingMarker } from "../../scripts/github/_gate-finding-surface.mts";
+import { buildFindingMarker } from "../../scripts/github/_gate-finding-text.mts";
 
 // A nice-to-have finding thread authored by the gate's own login, unresolved.
 function niceToHaveThreadNode({ fp = "f".repeat(16), commentId = 9001, id = "THREAD_NTH" } = {}) {

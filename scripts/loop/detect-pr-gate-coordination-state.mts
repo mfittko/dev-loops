@@ -28,6 +28,7 @@ import { consumerFiles } from "./_internal-only.mts";
 import { PLAN_FILE_PROMOTION_DOC_PATH_PATTERN } from "@dev-loops/core/loop/plan-file-promote-contract";
 import { UI_E2E_CHECK_NAMES } from "@dev-loops/core/loop/ui-e2e-scoping";
 import { repoSlugFor } from "../github/_gate-artifact-paths.mts";
+import { gatePolicyKey } from "@dev-loops/core/loop/gates";
 import { OUT_OF_BAND_WRITE, readSealed, writeSealed } from "../github/_gate-artifact-seal.mts";
 import {
   evaluateFixerDisposition,
@@ -1784,7 +1785,7 @@ export async function resolveCapBrakes(context: Json, { repoRoot, config, operat
   }
   // countCapRounds counts the round being posted, so the posted round is one less at a head with its own ledger; a merges-only head is that same round (a base-merge-forced round never counts, as in the poster and the emitter).
   const round = await countCapRounds({ repo: context.repo, pr: context.pr, gate, headSha: head }, { repoRoot, prBase: context.prData?.baseRefName, includeLiveCurrentHead: true }) - (lastHead === head ? 1 : 0);
-  const cap = resolveGateConfig(config, gate === "draft_gate" ? "draft" : "preApproval").maxReviewRounds;
+  const cap = resolveGateConfig(config, gatePolicyKey(gate)).maxReviewRounds;
   const facts: CapBrakeFacts = {
     gate,
     // The posted round: its act items reach the fixer through round cap+2; a posted round past that is the operator's (decideCapRound).

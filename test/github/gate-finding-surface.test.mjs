@@ -11,25 +11,17 @@ import { trustCommentFixtures, useGhBridge } from "../_helpers.mjs";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import {
   buildCommentableLineSet,
-  buildFindingMarker,
-  buildNonLocatableFindingMarker,
-  buildReviewHeaderMarker,
   createGateReview,
   discardPendingReview,
   submitPendingReview,
-  fingerprintFinding,
   isBelowInlineFloor,
-  isDeferredAtRound,
-  isFileableDeferral,
   isLocatableFinding,
-  listPrReviews,
-  readGateFindingsLedger,
-  renderVerdictDetailsBlock,
   isVisibleFinding,
-  resolveGateRound,
-  unwrapReviewDetails,
   updateGateReview,
-} from "../../scripts/github/_gate-finding-surface.mts";
+} from "../../scripts/github/_review-writes.mts";
+import { buildFindingMarker, fingerprintFinding, isDeferredAtRound } from "../../scripts/github/_gate-finding-text.mts";
+import { buildNonLocatableFindingMarker, buildReviewHeaderMarker, renderVerdictDetailsBlock, unwrapReviewDetails } from "../../scripts/github/_verdict-body.mts";
+import { listPrReviews, readGateFindingsLedger, resolveGateRound } from "../../scripts/github/_round-ledger.mts";
 import { collectVerdictHeadShas, fetchDraftGateEvidence, normalizePrReviewsPayload } from "../../scripts/github/_round-ledger.mts";
 import { commentDeferredFindings, resolveDeferralCommentTarget } from "../../scripts/github/_review-writes.mts";
 import { collectSuppressedFingerprints, filterTrustedRoundInputs, isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "../../scripts/github/_finding-markers.mts";
@@ -200,16 +192,13 @@ test("buildReviewHeaderMarker renders the gate-scoped round marker at column 0",
 // Disposition window
 // ---------------------------------------------------------------------------
 
-test("isDeferredAtRound and isFileableDeferral read only the judge disposition", () => {
-  for (const check of [isDeferredAtRound, isFileableDeferral]) {
-    assert.equal(check("defer"), true);
-    for (const other of ["act", "reject", "unjudged", "", undefined]) assert.equal(check(other), false);
-  }
+test("isDeferredAtRound reads only the judge disposition", () => {
+  assert.equal(isDeferredAtRound("defer"), true);
+  for (const other of ["act", "reject", "unjudged", "", undefined]) assert.equal(isDeferredAtRound(other), false);
 });
 
 test("no stamping path reads severity or round without a judgeDisposition (AC21 contract)", () => {
   assert.equal(isDeferredAtRound.length, 1);
-  assert.equal(isFileableDeferral.length, 1);
   const body = readFileSync(new URL("../../scripts/github/_verdict-body.mts", import.meta.url), "utf8");
   const stampLine = body.split("\n").find((line) => line.includes("? \"deferred\" : undefined"));
   assert.match(stampLine, /isDeferredAtRound\(finding\.judgeDisposition\)/);
@@ -843,7 +832,7 @@ import {
   countUnresolvedGateAuthoredThreadsFromRawNodes,
   findJudgeDispositionForFingerprint,
 } from "../../scripts/github/_round-ledger.mts";
-import { renderFindingLine } from "../../scripts/github/_gate-finding-surface.mts";
+import { renderFindingLine } from "../../scripts/github/_gate-finding-text.mts";
 import { buildDeferredFindingsComment, parseFindingMarker } from "../../scripts/github/_finding-markers.mts";
 import { parseRenderedJudgeDisposition } from "../../scripts/github/_finding-rendering.mts";
 

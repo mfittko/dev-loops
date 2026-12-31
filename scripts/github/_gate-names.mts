@@ -2,6 +2,11 @@
 // across the gate-review tooling. Imported by write-gate-context.mjs (artifact
 // gate validation) and verify-briefing-prefixes.mjs (wrong-gate scope check) so
 // the two can never drift.
+import {
+  GATE_NAMES as TABLE_GATE_NAMES,
+  GATE_VERDICTS as TABLE_GATE_VERDICTS,
+  LIFECYCLE_GATES as TABLE_LIFECYCLE_GATES,
+} from "@dev-loops/core/loop/gates";
 //
 // The vocabulary is TIERED, not flat, so "gate" implies gating. The
 // discriminator is one question: DOES IT BLOCK A LIFECYCLE TRANSITION?
@@ -18,19 +23,12 @@
 //   "run the gates" request must NOT route to it (see the review-intent
 //   short-circuit carve-out in skills/dev-loop/SKILL.md).
 //
-// `GATE_NAMES` is DERIVED from the two tiers below so the tier is load-bearing,
-// not a parallel comment that can drift — its value/order stays exactly
-// ["draft_gate", "pre_approval_gate", "review"], so every existing consumer is
-// unaffected.
-export const LIFECYCLE_GATES = ["draft_gate", "pre_approval_gate"];
+// The names, tiers and verdict words come from the gate table
+// (@dev-loops/core/loop/gates), so no consumer can drift from it.
+export const LIFECYCLE_GATES: string[] = [...TABLE_LIFECYCLE_GATES];
 export const REVIEW_GATE = "review";
-export const GATE_NAMES = [...LIFECYCLE_GATES, REVIEW_GATE];
-
-// Canonical gate-verdict vocabulary — the single source of truth shared by
-// every gate-review script that parses/validates a --verdict or ledger
-// overallVerdict value (upsert-checkpoint-verdict.mjs, _round-ledger.mjs,
-// write-gate-findings-log.mjs), so the three can never drift.
-export const GATE_VERDICTS = ["clean", "findings_present", "blocked"];
+export const GATE_NAMES: string[] = [...TABLE_GATE_NAMES];
+export const GATE_VERDICTS: string[] = [...TABLE_GATE_VERDICTS];
 
 const GATE_NAMES_SET = new Set(GATE_NAMES);
 const GATE_VERDICTS_SET = new Set(GATE_VERDICTS);

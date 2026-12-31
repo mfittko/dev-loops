@@ -69,7 +69,9 @@ import { dropBodyReadingCarriedAngles, prBodySha256, readCompletedAnglesForHead,
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { CAP_STOP_RECOVERY, emptyClosureDeltaRecovery, resolveCapRound, resolveScopedFinalRound } from "./_gate-round-cap.mts";
 import { isCleanCapRound, readClosedPriorRoundLogs, isBaseMergeRound } from "./_gate-rounds.mts";
-import { fingerprintFinding, listPrReviews, normalizePriorItems } from "./_gate-finding-surface.mts";
+import { fingerprintFinding } from "./_gate-finding-text.mts";
+import { listPrReviews, normalizePriorItems } from "./_round-ledger.mts";
+import { LIFECYCLE_GATES, isLifecycleGate } from "@dev-loops/core/loop/gates";
 import { collectFingerprints, readReviewLedgerLine } from "./_finding-markers.mts";
 import { resolveAuthenticatedLogin } from "./_viewer-login.mts";
 import { assertWorktreeAtHead, captureDiffFromBase, captureMainRelativeChangedFilesSince, isBaseOnlyMergeSince, normalizeBaseRef, parseChangedFiles, reviewedWorktreeRoot, runGitCommand } from "../lib/git-delta.mts";
@@ -1627,7 +1629,7 @@ export async function resolveReviewFollowUp({ repoRoot, prBase, latest, reviewAn
 export async function selectFollowUpAngles(config: Config, { reviewAngles, latest, diff, hasEarlierItems, bodyChanged, fullLabel, seamInput }: { reviewAngles: string[]; latest: RoundLog | null; diff: Diff | null; hasEarlierItems: boolean; bodyChanged: boolean; fullLabel: boolean; seamInput: GateContextOptions }, repoRoot: string) {
   const keys = new Set<string>();
   const add = (name: unknown) => keys.add(baseAngleName(String(name)).trim().toLowerCase());
-  for (const gate of ["draft_gate", "pre_approval_gate"]) {
+  for (const gate of LIFECYCLE_GATES) {
     const resolved = await resolveHeadAngles(config, gate, { diff, fullLabel: fullLabel === true, sizeOutcome: null, checkFloors: false, seamInput: { ...seamInput, gate } }, repoRoot);
     for (const angle of resolved?.recommendedAngles ?? []) add(angle);
   }
@@ -3377,7 +3379,7 @@ export async function main(
     // and the verdict post is the authoritative backstop.
     // Also read by the closure round's clean-round test; null leaves the ledger as the only source.
     let coordination = null as Coordination;
-    if ((options.gate === "pre_approval_gate" || options.gate === "draft_gate") && !options.prefixFile) {
+    if (isLifecycleGate(options.gate) && !options.prefixFile) {
       try {
         coordination = await loadCoordination({ repo: options.repo, pr: options.pr }, { expectedHeadSha: options.headSha, matchLightweight: false });
       } catch {
@@ -3460,7 +3462,7 @@ export async function main(
       throw Object.assign(new Error(`${freshness.error}: origin/${freshness.base} has ${newer.length} commit(s) the PR head lacks (${shown}${more}); files differing only because of the stale base: ${freshness.foreignFiles!.join(", ") || "none"}. ${freshness.remedy}`), { recovery: freshness.recovery });
     }
     // GATE-EXEC-CAP-BRAKES: a draft_gate or pre_approval_gate round past the cap is the scoped final round, or refuses with the policy reason. The findings ledger is main-anchored.
-    if (options.gate === "draft_gate" || options.gate === "pre_approval_gate") {
+    if (isLifecycleGate(options.gate)) {
       options.closureRound = await resolveScopedFinalRound({ ...options, tmpRoot: undefined }, { repoRoot, prBase, config }) ?? undefined;
     }
     // ADR 2149: a `review` round follows the latest closed `review` ledger of another head as a follow-up round, or runs in full with a recorded reason.

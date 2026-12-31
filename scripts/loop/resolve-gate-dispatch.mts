@@ -15,6 +15,7 @@ import { readFullLabel } from "../github/write-gate-context.mts";
 import { readLightTrack } from "../github/_gate-light-track-grant.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { LIFECYCLE_SETTINGS_KEYS } from "@dev-loops/core/loop/gates";
 
 const USAGE = `Usage: resolve-gate-dispatch.mjs --gate <draft|preApproval> [--base <ref>] [--head <ref>] [--full-label] [--inline-severities <csv>] [--repo <owner/name> --pr <number>]
 Compute the gate-coordinator-owned deterministic review-proportionality plan
@@ -60,7 +61,7 @@ Exit codes:
   2   Invalid --jq filter
 `;
 
-const VALID_GATES = new Set(["draft", "preApproval"]);
+const VALID_GATES = new Set<string>(LIFECYCLE_SETTINGS_KEYS);
 
 /** Parse a comma-separated severity list. Returns `undefined` when the flag is absent, otherwise a trimmed array (which may be empty `[]` for empty/whitespace-only input). */
 export function parseSeverities(csv: string | null | undefined) {
