@@ -57,7 +57,7 @@ import { readGateContext } from "../github/_gate-context-reader.mts";
 import { fingerprintFinding } from "../github/_gate-finding-text.mts";
 import { verifiedItemsMismatchError } from "../github/_verified-items-refusal.mts";
 import { buildFullEmissionRecovery } from "../github/_stale-round-retirement.mts";
-import { findUnknownVerifiedItems } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { findUnknownVerifiedItems } from "@dev-loops/core/loop/pr-body-spec";
 import { writeSealed } from "../github/_gate-artifact-seal.mts";
 import { lintFillerPhrases } from "../github/_gate-finding-text.mts";
 import { normalizeCarriedAngleElements, parseCarriedAnglesJsonArray, requireAbsolutePlanFilePath, validateCarryForwardPlanEntries, validateCarryForwardPlanShape, validateZeroUnitCarryProof, verifyCarryForwardPlanIdentity } from "../github/_carried-angles.mts";

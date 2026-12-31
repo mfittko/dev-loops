@@ -4309,7 +4309,7 @@ test("resolvePrSpecContext: a resolved linked issue with a genuinely empty body 
   assert.equal(options.acceptanceCriteriaSource, "linked-issue-unrefined");
 });
 
-test("resolvePrSpecContext: a PR whose closing links never registered on GitHub falls back to a Closes/Fixes/Resolves #N body keyword (same detector as the enqueue gate)", async () => {
+test("resolvePrSpecContext: a PR whose closing links never registered on GitHub falls back to a closing keyword with a bare #N outside code in the body (same detector as the enqueue gate)", async () => {
   const options = { repo: "owner/repo", pr: 7, prBody: null, issueBody: null, acceptanceCriteria: null };
   await resolvePrSpecContext(options, {
     run: specStubRun({ prBody: "Closes #99", closing: [], issueBodies: { "owner/repo#99": "## Acceptance criteria\n\n- [ ] a\n\n## Definition of done\n- b\n\n\n## Non-goals\n- none" } }),

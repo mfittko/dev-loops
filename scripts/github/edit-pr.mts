@@ -4,9 +4,9 @@ import { booleanFlagValue, named, parseCommandArgs, parsePrNumber, runChild } fr
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
   extractClosingIssueNumber,
-  extractSliceRef,
   resolveExpectedIssueFromPrContext,
 } from "@dev-loops/core/github/closing-ref-guard";
+import { extractSliceRef } from "@dev-loops/core/github/issue-references";
 import { renderPrBodyFromIssue } from "../loop/detect-issue-refinement-artifact.mts";
 import { resolveBody, writePrEdit, type PrContext, type PrEditOptions, type PrEditRuntime } from "./_pr-body-write.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";

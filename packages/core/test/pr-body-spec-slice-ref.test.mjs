@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { validatePrBodySpec, validateTrackerBackedPrBodySpec } from "../src/loop/issue-refinement-artifact.mts";
-import { extractSliceRef } from "../src/github/closing-ref-guard.mts";
+import { validatePrBodySpec, validateTrackerBackedPrBodySpec } from "../src/loop/pr-body-spec.mts";
 
 const REFS_BODY = `Refs #900 [slice: m1]
 
@@ -49,8 +48,4 @@ test("a Closes line plus a Refs slice naming the expected issue stays closes_wro
 test("issue-less mode ignores a Refs slice line", () => {
   const result = validatePrBodySpec({ body: REFS_BODY, issueLess: true, requireOpenQuestions: false });
   assert.ok(!result.errors.some((e) => e.code === "unexpected_closing_issue_reference"));
-});
-
-test("extractSliceRef stays re-exported from closing-ref-guard", () => {
-  assert.equal(extractSliceRef(REFS_BODY).issue, 900);
 });

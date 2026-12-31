@@ -3,7 +3,7 @@ import { assertWritableBody, NO_OVERRIDE_BODY_REMEDY, postIssueComment, resolveB
 import { parseJsonText } from "./review-threads.mts";
 import { parseRepoSlug, repoSlugEquals } from "./repo-slug.mts";
 import { guardCommentBodyNoIssuePrIds } from "./comment-id-guard.mts";
-import { extractLoneRefsIssue } from "./closing-ref-guard.mts";
+import { extractLoneRefsIssue } from "./issue-references.mts";
 import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mts";
 import { classifyOwnership, ownershipNeedsViewerLogin, OWNERSHIP_STATE } from "./ownership-helpers.mts";
 import { readIssueList } from "./issue-reads.mts";
