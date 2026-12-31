@@ -15,7 +15,7 @@ type PrTarget = { repo: string; pr: number };
 /** Why nothing runs for a target. `name` is a next action, a refusal or one of the names of this file. */
 export type Wait = { repo: string; issue: number | null; pr: number | null; name: string; detail: string; recovery?: string };
 export type LoopOptions = Pick<Options, "commands" | "claudeBin" | "env"> & {
-  /** The next-action read. It must run in this process: the gate command releases the claim at a terminal action. */
+  /** The next-action read. It must run in this process: the gate command releases the claim at a terminal action. The caller sets the time limit of this read. */
   readState: (target: PrTarget, worktree: string) => Promise<{ nextAction?: string; reason?: string; recovery?: string | null }>;
   /** The GitHub read of a pull request, with `closingIssuesReferences` and `body`. */
   readPr: (target: PrTarget) => Promise<unknown>;
@@ -88,7 +88,10 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
         if (nextAction === PR_CHECKPOINT_ACTION.WAIT_FOR_CI || !(ROUTINE_NEXT_ACTIONS as readonly string[]).includes(nextAction)) {
           return waitOf(claim, nextAction, reason || `The next action is ${nextAction}.`, recovery ?? undefined);
         }
-        const facts = keepSameRepoClosingRefs(await options.readPr(prTarget), claim.repo);
+        const answer = (await options.readPr(prTarget)) as { closingIssuesReferences?: unknown; body?: unknown } | null | undefined;
+        // An incomplete answer would read as "no linked issue" and skip the block of that issue's run.
+        if (!Array.isArray(answer?.closingIssuesReferences) || typeof answer.body !== "string") return waitOf(claim, "read_failed", "The pull request read named no closing references or no body.");
+        const facts = keepSameRepoClosingRefs(answer, claim.repo);
         try {
           linkedIssue = selectPrClosingIssue(facts, claim.issue ?? undefined) ?? null;
         } catch (error) {
@@ -152,7 +155,8 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
       closed = true;
       // A start that is under way ends first, so its run is in `running`. Its own caller gets its error.
       await current?.catch(() => {});
-      if (mode === "stop") await Promise.all([...running.values()].map((entry) => entry.run.stop()));
+      // `track` handles a rejected end, so one failed end does not cut the wait for the others.
+      if (mode === "stop") for (const { run } of running.values()) void run.stop();
       await settled();
     },
   };

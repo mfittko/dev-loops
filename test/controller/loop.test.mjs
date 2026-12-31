@@ -88,6 +88,8 @@ test("a failed read and a throwing drop are read again", async () => {
     [{ options: { readState: async () => down() } }, /GitHub is down/],
     [{ options: { readPr: async () => down() } }, /GitHub is down/],
     [{ options: { readState: async () => ({}) } }, /no next action/],
+    [{ github: { pr: { ok: true, pr: { closingIssuesReferences: [{ number: 5 }], body: "" } } } }, /no closing references or no body/],
+    [{ github: { pr: { closingIssuesReferences: [] } } }, /no closing references or no body/],
     [{ github: { nextAction: "report_done" }, store: (real) => ({ ...real, drop: down }) }, /GitHub is down/],
   ];
   for (const [setup, detail] of rows) {
@@ -123,7 +125,7 @@ test("a refused drop is tried again, with its recovery", async () => {
 test("several closing issues are read again, and a start follows the correction", async () => {
   const site = checkout();
   manage(site.store, PR);
-  const { loop, facts, reads } = loopOn(site, { github: { pr: { closingIssuesReferences: [{ number: 5 }, { number: 6 }] } } });
+  const { loop, facts, reads } = loopOn(site, { github: { pr: { closingIssuesReferences: [{ number: 5 }, { number: 6 }], body: "" } } });
   const [wait] = await loop.pass();
   assert.equal(wait.name, "several_closing_issues");
   assert.match(wait.detail, /#5, #6/);
@@ -165,7 +167,7 @@ test("a claim with a bound pull request picks its issue from several closing iss
   assert.equal(site.store.controllerClaim(ISSUE, { runId: "seed" }).ok, true);
   assert.equal(site.store.bindPr(ISSUE, PR.pr, { runId: "seed" }).ok, true);
   assert.equal(site.store.handoff(ISSUE, { runId: "seed" }).ok, true);
-  const { loop } = loopOn(site, { github: { pr: { closingIssuesReferences: [{ number: 5 }, { number: 6 }] } } });
+  const { loop } = loopOn(site, { github: { pr: { closingIssuesReferences: [{ number: 5 }, { number: 6 }], body: "" } } });
   assert.deepEqual(await loop.pass(), []);
   await loop.settled();
   assert.match(lastRun(site), /^ctl-/);
@@ -284,6 +286,12 @@ test("shutdown stops the coordinators or waits for them, and starts nothing more
     assert.deepEqual(await loop.pass(), [], choice);
     assert.equal(reads.length, 1, choice);
   }
+  // An end that the store cannot record does not reject the shutdown.
+  const broken = checkout();
+  manage(broken.store, PR);
+  const failing = loopOn(broken, { mode: "sleep", store: { ...broken.store, endRun: down } });
+  await failing.loop.pass();
+  await failing.loop.shutdown("stop");
   // A shutdown that arrives during the state read starts nothing.
   const site = checkout();
   manage(site.store, PR);
@@ -340,7 +348,7 @@ test("a crashed issue run blocks the linked pull request in another worktree", a
   const other = path.join(site.root, "tmp", "other");
   site.git("worktree", "add", "-q", "--detach", other);
   manage(site.store, PR);
-  const { loop } = loopOn(site, { github: { pr: { closingIssuesReferences: [{ number: 5 }] } }, options: { worktreeOf: (target) => (target.pr ? other : site.root) } });
+  const { loop } = loopOn(site, { github: { pr: { closingIssuesReferences: [{ number: 5 }], body: "" } }, options: { worktreeOf: (target) => (target.pr ? other : site.root) } });
   const waits = await loop.pass();
   const blocked = waits.find((wait) => wait.pr === 7);
   assert.equal(blocked.name, "unconfirmed_run");

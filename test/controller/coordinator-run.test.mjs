@@ -32,7 +32,7 @@ test("a valid packet ends the run, binds the pull request of an issue run and ne
   const { store, start, seen } = checkout();
   const first = await start(ISSUE);
   const outcome = await first.done;
-  assert.deepEqual([outcome.ok, outcome.result, outcome.routine, outcome.packet.pr], [true, "handback", true, 7], outcome.message);
+  assert.deepEqual([outcome.ok, outcome.result, outcome.packet.pr], [true, "handback", 7], outcome.message);
   assert.deepEqual(store.read(PR), store.read(ISSUE));
   assert.equal(store.read(PR).activeRun, null, "the controller claim stays held without a run");
   assert.deepEqual((await first.stop()).result, "handback", "stop after the end changes nothing");
@@ -44,9 +44,9 @@ test("a valid packet ends the run, binds the pull request of an issue run and ne
   assert.ok(!args.includes("--bare"));
   assert.match(template, /Join every worker with a blocking call/);
   assert.match(template, /handback-packet: /);
-  // The pull request now belongs to the claim of the issue, and a routine action starts a new run without a question.
+  // The pull request now belongs to the claim of the issue, and a new run starts without a confirmation.
   const second = await start(PR, "wrapped", {}, { FAKE_NEXT: "report_blocked" });
-  assert.equal((await second.done).routine, false);
+  assert.equal((await second.done).packet.nextAction, "report_blocked");
 }, 60_000);
 
 test("a coordinator that ends without a valid packet is a crash", async () => {

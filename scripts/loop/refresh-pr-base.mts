@@ -44,9 +44,13 @@ interface Seams {
   runChild?: typeof defaultRunChild;
   resolve?: typeof resolvePrConflicts;
   reconcile?: typeof reconcileGateEvidenceStatus;
-  /** Reads the gate state in this process. Absent: a child runs the gate command, which releases the claim at a terminal action. */
-  readState?: (target: { repo: string; pr: number }) => Promise<any>;
 }
+
+/** The command cannot pass `readState`, so only `refreshPrBase` takes it. */
+type RefreshOptions = Seams & {
+  /** Reads the gate state in this process. Absent: a child runs the gate command, which releases the claim at a terminal action. The caller sets the time limit of this read. */
+  readState?: (target: { repo: string; pr: number }) => Promise<any>;
+};
 
 /** The command's operation: resolves with the payload the command prints, refusals included. */
 export async function refreshPrBase({ repo, pr }: { repo?: string; pr?: string | number } = {}, {
@@ -56,7 +60,7 @@ export async function refreshPrBase({ repo, pr }: { repo?: string; pr?: string |
   resolve = resolvePrConflicts,
   reconcile = reconcileGateEvidenceStatus,
   readState,
-}: Seams = {}) {
+}: RefreshOptions = {}) {
   let target;
   try {
     const { owner, name } = parseRepoSlug(repo!);
@@ -72,7 +76,7 @@ export async function refreshPrBase({ repo, pr }: { repo?: string; pr?: string |
   }
 }
 
-async function runBaseRefresh({ repo, pr }: { repo: string; pr: number }, { cwd, env, runChild, resolve, reconcile, readState }: Required<Omit<Seams, "readState">> & Pick<Seams, "readState">) {
+async function runBaseRefresh({ repo, pr }: { repo: string; pr: number }, { cwd, env, runChild, resolve, reconcile, readState }: Required<Seams> & Pick<RefreshOptions, "readState">) {
   // The children of this script and of reconcile get the lane cwd and a timeout.
   // The children of resolvePrConflicts keep the bounds of resolve-pr-conflicts.mjs.
   const child: typeof defaultRunChild = (command, args, childEnv = env, stdinText, options) =>
