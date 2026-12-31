@@ -55,7 +55,7 @@ const CHILD_TIMEOUT_MS = 120_000;
 const RELEASE = "operator: check the pull request on GitHub, do what is missing, then release the wait.";
 /** A merge without a result: one detail and one recovery, in the pass that loses it and in every later one. */
 const MERGE_UNKNOWN = "The merge is sent and GitHub does not show it. No other pull request merges into this base until the result is clear.";
-const MERGE_UNKNOWN_RECOVERY = "operator: wait; the merge is repeated while it keeps its permission. Otherwise check GitHub and release the wait.";
+const MERGE_UNKNOWN_RECOVERY = "operator: wait; the merge is repeated while it keeps its permission and no other open merge holds the base. Otherwise check GitHub and release the wait.";
 const MERGE_READY: string[] = [PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL, PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY];
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -329,9 +329,18 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
       return "next";
     }
     const row = confirm();
-    // `postMerge.board` is left out: a missed board move is safe to repeat, and the startup self-heal or `queue reconcile` repairs it.
-    // A skipped follow-up comment is `ok` and names the manual step in `recovery`.
-    const failed = [commentFailed, ...[result.postMerge?.deferralFollowUp, result.postMerge?.actions].filter((step) => step?.ok === false || step?.recovery).map((step) => [step.reason ?? "a repository action failed", step.recovery].filter(Boolean).join("; "))].filter(Boolean);
+    // `postMerge.board`, `fastForward` and `worktreeCleanup` are left out: they write no comment and run no repository action, and each is safe to repeat.
+    // A skipped follow-up comment is `ok` and names the manual step in `recovery`. A skipped `actions` step is `ok` and has a `reason`.
+    const failed = [
+      commentFailed && `merge record comment: ${commentFailed}`,
+      ...(["deferralFollowUp", "actions"] as const).map((name) => {
+        const step = result.postMerge?.[name];
+        if (!(step?.ok === false || step?.recovery || (name === "actions" && step?.reason))) return null;
+        // A failed repository action has no `reason` on the step: its name and cause are in `results`.
+        const actions = step.results?.filter((entry: any) => entry.status === "failed").map((entry: any) => `${entry.name}: ${entry.detail}`).join("; ");
+        return `${name}: ${[step.reason ?? (actions || "a repository action failed"), step.recovery].filter(Boolean).join("; ")}`;
+      }),
+    ].filter(Boolean);
     store.endWrite(row, failed.length ? "unknown" : "confirmed", failed.join("; ") || null);
     store.endPermission({ repo, pr }, base);
     if (failed.length) report(permission, "after_merge_unproven", failed.join("; "), RELEASE);
@@ -412,9 +421,9 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
       }
       for (const permission of order) {
         try {
-          // An open merge or push holds its base for its own pull request, whatever the order. This pass can open one.
-          const sent = store.openWrites().find((row) => (row.kind === "merge" || row.kind === "push") && (baseOf(row) === key || alsoHeld.get(row.id) === key || (alsoHeld.get(row.id) === null && row.repo === permission.repo)));
-          if (sent && permission.pr !== sent.pr) continue;
+          // An open merge or push of another pull request holds the base, whatever the order. This pass can open one.
+          const held = store.openWrites().some((row) => row.pr !== permission.pr && (row.kind === "merge" || row.kind === "push") && (baseOf(row) === key || alsoHeld.get(row.id) === key || (alsoHeld.get(row.id) === null && row.repo === permission.repo)));
+          if (held) continue;
           if ((await step(permission)) === "hold") break;
         } catch (error) {
           report(permission, "read_failed", messageOf(error), "operator: fix the cause; the next pass tries again.");

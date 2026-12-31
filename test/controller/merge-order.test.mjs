@@ -172,6 +172,15 @@ test("a merge without a result holds the new base of a retargeted pull request",
   await order.pass();
   assert.deepEqual(merged, []);
 
+  // Two open merges on one base block each other: the own row of 7 does not hide the row of 8.
+  assert.equal(store.grantMerge(PR, { base: "release", approvedBy: "human" }).ok, true);
+  store.beginWrite({ ...OTHER, base: "release", kind: "merge", head: HEAD });
+  await order.pass();
+  assert.deepEqual(merged, []);
+  store.releaseWrites(PR);
+  await order.pass();
+  assert.deepEqual(merged, [OTHER.pr]);
+
   // A failed read of the retargeted pull request releases no base. Each list is one pass: [base of 7, read of 7 fails].
   const failures = {
     "after a successful read": [["release", false], ["release", true]],
@@ -496,15 +505,24 @@ test("a repository action without a result after the merge stops with a question
   const merge = async (_options, runtime) => (send(runtime), { merged: true, postMerge: { actions: { ok: false, reason: "no answer" } } });
   const { order } = stubbed(store, { commands: { merge } });
   const [wait] = await order.pass();
-  assert.deepEqual([wait.name, wait.detail, rows(store)], ["after_merge_unproven", "no answer", [["after_merge", "unknown"]]]);
+  assert.deepEqual([wait.name, wait.detail, rows(store)], ["after_merge_unproven", "actions: no answer", [["after_merge", "unknown"]]]);
 
-  // A skipped follow-up comment with a manual step is open, one without is done.
-  for (const [recovery, detail, open] of [["post the bullets", "skipped: no milestone; post the bullets", [["after_merge", "unknown"]]], [null, undefined, []]]) {
-    const skip = checkout();
-    manage(skip.store, PR);
-    const skipped = async (_options, runtime) => (send(runtime), { merged: true, postMerge: { deferralFollowUp: { ok: true, reason: "skipped: no milestone", recovery } } });
-    const waits = await stubbed(skip.store, { commands: { merge: skipped } }).order.pass();
-    assert.deepEqual([waits[0]?.detail, skip.store.openWrites()[0]?.detail ?? undefined, rows(skip.store)], [detail, detail, open]);
+  // A skipped follow-up comment with a manual step is open, one without is done. A failed or skipped action is named.
+  const results = [{ name: "sync", status: "ok", detail: null }, { name: "deploy", status: "failed", detail: "run failed: exit code 1" }];
+  const comment = (reason, recovery) => ({ deferralFollowUp: { ok: true, reason, recovery } });
+  const unsettled = [["after_merge", "unknown"]];
+  for (const [postMerge, detail, open] of [
+    [comment("skipped: no milestone", "post the bullets"), "deferralFollowUp: skipped: no milestone; post the bullets", unsettled],
+    [comment("skipped: no milestone", null), undefined, []],
+    [{ deferralFollowUp: { ok: false, reason: "502", recovery: null } }, "deferralFollowUp: 502", unsettled],
+    [{ actions: { ok: false, results } }, "actions: deploy: run failed: exit code 1", unsettled],
+    [{ actions: { ok: true, results: [], reason: "skipped: no origin" } }, "actions: skipped: no origin", unsettled],
+  ]) {
+    const site = checkout();
+    manage(site.store, PR);
+    const answered = async (_options, runtime) => (send(runtime), { merged: true, postMerge });
+    const waits = await stubbed(site.store, { commands: { merge: answered } }).order.pass();
+    assert.deepEqual([waits[0]?.detail, site.store.openWrites()[0]?.detail ?? undefined, rows(site.store)], [detail, detail, open]);
   }
 
   const site = checkout();
@@ -626,7 +644,9 @@ test("a comment without an answer is not repeated, and the pull request stops wi
         postMergeComment: async () => { comments += 1; throw new Error("no answer"); },
       },
     });
-    assert.deepEqual(names(await order.pass()), ["7 after_merge_unproven"], `locked: ${locked}`);
+    const waits = await order.pass();
+    assert.deepEqual(names(waits), ["7 after_merge_unproven"], `locked: ${locked}`);
+    assert.equal(waits[0].detail, `merge record comment: ${locked ? "database is locked" : "no answer"}`);
     assert.deepEqual(names(await order.pass()), ["7 after_merge_unproven"], `locked: ${locked}`);
     assert.equal(comments, sent);
     assert.deepEqual(store.mergePermissions(), [], "the merge itself stays confirmed");
