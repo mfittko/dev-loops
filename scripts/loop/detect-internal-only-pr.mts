@@ -57,7 +57,7 @@ const SHELL: CommandShell<Options, unknown> = {
   usage: `${USAGE}\n`,
   parse: parseCliArgs,
   // cast: the parser refuses a call without a repository and a PR number.
-  operate: (options, { env, ghCommand }) => detectInternalOnly(options as Target, { env, ghCommand }),
+  operate: (options, { env }) => detectInternalOnly(options as Target, { env }),
   formatError: formatCliError,
   strictPaths: false,
 };

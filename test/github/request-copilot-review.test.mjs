@@ -288,7 +288,7 @@ test("request-copilot-review suppresses same-head clean re-request by default", 
       pr: 17,
       reviewer: "Copilot",
       sameHeadCleanConverged: true,
-      detail: "Current head already has a clean submitted Copilot review; same-head clean-convergence suppression is always enforced.",
+      detail: "Current head already has a clean submitted Copilot review; same-head clean-convergence suppression holds while the current-head CI is green.",
     });
   // 3 recorded gh calls: preflight requested_reviewers + expanded PR view, then only review threads for clean-convergence proof.
   // withReviewRequestDefaults answers the PR comment check, which is not in calls.
