@@ -8,7 +8,7 @@ export const SHELL_RE = /\.sh\s*$/u;
 // safely means excluding string/URL slash contexts, and agent narration lands
 // in own-line comment blocks/JSDoc, so the escape marker + reviewer cover it.
 // Shared by scripts/loop/check-comment-discipline.mts and the comment-aware
-// logic-LOC discount of scripts/loop/check-size-budget.mts, fail-closed:
+// logic-LOC discount that scripts/loop/check-size-budget.mts passes it to, fail-closed:
 // anything not confidently a comment stays non-comment (counted as logic).
 export function isCommentLine(text: string, filePath: string) {
   const t = text.trim();

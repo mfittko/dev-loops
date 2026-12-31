@@ -226,7 +226,7 @@ async function prOwnCommitRange(worktree: string, baseline: string, head: string
   return { ownCommits, resolvedMerges, overlapMerges };
 }
 const GATE_EXECUTION_MODES = new Set(["fanout_fanin", "inline_single_agent"]);
-// Mirrors check-size-budget.mjs's computeSizeBudget outcome enum exactly —
+// Mirrors size-budget.mts's computeSizeBudget outcome enum exactly —
 // this file never recomputes the outcome, only validates/renders it.
 const SIZE_BUDGET_OUTCOMES = new Set(["pass", "escalate", "block"]);
 // Validate+derive for computeSizeBudget's output shape (`{ outcome, t1SliceLoc }`)

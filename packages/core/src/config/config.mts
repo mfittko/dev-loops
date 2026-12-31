@@ -39,7 +39,7 @@ const GATE_DEFAULTS = Object.freeze({
   inlineSeverityFloor: "medium",
 });
 
-/** The PR size budget without a `gates.size` value (check-size-budget reads it too). */
+/** The PR size budget without a `gates.size` value (loop/size-budget.mts reads it too). */
 export const SIZE_DEFAULTS = Object.freeze({
   testDiscount: 0.25,
   deletionDiscount: 0.25,
@@ -601,7 +601,7 @@ function rejectInvalidFanoutSizeTiers(val: any, ctx: z.RefinementCtx) {
   });
 }
 
-// Fail-closed PR size budget (see check-size-budget.mjs's pure computation).
+// Fail-closed PR size budget (see the pure computation in loop/size-budget.mts).
 // `patterns` classifies a changed file into t1/t3 by path glob; the default
 // tier is implicit (no `patterns`). `sliceHardLoc` (t1 only) caps the T1-slice
 // LOC, not the whole-PR LOC. t3's softLoc/waiverLoc replace the default
@@ -638,7 +638,7 @@ const SizeConfig = z.strictObject({
 const GatesConfig = z.strictObject({
   draft: DraftGateConfig.optional(),
   // Fail-closed PR size/tier budget (active by default); computation lives in
-  // scripts/loop/check-size-budget.mjs.
+  // loop/size-budget.mts.
   size: SizeConfig.optional(),
   // requireCi mirrors the draft gate: false ignores the CI verdict entirely at
   // this boundary, including a real failure (not merely "green optional").

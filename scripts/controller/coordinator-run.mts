@@ -9,15 +9,13 @@ import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { buildHeadlessClaudeInvocation } from "@dev-loops/core/claude/headless-entry";
 import { claudeAgentType } from "../github/_work-order-protocol.mts";
 import { TOOLCHAIN_ROOT, gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
-import { ROUTINE_NEXT_ACTIONS } from "../loop/_coordinator-handback.mts";
 import type { Target } from "../loop/_pr-claim-rules.mts";
 import type { openClaimStore } from "./store.mts";
 
 type Store = ReturnType<typeof openClaimStore>;
 type Packet = { pr?: number | null; head?: string | null; nextAction: string; status?: string; openQuestions?: unknown[] };
 export type Outcome =
-  /** `routine`: the loop starts a new run by itself. Every other next action is shown to the operator. */
-  | { ok: true; runId: string; result: "handback"; packet: Packet; routine: boolean }
+  | { ok: true; runId: string; result: "handback"; packet: Packet }
   /** The pull request stops until the operator confirms the end of the run. */
   | { ok: false; runId: string; result: "crashed" | "stopped"; reason: string; message: string; recovery: string };
 export type Refusal = { ok: false; error?: string; message?: string; recovery?: string };
@@ -178,7 +176,7 @@ export async function startCoordinatorRun(store: Store, target: Target, options:
     } catch (error) {
       return fail("crashed", `The hand-back of ${log} cannot be read or recorded: ${(error as Error).message}`);
     }
-    return { ok: true, runId, result: "handback", packet, routine: (ROUTINE_NEXT_ACTIONS as readonly string[]).includes(packet.nextAction) && !packet.openQuestions?.length };
+    return { ok: true, runId, result: "handback", packet };
   };
   const done = exited.then(finish);
   const stop = (): Promise<Outcome> => {

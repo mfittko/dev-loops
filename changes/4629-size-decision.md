@@ -1,0 +1,1 @@
+- The size budget computation is the `@dev-loops/core/loop/size-budget` module, and the command gives the same results (#4629)

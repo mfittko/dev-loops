@@ -242,6 +242,9 @@ export function openClaimStore(cwd: string = process.cwd()) {
       if (unconfirm !== undefined) db.prepare("UPDATE runs SET confirmed_at = NULL WHERE run_id = ?").run(unconfirm);
     }),
     pendingRuns: (): PendingRun[] => withDatabase(file, (db) => (db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE ${UNCONFIRMED} ORDER BY started_at, run_id`).all() as RunRow[]).map(pending), "DEFERRED"),
+    /** The targets that the controller manages, in claim order. `active`: a run holds the claim. */
+    controllerTargets: () => withDatabase(file, (db) => (db.prepare("SELECT repo, issue, pr, active_run IS NOT NULL AS active FROM claims WHERE kind = 'controller' ORDER BY id").all() as { repo: string; issue: number | null; pr: number | null; active: number }[])
+      .map((row) => ({ ...row, active: row.active === 1 })), "DEFERRED"),
     dir: path.dirname(file),
     read: (target: Target): Claim | null => withDatabase(file, (db) => find(db, file, normalizeTarget(target))?.claim ?? null, "DEFERRED"),
     confirmNoEarlierRuns: (): void => withDatabase(file, (db) => setMeta(db, "runs_confirmed", "1")),

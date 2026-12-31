@@ -14,7 +14,7 @@ const GATE_REVIEW_NAMES = new Set(["draft_gate", "pre_approval_gate"]);
 const NON_EVIDENCE_GATE_NAMES = new Set(["review"]);
 const RECOGNIZED_GATE_NAMES = new Set([...GATE_REVIEW_NAMES, ...NON_EVIDENCE_GATE_NAMES]);
 const GATE_EXECUTION_MODES = new Set(["fanout_fanin", "inline_single_agent"]);
-// Size-budget outcome vocabulary; mirrors check-size-budget.mjs's
+// Size-budget outcome vocabulary; mirrors size-budget.mts's
 // computeSizeBudget outcome enum exactly. This file only round-trips it.
 const GATE_SIZE_OUTCOMES = new Set(["pass", "escalate", "block"]);
 
