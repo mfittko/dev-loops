@@ -4766,3 +4766,61 @@ test("issue 3473: internal_only waits for pending or missing required CI before 
     assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW), ciStatus);
   }
 });
+
+const NO_CI_TEXT = /report blocked and ask the operator/i;
+const noCiEvaluate = (overrides) => evaluatePrGateCoordination({
+  repo: "o/r",
+  pr: 4808,
+  currentHeadSha: "abc123456789",
+  prDraft: false,
+  ciStatus: "none",
+  unresolvedThreadCount: 0,
+  copilotReviewRoundCount: 5,
+  maxCopilotRounds: 5,
+  draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
+  draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
+  ...overrides,
+});
+
+for (const [name, overrides] of [
+  ["draft state", { prDraft: true, lifecycleState: STATE.PR_DRAFT, draftGate: gate(), draftGateMarker: gate() }],
+  ["waiting_for_ci", { lifecycleState: STATE.WAITING_FOR_CI }],
+  ["pr_ready_no_feedback, internal review", { lifecycleState: STATE.PR_READY_NO_FEEDBACK, reviewMode: "internal_only" }],
+  ["ready_to_rerequest_review", { lifecycleState: STATE.READY_TO_REREQUEST_REVIEW }],
+  ["round_cap_reached", { lifecycleState: STATE.ROUND_CAP_REACHED }],
+  ["round_cap_clean_fallback", { lifecycleState: STATE.ROUND_CAP_CLEAN_FALLBACK }],
+  ["low_signal_converged", { lifecycleState: STATE.LOW_SIGNAL_CONVERGED }],
+  ["copilot_unavailable", { lifecycleState: STATE.COPILOT_UNAVAILABLE }],
+]) {
+  test(`wait_for_ci with ciStatus none names the way on: ${name}`, () => {
+    const result = noCiEvaluate(overrides);
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
+    for (const part of [
+      "wait-pr-checks.mjs", "--timeout 600", "reissue", "--timeout 0", "settled: true",
+      "gates.draft.requireCi: false", "gates.preApproval.requireCi: false", "validation.mode: local", "merge.requireCi: false",
+    ]) {
+      assert(result.reason.includes(part), `${name}: ${part}`);
+    }
+    assert.match(result.reason, /a check was cancelled/);
+    assert.match(result.reason, /`ci\.headsNeverCheckless: true` in `\.devloops`, `status: "timeout"` with `ciStatus: "none"`/);
+    assert.match(result.reason, /When the repository has no CI workflow, report blocked and ask the operator/);
+
+    const pending = noCiEvaluate({ ...overrides, ciStatus: "pending" });
+    assert.doesNotMatch(pending.reason, NO_CI_TEXT);
+    assert.equal(pending.nextAction, result.nextAction);
+    assert.deepEqual(pending.agentRemedy, result.agentRemedy);
+    assert.deepEqual(pending.allowedNextActions, result.allowedNextActions);
+  });
+}
+
+test("wait_for_ci for an unknown merge state holds no settings text", () => {
+  const result = noCiEvaluate({ lifecycleState: STATE.WAITING_FOR_CI, mergeable: "UNKNOWN" });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
+  assert.doesNotMatch(result.reason, NO_CI_TEXT);
+});
+
+test("wait_for_ci without required CI holds no settings text", () => {
+  const result = noCiEvaluate({ lifecycleState: STATE.WAITING_FOR_CI, preApprovalRequireCi: false });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
+  assert.doesNotMatch(result.reason, NO_CI_TEXT);
+});
