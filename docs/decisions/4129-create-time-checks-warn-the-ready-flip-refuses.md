@@ -10,6 +10,8 @@ Amends [ADR 4045](./4045-worker-instruction-and-coordinator-focus.md): decision 
 
 The record is numbered by its PR, because issue 3906 already owns a record.
 
+The two recovery texts of decision item 2 now live in `scripts/github/_ready-recoveries.mts` (2026-12-31).
+
 ## Context
 
 `pr create` refused three findings before it created the PR: a missing changelog fragment (`changelog_incomplete_before_pr`), a flagged added comment (`LOCAL-COMMENT-DISCIPLINE`) and a tracker-backed PR body that fails `validate-pr-body-spec`. The PR is created as a draft. Each finding is cheap to fix on a draft, but a refusal at create cost a full create round and left no PR to carry the fix.
@@ -23,7 +25,7 @@ Operator decision 2026-12-15: the orchestrator approved slice r33 under the oper
 ## Decision
 
 1. `pr create` reports the three findings as `[create-pr] warning:` lines on stderr and creates the PR. `changelog_incomplete_before_pr` no longer exists.
-2. `ready-for-review.mjs` and `pre-pr-ready-gate.mjs` keep their comment-discipline and PR-body refusals. Each refusal now carries a `recovery` that names a runnable fix, in `ready-for-review.mjs` and in the `pre-pr-ready-gate.mjs` JSON result. The raw `gh pr ready` hook path stays fail-closed on exit 1 and does not surface the recovery. The two recovery texts live in `scripts/github/_ready-recoveries.mts`, and the readiness list of both commands and `pr create` import them.
+2. `ready-for-review.mjs` and `pre-pr-ready-gate.mjs` keep their comment-discipline and PR-body refusals. Each refusal now carries a `recovery` that names a runnable fix, in `ready-for-review.mjs` and in the `pre-pr-ready-gate.mjs` JSON result. The raw `gh pr ready` hook path stays fail-closed on exit 1 and does not surface the recovery. The two recovery texts live in `ready-for-review.mjs`, and the gate and `pr create` import them.
 3. The changelog stays fail-closed through CI (`test:docs`). The slice adds no ready-flip changelog check.
 4. The size, ADR-tripwire and policy-approval refusals at create and at the ready flip are unchanged.
 
