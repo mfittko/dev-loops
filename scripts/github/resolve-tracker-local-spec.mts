@@ -138,7 +138,7 @@ function readIssuePayload(issue: Partial<Record<"id" | "title" | "body" | "url" 
 }
 export async function resolveTrackerLocalSpec(
   { repo, issue }: { repo: string; issue: number },
-  { env = process.env, ghCommand = "gh", tracker = resolveTrackerAdapter({}, { env, ghCommand }) }: { env?: NodeJS.ProcessEnv; ghCommand?: string; tracker?: ReturnType<typeof resolveTrackerAdapter> } = {},
+  { env = process.env, tracker = resolveTrackerAdapter({}, { env }) }: { env?: NodeJS.ProcessEnv; tracker?: ReturnType<typeof resolveTrackerAdapter> } = {},
 ) {
   const { owner, name } = parseRepoSlug(repo);
   const canonicalRepo = `${owner}/${name}`;
@@ -158,14 +158,14 @@ export async function resolveTrackerLocalSpec(
     stateSync: "tracker_issue_is_canonical",
   };
 }
-async function resolveFromConfig(options: ResolveOptions, { env, ghCommand }: CommandContext) {
+async function resolveFromConfig(options: ResolveOptions, { env }: CommandContext) {
   // `tracker.provider` (default "github"); a missing file gives the default.
   const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(process.cwd()) });
-  const tracker = resolveTrackerAdapter(config, { env, ghCommand });
+  const tracker = resolveTrackerAdapter(config, { env });
   return resolveTrackerLocalSpec(
     // `!`: the parser requires --repo and --issue, or the issue URL that gives both.
     { repo: options.repo!, issue: options.issue! },
-    { env, ghCommand, tracker },
+    { env, tracker },
   );
 }
 const SHELL: CommandShell<ResolveOptions, unknown> = {

@@ -262,10 +262,10 @@ export async function specContextExtract(
       };
     } else {
       // cast: the config is loaded whenever no tracker was injected.
-      const resolvedTracker = tracker ?? resolveTrackerAdapter(config!, { env, ghCommand });
+      const resolvedTracker = tracker ?? resolveTrackerAdapter(config!, { env });
       readSource = () => resolveTrackerLocalSpec(
         // cast: exactly one source is set, so this branch has the issue.
-        { repo, issue: options.issue as number }, { env, ghCommand, tracker: resolvedTracker },
+        { repo, issue: options.issue as number }, { env, tracker: resolvedTracker },
       );
     }
     resolved = await withGraphqlRateLimitWait(
