@@ -392,6 +392,25 @@ test("multiple merge signals in one turn still run only one update", async () =>
   ]);
 });
 
+test("a typed merge after a cd into another checkout removes no worktree here; the merge of this repository keeps its cleanup", async () => {
+  const commands = [];
+  const hook = createPostMergeUpdateHook({
+    resolveRepoContext: async (cwd) => ({ repoRoot: cwd, repoSlug: TARGET_REPO_SLUG, inManagedContext: true }),
+    runCommand: async ({ command }) => {
+      commands.push(command);
+      return { code: 0, stdout: command === "git worktree list" ? "/repo  deadbeef [main]\n" : "", stderr: "", killed: false };
+    },
+  });
+  const { ctx, notifications } = createUiCalls();
+
+  await hook.onToolResult({ toolName: "bash", input: { command: "gh pr merge 6" }, isError: false }, ctx);
+  await hook.onUserBash({ command: "cd /other/repo && gh pr merge 5", cwd: "/repo" }, ctx);
+  assert.match(notifications.at(-1).message, /worktree cleanup.*--repo/);
+  await hook.onAgentEnd({}, ctx);
+
+  assert.deepEqual(commands.filter((command) => command.includes("cleanup-worktree")), [buildWorktreeCleanupCommand("/repo", 6)]);
+});
+
 test("update failure is warning-only and leaves the session healthy", async () => {
   const hook = createPostMergeUpdateHook({
     resolveRepoContext: async (cwd) => ({ repoRoot: cwd, repoSlug: TARGET_REPO_SLUG, inManagedContext: true }),
@@ -1293,8 +1312,8 @@ function createFakeGitExec(repoRoot, { remoteUrl = "git@github.com:acme/widgets.
     if (command === "git rev-parse --show-toplevel") {
       return { code: 0, stdout: `${repoRoot}\n`, stderr: "", killed: false };
     }
-    if (command === "git config --get remote.origin.url") {
-      return { code: 0, stdout: `${remoteUrl}\n`, stderr: "", killed: false };
+    if (command.startsWith("git config --get-regexp ")) {
+      return { code: 0, stdout: `remote.origin.url ${remoteUrl}\n`, stderr: "", killed: false };
     }
     if (command.includes("scripts/loop/pre-pr-ready-gate.mts")) {
       return { code: 1, stdout: "", stderr: JSON.stringify({ ok: false, error: "no clean draft_gate evidence" }), killed: false };
@@ -1353,7 +1372,7 @@ test("real .devloops-presence bridge stays off (gh pr ready passes through) when
 
 test("defaultResolveRepoContext fails closed when the remote-url lookup rejects in a managed context", async () => {
   // Regression (#2194 Copilot round-2): a rejected/thrown `exec` (timeout, spawn failure) on
-  // `git config --get remote.origin.url` must not bubble past `defaultResolveRepoContext` — that
+  // the remote lookup must not bubble past `defaultResolveRepoContext` — that
   // would make `resolveRepoContextSafe` return `null` for the WHOLE context (repoRoot included),
   // which fails OPEN (onUserBash passes the command through) even though repoRoot and
   // inManagedContext were already resolved. It must instead return
@@ -1366,7 +1385,7 @@ test("defaultResolveRepoContext fails closed when the remote-url lookup rejects 
       if (command === "git rev-parse --show-toplevel") {
         return { code: 0, stdout: `${tempDir}\n`, stderr: "", killed: false };
       }
-      if (command === "git config --get remote.origin.url") {
+      if (command.startsWith("git config --get-regexp ")) {
         throw new Error("spawn ETIMEDOUT");
       }
       if (command.includes("scripts/loop/pre-pr-ready-gate.mts")) {

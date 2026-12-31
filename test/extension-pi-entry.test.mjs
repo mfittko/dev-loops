@@ -66,16 +66,15 @@ function typedHook({ fail = () => null, postMergeSteps, remotes = ORIGIN } = {})
     const failed = fail(command);
     if (failed) return failed;
     const stdout = command === "git rev-parse --show-toplevel" ? `${managed}\n`
-      : command === "git config --get remote.origin.url" ? "git@github.com:o/n.git\n"
-        : command === REMOTES ? remotes
-        :command === "git worktree list" ? `${managed}  deadbeef [main]\n`
+      : command === REMOTES ? remotes
+        : command === "git worktree list" ? `${managed}  deadbeef [main]\n`
           : command.endsWith("rev-parse --symbolic-full-name HEAD") ? "refs/heads/main\n" : "";
     return { code: 0, stdout, stderr: "", killed: false };
   };
   const ctx = { cwd: managed, hasUI: true, ui: { notify: (message, level) => notes.push([level, message]) } };
   return { hook: createPostMergeUpdateHook({ exec, postMergeSteps }), commands, notes, ctx };
 }
-const RESOLVE = ["git rev-parse --show-toplevel", "git config --get remote.origin.url"];
+const RESOLVE = ["git rev-parse --show-toplevel", REMOTES];
 
 test.each([
   ["readable: a typed merge runs and gives its exit code", "gh pr merge 5", () => null, 0, [...RESOLVE, "gh pr merge 5", REMOTES]],
@@ -230,7 +229,8 @@ test.each([
   ["an upstream remote and origin marked base", "gh pr merge 5", true, { remotes: `${UPSTREAM}remote.origin.gh-resolved base\n` }],
   ["upstream marked base", "gh pr merge 5", false, { remotes: `${UPSTREAM}remote.upstream.gh-resolved base\n` }],
   ["origin marked with another repository", "gh pr merge 5", false, { remotes: `${ORIGIN}remote.origin.gh-resolved x/y\n` }],
-  ["unreadable remotes", "gh pr merge 5", false, { fail: (c) => c === REMOTES && { code: 1 } }],
+  // The first read resolves the repository, the second one reads for the merge.
+  ["unreadable remotes", "gh pr merge 5", false, { fail: ((reads) => (c) => c === REMOTES && ++reads > 1 && { code: 1 })(0) }],
   ["an upstream remote and the origin slug", "gh pr merge 5 --repo o/n", true, { remotes: UPSTREAM }],
   ["a numeric subject after the number", "gh pr merge 5 -t 2026", true],
   ["a numeric subject before the number", "gh pr merge -t 2026 5", true],

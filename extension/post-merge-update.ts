@@ -141,27 +141,15 @@ async function defaultResolveRepoContext(exec: ExtensionHarnessAdapter['exec'], 
 
   const inManagedContext = DEVLOOPS_CONFIG_VARIANTS.some((ext) => fs.existsSync(path.join(repoRoot, `.devloops${ext}`)));
 
-  // A thrown/rejected `exec` here (timeout, spawn failure) must not bubble past this
-  // function: `repoRoot`/`inManagedContext` are already known-good, and losing them
-  // to a caught-upstream `null` would fail OPEN (resolveRepoContextSafe returns null,
-  // callers pass the command through). Fail closed instead: repoSlug null, same as
-  // the handled non-zero-exit branch below.
-  let remoteResult: RunCommandResult;
-  try {
-    remoteResult = await exec('git config --get remote.origin.url', {
-      cwd: repoRoot,
-      timeout: REPO_RESOLUTION_TIMEOUT_MS,
-    });
-  } catch {
-    return { repoRoot, repoSlug: null, inManagedContext };
-  }
-  if (remoteResult.code !== 0) {
-    return { repoRoot, repoSlug: null, inManagedContext };
-  }
+  // `repoRoot`/`inManagedContext` are known-good here. An unreadable remote gives repoSlug null
+  // (`readRemoteConfig` never throws), so the guards still apply: fail closed.
+  const remotes = await readRemoteConfig((args) => defaultRunCommand(exec, args), repoRoot);
+  // The last value counts, as `git config --get` reads it.
+  const originUrl = [...(remotes ?? '').matchAll(/^remote\.origin\.url (.*)$/gm)].at(-1)?.[1];
 
   return {
     repoRoot,
-    repoSlug: normalizeGitHubRepoSlug(remoteResult.stdout ?? ''),
+    repoSlug: originUrl === undefined ? null : normalizeGitHubRepoSlug(originUrl),
     inManagedContext,
   };
 }
@@ -173,7 +161,7 @@ async function defaultRunCommand(exec: ExtensionHarnessAdapter['exec'], args: Ru
   });
 }
 
-// The remote facts for `typedMergeTargetsRepo`; `null` when they cannot be read.
+// The remotes of the checkout (origin URL and `gh` markers); `null` when they cannot be read.
 async function readRemoteConfig(
   runCommand: (args: RunCommandArgs) => Promise<RunCommandResult>,
   repoRoot: string,
@@ -686,7 +674,7 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
           } else {
             // A `git merge`, or a merge whose PR or target repository is not certain.
             markPendingPostMergeActions(state, repoContext);
-            if (pr !== null) state.pendingPrNumber = pr;
+            // The number may name a PR of another repository, so the older cleanup never gets it.
             if (ctx && commandContainsGhPrMerge(event.command)) {
               notify(ctx, unqueuedMergeWarning(slug), 'warning');
             }
