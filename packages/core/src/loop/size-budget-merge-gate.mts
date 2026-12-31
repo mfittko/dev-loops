@@ -1,8 +1,8 @@
 /**
  * Size-budget-driven human-approval-required merge gate (phase 3 of the
  * fail-closed PR size budget). Pure, no I/O: consumes an
- * already-resolved size-budget outcome (see check-size-budget.mjs's
- * computeSizeBudget/evaluatePrSizeBudget — this module never recomputes it)
+ * already-resolved size-budget outcome (see computeSizeBudget in size-budget.mts and
+ * check-size-budget.mjs's evaluatePrSizeBudget — this module never recomputes it)
  * plus a resolved human-approval signal, and decides whether merge must wait
  * for that approval with zero unresolved CHANGES_REQUESTED.
  *
