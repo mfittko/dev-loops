@@ -4,7 +4,7 @@
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { commandContainsGhApiMerge, commandContainsGhPrMerge, explicitRepoProvenForeign, deriveInManagedRepo, isCleanRepoSlug,trimToNull, waitUntilProbeCommands } from '@dev-loops/core/loop/bash-command-classify';
+import { commandContainsGhApiMerge, commandContainsGhPrMerge, explicitRepoProvenForeign, deriveInManagedRepo, isCleanRepoSlug, extractRepoFlagFromGhPrMergeAnywhere, trimToNull, waitUntilProbeCommands } from '@dev-loops/core/loop/bash-command-classify';
 import { withHookMarker } from '@dev-loops/core/loop/bash-gate-decisions';
 
 export type PiDenial = { block: true; reason: string };
@@ -186,13 +186,35 @@ export function readyGateRefusal(stderr: string | undefined, prNumber: number): 
   return `gh pr ready blocked: the readiness checks did not pass for PR #${prNumber}. Run \`dev-loops-run --repo-root <checkout> scripts/loop/pre-pr-ready-gate.mjs --repo <owner/name> --pr ${prNumber}\` to print the refusal.`;
 }
 
-type StepResult = { ok?: boolean; status?: string; reason?: string | null; recovery?: string | null; results?: { ok?: boolean; reason?: string | null }[] };
+/**
+ * True when a typed `gh pr merge` surely targets `repoSlug`. Any repo flag (also attached `-R`), `GH_REPO`
+ * or a preceding `cd` can point elsewhere, so then only a readable explicit slug equal to `repoSlug` counts.
+ */
+export function typedMergeTargetsRepo(command: string, repoSlug: string, envRepo: string | undefined): boolean {
+  const explicit = extractRepoFlagFromGhPrMergeAnywhere(command);
+  if (explicit !== null) return explicit.toLowerCase() === repoSlug.toLowerCase();
+  const before = command.slice(0, Math.max(0, command.search(/\bgh\s+pr\s+merge\b/)));
+  const elsewhere = /(?:^|[\s"'])(?:--repo|-[A-Za-z]*R)|GH_REPO/.test(command) || /(?:^|[\s;&|({"'])(?:cd|pushd)\s/.test(before);
+  return !elsewhere && (!envRepo || envRepo.toLowerCase() === repoSlug.toLowerCase());
+}
+
+type StepRow = { ok?: boolean; skipped?: boolean; name?: string; status?: string; reason?: string | null; detail?: string | null };
+type StepResult = { ok?: boolean; status?: string; removed?: string | null; reason?: string | null; recovery?: string | null; results?: StepRow[] };
+
+// The skips of `_merge-post-steps` when the origin of the main checkout cannot be read or names another repository.
+const ORIGIN_SKIP = /^skipped: (?:test mode and )?the main checkout /;
+// The two board skips that leave nothing to do: no board, or the item is not on it.
+const BENIGN_BOARD_SKIP = /^board not configured$|^Item #\d+ not found in project /;
 
 /** The later steps that did not finish, so a second run repeats them and nothing else. */
 export function unfinishedSteps(results: Record<string, unknown>): { name: string; reason: string; recovery: string | null }[] {
   return Object.entries(results as Record<string, StepResult>).flatMap(([name, step]) => {
-    const failedRow = step.results?.find((row) => row.ok === false);
-    const finished = name === 'fastForward' ? step.status === 'fast_forwarded' : step.ok !== false && !failedRow;
-    return finished ? [] : [{ name, reason: step.reason ?? failedRow?.reason ?? step.status ?? 'failed', recovery: step.recovery ?? null }];
+    const badRows = (step.results ?? []).filter((row) => row.ok === false || row.status === 'failed'
+      || (row.skipped === true && !BENIGN_BOARD_SKIP.test(row.reason ?? '')));
+    const finished = name === 'fastForward' ? step.status === 'fast_forwarded'
+      : step.ok !== false && badRows.length === 0 && !ORIGIN_SKIP.test(step.reason ?? '')
+        && !(step.removed === null && !step.reason?.startsWith('skipped: no linked worktree '));
+    const rowReason = badRows.map((row) => (row.name ? `${row.name}: ${row.detail}` : row.reason)).join(', ');
+    return finished ? [] : [{ name, reason: rowReason || (step.reason ?? step.status ?? 'failed'), recovery: step.recovery ?? null }];
   });
 }

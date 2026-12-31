@@ -6,7 +6,7 @@ Installing the package exposes two thin wrappers over one shared deterministic c
 - the Pi extension command family rooted at `/dev-loops`
 - the shell CLI entrypoint `dev-loops`
 - a bounded post-merge helper that queues one `pi update git:github.com/mfittko/dev-loops` after a successful in-session `gh pr merge ...` or `git merge ...` inside this repo and flushes it on `agent_end`
-- after a `gh pr merge <number> ...` that the operator types in a managed repo, the later steps of `merge-pr` on `agent_end` (fast-forward, worktree cleanup, deferred findings, board card, `postMerge.actions`); a second typed merge in the same session repeats only the steps that did not finish
+- after a `gh pr merge <number> ...` that the operator types in a managed repo, the later steps of `merge-pr` on `agent_end` (fast-forward, worktree cleanup, deferred findings, board card, `postMerge.actions`); a second typed merge in the same session repeats only the steps that did not finish. The steps run for the first merge of a command, and only when its target is surely this repo; otherwise a warning names the next command
 
 Installing the package with `pi install git:github.com/mfittko/dev-loops` exposes the packaged skills through `package.json` `pi.skills`, and the extension syncs packaged agent files (`agents/*.agent.md`) into `~/.agents/` on `session_start`.
 

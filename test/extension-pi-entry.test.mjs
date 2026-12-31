@@ -164,6 +164,55 @@ test("a finished deferral step that needs a manual step shows it", async () => {
   assert.ok(session.notes.some(([level, message]) => level === "warning" && message.includes("post the bullets by hand")));
 });
 
+// The real result shapes of `_merge-post-steps`, `cleanupWorktree`, `syncBoardStatus` and the actions runner.
+const originSkip = "skipped: the main checkout /m has origin x/y, not --repo o/n";
+const boardRow = (reason) => ({ ok: true, results: [{ target: 7, ok: true, skipped: true, reason }] });
+const cleanup = (reason) => ({ ok: true, removed: null, reason });
+test.each([
+  ["a board skip after a failed lookup", "board", boardRow("HTTP 502"), "board: HTTP 502"],
+  ["a board skip for a broken settings file", "board", boardRow("Invalid .devloops"), "board: Invalid .devloops"],
+  ["no board configured", "board", boardRow("board not configured"), null],
+  ["an item that is not on the board", "board", boardRow('Item #7 not found in project "Q" for repo "o/n"'), null],
+  ["a kept worktree", "worktreeCleanup", cleanup("skipped: git did not remove /w without --force: dirty"), "git did not remove /w"],
+  ["no linked worktree", "worktreeCleanup", cleanup("skipped: no linked worktree under tmp/worktrees/dev-loops/ has branch feat checked out"), null],
+  ["an origin skip of the cleanup", "worktreeCleanup", cleanup(originSkip), "worktreeCleanup: skipped: the main checkout"],
+  ["an origin skip of the deferral step", "deferralFollowUp", { ok: true, releaseIssue: null, comment: null, reason: originSkip, recovery: null }, "deferralFollowUp: skipped: the main checkout"],
+  ["an origin skip of the board", "board", { ok: true, results: [], reason: originSkip }, "board: skipped: the main checkout"],
+  ["a failed action", "actions", { ok: false, results: [{ name: "a", status: "skipped", detail: "no change" }, { name: "deploy", status: "failed", detail: "run failed: exit code 2" }] }, "actions: deploy: run failed: exit code 2"],
+])("after a typed merge, %s", async (_name, step, result, warning) => {
+  fakePr(MERGED);
+  const { steps } = recordingSteps();
+  const session = typedHook({ postMergeSteps: { ...steps, [step]: async () => result } });
+  await typedMerge(session);
+  const [level, message] = session.notes.at(-1);
+  assert.equal(level, warning ? "warning" : "info", message);
+  if (warning) assert.ok(message.includes(warning), message);
+});
+
+test.each([
+  ["no repo flag", "gh pr merge 5", true],
+  ["the slug of this repository", "gh pr merge 5 --repo O/N", true],
+  ["another repository in the attached -R form", "gh pr merge 5 -Rx/y", false],
+  ["another repository in GH_REPO", "export GH_REPO=x/y; gh pr merge 5", false],
+  ["a preceding cd", "cd ../other && gh pr merge 5", false],
+])("a typed merge with %s queues the later steps: %s", async (_name, command, queued) => {
+  fakePr(MERGED);
+  const { steps, ran } = recordingSteps();
+  const session = typedHook({ postMergeSteps: steps });
+  await session.hook.onUserBash({ command, cwd: managed }, session.ctx);
+  // A provably foreign target passes through to Pi and gives no note.
+  const notes = [...session.notes];
+  await session.hook.onAgentEnd({}, session.ctx);
+  assert.deepEqual(ran, queued ? STEPS : []);
+  if (!queued && notes.length) assert.match(notes.at(-1)[1], /Run `gh pr merge <number>` again/);
+});
+
+test("a second typed merge of one command is named as not handled", async () => {
+  const session = typedHook();
+  await session.hook.onUserBash({ command: "gh pr merge 5 && gh pr merge 6", cwd: managed }, session.ctx);
+  assert.match(session.notes.at(-1)[1], /not run for `gh pr merge 6`/);
+});
+
 test("a typed merge without a PR number names the recovery", async () => {
   const session = typedHook();
   await session.hook.onUserBash({ command: "gh pr merge --squash", cwd: managed }, session.ctx);

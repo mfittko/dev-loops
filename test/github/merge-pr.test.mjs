@@ -3259,7 +3259,7 @@ const ENTRY_COMMAND = `dev-loops-run scripts/github/merge-pr.mjs ${ENTRY_ARGV.jo
 const ENTRY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
 const ENTRIES = {
-  "packed-source Pi extension": async (env) => {
+  "Pi extension (source)": async (env) => {
     const events = new Map();
     registerExtension({ on: (e, h) => events.set(e, h), registerCommand() {}, exec: async () => ({ code: 0 }) }, { approvalEnv: env });
     const answer = await events.get("tool_call")({ toolName: "bash", input: { command: ENTRY_COMMAND } }, { cwd: ENTRY_ROOT });

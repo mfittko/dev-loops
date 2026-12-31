@@ -13,6 +13,7 @@ import {
   extractRepoFlagFromGhPrReady,
   extractPrNumberFromGhPrMergeAnywhere,
   extractRepoFlagFromGhPrMergeAnywhere,
+  extractRepoFlagsFromGhPrMergeSegments,
   commandContainsGhPrMerge,
   DEVLOOPS_CONFIG_VARIANTS,
 } from '@dev-loops/core/loop/bash-command-classify';
@@ -21,7 +22,7 @@ import { viewPr } from '@dev-loops/core/github/pr-reads';
 import { parseMainWorktreePath } from '@dev-loops/core/loop/worktree-guard';
 import { runPostMergeSteps, type PostMergeSteps } from '../scripts/github/_merge-post-steps.mts';
 import { cleanupWorktree } from '../scripts/loop/cleanup-worktree.mts';
-import { passesThrough, readyGateRefusal, readyTargetRefusal, unfinishedSteps } from './tool-call-policy.ts';
+import { passesThrough, readyGateRefusal, readyTargetRefusal, typedMergeTargetsRepo, unfinishedSteps } from './tool-call-policy.ts';
 import {
   buildWorktreeCleanupCommand,
   buildPostMergeActionsCommand,
@@ -502,6 +503,7 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
   function queueTypedMerge(repo: string, pr: number, repoRoot: string): void {
     const key = `${repo}#${pr}`;
     const merge = typedMerges.get(key) ?? { repo, pr, repoRoot, queued: false, done: new Set<keyof PostMergeSteps>() };
+    merge.repoRoot = repoRoot;
     merge.queued = true;
     typedMerges.set(key, merge);
   }
@@ -541,7 +543,7 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
       }
     },
 
-    async onUserBash(rawEvent: unknown, ctx?: HarnessContext):Promise<UserBashResultLike | undefined> {
+    async onUserBash(rawEvent: unknown, ctx?: HarnessContext): Promise<UserBashResultLike | undefined> {
       const event = rawEvent as UserBashLike;
       // The seam forwards events as `unknown`; a malformed/foreign-harness event must pass
       // through untouched rather than crash the handler (downstream calls .trim() on command).
@@ -633,15 +635,21 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
         if (result.code === 0 && !result.killed) {
           markPendingUpdate(state, event.command, repoContext);
           const pr = extractPrNumberFromGhPrMergeAnywhere(event.command);
-          if (pr !== null && repoContext.repoSlug) {
+          if (pr !== null && repoContext.repoSlug && typedMergeTargetsRepo(event.command, repoContext.repoSlug, process.env.GH_REPO)) {
             queueTypedMerge(repoContext.repoSlug, pr, repoContext.repoRoot);
           } else {
-            // A `git merge`, or a merge whose PR or repository is unknown.
+            // A `git merge`, or a merge whose PR or target repository is not certain.
             markPendingPostMergeActions(state, repoContext);
             if (pr !== null) state.pendingPrNumber = pr;
             if (ctx && commandContainsGhPrMerge(event.command)) {
-              notify(ctx,'Post-merge steps (deferred findings, board card) need the PR number and the origin repository. Run `gh pr merge <number>` again.', 'warning');
+              notify(ctx, 'Post-merge steps (deferred findings, board card) need the PR number and the origin repository. Run `gh pr merge <number>` again.', 'warning');
             }
+          }
+          // Only the first `gh pr merge` of a command is handled.
+          const others = extractRepoFlagsFromGhPrMergeSegments(event.command).slice(1);
+          if (ctx && others.length > 0) {
+            const names = others.map(({ segment }) => `\`${segment}\``).join(', ');
+            notify(ctx, `Post-merge steps not run for ${names}: one command runs them for its first merge only. Run \`gh pr merge <number>\` again for each.`, 'warning');
           }
         }
 
