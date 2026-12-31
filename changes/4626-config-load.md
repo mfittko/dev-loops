@@ -1,5 +1,7 @@
 ### Changed
 
+- The decision-record check reads `decisions.triggerPaths` with the shared parser, so a bare JSON file that YAML rejects keeps its globs (#4626)
+- The `visual-grill-capture` stop reason keeps the repair of a settings refusal (#4626)
 - A broken, empty or comment-only bare settings file now refuses the command; a `.yaml`, `.yml` or `.json` beside it no longer replaces it, the `pr create` changelog check included (#4626)
 - Commands that wrote or read with defaults on a broken settings file now refuse and name the file (#4626)
 - Queue commands and `create-issue` refuse every settings file the loader refuses, a schema error included (#4626)

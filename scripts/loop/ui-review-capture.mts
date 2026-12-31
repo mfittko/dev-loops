@@ -88,7 +88,13 @@ export function toStopReason(err: unknown) {
   // the app under test, which has no business in a stage envelope.
   const [headline = "", ...rest] = combined.split("\n").map((line) => line.trim()).filter(Boolean);
   const remedies = rest.filter((line) => /\b(npx|sudo|npm install|yarn|pnpm)\b/i.test(line));
-  return [headline, ...remedies].join(" ").slice(0, STOP_REASON_MAX_CHARS);
+  const line = [headline, ...remedies].join(" ");
+  // A config refusal ends with its repair, which a multi-line parser message or the cap would drop.
+  const coded = thrown as (Error & { code?: string; recovery?: string }) | null | undefined;
+  const repair = coded?.code === "config_load_failed" ? coded.recovery ?? "" : "";
+  if (line.length <= STOP_REASON_MAX_CHARS && line.endsWith(repair)) return line;
+  if (!repair) return line.slice(0, STOP_REASON_MAX_CHARS);
+  return `${line.slice(0, STOP_REASON_MAX_CHARS - repair.length - 1)} ${repair}`;
 }
 
 // Only a genuine resolution failure means "not installed". An installed but

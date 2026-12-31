@@ -828,6 +828,9 @@ test("a path matching decisions.triggerPaths blocks; a record or a waiver clears
   assert.equal(runTriggerPaths({ rows: [...rows, ["A", "docs/decisions/0042-infra.md"]] }).satisfiedBy, "adr");
   assert.equal(runTriggerPaths({ rows, prBody: "adr-tripwire:allow infra rename only" }).satisfiedBy, "waiver");
   assert.deepEqual(runTriggerPaths({ rows: [["M", "src/app.js"]] }).triggers, []);
+  // JSON with a duplicate key: YAML rejects it, the loader accepts it.
+  const json = '{"version":1,"queue":{},"queue":{},"decisions":{"triggerPaths":["infra/**"]}}';
+  assert.deepEqual(runTriggerPaths({ rows, head: json }).triggers, blocked.triggers);
 });
 
 test("a renamed-away or deleted file counts by its old path, and a renamed-in file by its new path", () => {
@@ -861,7 +864,7 @@ test("a removed glob trips adr-trigger-paths-removed, including a dropped key, a
 });
 
 test("without a readable decisions.triggerPaths list no path trips", () => {
-  for (const head of ["version: 1\n", "version: 1\ndecisions:\n  triggerPaths: []\n", "version: 1\ndecisions:\n  triggerPaths: [\"\"]\n", "["]) {
+  for (const head of ["version: 1\n", "version: 1\ndecisions:\n  triggerPaths: []\n", "version: 1\ndecisions:\n  triggerPaths: [\"\"]\n", "", "["]) {
     assert.deepEqual(runTriggerPaths({ rows: [["M", "infra/main.tf"]], head }).triggers, []);
   }
 });

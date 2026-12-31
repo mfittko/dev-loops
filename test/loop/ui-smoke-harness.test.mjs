@@ -16,6 +16,7 @@ import {
 } from '../playwright/harness/webkit-smoke-harness.mjs';
 import { STOP_REASON_MAX_CHARS, defaultRunAxe, toStopReason } from '../../scripts/loop/ui-review-capture.mts';
 import { withTempDir } from '../_helpers.mjs';
+import { ConfigLoadFailedError } from '@dev-loops/core/config';
 
 const captureIn = (dir, overrides) => captureNamedUiState({
   page: { async screenshot() {} },
@@ -417,6 +418,14 @@ test('toStopReason bounds a pathological error and does not re-embed the broad p
   const reason = toStopReason(wrapped);
   assert.equal(reason, WEBKIT_MISSING_MESSAGE);
   assert.doesNotMatch(reason, /playwright install$/);
+});
+
+test('toStopReason keeps the settings file and the repair of a long multi-line config refusal', () => {
+  const refusal = new ConfigLoadFailedError({ errors: [`.devloops.yaml: Invalid YAML: ${'x'.repeat(400)}\n\ngates: [\n^`] });
+  const reason = toStopReason(refusal);
+  assert.match(reason, /\.devloops\.yaml/);
+  assert.ok(reason.endsWith(refusal.recovery), reason);
+  assert.ok(reason.length <= STOP_REASON_MAX_CHARS);
 });
 
 test('toStopReason appends the cause for the missing-package wrapper — the path a consumer actually hits', () => {

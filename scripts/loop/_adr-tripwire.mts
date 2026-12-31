@@ -29,6 +29,7 @@ import { execFileSync } from "node:child_process";
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { decodeGitDiffPathToken, matchesGlob } from "@dev-loops/core/analysis/diff-analyzer";
+import { parseConfigContent } from "@dev-loops/core/config";
 import { gitEnvNoDirOverrides } from "@dev-loops/core/loop/git-env";
 
 import { assertPlausibleRef } from "../_cli-primitives.mts";
@@ -183,8 +184,9 @@ export function parseNameStatus(output: unknown): ChangedFile[] {
 // Pure computation
 // ---------------------------------------------------------------------------
 
-// The tripwire is a diff scan and loads no settings. It parses base and head text with YAML alone, so an
-// empty override reads as no fields, and unparsable text fails closed with the path and the decision-record repair.
+// The tripwire is a diff scan and loads no settings. Its change scans parse base and head text with YAML alone, so an
+// empty override reads as no fields, and text that YAML rejects fails closed with the path and the decision-record repair.
+// `triggerGlobs` reads a setting, so it uses the shared parser.
 function gateDecisions(raw: string) {
   const config = parseYaml(raw);
   if (!config?.gates || typeof config.gates !== "object" || Array.isArray(config.gates)) return config;
@@ -207,10 +209,14 @@ const effectiveFamilyName = (contents: Contents) => DEVLOOPS_CONFIG_PATHS.find((
 
 // Anything but a list of non-empty strings reads as []; the config schema refuses it at the gates.
 function triggerGlobs(contents: Contents): string[] {
+  const name = effectiveFamilyName(contents);
+  if (name === undefined) return [];
   try {
-    const list = parseYaml(contents[effectiveFamilyName(contents) ?? ""] ?? "")?.decisions?.triggerPaths;
+    // cast: the parser gives an untyped mapping.
+    const list = (parseConfigContent(contents[name]!, name).decisions as { triggerPaths?: unknown } | undefined)?.triggerPaths;
     return Array.isArray(list) && list.every((g) => typeof g === "string" && g.trim()) ? list.map((g) => g.trim()) : [];
   } catch {
+    // Text that neither parser accepts: the settings load refuses it.
     return [];
   }
 }

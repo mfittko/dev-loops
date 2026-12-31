@@ -3838,6 +3838,7 @@ for (const claudeCode of [undefined, "1"]) test(`runCli with an unknown .devloop
     assert.equal(typeof parsed.bundle.configError.runningVersion, "string");
     assert.match(parsed.nextAction, /futureKnob/);
     assert.match(parsed.nextAction, /config_load_failed/);
+    assert.match(parsed.nextAction, /Fix the named settings file or run a dev-loops that supports it/);
     // Resolving requireRetrospective from defaults would route through the retrospective checkpoint gate.
     assert.doesNotMatch(JSON.stringify(parsed), /retrospective/i);
     assertOperatorBriefing(parsed);

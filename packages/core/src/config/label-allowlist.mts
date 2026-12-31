@@ -15,7 +15,7 @@ export async function loadLabelAllowlist({ repoRoot }: { repoRoot?: string }) {
     return resolveLabelAllowlist((await loadDevLoopConfigStrict({ repoRoot })).config);
   } catch (error: any) {
     if (error?.code !== "config_load_failed") throw error;
-    error.recovery = "fix the .devloops errors named in the message";
+    error.recovery = "fix the .devloops errors named in the message, or the .pi/dev-loop/defaults errors when the message names that file";
     throw error;
   }
 }

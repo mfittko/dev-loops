@@ -178,19 +178,22 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/loop/usability-report.mjs` | Not a gate decision: usability study personas and rules; a load error stops `brief` |
 | `scripts/loop/ui-review-teardown.mjs` | Report read (`loadSettingsForReport`): cleanup must run while the reviewed branch's settings are broken |
 | `scripts/loop/usability-driver.mjs` | Fail closed: `config_load_failed` |
-| `scripts/loop/visual-grill-capture.mjs` | Fail closed: stop reason names the broken file, no browser starts |
+| `scripts/loop/visual-grill-capture.mjs` | Fail closed: stop reason names the broken file and the repair, no browser starts |
 | `scripts/refine/promote-plan.mjs` | Fail closed: `config_load_failed` before the first write |
 
 The queue commands load the settings through `requireDevloopsSettings`: a load error ends them with `CONFIG_ERROR` and exit 2, and `sync-item-status` skips without a write. Two other callers go on: the board move after a merge skips each target with the error as its reason and the merge stays reported as merged, and the coordinator hand-back parks no card and writes one failure line.
 
-Other readers have no table row, because they do not call the loader themselves:
+Other reads of the settings files:
 
 - `create-issue`, `create-label` and `edit-issue` read the label allowlist through `loadLabelAllowlist`, which refuses with `config_load_failed` before a label write.
 - `resolve-validation` and `validation-record` read the `validation` block of the checkout file and of the default-branch file, and end `incomplete` with a reason that names the file and the repair.
 - `emit-worker-work-order` reads `validation.paths` through `readValidationPaths`, which refuses a broken file.
 - Each command that loads the comment trust config reads the default-branch file and refuses with exit 3, naming the file and the repair.
 - `inspect-run` is a report: it drops the Copilot evidence with the reason `config_load_failed`.
-- `check-adr-tripwire` is a diff scan and loads no settings. It parses base and head text as YAML, and unparsable text blocks with the path and asks for a decision record.
+- `check-adr-tripwire` is a diff scan and loads no settings. It reads `decisions.triggerPaths` through the shared parser. Its change scans parse base and head text as YAML, and text that YAML rejects blocks with the path and asks for a decision record.
+- `resolve-pr-conflicts` reads the `validation` block of the default-branch file after it resolves conflicts. A broken file refuses the verification and rolls the merge back, and the reason names the file and the repair.
+- The Pi session start (`extension/index.ts`) is a report read: with a broken file, `.pi/agents` pins no model.
+- The `gh` throttle interval (`packages/core/src/config/gh-settings.mts`) is a report read, because the throttle also runs inside the `gh` calls that repair a broken file.
 
 The loader, the queue reader, startup and `readValidationPaths` choose one settings file for each base name: the first of the bare name, `.yaml`, `.yml` and `.json` that exists. A broken chosen file is refused and no later variant replaces it.
 

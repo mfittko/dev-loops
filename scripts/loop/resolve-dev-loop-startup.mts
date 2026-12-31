@@ -1664,7 +1664,7 @@ async function operate(options: Args, context: CommandContext & Seams): Promise<
   const configError = configLoadFailure(loadResult);
   if (configError) {
     const unknown = configError.unknownKeys.length ? ` Unknown key(s): ${configError.unknownKeys.join(", ")}.` : "";
-    const nextAction = `Stop. dev-loops ${configError.runningVersion ?? "(unknown version)"} could not load .devloops (config_load_failed).${unknown} ${configError.errors.join("; ")} Fix .devloops or run a dev-loops that supports it, then rerun startup.`;
+    const nextAction = `Stop. dev-loops ${configError.runningVersion ?? "(unknown version)"} could not load .devloops (config_load_failed).${unknown} ${configError.errors.join("; ")} Fix the named settings file or run a dev-loops that supports it, then rerun startup.`;
     return buildNeedsReconcileStartupResult({ configError, loopState: "unknown", executionMode: "bounded_handoff" }, nextAction);
   }
   const asyncStartMode = resolveWorkflowConfig(devLoopConfig, "asyncStartMode");
