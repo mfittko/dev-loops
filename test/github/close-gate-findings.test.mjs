@@ -2968,6 +2968,23 @@ for (const [name, options] of [
   });
 }
 
+// No record in these rounds: only the earlier-ledger check keeps the thread out of the report. Another pass may close it.
+const currentAct = (judgeDisposition) => [{ findings: [{ ...FIXED_ACT_FINDING, judgeDisposition, judgeRationale: "judged again" }] }];
+for (const [name, options] of [
+  ["the prior disposition is reject", { prior: { judgeDisposition: "reject" }, rounds: [{}] }],
+  ["the prior act has remedyKind evidence_only", { prior: { remedyKind: "evidence_only" }, rounds: [{}] }],
+  ["the prior act has remedyKind pr_body", { prior: { remedyKind: "pr_body" }, rounds: [{}] }],
+  ["the ledgers disagree at the same loggedAt", { rounds: currentAct("reject") }],
+  ["the act is also recorded at this head", { rounds: currentAct("act") }],
+]) {
+  test(`inline round: an unrecorded thread gets no fixed-act failure when ${name}`, async () => {
+    const [result] = await inlineCase(options);
+    assert.equal(result.fixedActClosed, 0);
+    // The PR-body pass reports its own body_read_* failure for a pr_body act.
+    assert.deepEqual(errorsOf(result).filter((error) => !error.startsWith("body_read_")), []);
+  });
+}
+
 for (const [name, comments] of [
   ["no verdict comment", () => []],
   ["a comment of another head", () => [inlineVerdict("d".repeat(40))]],
