@@ -69,6 +69,8 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
   const turns = new Map<string, { pr: number; deadline: number }>();
   /** The head and base branch for which a coordinator run started, so the same conflict starts one run. `resolved`: the answer was `conflicts_resolved`. */
   const handedOver = new Map<string, { head: string; base: string; resolved: boolean }>();
+  /** The bases with a merge of this pass that landed: a later store error must not let another pull request take its turn. */
+  const landed = new Set<string>();
   let waits: Wait[] = [];
   let current: Promise<Wait[]> | null = null;
 
@@ -110,6 +112,11 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
     turns.set(baseOf(row), { pr: row.pr, deadline: now() + ciTimeoutMs });
   }
 
+  const isOpen = ({ id }: Write): boolean => store.openWrites().some((row) => row.id === id);
+  /** Read again directly before a write: the permission can end during the pass. */
+  const permitted = ({ repo, pr, base, approvedBy }: MergePermission): boolean =>
+    store.mergePermissions().some((entry) => entry.repo === repo && entry.pr === pr && entry.base === base && entry.approvedBy === approvedBy);
+
   /** Reads GitHub for each write without a result. */
   async function settle(): Promise<void> {
     for (const row of store.openWrites()) {
@@ -144,8 +151,9 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
         if (busy(row, view, worktree)) {
           if (row.kind === "push") report(row, "push_unknown", "The push of the base refresh has no result, and the controller does not touch the worktree now.", "operator: end or confirm the run of the pull request.");
         } else if (row.kind === "push") {
-          await settlePush(row, view, worktree);
-        } else if ((await options.readState(row, worktree)).preApprovalGate?.currentHeadClean === true) {
+          // An operator can release the row during the reads.
+          if (isOpen(row)) await settlePush(row, view, worktree);
+        } else if ((await options.readState(row, worktree)).preApprovalGate?.currentHeadClean === true && isOpen(row)) {
           // Only a clean verdict at the present head gives the check something to report.
           await commands.reconcile(row, { env: gitEnvNoDirOverrides(env), runChild: childIn(worktree) });
           store.endWrite(row.id, "confirmed");
@@ -179,6 +187,7 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
       const head = parsed.stdout.trim();
       // No row, no push.
       if (parsed.code !== 0 || !FULL_HEAD_SHA_RE.test(head)) return { code: 1, stdout: "", stderr: `git rev-parse HEAD gave no full commit SHA: ${parsed.stderr.trim()}` };
+      if (!permitted(permission)) return { code: 1, stdout: "", stderr: "the merge permission was withdrawn or changed" };
       const id = row("push", head);
       wrote = true;
       const pushed = await call().catch((error: Error) => ({ code: 1, stdout: "", stderr: error.message }));
@@ -248,7 +257,7 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
   async function merge(permission: MergePermission, view: PrView): Promise<Turn> {
     const { repo, pr, base, approvedBy } = permission;
     // Saves a merge check for a permission that ended during the reads. `beginMerge` is the check that counts.
-    if (!store.mergePermissions().some((entry) => entry.repo === repo && entry.pr === pr && entry.base === base && entry.approvedBy === approvedBy)) return "next";
+    if (!permitted(permission)) return "next";
     // An open row is from an earlier call without a result, and it stays open when this call sends nothing.
     const open = store.openWrites().some((entry) => entry.repo === repo && entry.pr === pr && entry.kind === "merge");
     let id: number | null = null;
@@ -258,6 +267,7 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
       if (id !== null) store.endWrite(id, open ? "unknown" : "rejected", detail);
     };
     const confirm = (): number => {
+      landed.add(baseOf(permission));
       // The later row first: a crash between the two leaves the merge row open, never a merge without its later row.
       after ??= store.beginWrite({ repo, pr, base, kind: "after_merge", head: view.headRefOid });
       if (id !== null) store.endWrite(id, "confirmed");
@@ -374,12 +384,11 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
 
   async function run(): Promise<Wait[]> {
     waits = [];
+    landed.clear();
     await settle();
     const bases = Map.groupBy(store.mergePermissions(), baseOf);
     for (const key of turns.keys()) if (!bases.get(key)?.some((entry) => entry.pr === turns.get(key)!.pr)) turns.delete(key);
     for (const [key, entries] of bases) {
-      // An open merge or push holds its base for its own pull request, whatever the order.
-      const sent = store.openWrites().find((row) => (row.kind === "merge" || row.kind === "push") && baseOf(row) === key);
       let order: MergePermission[];
       try {
         order = await ordered(entries);
@@ -389,11 +398,14 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
         continue;
       }
       for (const permission of order) {
-        if (sent && permission.pr !== sent.pr) continue;
         try {
+          // An open merge or push holds its base for its own pull request, whatever the order. This pass can open one.
+          const sent = store.openWrites().find((row) => (row.kind === "merge" || row.kind === "push") && baseOf(row) === key);
+          if (sent && permission.pr !== sent.pr) continue;
           if ((await step(permission)) === "hold") break;
         } catch (error) {
           report(permission, "read_failed", messageOf(error), "operator: fix the cause; the next pass tries again.");
+          if (landed.has(key)) break;
         }
       }
     }
