@@ -7,6 +7,7 @@ import {
   isCommentOnlyFileChange,
   isTrivialDocumentationOnlyPath,
 } from "../../scripts/loop/_post-convergence-change.mts";
+import { useGhBridge } from "../_helpers.mjs";
 import { resolveLatestCopilotReview } from "../../scripts/github/_copilot-body-disposition.mts";
 
 // Minimal unified-diff patch builder: each line carries its diff marker —
@@ -34,7 +35,7 @@ function baseInput(overrides = {}) {
 
 // Runs the detector with a single mocked `gh` compare response.
 async function runWithCompare({ exitCode = 0, stdout = "" }, overrides = {}) {
-  const runChild = async () => ({ code: exitCode, stdout, stderr: "" });
+  const runChild = useGhBridge(async () => ({ code: exitCode, stdout, stderr: "" }));
   return detectPostConvergenceSignificantChange(baseInput(overrides), { runChild });
 }
 
@@ -48,6 +49,7 @@ async function runGuarded(overrides) {
     calls.push(args);
     return { code: 0, stdout: JSON.stringify({ files: [{ filename: "a.mjs", changes: 670 }] }) };
   };
+  useGhBridge(runChild);
   const result = await detectPostConvergenceSignificantChange(baseInput(overrides), { runChild });
   assert.equal(calls.length, 0, "no gh call");
   return result;
@@ -107,7 +109,7 @@ for (const [name, answer] of [
 ]) {
   test(`an unusable compare answer (${name}) is an open change; a repeated call with a usable answer is normal`, async () => {
     const answers = [answer, { code: 0, stdout: DOCS_ONLY }];
-    const runChild = async () => ({ stderr: "", ...answers.shift() });
+    const runChild = useGhBridge(async () => ({ stderr: "", ...answers.shift() }));
     let written = "";
     const stderr = { write: (text) => { written += text; } };
     assert.equal(await detectPostConvergenceSignificantChange(baseInput(), { runChild, stderr }), true);

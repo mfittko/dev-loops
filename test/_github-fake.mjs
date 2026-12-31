@@ -100,7 +100,7 @@ const pagedRow = (row) => ({ author: null, authorAssociation: null, body: null, 
 function pullNode(view) {
   const node = { ...view };
   for (const name of ["author", "mergedBy"]) if (name in node) node[name] = actorNode(node[name]);
-  for (const name of ["labels", "assignees", "closingIssuesReferences"]) if (Array.isArray(node[name])) node[name] = pageOf(node[name]);
+  for (const name of ["labels", "assignees", "closingIssuesReferences", "files"]) if (Array.isArray(node[name])) node[name] = pageOf(node[name]);
   if (Array.isArray(node.comments)) node.comments = pageOf(node.comments.map(pagedRow));
   if (Array.isArray(node.reviews)) node.reviews = pageOf(node.reviews.map((review) => pagedRow({ commit: null, state: null, ...review })));
   return node;
@@ -295,8 +295,12 @@ function ghCommandOf(url, { query = "", variables = {} }) {
     };
   }
   if (query.startsWith("query PullRequestGateFacts(")) {
-    // One `gh pr view` with the fields of the detector. A field that the stub leaves out reads as empty.
-    const fields = "number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files";
+    // One `gh pr view` with the fields of the query. A field that the stub leaves out reads as empty.
+    // Only the detector asks for the closing issues.
+    const selection = query.slice(query.indexOf("pullRequest(number:$pr){") + "pullRequest(number:$pr){".length, -3);
+    const fields = selection.includes("closingIssuesReferences")
+      ? "number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files"
+      : selectedFields(selection).replace(/\bcommits\b/u, "statusCheckRollup");
     return {
       args: ["pr", "view", String(variables.pr), "--repo", repo, "--json", fields],
       answer: (stdout) => {
@@ -306,7 +310,6 @@ function ghCommandOf(url, { query = "", variables = {} }) {
         const empty = Object.fromEntries(fields.split(",").map((name) => [name, null]));
         const node = pullNode({ ...empty, closingIssuesReferences: [], reviews: [], ...rest });
         delete node.statusCheckRollup;
-        delete node.files;
         node.closingIssuesReferences ??= pageOf([]);
         node.reviews ??= pageOf([]);
         const contexts = pageOf(Array.isArray(statusCheckRollup) ? statusCheckRollup.map(contextNode) : []);
@@ -314,7 +317,7 @@ function ghCommandOf(url, { query = "", variables = {} }) {
       },
     };
   }
-  if (query.includes("reviews(last: 20)")) {
+  if (query.includes("reviews(last: 20)") || query.includes("reviews(last: 100)")) {
     return {
       args: ["api", "graphql", "--field", `owner=${variables.owner}`, "--field", `name=${variables.name}`, "--field", `pr=${variables.pr}`, "--field", `query=${query}`],
       answer: (stdout) => parsed(stdout) ?? {},

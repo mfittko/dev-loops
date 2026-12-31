@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { buildParseError, formatCliError, isCopilotLogin, isDirectCliRun, normalizeTimestamp, parseJsonText } from "../_core-helpers.mts";
+import { buildParseError, formatCliError, isCopilotLogin, isDirectCliRun, normalizeTimestamp } from "../_core-helpers.mts";
 import { isGateMachineArtifactBody } from "@dev-loops/core/github/gate-verdict-comment";
 import { isCarriedHeadsRecordBody } from "../github/_carried-verdict.mts";
 import { parseCommandArgs, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
@@ -9,7 +9,7 @@ import { resolvePrConflicts } from "./resolve-pr-conflicts.mts";
 import { parseCopilotBodyDispositionMarker, parseReviewBodyDispositionMarkers } from "../github/_copilot-body-disposition.mts";
 import { isTrustedRestComment, UNTRUSTED_CONVERSATION_COMMENT_REMEDY } from "@dev-loops/core/github/comment-trust";
 import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { listIssueComments } from "@dev-loops/core/github/pr-reads";
+import { listIssueComments, readPrGateFacts } from "@dev-loops/core/github/pr-reads";
 import { resolveRunId, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { fanoutUnavailableError } from "@dev-loops/core/loop/gate-fanin";
 import { execFileSync } from "node:child_process";
@@ -435,24 +435,11 @@ export async function detectRecentHumanComments({ repo, pr, claimedAtMs }: { rep
 // PR's changed files. Fetched only when the interpreter already resolved
 // ROUND_CAP_CLEAN_FALLBACK, so this extra call is off the hot path.
 
-async function fetchReopenCycleFacts({ repo, pr }: { repo: string; pr: number }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: Runtime = {}): Promise<ReopenFacts | null> {
-  let result;
+async function fetchReopenCycleFacts({ repo, pr }: { repo: string; pr: number }, { env = process.env, runChild }: Runtime = {}): Promise<ReopenFacts | null> {
   try {
-    result = await runChild(
-      ghCommand,
-      ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,reviews,files"],
-      env,
-    );
+    return await readPrGateFacts({ repo, pr, fields: ["headRefOid", "reviews", "files"] }, { env, runChild });
   } catch {
-    // A spawn failure (e.g. gh missing) reads as unavailable facts, same as a non-zero exit.
-    return null;
-  }
-  if (result.code !== 0) {
-    return null;
-  }
-  try {
-    return parseJsonText(result.stdout, { label: "gh pr view reopen-cycle facts" });
-  } catch {
+    // A failed read reads as unavailable facts.
     return null;
   }
 }

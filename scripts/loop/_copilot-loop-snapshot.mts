@@ -14,6 +14,7 @@ import {
 } from "@dev-loops/core/loop/copilot-ci-status";
 import { observeHeadCiSignals } from "../github/observe-head-ci.mts";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
+import { readPrGateFacts } from "@dev-loops/core/github/pr-reads";
 import { resolveCopilotReviewRequestStatus } from "./_copilot-review-request-status.mts";
 import { readRequestNotObservable } from "./_unobservable-review-request-record.mts";
 import { resolveCurrentHeadBodyFeedback } from "../github/_copilot-body-disposition.mts";
@@ -40,26 +41,16 @@ interface RollupEntry {
 /** The reviews that summarizeCopilotReviews returns. */
 type ReviewSummary = ReturnType<typeof summarizeCopilotReviews>;
 
-async function fetchPrView({ repo, pr }: Target, { env, ghCommand, runChild = defaultRunChild }: Seams) {
-  const result = await runChild(
-    ghCommand,
-    ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup,mergeable,mergeStateStatus,baseRefName"],
-    env,
-  );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    if (/no pull requests found/i.test(detail) || /could not find pull request/i.test(detail)) {
-      return null;
-    }
-    throw new Error(`gh command failed: ${detail}`);
-  }
-  let payload;
+const SNAPSHOT_FIELDS = ["headRefOid", "isDraft", "state", "number", "reviews", "statusCheckRollup", "mergeable", "mergeStateStatus", "baseRefName"];
+
+async function fetchPrView({ repo, pr }: Target, { env, runChild }: Seams) {
   try {
-    payload = JSON.parse(result.stdout);
-  } catch {
-    throw new Error(`Invalid JSON from gh: ${result.stdout.trim() || "<empty>"}`);
+    return await readPrGateFacts({ repo, pr, fields: SNAPSHOT_FIELDS }, { env, runChild });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    if (/no pull requests found/i.test(detail) || /could not find pull request/i.test(detail)) return null;
+    throw error;
   }
-  return payload;
 }
 function extractPrVisibleCheckNames(statusCheckRollup: unknown) {
   if (!Array.isArray(statusCheckRollup)) return [];

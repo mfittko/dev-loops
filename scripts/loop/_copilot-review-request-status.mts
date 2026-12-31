@@ -20,7 +20,6 @@
 import "@dev-loops/core/config/gh-settings";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { queryPrNode, readRequestedReviewers, readReviewRequests } from "@dev-loops/core/github/ci-reads";
-import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { removeReviewers } from "@dev-loops/core/github/pr-writes";
 
@@ -80,26 +79,14 @@ interface GraphqlReviewNodes {
 // `recovery` names the read to run.
 export async function readCopilotReviewObservable(
   { repo, pr, headSha = null }: ObservableTarget,
-  { env = process.env, ghCommand, runChild }: GhRuntime = {},
+  { env = process.env, runChild }: GhRuntime = {},
 ): Promise<{ answer: "yes" | "no" } | { answer: "unreadable"; recovery: string }> {
   const unreadable = {
     answer: "unreadable" as const,
     recovery: `re-run this command after \`gh pr view ${pr} --repo ${repo} --json reviewRequests,reviews\` answers`,
   };
   try {
-    let pullRequest: GraphqlReviewNodes | undefined;
-    if (!runChild && !ghCommand) {
-      pullRequest = await queryPrNode({ repo, pr, query: COPILOT_REVIEW_GRAPHQL_QUERY }, { env });
-    } else {
-      const { owner, name } = parseRepoSlug(repo);
-      const result = await (runChild ?? defaultRunChild)(
-        ghCommand ?? "gh",
-        ["api", "graphql", "--field", `owner=${owner}`, "--field", `name=${name}`, "--field", `pr=${pr}`, "--field", `query=${COPILOT_REVIEW_GRAPHQL_QUERY}`],
-        env,
-      );
-      if (result.code !== 0) return unreadable;
-      pullRequest = JSON.parse(result.stdout)?.data?.repository?.pullRequest;
-    }
+    const pullRequest: GraphqlReviewNodes | undefined = await queryPrNode({ repo, pr, query: COPILOT_REVIEW_GRAPHQL_QUERY }, { env, runChild });
     const requestNodes = pullRequest?.reviewRequests?.nodes;
     const reviewNodes = pullRequest?.reviews?.nodes;
     if (Array.isArray(requestNodes) && requestNodes.some((node) => isSanctionedCopilotReviewerLogin(node?.requestedReviewer?.login))) {

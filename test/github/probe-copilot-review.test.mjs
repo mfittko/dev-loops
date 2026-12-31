@@ -545,7 +545,7 @@ test("probe-copilot-review activity query asks for the newest 100 reviews and co
 });
 
 test("probe-copilot-review fails when the activity read holds no pull request", async () => {
-  for (const activity of [{}, { data: { repository: { pullRequest: null } } }]) {
+  for (const activity of [{ data: {} }, { data: { repository: { pullRequest: null } } }]) {
     const runChild = async (_command, args) => {
       const isThreadRead = args.some((arg) => arg.includes("reviewThreads(first: 100, after: $after)"));
       return { code: 0, stdout: JSON.stringify(isThreadRead ? createActivityPayload() : activity), stderr: "" };

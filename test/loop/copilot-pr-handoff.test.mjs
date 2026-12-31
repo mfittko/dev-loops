@@ -2920,7 +2920,8 @@ test("runHandoff claims under the run id from the run-context file with no env v
   await withLaneRunContext(async ({ cwd, runId }) => {
     const target = { repo: "owner/repo", pr: 3224 };
     // The claim precedes every gh read, so a failing gh child still leaves the lane's claim behind.
-    await runHandoff(target, { env: runIdFreeEnv(), runChild: async () => ({ code: 1, stdout: "", stderr: "gh unavailable" }) }).catch(() => {});
+    const runChild = useGhBridge(async () => ({ code: 1, stdout: "", stderr: "gh unavailable" }));
+    await runHandoff(target, { env: runIdFreeEnv(), runChild }).catch(() => {});
     const { state } = await loadRunnerCoordinationState({ ...target, cwd });
     assert.equal(state.activeRun?.runId, runId);
   });

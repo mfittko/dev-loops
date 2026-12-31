@@ -333,7 +333,7 @@ test("detect-copilot-loop-state --input returns done for merged PR snapshot", as
 // ---------------------------------------------------------------------------
 
 test("detect-copilot-loop-state auto-detect accepts successful status-context rollup entries", async () => {
-  const { env } = await writeAutoDetectGhStub({ pr: 17, prView: { statusCheckRollup: [{ state: "SUCCESS" }] } });
+  const { env } = await writeAutoDetectGhStub({ pr: 17, prView: { statusCheckRollup: [{ context: "gate", state: "SUCCESS" }] } });
 
   const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
 
@@ -574,7 +574,7 @@ test("detect-copilot-loop-state reports gh failures deterministically", async ()
   assert.equal(result.stdout, "");
   assert.deepEqual(JSON.parse(result.stderr), {
     ok: false,
-    error: "gh command failed: gh: authentication required",
+    error: "gh: authentication required",
   });
 });
 

@@ -9,8 +9,7 @@ import {
 } from "../_core-helpers.mts";
 import { parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { parseCommandArgs, type OptionSpec } from "@dev-loops/core/cli/primitives";
-import { ghJson } from "@dev-loops/core/github/gh";
-import { readIssueCommentRows } from "@dev-loops/core/github/pr-reads";
+import { readIssueCommentRows, readPrGateFacts } from "@dev-loops/core/github/pr-reads";
 import { requestReviewers } from "@dev-loops/core/github/pr-writes";
 import { resolveFixerDispositionInput } from "../loop/detect-pr-gate-coordination-state.mts";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
@@ -195,11 +194,9 @@ function parseReviewsPayload(payload: any, { draftGateResetAtMs = null }: { draf
     reviewSummary,
   };
 }
-async function fetchCopilotReviewIds({ repo, pr }: PrTarget, { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: Partial<Runtime> = {}) {
-  return parseReviewsPayload(await ghJson(
-    ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
-    { env, ghCommand, runChild },
-  ));
+async function fetchCopilotReviewIds({ repo, pr }: PrTarget, { env = process.env, runChild }: Partial<Runtime> = {}) {
+  const fields = ["headRefOid", "isDraft", "state", "number", "reviews", "statusCheckRollup"];
+  return parseReviewsPayload(await readPrGateFacts({ repo, pr, fields }, { env, runChild }));
 }
 
 // Review-surface presence: Copilot is present when it is a requested reviewer
@@ -292,7 +289,7 @@ async function detectRoundCapAutoRerequestEligibility(options: PrTarget, runtime
     return false;
   }
 }
-async function requestCopilotReview({ repo, pr }: PrTarget, { env, ghCommand, runChild }: Runtime) {
+async function requestCopilotReview({ repo, pr }: PrTarget, { env, runChild }: Runtime) {
   // REST requested_reviewers with the app-style `[bot]`-suffixed login:
   // `gh pr edit --add-reviewer @copilot` / the GraphQL requestReviews
   // mutation silently register no reviewer on repos whose Copilot reviewer is
@@ -310,9 +307,9 @@ async function requestCopilotReview({ repo, pr }: PrTarget, { env, ghCommand, ru
       const detail = cause!.message;
       let existing;
       try {
-        existing = await fetchCopilotReviewIds({ repo, pr }, { env, ghCommand, runChild });
+        existing = await fetchCopilotReviewIds({ repo, pr }, { env, runChild });
       } catch {
-        // Best-effort: if gh pr view fails transiently (rate limit, network, auth),
+        // Best-effort: if the pull request read fails transiently (rate limit, network, auth),
         // return unavailable rather than throwing — the 422 failure is already stable.
         return {
           ok: true,

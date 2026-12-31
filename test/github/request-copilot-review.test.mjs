@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { afterAll, beforeAll, describe, it, mock, test } from "bun:test";
-import { captureStream, ensureTrustConfigCheckout, makeGhMock as makeGhMockRaw,trustGhEntries, withReviewRequestDefaults } from "../_helpers.mjs";
+import { captureStream, ensureTrustConfigCheckout, makeGhMock as makeGhMockRaw,trustGhEntries, useGhBridge, withReviewRequestDefaults } from "../_helpers.mjs";
 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
@@ -2505,8 +2505,8 @@ test("isCopilotReviewObservableViaGraphql does not treat a copilot-x review requ
       reviews: { nodes: [{ author: { login: "copilot-x" }, commit: { oid: "abc123" } }] },
     } } },
   };
-  const runChild = async () => ({ code: 0, stdout: JSON.stringify(payload), stderr: "" });
-  const observable = await isCopilotReviewObservableViaGraphql({ repo: "owner/repo", pr: 17, headSha: "abc123" }, { runChild });
+  const runChild = useGhBridge(async () => ({ code: 0, stdout: JSON.stringify(payload), stderr: "" }));
+  const observable = await isCopilotReviewObservableViaGraphql({ repo: "owner/repo", pr: 17, headSha: "abc123" }, { env: {}, runChild });
   assert.equal(observable, false);
 });
 
