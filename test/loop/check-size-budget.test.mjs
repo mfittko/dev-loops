@@ -15,6 +15,7 @@ import {
 import {
   parseCheckSizeBudgetCliArgs,
   evaluatePrSizeBudget,
+  evaluateWorkingTreeSizeBudget,
   runCli,
 } from "../../scripts/loop/check-size-budget.mts";
 import { HOOK_BUNDLE_TARGETS } from "../../scripts/claude/generate-claude-assets.mts";
@@ -80,7 +81,13 @@ test("the PR size budget takes gates.size and classify from the base, not from t
   const relaxed = `${yamlSize(5000)}classify:\n  extensions:\n    docs: [".mjs"]\n`;
   await withSizeRepo(
     { ".devloops": yamlSize(10), ".pi/dev-loop/defaults.yaml": yamlHard(50) },
-    { ".devloops": relaxed, ".pi/dev-loop/defaults.yaml": yamlHard(9000) },
+    {
+      ".devloops": relaxed,
+      ".pi/dev-loop/defaults.yaml": yamlHard(9000),
+      // A generated hook mirror and a comment line add no logic LOC.
+      ".claude/hooks/_bash-command-classify.mjs": "export const mirrored = 1;\n",
+      "scripts/comment-only.mjs": "// comment only\n",
+    },
     async ({ repoRoot }) => {
       await writeRepoFile(repoRoot, ".devloops", relaxed.replace("5000", "6000"));
       await writeRepoFile(repoRoot, ".pi/dev-loop/defaults.yaml", yamlHard(8000));
@@ -89,6 +96,7 @@ test("the PR size budget takes gates.size and classify from the base, not from t
       assert.equal(result.thresholds.default.softLoc, 10);
       assert.equal(result.thresholds.absoluteHardLoc, 50);
       assert.equal(result.outcome, "escalate");
+      assert.equal(evaluateWorkingTreeSizeBudget({ base: "main", repoRoot }).wholeLogicLoc, 100);
     },
   );
 });

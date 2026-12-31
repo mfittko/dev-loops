@@ -39,7 +39,7 @@ const GATE_DEFAULTS = Object.freeze({
   inlineSeverityFloor: "medium",
 });
 
-/** The PR size budget without a `gates.size` value (check-size-budget reads it too). */
+/** The PR size budget without a `gates.size` value (loop/size-budget.mts reads it too). */
 export const SIZE_DEFAULTS = Object.freeze({
   testDiscount: 0.25,
   deletionDiscount: 0.25,
