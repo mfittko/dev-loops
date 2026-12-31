@@ -7,7 +7,8 @@ import { test } from "bun:test";
 import { runNodeWithPrePrRecord, writeGhStub as writeGhStubHelper, initSizeBudgetFixtureRepo as initBareFixtureRepo, repeatedLinesContent, runGitFixture } from "../_helpers.mjs";
 
 import { detectClosingKeyword, extractClosingIssueNumber } from "@dev-loops/core/github/closing-ref-guard";
-import { buildCreatePrArgs, createPr, resolveBaseDefault } from "../../scripts/github/create-pr.mts";
+import { createPr, resolveBaseDefault } from "../../scripts/github/create-pr.mts";
+import { buildCreatePrArgs } from "../../scripts/github/_pr-create-plan.mts";
 import { hasSpikePrMarker } from "../../scripts/github/_spike-pr-marker.mts";
 import { renderPrChecklistSections } from "@dev-loops/core/loop/pr-body-spec";
 import { writePrePrReviewRecord } from "../../scripts/loop/_pre-pr-review-record.mts";
@@ -279,6 +280,19 @@ test("create-pr final empty head keeps the checkout closing-reference guard", as
     await assert.rejects(createPrMain(["--base", "main", "--head", "issue-2340", "--head=", "--body", "Closes #2340"], {
       cwd, env, validatePrePrReview: async () => { assert.fail("closing mismatch must refuse before pre-PR review"); },
     }), /2335/);
+    assert.deepEqual(await readGhCalls(ghLogPath), []);
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("create-pr stops when a step gives no fact, so no step is asked twice", async () => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), "create-no-fact-"));
+  try {
+    await initSizeBudgetFixtureRepo(cwd);
+    const { env, ghLogPath } = await writeGhStub(cwd, [{}]);
+    let asked = 0;
+    await assert.rejects(createPrMain(["--base", "main", "--body", "x"], {
+      cwd, env, validatePrePrReview: async () => { assert.equal(asked++, 0, "the step was asked twice"); },
+    }), /the step review returned nothing/);
     assert.deepEqual(await readGhCalls(ghLogPath), []);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });

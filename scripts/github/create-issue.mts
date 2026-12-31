@@ -9,7 +9,8 @@ import { readFile } from "node:fs/promises";
 import { assertLabelsAllowed, loadLabelAllowlist } from "@dev-loops/core/config/label-allowlist";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
-import { enqueueBoardItem } from "./create-pr.mts";
+import { enqueueBoardItem } from "../lib/enqueue-board-item.mts";
+import { main as addQueueItemMain } from "../projects/add-queue-item.mts";
 import {
   COMMAND_OPTIONS,
   JQ_OUTPUT_ERROR_ENVELOPE,
@@ -219,6 +220,7 @@ async function createAndReport(options: CreateIssueOptions, { env, ghCommand, ru
       env,
       runChild: run,
       signal: undefined,
+      addItem: addQueueItemMain,
     });
   if (!board.enqueued) {
     stderr.write(`[create-issue] Board note: issue not enqueued (${board.reason}).\n`);
