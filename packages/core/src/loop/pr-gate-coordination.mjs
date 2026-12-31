@@ -1885,7 +1885,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
   // A gate:full invalidation withholds the clean post, so the all-closed act list admits the full round while its gate threads are still open.
   // A mixed list's body-only rerun comes before the clean post that resolves the operator-closed threads, so they do not block it.
   const operatorClosedOnly = input.operatorClosedGateThreadsOnly === true
-    || ((bodyOnlyRetire || (invalidated.includes("pre_approval_gate") && actList?.deferredAll === true && actListHeadBound)) && gateThreadsOnly && input.unresolvedUndeferredGateThreadCount === 0);
+    || ((input.bodyOnlyRetire === true || (invalidated.includes("pre_approval_gate") && actList?.deferredAll === true && actListHeadBound)) && gateThreadsOnly && input.unresolvedUndeferredGateThreadCount === 0);
   if (effectiveLifecycleState === STATE.UNRESOLVED_FEEDBACK_PRESENT && (input.staleGateRoundThreadsOnly === true || operatorClosedOnly)) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
     pushUnique(forbiddenActions, [

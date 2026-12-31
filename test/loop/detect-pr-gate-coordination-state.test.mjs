@@ -6040,7 +6040,7 @@ test("resolveBodyOnlyRetire reads the gate of the PR state, the live and the ret
 });
 
 // Issue 4819: a ready PR at its pre_approval_gate cap with a posted ledger of `items` that read an older PR body; `decisions` is the operator focus file (null: none).
-async function detectMixedAtCap(items, decisions, openThreadItem = null) {
+async function detectMixedAtCap(items, decisions, openThreadItem = null, { retainedOnly = false } = {}) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "body-only-mixed-"));
   try {
     initGitFixture(tempDir, { branch: "main" });
@@ -6048,7 +6048,7 @@ async function detectMixedAtCap(items, decisions, openThreadItem = null) {
     const headSha = "abc1234567".repeat(4);
     const ledger = path.join(tempDir, "tmp", "gate-findings", "owner-repo", "pr-10", `pre_approval_gate-${headSha}.json`);
     await mkdir(path.dirname(ledger), { recursive: true });
-    await writeFile(ledger, JSON.stringify({ repo: "owner/repo", pr: 10, gate: "pre_approval_gate", headSha, verdict: "findings_present", loggedAt: "2026-11-16T00:00:00.000Z", prBodySha256: "a".repeat(64), findings: items }), "utf8");
+    await writeFile(retainedOnly ? ledger.replace(".json", ".round-1.json") : ledger, JSON.stringify({ repo: "owner/repo", pr: 10, gate: "pre_approval_gate", headSha, verdict: "findings_present", loggedAt: "2026-11-16T00:00:00.000Z", prBodySha256: "a".repeat(64), findings: items }), "utf8");
     // Two earlier rounds put the posted round at the ceiling (cap 1 and its two scoped rounds).
     for (const [i, prior] of ["1", "2"].entries()) {
       await writeFile(ledger.replace(headSha, prior.repeat(40)), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "pre_approval_gate", headSha: prior.repeat(40), verdict: "findings_present", loggedAt: `2026-11-1${i}T00:00:00.000Z`, findings: [] }), "utf8");
@@ -6086,6 +6086,13 @@ for (const decision of ["defer", "reject: not a defect"]) {
     const closed = await detectMixedAtCap([MIXED_BODY, MIXED_CODE], [[MIXED_CODE, decision]], MIXED_CODE);
     assert.equal(closed.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, closed.reason);
     const open = await detectMixedAtCap([MIXED_BODY, MIXED_CODE], [[MIXED_CODE, decision]], MIXED_BODY);
+    assert.equal(open.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, open.reason);
+  });
+
+  test(`4819: with only the retained ledger the open thread of the ${decision.split(":")[0]} code item does not block the rerun, an open PR-body thread does`, async () => {
+    const closed = await detectMixedAtCap([MIXED_BODY, MIXED_CODE], [[MIXED_CODE, decision]], MIXED_CODE, { retainedOnly: true });
+    assert.equal(closed.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, closed.reason);
+    const open = await detectMixedAtCap([MIXED_BODY, MIXED_CODE], [[MIXED_CODE, decision]], MIXED_BODY, { retainedOnly: true });
     assert.equal(open.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, open.reason);
   });
 }
