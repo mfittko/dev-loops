@@ -130,6 +130,47 @@ test("a permission that is withdrawn during the pass merges nothing", async () =
   const [refused] = await stubbed(store, { runChild, readState: async () => stale, commands: { refreshBase } }).order.pass();
   assert.deepEqual([refused.name, pushes, rows(store)], ["refresh_refused", [], []]);
   assert.match(refused.detail, /withdrawn or changed/);
+
+  // A refresh that ends without a permission starts no coordinator run.
+  store.grantMerge(PR, { base: "main", approvedBy: "human" });
+  const resolve = async () => (store.withdrawMerge(PR), { ok: true, action: "coordinator_required", reason: "conflicts_resolved", pushed: false });
+  const handed = stubbed(store, { readState: async () => stale, commands: { refreshBase: resolve } });
+  await handed.order.pass();
+  assert.deepEqual(handed.calls, []);
+});
+
+test("a failed read keeps the base of the pull request that waits for CI until its deadline", async () => {
+  const { store } = checkout();
+  manage(store, PR);
+  manage(store, OTHER);
+  let time = 0;
+  let broken = false;
+  const { order, calls } = stubbed(store, {
+    now: () => time,
+    ciTimeoutMs: 10,
+    readState: async ({ pr }) => (pr === 7 ? stale : { nextAction: "declare_merge_ready" }),
+    commands: { watchCi: async () => { if (broken) throw new Error("502"); return { status: "pending" }; } },
+  });
+  await order.pass();
+  broken = true;
+  assert.deepEqual(names(await order.pass()), ["7 read_failed"]);
+  assert.deepEqual(calls, [["refresh", 7]]);
+  time = 11;
+  await order.pass();
+  assert.deepEqual(calls.at(-1), ["merge", 8]);
+});
+
+test("a merge without a result holds the new base of a retargeted pull request", async () => {
+  const { store } = checkout();
+  manage(store, PR);
+  manage(store, OTHER, null);
+  assert.equal(store.grantMerge(OTHER, { base: "release", approvedBy: "human" }).ok, true);
+  store.beginWrite({ ...PR, base: "main", kind: "merge", head: HEAD });
+  const merged = [];
+  const { order, gh } = stubbed(store, { commands: { merge: async ({ pr }) => (merged.push(pr), { merged: false }) } });
+  gh.baseRefName = "release";
+  await order.pass();
+  assert.deepEqual(merged, []);
 });
 
 test("a withdrawal or another base during the v1 merge check sends nothing", async () => {
@@ -362,6 +403,8 @@ test("a merge without an answer blocks its base and is repeated only while GitHu
     { fails: "endWrite", state: "unknown", end: async () => { throw lost(); }, left: [["merge", "sent"]] },
     { fails: "endWrite", state: "unknown", end: comment, left: [["after_merge", "sent"]] },
     { fails: "endPermission", end: async () => ({ merged: true }), left: [] },
+    // The later row is refused once and a later step throws: the merge is not proven unsent.
+    { fails: "beginWrite", end: async (runtime) => { await runtime.postMergeComment({}).catch(() => {}); throw new Error("a later step threw"); }, left: [["merge", "sent"]] },
   ];
   for (const { fails, state, end, left } of errors) {
     const site = checkout();
@@ -468,8 +511,11 @@ test("a push row that the remote refuses or that lost its target ends without a 
     { change: { baseRefName: "release" }, pushes: 0 },
     // The operator releases the row during the pull request read.
     { change: {}, release: true, pushes: 0 },
+    // A permission that is withdrawn ends the row: before the pass without a worktree, or during the worktree lookup.
+    { change: {}, withdraw: "before", pushes: 0 },
+    { change: {}, withdraw: "lookup", pushes: 0 },
   ];
-  for (const { change, stderr, pushes, release } of cases) {
+  for (const { change, stderr, pushes, release, withdraw } of cases) {
     const { store } = checkout();
     manage(store, PR);
     store.beginWrite({ ...PR, base: "main", kind: "push", head: "b".repeat(40) });
@@ -479,10 +525,12 @@ test("a push row that the remote refuses or that lost its target ends without a 
       runChild,
       readState: async () => ({ nextAction: "wait_for_ci" }),
       ...(release && { readPr: async () => (store.releaseWrites(PR), { ...gh }) }),
+      ...(withdraw && { worktreeOf: () => (withdraw === "before" ? assert.fail("no worktree is needed") : (store.withdrawMerge(PR), store.dir)) }),
     });
     Object.assign(gh, change);
+    if (withdraw === "before") store.withdrawMerge(PR);
     await order.pass();
-    assert.deepEqual([rows(store), pushed], [[], pushes], JSON.stringify(change));
+    assert.deepEqual([rows(store), pushed], [[], pushes], JSON.stringify({ change, withdraw }));
   }
 });
 
