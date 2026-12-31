@@ -45,7 +45,8 @@ import { buildAngleRequestGroups, buildReviewDispatchPlan, filterDiffForInline, 
 import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
 import { classifyFile, diffBlockPaths } from "@dev-loops/core/analysis/diff-analyzer";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { detectIssueRefinementArtifact, extractPrBodyChecklistLabels } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { detectIssueRefinementArtifact } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { extractPrBodyChecklistLabels } from "@dev-loops/core/loop/pr-body-spec";
 import { requireSpecFromBody, specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { CHECKPOINT_SENTINEL_PREFIX, isWithinDirectory } from "../lib/checkpoint-sentinel.mts";

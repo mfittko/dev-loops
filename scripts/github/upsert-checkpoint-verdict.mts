@@ -18,7 +18,8 @@ import { minimizeSupersededGateReviews } from "./_minimize-superseded-verdicts.m
 import { buildSharedEvaluatorInput, declineClosedActFps, deletePrGateCoordinationSnapshot, fetchLiveThreadCounts, loadPrGateCoordinationContext, loadPrGateCoordinationContextReusingSnapshot, loadRefinementArtifact } from "../loop/detect-pr-gate-coordination-state.mts";
 import { fetchIssueBody } from "../loop/_issue-refinement-reader.mts";
 import { closedFingerprints, readOperatorFocusFile } from "../loop/_operator-focus.mts";
-import { CHECKBOX_ROW_RE, checklistLineScopes, checklistSectionLineIndices, detectIssueRefinementArtifact } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { detectIssueRefinementArtifact } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { CHECKBOX_ROW_RE, checklistLineScopes, checklistSectionLineIndices } from "@dev-loops/core/loop/pr-body-spec";
 import { applyTick } from "./tick-verified-checkboxes.mts";
 import { editPr } from "./edit-pr.mts";
 import { editIssue } from "./edit-issue.mts";

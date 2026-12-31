@@ -15,7 +15,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { viewIssue } from "@dev-loops/core/github/issue-ops";
 import { readPrGateFacts, viewPr } from "@dev-loops/core/github/pr-reads";
 import { readReviewRequests } from "@dev-loops/core/github/ci-reads";
-import { extractLoneRefsIssue, extractSliceRef } from "@dev-loops/core/github/closing-ref-guard";
+import { extractClosingIssueNumbers, extractLoneRefsIssue } from "@dev-loops/core/github/issue-references";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { buildSnapshotFromPrFacts, interpretLoopState, isCopilotRoundCapReached, reopenRoundCapCycle, STATE, summarizeLoopInterpretation } from "@dev-loops/core/loop/copilot-loop-state";
 import { evaluateEarlySurface } from "./early-surface-checks.mts";
@@ -444,7 +444,7 @@ export function deriveUiDesignerReviewExempt({
 // Ordered, de-duplicated list of ALL closing-referenced issue numbers for a PR.
 // Umbrella PRs legitimately close multiple issues, so the refinement guard
 // resolves against every one of them, not just a unique single ref. Falls back to
-// the Closes/Fixes/Resolves body keywords, then to a `Refs #N [slice: <id>]` line.
+// the body's closing keywords, read as the spec reader reads them, then to a `Refs #N [slice: <id>]` line.
 export function resolveLinkedIssuesFromPr(prData) {
   if (!prData || typeof prData !== "object") return [];
   const dedupe = (nums) => {
@@ -466,13 +466,8 @@ export function resolveLinkedIssuesFromPr(prData) {
   const body = typeof prData.body === "string" ? prData.body : "";
   if (body.length === 0) return [];
   // A Refs slice body with no real closing reference (code-span quotes do not count) resolves its slice issue, like the PR-body checks.
-  const slice = extractSliceRef(body);
   const loneRefsIssue = extractLoneRefsIssue(body);
-  if (loneRefsIssue !== null) return dedupe([loneRefsIssue]);
-  const matches = body.match(/(?:closes|fixes|resolves)\s+#(\d+)/gi) || [];
-  const closingFromBody = dedupe(matches.map((m) => Number((/(\d+)/.exec(m) || [])[1])));
-  if (closingFromBody.length > 0) return closingFromBody;
-  return slice?.keyword === "Refs" ? dedupe([slice.issue]) : [];
+  return loneRefsIssue !== null ? [loneRefsIssue] : extractClosingIssueNumbers(body);
 }
 
 // The digest the spec source has now: the single linked issue body when it holds a formal spec, else the PR description (its copy of the issue rows goes stale). Empty when the issue was not read or several are linked, so a pending human decision stays open.
@@ -513,7 +508,8 @@ async function fetchIssueBody({ repo, issue }: Json, { env = process.env } = {})
 // handoff-envelope.mts's CANONICAL_SPEC_SOURCE (phase_doc|pr_body): same field
 // name, different object, different value space — never conflate the two.
 async function resolveNoIssueRefinementArtifact(body, expectedIssue) {
-  const { detectIssueRefinementArtifact, validatePrBodySpec } = await import("@dev-loops/core/loop/issue-refinement-artifact");
+  const { detectIssueRefinementArtifact } = await import("@dev-loops/core/loop/issue-refinement-artifact");
+  const { validatePrBodySpec } = await import("@dev-loops/core/loop/pr-body-spec");
   const planDocMatch = PLAN_FILE_PROMOTION_DOC_PATH_PATTERN.exec(body);
   if (planDocMatch) {
     const planDocPath = planDocMatch[1].trim();
@@ -698,7 +694,7 @@ export async function loadRefinementArtifact({ repo, prData, prDraft, prClosed, 
     // already in hand, so this block must not be hostage to a linked-issue
     // fetch failure ("cannot verify what it cannot read" covers the
     // spec-of-record check, not this one).
-    const { extractPrBodyUncheckedChecklistItems } = await import("@dev-loops/core/loop/issue-refinement-artifact");
+    const { extractPrBodyUncheckedChecklistItems } = await import("@dev-loops/core/loop/pr-body-spec");
     const prBody = typeof prData?.body === "string" ? prData.body : "";
     const prBodyUnchecked = extractPrBodyUncheckedChecklistItems({ body: prBody });
     const prBodyUncheckedFields = {

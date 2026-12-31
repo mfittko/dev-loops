@@ -25,6 +25,7 @@
 
 import { sha256Hex } from "./review-dispatch-plan.mts";
 import { extractChecklistItems, detectAcDodMatrix, readSpecSectionBodies } from "./issue-refinement-artifact.mts";
+import { matchesGlob } from "../analysis/diff-analyzer.mts";
 
 interface NormalizedSpec {
   acceptanceCriteria: string[];
@@ -888,27 +889,6 @@ export function stampSpecAuthorityIdentity(record: unknown, { specDigest, headSh
 // AC7 (ADR 0061): pure affected-criteria producer
 // ---------------------------------------------------------------------------
 
-// ponytail: minimal glob subset — exact path, a `dir/**` prefix, or a single
-// `*` (matches any run of non-`/` characters) within one path segment. Every
-// OTHER character, including every other regex metacharacter (`?`, `.`, `+`,
-// `(`, `)`, `[`, `]`, `{`, `}`, `^`, `$`, `|`), is matched LITERALLY — a glob
-// is never handed to RegExp unescaped. No glob/minimatch/picomatch util
-// exists in this repo (checked packages/core/src and
-// analysis/change-classifier.mts); upgrade to picomatch/minimatch if a
-// coverage map ever needs a richer subset (brace expansion, mid-pattern `**`).
-function matchesCoverageGlob(pattern: string, filePath: string) {
-  if (pattern === filePath) return true;
-  if (pattern.endsWith("/**")) {
-    const prefix = pattern.slice(0, -3);
-    return filePath === prefix || filePath.startsWith(`${prefix}/`);
-  }
-  if (pattern.includes("*")) {
-    const escaped = pattern.replace(/[.+^${}()|[\]\\?]/gu, "\\$&").replace(/\*/gu, "[^/]*");
-    return new RegExp(`^${escaped}$`, "u").test(filePath);
-  }
-  return false;
-}
-
 /**
  * Pure, fail-closed producer: map a fixer push's changed paths to the
  * criteria whose declared coverage they touch. A changed path matching >=1
@@ -958,7 +938,8 @@ export function resolveAffectedCriteria({ changedPaths, criterionCoverage }: { c
   for (const filePath of paths) {
     let matchedAny = false;
     for (const [criterionId, patterns] of coverageEntries) {
-      if (patterns.some((pattern) => matchesCoverageGlob(pattern, filePath))) {
+      // A `dir/**` glob also covers `dir` itself.
+      if (patterns.some((pattern) => matchesGlob(filePath, pattern) || pattern === `${filePath}/**`)) {
         affected.add(criterionId);
         matchedAny = true;
       }

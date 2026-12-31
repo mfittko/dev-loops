@@ -7,22 +7,24 @@ import {
   MISSING_AC_DOD_MATRIX_FINDING,
   MISSING_EXPLICIT_NON_GOALS_FINDING,
   REFINEMENT_SOURCE,
-  decideEnqueueRefinementGate,
   detectAcDodMatrix,
   detectIssueRefinementArtifact,
   detectGrillEmbedHeading,
   derivePrChecklistsFromIssueMatrix,
-  diffPrBodyAgainstIssue,
   extractChecklistItems,
+  extractUncheckedChecklistItems,
+  isGateOutcomeItem,
+} from "../src/loop/issue-refinement-artifact.mts";
+import {
+  diffPrBodyAgainstIssue,
   extractPrBodyChecklistLabels,
   extractPrBodyUncheckedChecklistItems,
   findUnknownVerifiedItems,
-  extractUncheckedChecklistItems,
-  isGateOutcomeItem,
-  parseMarkdownSections,
   renderPrChecklistSections,
   validatePrBodySpec,
-} from "../src/loop/issue-refinement-artifact.mts";
+} from "../src/loop/pr-body-spec.mts";
+import { parseMarkdownSections } from "../src/loop/markdown-sections.mts";
+import { decideEnqueueRefinementGate } from "../src/loop/pickup-refinement-gate.mts";
 
 // #1866: a refined tracker-backed issue body carries an explicit Non-goals
 // section (loop-grill / artifact-authority contract). Fixture suffix shared by
@@ -951,7 +953,7 @@ test("#1866 an unresolved linked doc falls back to the matrix artifact when pres
 });
 
 test("#1866 runPickupRefinementGate anchors linked-doc resolution to the repoRoot option, not ambient cwd", async () => {
-  const { runPickupRefinementGate } = await import("../src/loop/issue-refinement-artifact.mts");
+  const { runPickupRefinementGate } = await import("../src/loop/pickup-refinement-gate.mts");
   const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const pathMod = await import("node:path");
@@ -997,7 +999,8 @@ test("#1866 runPickupRefinementGate anchors linked-doc resolution to the repoRoo
 });
 
 test("startup readiness and the pickup gate agree on a linked-doc-only issue (resolveLinkedDoc)", async () => {
-  const { runPickupRefinementGate, buildGrillFactsSnapshot } = await import("../src/loop/issue-refinement-artifact.mts");
+  const { runPickupRefinementGate } = await import("../src/loop/pickup-refinement-gate.mts");
+  const { buildGrillFactsSnapshot } = await import("../src/loop/refinement-grill-state.mts");
   const { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const pathMod = await import("node:path");
@@ -1019,7 +1022,7 @@ test("startup readiness and the pickup gate agree on a linked-doc-only issue (re
 });
 
 test("AC5 (3127): runPickupRefinementGate blocks, or diverts under --auto, a refined issue whose spec changed after the latest grill", async () => {
-  const { runPickupRefinementGate } = await import("../src/loop/issue-refinement-artifact.mts");
+  const { runPickupRefinementGate } = await import("../src/loop/pickup-refinement-gate.mts");
   const results = { body: "## 🔬 Grill / refinement results\n\nNo gaps were found.", createdAt: "2026-11-06T10:00:00Z" };
   const node = (comments, lastEditedAt = null) => ({ body: "## Problem\n\nX\n" + MATRIX + NGOALS, lastEditedAt, comments: { nodes: comments } });
   let graphqlCalls = 0;
@@ -1582,7 +1585,7 @@ test("findUnknownVerifiedItems returns row ids and trims a padded exact label", 
 });
 
 test("CHECKBOX_ROW_RE is the one checkbox-row grammar (#2898)", async () => {
-  const { CHECKBOX_ROW_RE } = await import("../src/loop/issue-refinement-artifact.mts");
+  const { CHECKBOX_ROW_RE } = await import("../src/loop/pr-body-spec.mts");
   for (const line of ["- [ ] a", "* [x] a", "+ [X] a", "1. [ ] a", "2) [x] a", "> - [ ] a", "  > 1. [x] a\r", "- [x] Docs ", "- [x] Docs "]) {
     assert.ok(CHECKBOX_ROW_RE.test(line), line);
   }

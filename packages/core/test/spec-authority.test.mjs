@@ -22,7 +22,8 @@ import {
   resolvePrDescriptionSpec,
   EXPECTED_SPEC_SHAPE,
 } from "@dev-loops/core/loop/spec-authority";
-import { detectAcDodMatrix, validatePrBodySpec, extractChecklistItems } from "../src/loop/issue-refinement-artifact.mts";
+import { detectAcDodMatrix, extractChecklistItems } from "../src/loop/issue-refinement-artifact.mts";
+import { validatePrBodySpec } from "../src/loop/pr-body-spec.mts";
 import { extractSection } from "../src/loop/markdown-sections.mts";
 
 const HEAD_A = "a".repeat(40);
@@ -1029,13 +1030,13 @@ describe("resolveAffectedCriteria (AC7, issue 2008)", () => {
       ["src/*.mjs", "src/a/b.mjs", false],
       ["src/a[1].mjs", "src/a[1].mjs", true],
       ["src/**/b.mjs", "src/a/b.mjs", true],
-      ["src/**/b.mjs", "src/b.mjs", false],
-      ["src/**/b.mjs", "src/a/c/b.mjs", false],
-      ["**/b.mjs", "b.mjs", false],
-      ["**/b.mjs", "a/c/b.mjs", false],
-      ["src/**.mjs", "src/a/b.mjs", false],
-      ["src/*/**", "src/a/b.mjs", false],
-      ["src\\*.mjs", "src/a.mjs", false],
+      ["src/**/b.mjs", "src/b.mjs", true],
+      ["src/**/b.mjs", "src/a/c/b.mjs", true],
+      ["**/b.mjs", "b.mjs", true],
+      ["**/b.mjs", "a/c/b.mjs", true],
+      ["src/**.mjs", "src/a/b.mjs", true],
+      ["src/*/**", "src/a/b.mjs", true],
+      ["src\\*.mjs", "src/a.mjs", true],
     ];
     const answers = table.map(([glob, changedPath]) => [glob, changedPath, resolveAffectedCriteria({ changedPaths: [changedPath], criterionCoverage: { "ac:0": [glob] } }).affectedCriteria.length === 1]);
     assert.deepEqual(answers, table);

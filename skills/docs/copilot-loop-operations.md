@@ -122,7 +122,7 @@ Author a detailed structured description ([Agent Instructions](../../AGENTS.md) 
 
 Checkbox rule: acceptance criteria, definition-of-done items, and any task list must be rendered as real GitHub markdown checkboxes inside list items (`- [ ]` / `- [x]`, also `* [ ]` / `* [x]`). Do not wrap checkbox markers (e.g. `[x]`) in backticks. Do not place checkbox markers inside table cells — task lists are not interactive there even with a leading `- `.
 
-`validateTrackerBackedPrBodySpec` (`@dev-loops/core/loop/issue-refinement-artifact`,
+`validateTrackerBackedPrBodySpec` (`@dev-loops/core/loop/pr-body-spec`,
 reusing `validatePrBodySpec`) runs at BOTH ends of the lifecycle: `create-pr.mjs` fails
 closed at PR-creation time on a non-conformant tracker-backed body, and `ready-for-review.mjs`
 re-checks it at draft exit. For a PR closing an issue, its OWN body must contain an Objective/why section, an In scope section,

@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { detectIssueRefinementArtifact, validatePrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { detectIssueRefinementArtifact } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { validatePrBodySpec } from "@dev-loops/core/loop/pr-body-spec";
 import { extractSpecFromBody, resolvePrDescriptionSpec } from "@dev-loops/core/loop/spec-authority";
 import { normalizeTreePayload } from "../../scripts/refine/_refine-helpers.mts";
 import { runRefinementCompletenessChecker } from "../../scripts/refine/_refinement-completeness.mts";

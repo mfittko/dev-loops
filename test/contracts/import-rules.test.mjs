@@ -275,6 +275,8 @@ const PURE = [
   "scripts/lib/head-sha.mts",
   "packages/core/src/loop/finding.mts",
   "packages/core/src/github/gate-verdict-comment.mts",
+  "packages/core/src/loop/issue-refinement-artifact.mts",
+  "packages/core/src/loop/pr-body-spec.mts",
 ];
 const EFFECT_MODULES = /^(?:node:)?(?:child_process|cluster|dgram|dns|fs|http|http2|https|net|os|perf_hooks|process|readline|sqlite|tls|worker_threads)(?:\/|$)|^bun(?::|$)|^@octokit\//u;
 
@@ -487,7 +489,6 @@ const LISTED = {
       "packages/core/src/config/config.mts -> ../analysis/change-classifier.mts",
       "packages/core/src/github/ask-merge-approval.mjs -> ./ask-question-texts.mjs",
       "packages/core/src/github/ask-merge-approval.mjs -> ./merge-owner-grant.mjs",
-      "packages/core/src/github/closing-ref-guard.mts -> ../loop/issue-refinement-artifact.mts",
       "packages/core/src/loop/async-start-contract.mts -> ./run-context.mjs",
       "packages/core/src/loop/gate-evidence-reconcile.mts -> ./copilot-ci-status.mts",
       ["packages/core/src/loop/gate-fanin.mts -> ./finding.mts", 2],
