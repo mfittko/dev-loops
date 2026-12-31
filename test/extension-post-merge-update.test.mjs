@@ -1020,7 +1020,7 @@ test("gh pr ready names no cause when the ready gate fails with empty stderr", a
   const { ctx } = createUiCalls();
 
   const result = await hook.onUserBash({ command: "gh pr ready 42", cwd: "/repo" }, ctx);
-  assert.equal(result.result.output, "gh pr ready blocked: the readiness checks did not pass for PR #42. Run `scripts/loop/pre-pr-ready-gate.mjs --repo <owner/name> --pr 42` to print the refusal.");
+  assert.equal(result.result.output, "gh pr ready blocked: the readiness checks did not pass for PR #42. Run `dev-loops-run --repo-root <checkout> scripts/loop/pre-pr-ready-gate.mjs --repo <owner/name> --pr 42` to print the refusal.");
   assert.equal(result.result.exitCode, 1);
 });
 
