@@ -67,26 +67,117 @@ test("a valid packet leads to the next routine action, and waits and report_done
   assert.equal(lastRun(site), last);
 }, 60_000);
 
-test("a failed read, several closing issues and a refused start are held and not retried", async () => {
-  const refusedEmit = async (_argv, { stdout }) => { stdout.write('{"ok":false,"error":"no_order"}\n'); };
+/** Two passes over one managed pull request. `tries` counts the worktree reads, the first step of each action. */
+async function twoPasses({ github, options = {}, store = (real) => real } = {}) {
+  const site = checkout();
+  manage(site.store, PR);
+  let tries = 0;
+  const worktreeOf = () => { tries += 1; return options.worktreeOf ? options.worktreeOf() : site.root; };
+  const { loop } = loopOn(site, { github, options: { ...options, worktreeOf }, store: store(site.store) });
+  const first = await loop.pass();
+  const second = await loop.pass();
+  assert.deepEqual(site.store.pendingRuns(), []);
+  return { first, second, tries };
+}
+
+const down = () => { throw new Error("GitHub is down"); };
+
+test("a failed read and a throwing drop are read again", async () => {
   const rows = [
-    ["read_failed", { options: { readState: async () => { throw new Error("GitHub is down"); } } }, /GitHub is down/],
-    ["read_failed", { options: { readPr: async () => { throw new Error("GitHub is down"); } } }, /GitHub is down/],
-    ["read_failed", { options: { readState: async () => ({}) } }, /no next action/],
-    ["several_closing_issues", { github: { pr: { closingIssuesReferences: [{ number: 5 }, { number: 6 }] } } }, /#5, #6/],
-    ["coordinator_not_started", { options: { commands: { ...commands, emitWorkOrder: refusedEmit } } }, /no_order/],
+    [{ options: { worktreeOf: down } }, /GitHub is down/],
+    [{ options: { readState: async () => down() } }, /GitHub is down/],
+    [{ options: { readPr: async () => down() } }, /GitHub is down/],
+    [{ options: { readState: async () => ({}) } }, /no next action/],
+    [{ github: { nextAction: "report_done" }, store: (real) => ({ ...real, drop: down }) }, /GitHub is down/],
+  ];
+  for (const [setup, detail] of rows) {
+    const { first, second, tries } = await twoPasses(setup);
+    assert.deepEqual([names(first), names(second), tries], [["read_failed"], ["read_failed"], 2], String(detail));
+    assert.match(first[0].detail, detail);
+  }
+}, 60_000);
+
+test("several closing issues, a refused drop and a failed start are held, with their recovery", async () => {
+  const refusedEmit = async (_argv, { stdout }) => { stdout.write('{"ok":false,"error":"no_order"}\n'); };
+  const refusedDrop = () => ({ ok: false, error: "active_run_exists", message: "claimed", recovery: "operator: release it." });
+  const rows = [
+    ["several_closing_issues", { github: { pr: { closingIssuesReferences: [{ number: 5 }, { number: 6 }] } } }, /#5, #6/, /startup --issue 5/],
+    ["active_run_exists", { github: { nextAction: "report_done" }, store: (real) => ({ ...real, drop: refusedDrop }) }, /claimed/, /release it/],
+    ["coordinator_not_started", { options: { commands: { ...commands, emitWorkOrder: refusedEmit } } }, /no_order/, /fix the cause/],
     ["start_failed", { options: { worktreeOf: () => "/nonexistent" } }, /nonexistent/],
   ];
-  for (const [name, setup, detail] of rows) {
-    const site = checkout();
-    manage(site.store, PR);
-    const { loop } = loopOn(site, setup);
-    const waits = await loop.pass();
-    assert.deepEqual(names(waits), [name]);
-    assert.match(waits[0].detail, detail, name);
-    assert.deepEqual((await loop.pass())[0], waits[0], `${name}: the same held wait`);
-    assert.deepEqual(site.store.pendingRuns(), [], name);
+  for (const [name, setup, detail, recovery] of rows) {
+    const { first, second, tries } = await twoPasses(setup);
+    assert.deepEqual([names(first), second, tries], [[name], first, 1], name);
+    assert.match(first[0].detail, detail, name);
+    if (recovery) assert.match(first[0].recovery, recovery, name);
   }
+}, 60_000);
+
+test("a start refused by the run of another target starts after that run ends or is confirmed", async () => {
+  const other = { repo: "o/r", pr: 8 };
+  for (const [result, name] of [["handback", "run_active"], ["crashed", "unconfirmed_run"]]) {
+    const site = checkout();
+    const run = (runId, extra) => ({ runId, worktree: site.root, linkedIssue: null, startCommit: site.git("rev-parse", "HEAD"), clean: true, ...extra });
+    manage(site.store, PR);
+    assert.equal(site.store.beginRun(other, run("ctl-other")).ok, true);
+    if (result === "crashed") site.store.endRun("ctl-other", result);
+    const { loop } = loopOn(site);
+    const blocked = (await loop.pass()).find((wait) => wait.pr === PR.pr);
+    assert.equal(blocked.name, name);
+    assert.match(blocked.recovery, /ctl-other/, name);
+    if (result === "crashed") {
+      assert.equal(site.store.beginRun(other, run("ctl-next", { resumes: "ctl-other" })).ok, true);
+    }
+    const last = result === "crashed" ? "ctl-next" : "ctl-other";
+    assert.equal(site.store.handoff(other, { runId: last }).ok, true);
+    site.store.endRun(last, "handback");
+    assert.equal(site.store.drop(other).ok, true);
+    assert.deepEqual(await loop.pass(), [], name);
+    await loop.settled();
+    assert.match(lastRun(site), /^ctl-[0-9a-f]{8}-/, name);
+  }
+}, 60_000);
+
+test("a claim with a bound pull request picks its issue from several closing issues", async () => {
+  const site = checkout();
+  assert.equal(site.store.controllerClaim(ISSUE, { runId: "seed" }).ok, true);
+  assert.equal(site.store.bindPr(ISSUE, PR.pr, { runId: "seed" }).ok, true);
+  assert.equal(site.store.handoff(ISSUE, { runId: "seed" }).ok, true);
+  const { loop } = loopOn(site, { github: { pr: { closingIssuesReferences: [{ number: 5 }, { number: 6 }] } } });
+  assert.deepEqual(await loop.pass(), []);
+  await loop.settled();
+  assert.match(lastRun(site), /^ctl-/);
+}, 60_000);
+
+test("a held wait names the pull request that its claim has now", async () => {
+  const site = checkout();
+  manage(site.store, ISSUE);
+  const { loop } = loopOn(site, { mode: "no_pr" });
+  await loop.pass();
+  await loop.settled();
+  assert.equal((await loop.pass())[0].pr, null);
+  assert.equal(site.store.controllerClaim(ISSUE, { runId: "hand" }).ok, true);
+  assert.equal(site.store.bindPr(ISSUE, PR.pr, { runId: "hand" }).ok, true);
+  assert.equal(site.store.handoff(ISSUE, { runId: "hand" }).ok, true);
+  const [held] = await loop.pass();
+  assert.deepEqual([held.name, held.issue, held.pr], ["pre_pr_handback", 5, 7]);
+}, 60_000);
+
+test("a run that ends during a pass is not reported as a foreign run", async () => {
+  const site = checkout();
+  const first = { repo: "o/r", pr: 8 };
+  manage(site.store, first);
+  manage(site.store, PR);
+  let passes = 0;
+  const readState = async ({ pr }) => {
+    if (pr !== first.pr) return { nextAction: "run_draft_gate" };
+    if ((passes += 1) > 1) await loop.settled();
+    return { nextAction: "wait_for_ci" };
+  };
+  const { loop } = loopOn(site, { options: { readState } });
+  assert.deepEqual(names(await loop.pass()), ["wait_for_ci"]);
+  assert.deepEqual(names(await loop.pass()), ["wait_for_ci"]);
 }, 60_000);
 
 test("open questions and a hand-back before a pull request are held", async () => {
@@ -185,6 +276,7 @@ test("a rebuilt database continues from GitHub at the same head and at a new hea
     await before.loop.pass();
     await before.loop.settled();
     await before.loop.shutdown("wait");
+    const earlier = lastRun(site);
     if (head === "new") site.git("commit", "-qm", "next", "--allow-empty");
     site.controller.release();
     rmSync(path.join(site.store.dir, "controller.db"));
@@ -196,6 +288,7 @@ test("a rebuilt database continues from GitHub at the same head and at a new hea
     assert.deepEqual(await after.loop.pass(), [], head);
     await after.loop.settled();
     assert.deepEqual([after.reads, rebuilt.store.pendingRuns()], [[7], []], head);
+    assert.notEqual(lastRun(site), earlier, `${head}: a new run started`);
   }
 }, 60_000);
 

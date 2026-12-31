@@ -1,5 +1,6 @@
 // The controller loop (record 2996, sections 4 and 6): per managed target, read the state, run one action, and read
-// again at the next pass. It stores no phase and no next action. A wait that it must not retry is held in memory.
+// again at the next pass. It stores no phase and no next action. A wait that it must not retry is held in memory;
+// a failed read and a start that another run blocks are tried again.
 import { keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import { PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/gate-actions";
 import { ROUTINE_NEXT_ACTIONS } from "../loop/_coordinator-handback.mts";
@@ -11,7 +12,7 @@ type Store = ReturnType<typeof openClaimStore>;
 type Managed = ReturnType<Store["controllerTargets"]>[number];
 type PrTarget = { repo: string; pr: number };
 /** Why nothing runs for a target. `name` is a next action, a refusal or one of the names of this file. */
-export type Wait = { repo: string; issue: number | null; pr: number | null; name: string; detail: string };
+export type Wait = { repo: string; issue: number | null; pr: number | null; name: string; detail: string; recovery?: string };
 export type LoopOptions = Pick<Options, "commands" | "claudeBin" | "env"> & {
   /** The next-action read. It must run in this process: the gate command releases the claim at a terminal action. */
   readState: (target: PrTarget, worktree: string) => Promise<{ nextAction?: string }>;
@@ -22,7 +23,8 @@ export type LoopOptions = Pick<Options, "commands" | "claudeBin" | "env"> & {
 
 /** A bind adds a pull request to the claim of an issue, so the issue number names that claim for its whole life. */
 const keyOf = ({ repo, issue, pr }: Managed): string => (issue === null ? `${repo}#pr${pr}` : `${repo}#issue${issue}`);
-const waitOf = ({ repo, issue, pr }: Managed, name: string, detail: string): Wait => ({ repo, issue, pr, name, detail });
+const waitOf = ({ repo, issue, pr }: Managed, name: string, detail: string, recovery?: string): Wait =>
+  ({ repo, issue, pr, name, detail, ...(recovery && { recovery }) });
 
 export function createControllerLoop(store: Store, options: LoopOptions) {
   const running = new Map<string, { run: Started; settled: Promise<void> }>();
@@ -47,8 +49,8 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
 
   /** One action for an idle target. Returns why it waits, or null when it started a run or left the controller. */
   async function act(key: string, claim: Managed): Promise<Wait | null> {
-    const hold = (name: string, detail: string): Wait => {
-      const wait = waitOf(claim, name, detail);
+    const hold = (name: string, detail: string, recovery?: string): Wait => {
+      const wait = waitOf(claim, name, detail, recovery);
       held.set(key, wait);
       return wait;
     };
@@ -61,28 +63,33 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
       if (claim.pr !== null) {
         const prTarget = { repo: claim.repo, pr: claim.pr };
         const { nextAction } = await options.readState(prTarget, worktree);
-        if (!nextAction) return hold("read_failed", "The state read named no next action.");
+        if (!nextAction) return waitOf(claim, "read_failed", "The state read named no next action.");
         if (nextAction === PR_CHECKPOINT_ACTION.REPORT_DONE) {
           const dropped = store.drop(prTarget);
-          return dropped.ok ? null : hold(dropped.error as string, dropped.message as string);
+          return dropped.ok ? null : hold(dropped.error as string, dropped.message as string, dropped.recovery);
         }
         if (nextAction === PR_CHECKPOINT_ACTION.WAIT_FOR_CI || !(ROUTINE_NEXT_ACTIONS as readonly string[]).includes(nextAction)) {
           return waitOf(claim, nextAction, `The next action is ${nextAction}.`);
         }
         const facts = keepSameRepoClosingRefs(await options.readPr(prTarget), claim.repo);
         try {
-          linkedIssue = selectPrClosingIssue(facts) ?? null;
+          linkedIssue = selectPrClosingIssue(facts, claim.issue ?? undefined) ?? null;
         } catch (error) {
-          return hold("several_closing_issues", (error as Error).message);
+          return hold("several_closing_issues", (error as Error).message, (error as { recovery?: string }).recovery);
         }
       }
     } catch (error) {
-      return hold("read_failed", (error as Error).message);
+      return waitOf(claim, "read_failed", (error as Error).message);
     }
     if (closed) return null;
     try {
       const run = await startCoordinatorRun(store, target, { commands: options.commands, claudeBin: options.claudeBin, env: options.env, worktree, linkedIssue });
-      if (!run.ok) return hold(run.error as string, run.message as string);
+      if (!run.ok) {
+        const wait = waitOf(claim, run.error as string, run.message as string, run.recovery);
+        // The blocking run can end or be confirmed without a change of this claim, so the next pass tries again.
+        if (run.error !== "run_active" && run.error !== "unconfirmed_run") held.set(key, wait);
+        return wait;
+      }
       track(key, claim, run);
       return null;
     } catch (error) {
@@ -95,15 +102,18 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
     const managed = new Set(claims.map(keyOf));
     for (const key of held.keys()) if (!managed.has(key)) held.delete(key);
     const unconfirmed = store.pendingRuns();
+    // Taken with the two reads above: a run that ends during this pass is still this loop's run in them.
+    const busy = new Set(running.keys());
     const waits: Wait[] = [];
     for (const claim of claims) {
       if (closed) break;
       const key = keyOf(claim);
-      if (running.has(key)) continue;
+      if (busy.has(key)) continue;
       const pending = unconfirmed.find((run) => run.repo === claim.repo && ((claim.pr !== null && run.pr === claim.pr) || (claim.issue !== null && run.issue === claim.issue)));
+      const kept = held.get(key);
       const wait = pending ? waitOf(claim, "unconfirmed_run", pending.message)
-        : held.get(key)
-          ?? (claim.active ? waitOf(claim, "run_active", "A run that this loop did not start holds the claim.") : await act(key, claim));
+        : kept ? { ...kept, issue: claim.issue, pr: claim.pr }
+          : claim.active ? waitOf(claim, "run_active", "A run that this loop did not start holds the claim.") : await act(key, claim);
       if (wait) waits.push(wait);
     }
     return waits;
