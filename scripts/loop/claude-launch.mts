@@ -17,7 +17,7 @@ import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { buildClaudeLaunch, DEFAULT_CLAUDE_BIN } from "@dev-loops/core/claude/headless-entry";
 
 const argv = process.argv.slice(2);
-const fail = (error) => {
+const fail = (error: string) => {
   process.stderr.write(JSON.stringify({ ok: false, error }) + "\n");
   process.exit(1);
 };
