@@ -1012,6 +1012,18 @@ test("gh pr ready blocks when draft-gate script fails", async () => {
   assert.ok(calls[0].command.includes("scripts/loop/pre-pr-ready-gate.mts"));
 });
 
+test("gh pr ready names no cause when the ready gate fails with empty stderr", async () => {
+  const hook = createPostMergeUpdateHook({
+    resolveRepoContext: async (cwd) => ({ repoRoot: cwd, repoSlug: TARGET_REPO_SLUG, inManagedContext: true }),
+    runCommand: async () => ({ code: 1, stdout: "", stderr: "", killed: false }),
+  });
+  const { ctx } = createUiCalls();
+
+  const result = await hook.onUserBash({ command: "gh pr ready 42", cwd: "/repo" }, ctx);
+  assert.equal(result.result.output, "gh pr ready blocked: the readiness checks did not pass for PR #42. Run `scripts/loop/pre-pr-ready-gate.mjs --repo <owner/name> --pr 42` to print the refusal.");
+  assert.equal(result.result.exitCode, 1);
+});
+
 test("gh pr ready allows when draft-gate script passes", async () => {
   const calls = [];
   const hook = createPostMergeUpdateHook({

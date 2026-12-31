@@ -212,7 +212,7 @@ export const TERMINAL_STOP_REASONS = Object.freeze({
   "RAW-GH-PR-MERGE-BYPASS": { class: "escalate", reason: "authority: a merge runs only through the orchestrator's merge-pr wrapper." },
   "WORKTREE-SUBAGENT-PUSH-GUARD": { class: "escalate", reason: "authority: a history rewrite, a remote ref deletion, a hook bypass or a default-branch override on push is the orchestrator's." },
   "MAIN-AGENT-ORCHESTRATOR-PUSH": { class: "escalate", reason: "authority: a main agent push never bypasses the default-branch guard, and the operator runs the push of a rewritten lane branch." },
-  "GATE-COMMENT-DRAFT-REQUIREMENTS": { class: "escalate", reason: "gate order: the draft_gate evidence must exist before the PR leaves draft." },
+  "GATE-COMMENT-DRAFT-REQUIREMENTS": { class: "escalate", reason: "gate order: every readiness check must pass before the PR leaves draft." },
   SUBAGENT_EXTERNAL_WRITE: { class: "escalate", reason: "authority: a subagent writes to GitHub only through the sanctioned wrappers, and anything else, such as issue creation, the orchestrator performs." },
   MAIN_AGENT_READONLY_BOUNDARY: { class: "escalate", reason: "authority: the main agent mutates no repository file, so the dev-loop subagent does." },
   FIXER_MUTATION_BOUNDARY: { class: "escalate", reason: "authority: a fixer mutates only inside its work order's grant." },

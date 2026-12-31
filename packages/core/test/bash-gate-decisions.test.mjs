@@ -748,6 +748,7 @@ const READY_PROBE = { ...BASE, command: "gh pr ready 5" };
 test("readyGate accepts null, its 'not probed' value", () => {
   const decision = decideBashGateDeny({ ...READY_PROBE, readyGate: null });
   assert.equal(decision.ruleId, "GATE-COMMENT-DRAFT-REQUIREMENTS");
+  assert.match(decision.reason, /gate order: every readiness check must pass before the PR leaves draft\./);
   assert.equal(decision.reason, withHookMarker("GATE-COMMENT-DRAFT-REQUIREMENTS", "gh pr ready blocked: the readiness checks did not pass for PR #5. Run `dev-loops-run --repo-root <checkout> scripts/loop/pre-pr-ready-gate.mjs --repo <owner/name> --pr 5` to print the refusal."));
 });
 
