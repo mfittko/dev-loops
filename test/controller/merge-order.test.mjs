@@ -171,6 +171,35 @@ test("a merge without a result holds the new base of a retargeted pull request",
   gh.baseRefName = "release";
   await order.pass();
   assert.deepEqual(merged, []);
+
+  // A failed read of the retargeted pull request releases no base. Each list is one pass: [base of 7, read of 7 fails].
+  const failures = {
+    "after a successful read": [["release", false], ["release", true]],
+    "first read after the retarget": [["main", false], ["release", true]],
+    "a new controller": [["release", true]],
+  };
+  for (const [name, passes] of Object.entries(failures)) {
+    const site = checkout();
+    manage(site.store, PR);
+    manage(site.store, OTHER, null);
+    site.store.beginWrite({ ...PR, base: "main", kind: "merge", head: HEAD });
+    let base;
+    let fail;
+    const readPr = async ({ pr }) => {
+      if (pr === PR.pr && fail) throw new Error("502 from GitHub");
+      return { ...view, baseRefName: pr === PR.pr ? base : "release" };
+    };
+    const landed = [];
+    const retargeted = stubbed(site.store, { readPr, commands: { merge: async ({ pr }) => (landed.push(pr), { merged: false }) } });
+    const view = retargeted.gh;
+    let waits;
+    for ([base, fail] of passes) {
+      if (base === "release") assert.equal(site.store.grantMerge(OTHER, { base, approvedBy: "human" }).ok, true);
+      waits = await retargeted.order.pass();
+    }
+    // 7 may repeat its own merge; 8 must not send one.
+    assert.deepEqual([landed.includes(OTHER.pr), waits.find((wait) => wait.pr === PR.pr)?.detail], [false, "502 from GitHub"], name);
+  }
 });
 
 test("a withdrawal or another base during the v1 merge check sends nothing", async () => {
@@ -468,6 +497,15 @@ test("a repository action without a result after the merge stops with a question
   const { order } = stubbed(store, { commands: { merge } });
   const [wait] = await order.pass();
   assert.deepEqual([wait.name, wait.detail, rows(store)], ["after_merge_unproven", "no answer", [["after_merge", "unknown"]]]);
+
+  // A skipped follow-up comment with a manual step is open, one without is done.
+  for (const [recovery, detail, open] of [["post the bullets", "skipped: no milestone; post the bullets", [["after_merge", "unknown"]]], [null, undefined, []]]) {
+    const skip = checkout();
+    manage(skip.store, PR);
+    const skipped = async (_options, runtime) => (send(runtime), { merged: true, postMerge: { deferralFollowUp: { ok: true, reason: "skipped: no milestone", recovery } } });
+    const waits = await stubbed(skip.store, { commands: { merge: skipped } }).order.pass();
+    assert.deepEqual([waits[0]?.detail, skip.store.openWrites()[0]?.detail ?? undefined, rows(skip.store)], [detail, detail, open]);
+  }
 
   const site = checkout();
   manage(site.store, PR);

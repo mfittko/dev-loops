@@ -71,8 +71,8 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
   const handedOver = new Map<string, { head: string; base: string; resolved: boolean }>();
   /** The bases with a merge of this pass that landed: a later store error must not let another pull request take its turn. */
   const landed = new Set<string>();
-  /** For each open merge row whose pull request was retargeted: the new base, which the row holds too in this pass. */
-  const alsoHeld = new Map<number, string>();
+  /** For each open merge row: the base of its pull request on GitHub, which the row holds too in this pass. `null`: not read, so every base of the repository. */
+  const alsoHeld = new Map<number, string | null>();
   let waits: Wait[] = [];
   let current: Promise<Wait[]> | null = null;
 
@@ -127,6 +127,8 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
           report(row, "after_merge_unproven", `The merge of this pull request is confirmed. A comment or repository action after it has no confirmed result and is not repeated${row.detail ? `: ${row.detail}` : "."}`, RELEASE);
           continue;
         }
+        // Until this read succeeds, the merge can land in any base of the repository.
+        if (row.kind === "merge") alsoHeld.set(row.id, null);
         const view = await options.readPr(row);
         if (row.kind === "merge") {
           if (view.state === "MERGED") {
@@ -328,7 +330,8 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
     }
     const row = confirm();
     // `postMerge.board` is left out: a missed board move is safe to repeat, and the startup self-heal or `queue reconcile` repairs it.
-    const failed = [commentFailed, ...[result.postMerge?.deferralFollowUp, result.postMerge?.actions].filter((step) => step?.ok === false).map((step) => step.reason ?? "a repository action failed")].filter(Boolean);
+    // A skipped follow-up comment is `ok` and names the manual step in `recovery`.
+    const failed = [commentFailed, ...[result.postMerge?.deferralFollowUp, result.postMerge?.actions].filter((step) => step?.ok === false || step?.recovery).map((step) => [step.reason ?? "a repository action failed", step.recovery].filter(Boolean).join("; "))].filter(Boolean);
     store.endWrite(row, failed.length ? "unknown" : "confirmed", failed.join("; ") || null);
     store.endPermission({ repo, pr }, base);
     if (failed.length) report(permission, "after_merge_unproven", failed.join("; "), RELEASE);
@@ -410,7 +413,7 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
       for (const permission of order) {
         try {
           // An open merge or push holds its base for its own pull request, whatever the order. This pass can open one.
-          const sent = store.openWrites().find((row) => (row.kind === "merge" || row.kind === "push") && (baseOf(row) === key || alsoHeld.get(row.id) === key));
+          const sent = store.openWrites().find((row) => (row.kind === "merge" || row.kind === "push") && (baseOf(row) === key || alsoHeld.get(row.id) === key || (alsoHeld.get(row.id) === null && row.repo === permission.repo)));
           if (sent && permission.pr !== sent.pr) continue;
           if ((await step(permission)) === "hold") break;
         } catch (error) {
