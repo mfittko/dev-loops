@@ -27,8 +27,8 @@ function manage(store, target, approvedBy = "human") {
 }
 
 /** As the v1 merge: the last wrapped check runs directly before the write, and a refusal of it sends nothing. */
-function send(runtime, head = HEAD) {
-  const refused = runtime.checkOperatorPathCommits({ head });
+function send(runtime, head = HEAD, base = "origin/main") {
+  const refused = runtime.checkOperatorPathCommits({ head, base });
   if (refused) throw Object.assign(new Error(refused.reason), { mergePrFailure: { merged: false, recovery: refused.recovery } });
 }
 const rows = (store) => store.openWrites().map((row) => [row.kind, row.state]);
@@ -87,6 +87,12 @@ test("a merge needs a permission, which ends with a withdrawal, another base or 
   assert.match(changed.recovery, /grant the merge permission again/);
   assert.deepEqual(store.mergePermissions(), []);
 
+  // A grant for the new base during the pass stays, and the pass asks for no further one.
+  store.grantMerge(PR, { base: "main", approvedBy: "human" });
+  const readPr = async () => (store.grantMerge(PR, { base: "release", approvedBy: "human" }), { ...gh });
+  assert.deepEqual(await stubbed(store, { readPr }).order.pass(), []);
+  assert.deepEqual(store.mergePermissions().map((entry) => entry.base), ["release"]);
+
   gh.baseRefName = "main";
   store.grantMerge(PR, { base: "main", approvedBy: "human" });
   gh.state = "CLOSED";
@@ -113,19 +119,25 @@ test("a permission that is withdrawn during the pass merges nothing", async () =
   assert.deepEqual(calls, []);
 });
 
-test("a withdrawal during the v1 merge check is accepted, and the merge then sends nothing", async () => {
-  const { store } = checkout();
-  manage(store, PR);
-  const merge = async (_options, runtime) => {
-    assert.equal(store.withdrawMerge(PR).ok, true, "nothing is sent yet");
-    send(runtime);
-    return assert.fail("the check refuses");
-  };
-  const { order } = stubbed(store, { commands: { merge } });
-  const [wait] = await order.pass();
-  assert.equal(wait.name, "merge_refused");
-  assert.match(wait.recovery, /grant the merge permission again/);
-  assert.deepEqual(rows(store), []);
+test("a withdrawal or another base during the v1 merge check sends nothing", async () => {
+  const cases = [
+    { base: "origin/main", during: (store) => assert.equal(store.withdrawMerge(PR).ok, true, "nothing is sent yet") },
+    { base: "origin/release", during: () => {} },
+  ];
+  for (const { base, during } of cases) {
+    const { store } = checkout();
+    manage(store, PR);
+    const merge = async (_options, runtime) => {
+      during(store);
+      send(runtime, HEAD, base);
+      return assert.fail("the check refuses");
+    };
+    const { order } = stubbed(store, { commands: { merge } });
+    const [wait] = await order.pass();
+    assert.equal(wait.name, "merge_refused", base);
+    assert.match(wait.recovery, /grant the merge permission again/, base);
+    assert.deepEqual(rows(store), [], base);
+  }
 });
 
 test("a run of the linked issue that bound no pull request keeps the merge order out", async () => {
@@ -447,20 +459,31 @@ test("no push goes out without a full commit SHA, which would delete the branch"
 });
 
 test("a comment without an answer is not repeated, and the pull request stops with a question", async () => {
-  const { store } = checkout();
-  manage(store, PR);
-  let comments = 0;
-  const { order } = stubbed(store, {
-    commands: {
-      // As the v1 merge: a failed record comment does not fail the merge.
-      merge: async (_options, runtime) => (send(runtime), await runtime.postMergeComment({}).catch(() => {}), { merged: true }),
-      postMergeComment: async () => { comments += 1; throw new Error("no answer"); },
-    },
-  });
-  assert.deepEqual(names(await order.pass()), ["7 after_merge_unproven"]);
-  assert.deepEqual(names(await order.pass()), ["7 after_merge_unproven"]);
-  assert.equal(comments, 1);
-  assert.deepEqual(store.mergePermissions(), [], "the merge itself stays confirmed");
+  // `locked`: the store refuses the row before the comment once, so the comment is not sent.
+  for (const { locked, sent } of [{ locked: false, sent: 1 }, { locked: true, sent: 0 }]) {
+    const { store } = checkout();
+    manage(store, PR);
+    let comments = 0;
+    let throwing = locked;
+    const beginWrite = (row) => {
+      if (throwing && row.kind === "after_merge") {
+        throwing = false;
+        throw new Error("database is locked");
+      }
+      return store.beginWrite(row);
+    };
+    const { order } = stubbed({ ...store, beginWrite }, {
+      commands: {
+        // As the v1 merge: a failed record comment does not fail the merge.
+        merge: async (_options, runtime) => (send(runtime), await runtime.postMergeComment({}).catch(() => {}), { merged: true }),
+        postMergeComment: async () => { comments += 1; throw new Error("no answer"); },
+      },
+    });
+    assert.deepEqual(names(await order.pass()), ["7 after_merge_unproven"], `locked: ${locked}`);
+    assert.deepEqual(names(await order.pass()), ["7 after_merge_unproven"], `locked: ${locked}`);
+    assert.equal(comments, sent);
+    assert.deepEqual(store.mergePermissions(), [], "the merge itself stays confirmed");
+  }
 });
 
 test("a rerun of the gate evidence check without an answer is repeated", async () => {

@@ -272,12 +272,13 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
         checkOperatorPathCommits: (input) => {
           const refused = commands.checkOperatorPathCommits(input);
           if (refused) return refused;
-          id = store.beginMerge({ ...permission, head: input.head });
+          // `mergePr` reads the base again, so a retarget during the pass shows here only.
+          id = input.base === `origin/${base}` ? store.beginMerge({ ...permission, head: input.head }) : null;
           return id === null ? { reason: "the merge permission was withdrawn or changed", recovery: "operator: grant the merge permission again." } : null;
         },
         postMergeComment: async (input) => {
-          confirm();
           try {
+            confirm();
             await commands.postMergeComment(input);
           } catch (error) {
             commentFailed = messageOf(error);
@@ -310,7 +311,7 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
     // `postMerge.board` is left out: a missed board move is safe to repeat, and the startup self-heal or `queue reconcile` repairs it.
     const failed = [commentFailed, ...[result.postMerge?.deferralFollowUp, result.postMerge?.actions].filter((step) => step?.ok === false).map((step) => step.reason ?? "a repository action failed")].filter(Boolean);
     store.endWrite(row, failed.length ? "unknown" : "confirmed", failed.join("; ") || null);
-    store.endPermission({ repo, pr });
+    store.endPermission({ repo, pr }, base);
     if (failed.length) report(permission, "after_merge_unproven", failed.join("; "), RELEASE);
     return "hold";
   }
@@ -338,12 +339,12 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
     const view = await options.readPr(permission);
     // An ended permission needs no worktree, so this comes before every check of it.
     if (view.state !== "OPEN") {
-      store.endPermission({ repo, pr });
+      store.endPermission({ repo, pr }, base);
       return "next";
     }
     if (view.baseRefName !== base) {
-      store.endPermission({ repo, pr });
-      report(permission, "base_changed", `The base branch is now ${view.baseRefName}, so the merge permission for ${base} ended.`, "operator: grant the merge permission again for the new base.");
+      // Nothing to end: a grant during the pass replaced this permission, so no further one is asked for.
+      if (store.endPermission({ repo, pr }, base)) report(permission, "base_changed", `The base branch is now ${view.baseRefName}, so the merge permission for ${base} ended.`, "operator: grant the merge permission again for the new base.");
       return "next";
     }
     // A push without a result is repeated with the same commit only, so no second refresh starts over it.

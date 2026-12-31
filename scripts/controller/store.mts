@@ -244,10 +244,13 @@ export function openClaimStore(cwd: string = process.cwd()) {
         return { ok: true };
       });
     },
-    /** Ends the permission also while a merge row is open: the pull request ended, changed its base or is merged. */
-    endPermission: (target: Target): void => {
+    /**
+     * Ends the permission of this base, also while a merge row is open: the pull request ended, changed its base or is
+     * merged. A newer permission for another base stays. True: a permission ended.
+     */
+    endPermission: (target: Target, base: string): boolean => {
       const { repo, pr } = pullRequest(target);
-      withDatabase(file, (db) => void db.prepare("DELETE FROM permissions WHERE repo = ? AND pr = ?").run(repo, pr));
+      return withDatabase(file, (db) => db.prepare("DELETE FROM permissions WHERE repo = ? AND pr = ? AND base = ?").run(repo, pr, base).changes > 0);
     },
     /**
      * The permission check and the row of the merge in one transaction, so a withdrawal is either before the send or
