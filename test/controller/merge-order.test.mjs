@@ -237,6 +237,13 @@ test("a base refresh that needs a content decision starts one coordinator run, a
   }
   assert.equal(starts, 3);
 
+  // The answer holds for one base branch: after a retarget the same head is refreshed against the new base.
+  gh.baseRefName = "release";
+  assert.equal(store.grantMerge(PR, { base: "release", approvedBy: "human" }).ok, true);
+  refreshed = { ok: true, action: "verdict_current", pushed: true };
+  assert.deepEqual(names(await order.pass()), ["7 wait_for_ci"]);
+  assert.deepEqual([refreshes, starts], [8, 3]);
+
   // A push that GitHub shows holds the base through CI, whatever the refresh answers after it.
   for (const answer of [
     { ok: true, action: "coordinator_required", reason: "verdict_not_current", pushed: true },

@@ -67,8 +67,8 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
   const env = options.env ?? process.env;
   /** The pull request of each base that waits for CI after its base refresh. */
   const turns = new Map<string, { pr: number; deadline: number }>();
-  /** The head for which a coordinator run started, so the same conflict starts one run. `resolved`: the answer was `conflicts_resolved`. */
-  const handedOver = new Map<string, { head: string; resolved: boolean }>();
+  /** The head and base branch for which a coordinator run started, so the same conflict starts one run. `resolved`: the answer was `conflicts_resolved`. */
+  const handedOver = new Map<string, { head: string; base: string; resolved: boolean }>();
   let waits: Wait[] = [];
   let current: Promise<Wait[]> | null = null;
 
@@ -162,8 +162,8 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
       report(permission, "coordinator_required", `A coordinator run started for this head, and the base refresh still needs it: ${cause}.`, recovery);
     const resolveConflict = "operator: merge the base into the branch, resolve the conflict and push.";
     const known = handedOver.get(keyOf(permission));
-    const handed = known?.head === view.headRefOid ? known : null;
-    // shortcut: a resolved conflict is thrown away by the refresh, so the same head is not resolved again, also when the base moves.
+    const handed = known?.head === view.headRefOid && known.base === base ? known : null;
+    // shortcut: a resolved conflict is thrown away by the refresh, so the same head is not resolved again on the same base branch, also when that branch gets new commits.
     if (handed?.resolved) {
       repeated("conflicts_resolved", resolveConflict);
       return "next";
@@ -224,7 +224,7 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
     }
     // A pushed head without a current verdict is a routine action of the loop.
     if (!result.pushed) {
-      // One run for each head. A `resolver_error` refresh is tried again in every pass, so a clean merge needs no run.
+      // One run for each head and base branch. A `resolver_error` refresh is tried again in every pass, so a clean merge needs no run.
       const resolved = result.reason === "conflicts_resolved";
       const cause = result.error ?? result.reason;
       if (handed) {
@@ -236,7 +236,7 @@ export function createMergeOrder(store: Store, options: MergeOrderOptions) {
       }
       const started = await options.startRun({ repo, pr }, worktree);
       if (started.ok) {
-        handedOver.set(keyOf(permission), { head: view.headRefOid, resolved });
+        handedOver.set(keyOf(permission), { head: view.headRefOid, base, resolved });
         report(permission, "coordinator_required", `The base refresh needs a coordinator run (${cause}).`);
       } else {
         report(permission, started.error ?? "coordinator_not_started", started.message ?? "The coordinator run for the base refresh did not start.", started.recovery);
