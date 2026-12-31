@@ -3127,7 +3127,7 @@ async function recordedUnitBound(input: GateContextOptions, repoRoot: string) {
  *
  * Every closing issue is resolved (via the same detector the enqueue gate
  * uses, `resolveLinkedIssuesFromPr`: deduped, ordered, n>0 guarded, falls back
- * to `Closes/Fixes/Resolves #N` body keywords, then a `Refs #N [slice: <id>]` line), not just the first — an
+ * to a closing keyword with a bare `#N` outside code, then a `Refs #N [slice: <id>]` line), not just the first — an
  * umbrella PR closing several issues previously briefed reviewers with only
  * one issue's ACs and no signal that others were dropped. Each resolved
  * issue's body is fetched from ITS OWN repository (cross-repo closing
@@ -3155,7 +3155,7 @@ export async function resolvePrSpecContext(options: GateContextOptions, { env = 
   const needsIssue = !acProvided;
   if (!needsBody && !needsIssue) {
     // No gh call here: hasClosingIssue stays undefined (unknown, so angle resolution fails closed), because a
-    // sidebar-linked issue is invisible to the body. The body's Closes/Fixes/Resolves keyword feeds only the
+    // sidebar-linked issue is invisible to the body. A closing keyword with a bare #N outside code feeds only the
     // body-only rebuild's PR-body-spec refusal, so that refusal never fails open on an unresolved closing issue.
     options.bodyNamesClosingIssue = resolveLinkedIssuesFromPr({ body: options.prBody }).length > 0;
     options.acceptanceCriteriaSource = "provided";

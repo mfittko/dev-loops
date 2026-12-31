@@ -586,7 +586,7 @@ async function resolveNoIssueRefinementArtifact(body, expectedIssue) {
   }
   const reason = Number.isInteger(expectedIssue)
     ? `PR body fails the tracker-backed spec-of-record validation for expected issue #${expectedIssue} (validate-pr-body-spec: ${specResult.errors.map((e) => e.code).join(", ")}).`
-    : `No usable spec: the PR closes no resolvable same-repo issue (no Closes/Fixes/Resolves #n reference and no \`Refs #<n> [slice: <id>]\` line) and names no promoted plan doc, and the PR body fails the issue-less lightweight spec-of-record validation (validate-pr-body-spec --no-issue: ${specResult.errors.map((e) => e.code).join(", ")}). Recovery: add the slice line \`Refs #<n> [slice: <id>]\`, or use \`Closes #<n>\`.`;
+    : `No usable spec: the PR closes no resolvable same-repo issue (no closing keyword with a bare #n was found outside code, and no \`Refs #<n> [slice: <id>]\` line) and names no promoted plan doc, and the PR body fails the issue-less lightweight spec-of-record validation (validate-pr-body-spec --no-issue: ${specResult.errors.map((e) => e.code).join(", ")}). Recovery: add the slice line \`Refs #<n> [slice: <id>]\`, or use \`Closes #<n>\`.`;
   return {
     status: "missing",
     linkedIssue: null,
@@ -660,7 +660,7 @@ export async function loadRefinementArtifact({ repo, prData, prDraft, prClosed, 
       status: "unknown",
       linkedIssue: null,
       linkedIssues: [],
-      reason: "No deterministically resolvable linked issue (no closingIssuesReferences and no Closes/Fixes/Resolves #n reference in body).",
+      reason: "No deterministically resolvable linked issue (no closingIssuesReferences and no closing keyword with a bare #n was found outside code in the body).",
     };
   }
   const scopeLabel = linkedIssues.map((n) => `#${n}`).join(", ");

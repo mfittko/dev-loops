@@ -77,8 +77,8 @@ export function renderPrChecklistSections({ prBody, issueBody, issue }: { prBody
  *
  * When a lightweight session uses the PR description itself as the
  * spec-of-record (no committed phase/plan doc), the PR body must still carry
- * the same invariants a durable spec doc would. AC/DoD reuse the checklist
- * patterns above; these are the narrative sections not covered by those.
+ * the same invariants a durable spec doc would. AC/DoD reuse ACCEPTANCE_SECTION_PATTERNS
+ * and DOD_SECTION_PATTERNS of issue-refinement-artifact.mts; these are the other narrative sections.
  * Key order = validation/report order. Each key maps to its distinct
  * `missing_*` code (mirrors `checkBaseSections` in _refine-helpers.mjs).
  */

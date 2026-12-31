@@ -1,5 +1,7 @@
-// The one reader of issue references in a Markdown body: closing keywords and slice lines.
-// The gate, the PR body rules and the closing-reference guard all read through it.
+// Issue references in a Markdown body: closing keywords and slice lines. Gate coordination, the PR
+// body rules and the closing-reference guard read through this module. `closingRefs` in
+// scripts/loop/_slice-linkage.mts is a separate repository-aware reader that also accepts issue URLs;
+// the merge command, startup and the review context use it.
 import { unfencedLines } from "../loop/markdown-sections.mts";
 
 /**
