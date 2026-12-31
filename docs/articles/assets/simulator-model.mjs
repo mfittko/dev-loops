@@ -378,7 +378,7 @@ export function createModel() {
     ],
     edges:[["L0","L1",""],["L1","L2",""],["L2","L3",""],["L3","L3","check fails",{l:1,side:"l"}],["L3","L4","green"],["L4","L5",""],["L5","L6",""],["L6","L7","clean"],["L7","L7","findings",{l:1,side:"r"}],["L7","L8","push"],["L8","ret_pr","tracker-backed",{c:1}],["L8","ret_merge","phase doc",{c:1,h:1,ox:0,oy:-4}],["L8","ret_await","unauthorized",{c:1}]]},
 
-  light:{name:"lightweight PR body", desc:"On the lightweight path the PR body is the spec of record (canonicalSpecSource pr_body). Source: artifact-authority-contract.md \"Lightweight\"; validate-pr-body-spec.mjs.", vb:[500,390], w:190, cw:250, rh:70, x0:20, y0:30,
+  light:{name:"lightweight PR body", desc:"On the lightweight path the PR body is the spec of record (canonicalSpecSource pr_body). Source: artifact-authority-contract.md \"Lightweight\"; validate-pr-body-spec.mts.", vb:[500,390], w:190, cw:250, rh:70, x0:20, y0:30,
     nodes:[
       ["lw_entry","entry","--lightweight [--issue n]",0,0,{a:"code",src:"resolve-dev-loop-startup.mjs",L:["contract","--lightweight cannot combine with --plan-file, --pr, --input or --spike."]}],
       ["lw_elig","eligibility","issue-less only",0,1,{k:"gate",a:"code",src:"resolveIssuelessLightweightEligibility",L:["budget","Alone, --lightweight needs light mode on and a diff within maxFiles and maxLines, unless issueless is true."]}],
