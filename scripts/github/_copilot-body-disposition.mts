@@ -25,6 +25,8 @@ import {
   classifyCopilotReviewBodyDisposition,
   COPILOT_DISPOSITION,
   isCopilotErrorReview,
+  reviewSubmittedAt,
+  selectLatestReviews,
 } from "@dev-loops/core/github/copilot-helpers";
 import { buildCopilotDispositionQuestion } from "@dev-loops/core/github/ask-merge-approval";
 import { bareMarkdown, parseCopilotBodyDispositionMarker } from "@dev-loops/core/github/copilot-body-disposition-marker";
@@ -243,14 +245,6 @@ export function isBodyOnlyBlockingReview(review: Review) {
   return (BODY_ONLY_BLOCKING_DISPOSITIONS as Set<string>).has(classifyCopilotReviewBodyDisposition(review?.state, review?.body));
 }
 
-// The raw submittedAt string (GraphQL or REST shape), or null. Compared as a
-// string, exactly as summarizeCopilotReviews and evaluateCopilotConvergence
-// compare it, so all three pick the same latest review.
-function reviewSubmittedAt(review: Review): string | null {
-  if (typeof review?.submittedAt === "string") return review.submittedAt;
-  return typeof review?.submitted_at === "string" ? review.submitted_at : null;
-}
-
 /**
  * The most recent SUBMITTED (non-PENDING) Copilot review. A PENDING review on
  * a stale head is never selected. Tolerates GraphQL (commit.oid, submittedAt)
@@ -271,13 +265,8 @@ export function resolveLatestCopilotReview(prData: { reviews?: unknown } | null 
   // An error review is no review (ADR 0114), so it is never carried.
   const candidates = reviews.filter((r) => r?.state !== "PENDING" && isSanctionedCopilotReviewerLogin(r?.author?.login) && !isCopilotErrorReview(r));
   if (candidates.length === 0) return { review: null, ambiguousBlockingTie: false };
-  let latestAt: string | null = null;
-  for (const review of candidates) {
-    const at = reviewSubmittedAt(review);
-    if (at !== null && (latestAt === null || at > latestAt)) latestAt = at;
-  }
   // Later array position wins among tied reviews of equal blocking weight.
-  const tied = candidates.filter((review) => reviewSubmittedAt(review) === latestAt).reverse();
+  const tied = selectLatestReviews(candidates).reverse();
   const blocking = tied.filter(isBodyOnlyBlockingReview);
   return {
     review: blocking[0] ?? tied[0],
@@ -342,8 +331,7 @@ export async function resolveCurrentHeadBodyFeedback(
       // A null bodyFindingReviewId means tied current-head reviews: forward the signaling bodies tied at the latest submittedAt.
       const signaling: Review[] = effective.filter((r: Review) => r?.state !== "PENDING" && (r?.commit?.oid ?? r?.commit_id) === headSha
         && (isBodyOnlyBlockingReview(r) || classifyCopilotReviewBodyDisposition(r?.state, r?.body) === COPILOT_DISPOSITION.NEEDS_CLOSER_LOOK));
-      const latest = signaling.reduce<string>((max, r) => ((reviewSubmittedAt(r) ?? "") > max ? reviewSubmittedAt(r) as string : max), "");
-      currentReviews = signaling.filter((r) => (reviewSubmittedAt(r) ?? "") === latest);
+      currentReviews = selectLatestReviews(signaling);
     }
     if (currentReviews.length === 0) currentReviews = [resolveLatestCopilotReview({ reviews: effective }).review];
     const judgeFinding = { angle: COPILOT_BODY_ANGLE, findings: currentReviews.flatMap((r) => buildJudgeFinding(r).findings) };

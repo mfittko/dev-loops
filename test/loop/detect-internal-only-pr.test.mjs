@@ -34,7 +34,8 @@ async function runNode(args = [], options = {}) {
 }
 
 async function writeGhStub(tempDir, entries) {
-  const { env } = await writeGhStubHelper(tempDir, entries);
+  // The paged file read calls the stub once for each page.
+  const { env } = await writeGhStubHelper(tempDir, entries, { repeatLastOnOverflow: true });
   return env;
 }
 
@@ -50,7 +51,7 @@ async function detect(files, { devloops, extra = [] } = {}) {
     }
     const env = await writeGhStub(tempDir, [
       {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files", "--jq", ".files[].path"],
+        assertArgs: ["pr", "diff", "17", "--repo", "owner/repo", "--name-only"],
         stdout: files,
       },
     ]);
@@ -105,7 +106,7 @@ test("an unknown-key .devloops fails closed with config_load_failed and no inter
     await writeFile(path.join(tempDir, ".devloops"), "version: 1\nbogusKey: 1\n");
     const env = await writeGhStub(tempDir, [
       {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files", "--jq", ".files[].path"],
+        assertArgs: ["pr", "diff", "17", "--repo", "owner/repo", "--name-only"],
         stdout: "scripts/x.mjs\n",
       },
     ]);
@@ -129,7 +130,7 @@ test("a run from a repo subdirectory reads the repo-root .devloops override", as
     await writeFile(path.join(tempDir, ".devloops"), "version: 1\ninternalPathPatterns:\n  - \"^tools/\"\n");
     const env = await writeGhStub(tempDir, [
       {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files", "--jq", ".files[].path"],
+        assertArgs: ["pr", "diff", "17", "--repo", "owner/repo", "--name-only"],
         stdout: "scripts/x.mjs\n",
       },
     ]);
@@ -156,7 +157,7 @@ test("removed legacy .pi/dev-loop settings/overrides paths are ignored (removed 
     await writeFile(path.join(piDir, "settings.yaml"), "internalPathPatterns:\n  - \"^good/\"\n");
     const env = await writeGhStub(tempDir, [
       {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files", "--jq", ".files[].path"],
+        assertArgs: ["pr", "diff", "17", "--repo", "owner/repo", "--name-only"],
         // internalOnly=false proves the legacy patterns ("^bad/", "^good/") did NOT load.
         stdout: "bad/foo.mjs\n",
       },
@@ -204,8 +205,9 @@ test("returns internalOnly=false for consumer-facing changes", async () => {
   assert(output.reason.includes("Consumer-facing"));
 });
 
-test("returns internalOnly=false for mixed changes", async () => {
-  assert.equal((await detect("scripts/foo.mjs\npackages/core/src/index.mjs\n")).internalOnly, false);
+test("returns internalOnly=false for mixed changes, also with the consumer file after the first 100", async () => {
+  const files = [...Array.from({ length: 100 }, (_, i) => `scripts/f${i}.mjs`), "packages/core/src/index.mjs"];
+  assert.equal((await detect(`${files.join("\n")}\n`)).internalOnly, false);
 });
 
 test("returns internalOnly=false for empty file list", async () => {

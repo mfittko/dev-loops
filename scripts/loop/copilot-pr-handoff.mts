@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { buildParseError, formatCliError, isCopilotLogin, isDirectCliRun, normalizeTimestamp, parseJsonText } from "../_core-helpers.mts";
 import { isGateMachineArtifactBody } from "@dev-loops/core/github/gate-verdict-comment";
-import { resolveDraftGateAdjustedRoundCount as sharedDraftGateAdjustedRoundCount } from "../github/_round-ledger.mts";
 import { isCarriedHeadsRecordBody } from "../github/_carried-verdict.mts";
 import { parseCommandArgs, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { detectPostConvergenceSignificantChange } from "./_post-convergence-change.mts";
@@ -435,12 +434,6 @@ export async function detectRecentHumanComments({ repo, pr, claimedAtMs }: { rep
 // current head, the Copilot reviews (to find the last reviewed head), and the
 // PR's changed files. Fetched only when the interpreter already resolved
 // ROUND_CAP_CLEAN_FALLBACK, so this extra call is off the hot path.
-// The carry predicate takes the draft-gate-adjusted round count, as the
-// detector, the request tool and merge do; a raw count would treat a reset
-// review as at the cap. Best-effort: a gate-evidence read failure keeps the raw count.
-function resolveDraftGateAdjustedRoundCount(options: Args, facts: ReopenFacts | null | undefined, rawCount: number, effectiveCap: number, runtime: Runtime) {
-  return sharedDraftGateAdjustedRoundCount({ repo: options.repo, pr: options.pr, currentHeadSha: facts?.headRefOid, reviews: facts?.reviews, rawCount, effectiveCap }, runtime);
-}
 
 async function fetchReopenCycleFacts({ repo, pr }: { repo: string; pr: number }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: Runtime = {}): Promise<ReopenFacts | null> {
   let result;
@@ -716,10 +709,7 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
   // gate for the repo (local-harness-only review). Treat it like an internal-only PR
   // — skip the request, not just the wait. This
   // mirrors the gate-coordination side, which routes maxCopilotRounds: 0 to internal_only.
-  if (refinementConfig?.maxCopilotRounds === 0 &&
-      options.watchStatus === undefined &&
-      (interpretation.state === STATE.PR_READY_NO_FEEDBACK ||
-       interpretation.state === STATE.READY_TO_REREQUEST_REVIEW)) {
+  const routeToInternalDirectGate = () => {
     internalOnlySkipCopilot = true;
     interpretation = {
       ...interpretation,
@@ -727,32 +717,25 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
       nextAction: NEXT_ACTIONS[STATE.INTERNAL_TOOLING_DIRECT_GATE],
       allowedTransitions: TRANSITIONS[STATE.INTERNAL_TOOLING_DIRECT_GATE] || [STATE.DONE],
     };
-  }
-  // Run again after a draft-gate reinterpretation below, which can newly reach a requestable state.
-  const applyInternalOnlyDetection = async () => {
-    if (
-      !internalOnlySkipCopilot &&
-      options.watchStatus === undefined &&
-      (interpretation.state === STATE.PR_READY_NO_FEEDBACK ||
-        interpretation.state === STATE.READY_TO_REREQUEST_REVIEW)
-    ) {
-      try {
-        const internalCheck = await detectPrInternalOnly(options, { env, ghCommand, runChild });
-        if (internalCheck.ok && internalCheck.internalOnly) {
-          internalOnlySkipCopilot = true;
-          interpretation = {
-            ...interpretation,
-            state: STATE.INTERNAL_TOOLING_DIRECT_GATE,
-            nextAction: NEXT_ACTIONS[STATE.INTERNAL_TOOLING_DIRECT_GATE],
-            allowedTransitions: TRANSITIONS[STATE.INTERNAL_TOOLING_DIRECT_GATE] || [STATE.DONE],
-          };
-        }
-      } catch {
-        // Best-effort: if detection fails, fall through to normal request behavior
-      }
-    }
   };
-  await applyInternalOnlyDetection();
+  const requestable = () => interpretation.state === STATE.PR_READY_NO_FEEDBACK
+    || interpretation.state === STATE.READY_TO_REREQUEST_REVIEW;
+  if (refinementConfig?.maxCopilotRounds === 0 && options.watchStatus === undefined && requestable()) {
+    routeToInternalDirectGate();
+  }
+  // The verdict that the requester gets, so it does not read the files again. Unset when the read failed.
+  let internalOnlyRead: boolean | undefined;
+  // A --watch-status readback reads it too, so it never advises a request that the requester refuses.
+  if (!internalOnlySkipCopilot && requestable()) {
+    try {
+      // No runChild or ghCommand: the paged file read, as in the request command.
+      const internalCheck = await detectPrInternalOnly(options, { env });
+      internalOnlyRead = internalCheck.internalOnly;
+      if (internalCheck.ok && internalCheck.internalOnly) routeToInternalDirectGate();
+    } catch {
+      // Best-effort: if detection fails, fall through to normal request behavior
+    }
+  }
 
   // In-flight-rerequest race: the interpreter routes to
   // ROUND_CAP_CLEAN_FALLBACK even when a Copilot review is REQUESTED and pending
@@ -796,24 +779,12 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
   // fallback (stop), unchanged.
   let reopenedCapCycle = false;
   let reopenFacts = null;
-  // The draft-gate reset runs for readbacks (--watch-status) too, so a readback never
-  // reports the terminal cap fallback where the requester would reset below the cap.
-  if (!internalOnlySkipCopilot
-      && interpretation.roundCapReopenEligible === true) {
-    reopenFacts = await fetchReopenCycleFacts(options, { env, ghCommand, runChild });
-    // A draft-gate reset below the cap changes cap routing itself, not only the carry:
-    // apply the adjusted count to the snapshot and reinterpret, so a request below the cap
-    // never depends on change significance.
-    const adjustedCount = await resolveDraftGateAdjustedRoundCount(options, reopenFacts, snapshot.copilotReviewRoundCount, refinementConfig.maxCopilotRounds, { env, ghCommand, runChild });
-    if (adjustedCount !== snapshot.copilotReviewRoundCount) {
-      snapshot = { ...snapshot, copilotReviewRoundCount: adjustedCount };
-      interpretation = interpretLoopState(snapshot, refinementConfig);
-      await applyInternalOnlyDetection();
-    }
-  }
   if (!internalOnlySkipCopilot
       && options.watchStatus === undefined
-      && interpretation.roundCapReopenEligible === true) {
+      && interpretation.roundCapReopenEligible === true
+      // Internal-only files open no new cycle, as in the gate detector. A failed read keeps the reopen.
+      && (await detectPrInternalOnly(options, { env }).catch(() => null))?.internalOnly !== true) {
+    reopenFacts = await fetchReopenCycleFacts(options, { env, ghCommand, runChild });
     const currentHeadSha = typeof reopenFacts?.headRefOid === "string" ? reopenFacts.headRefOid.trim() : null;
     const carryRoundCount = snapshot.copilotReviewRoundCount;
     // Converged-once: a converged latest review stands for this head, so
@@ -872,7 +843,7 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
         copilotReviewRequestStatus: snapshot.copilotReviewRequestStatus ?? "none",
         unresolvedThreadCount: snapshot.unresolvedThreadCount,
         rules: resolveClassifyRules(config.config),
-        copilotReviewRoundCount: await resolveDraftGateAdjustedRoundCount(options, facts, snapshot.copilotReviewRoundCount, refinementConfig.maxCopilotRounds, { env, ghCommand, runChild }),
+        copilotReviewRoundCount: snapshot.copilotReviewRoundCount,
         effectiveCap: refinementConfig.maxCopilotRounds,
       };
       const runtime = { env, ghCommand, runChild };
@@ -908,6 +879,7 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
         // composed round cap this handoff resolved — the enforcement
         // backstop must never permit rounds the interpreter already forbids.
         lightweight: options.lightweight,
+        internalOnly: internalOnlyRead,
       },
       // Thread runHandoff's already-resolved repoRoot into the review sub-call so
       // its round-cap resolves from the same config source. No-op
@@ -935,6 +907,8 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
         roundCapCleanEligible: false,
       };
     }
+    // The requester read the files that the read above could not.
+    if (reviewRequestStatus === "suppressed_internal_only") routeToInternalDirectGate();
     // A post-convergence suppression means the converged review stands for this
     // head. Below the cap the re-interpretation still reads READY_TO_REREQUEST_REVIEW,
     // so route it to the same converged/proceed disposition as the clean

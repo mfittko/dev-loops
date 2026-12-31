@@ -11,10 +11,7 @@ import { JUDGE_DISPOSITIONS, VALID_SEVERITIES, normalizeSeverity } from "@dev-lo
 import { flattenPaginatedSlurp, ghJson } from "@dev-loops/core/github/gh";
 import { listIssueComments, listRestPrReviews, prReviewsApiArgs } from "@dev-loops/core/github/pr-reads";
 import { runChild as defaultRunChild } from "../_cli-primitives.mts";
-import {
-  resolveDraftGateRoundResetMs,
-  summarizeCopilotReviews,
-} from "../_core-helpers.mts";
+import { resolveDraftGateRoundResetMs } from "../_core-helpers.mts";
 import { runGitCommand } from "../lib/git-delta.mts";
 import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { resolveAuthenticatedLogin } from "./_viewer-login.mts";
@@ -303,25 +300,18 @@ export async function fetchGateEvidenceComments({ repo, pr }: Target, { env, ghC
 }
 
 /**
- * The draft-gate-adjusted Copilot round count (AC5): the one derivation the
- * handoff and the request tool share, so both feed the same count to the
- * round-cap predicate. Reads the gate evidence once the raw count reaches the
- * cap, applies resolveDraftGateRoundResetMs, and recounts the reviews. A
- * reset only lowers the count, so an unavailable head (a failed gh read), a
- * gate-evidence read failure, or no reset returns the raw count: a null head
- * would read every clean draft_gate as off-head and must never lower it.
+ * The round reset of a draft_gate that passed again, from the gate evidence.
+ * An unavailable head or a failed evidence read is no reset (null): a null head
+ * would read every clean draft_gate as off-head.
  */
-export async function resolveDraftGateAdjustedRoundCount({ repo, pr, currentHeadSha, reviews, rawCount, effectiveCap }: Target & { currentHeadSha?: string | null; reviews?: any[] | null; rawCount: number; effectiveCap?: number | null }, runtime?: Gh) {
-  if (!Number.isInteger(rawCount) || (Number.isInteger(effectiveCap) && rawCount < (effectiveCap as number))) return rawCount;
+export async function resolveDraftGateResetMs({ repo, pr, currentHeadSha }: Target & { currentHeadSha?: string | null }, runtime?: Gh): Promise<number | null> {
   const headSha = typeof currentHeadSha === "string" ? currentHeadSha.trim() : "";
-  if (!headSha) return rawCount;
+  if (!headSha) return null;
   try {
     const gateSummary = summarizeGateReviewComments(await fetchGateEvidenceComments({ repo, pr }, runtime));
-    const draftGateResetAtMs = resolveDraftGateRoundResetMs({ draftGate: gateSummary?.draft_gate, currentHeadSha: headSha });
-    if (draftGateResetAtMs == null) return rawCount;
-    return summarizeCopilotReviews(reviews ?? [], { headSha, draftGateResetAtMs }).completedCopilotReviewRounds ?? rawCount;
+    return resolveDraftGateRoundResetMs({ draftGate: gateSummary?.draft_gate, currentHeadSha: headSha });
   } catch {
-    return rawCount;
+    return null;
   }
 }
 
