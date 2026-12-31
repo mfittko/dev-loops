@@ -480,7 +480,7 @@ export function resolveLinkedIssuesFromPr(prData) {
   return slice?.keyword === "Refs" ? dedupe([slice.issue]) : [];
 }
 
-// The digest the spec source has now: the single linked issue body when it holds a formal spec, else the PR description (its copy of the issue rows goes stale). Empty when the issue was not read or several are linked, so a pending human decision stays open.
+// The digests the spec sources have now: the single linked issue body and the PR description, each when it holds a formal spec. A round may have used either, so a pending human decision is answered only when its digest differs from both. Empty when the issue was not read or several are linked, so it stays open.
 function currentSpecDigests(prData, issueBodies) {
   const linked = resolveLinkedIssuesFromPr(prData);
   if (linked.length > 1 || linked.some((n) => !issueBodies.has(n))) return [];
@@ -491,8 +491,8 @@ function currentSpecDigests(prData, issueBodies) {
       return null;
     }
   };
-  const digest = (linked.length === 1 && digestOf(issueBodies.get(linked[0]))) || digestOf(prData?.body, { prDescription: true });
-  return digest ? [digest] : [];
+  const issueDigest = linked.length === 1 ? digestOf(issueBodies.get(linked[0])) : null;
+  return [issueDigest, digestOf(prData?.body, { prDescription: true })].filter(Boolean);
 }
 
 async function fetchIssueBody({ repo, issue }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
@@ -1574,12 +1574,16 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
     .filter((blocker) => !operatorCleared || blocker.reason === "severity_disagreement");
   const baseRefName = typeof context.prData?.baseRefName === "string" ? context.prData.baseRefName.trim() : "";
   // The poster refuses a clean post while a human decision is pending, so that list is the operator's.
-  // Null past the ceiling, and once another spec digest shows the operator answered: the route then yields to the next gate round.
+  // Null past the ceiling, and once no spec source yields the recorded digest, which shows the operator answered: the route then yields to the next gate round.
+  // With two spec sources, an edit of one text alone leaves the recorded digest in the other, so the item names how to update both.
+  const bothTexts = context.currentSpecDigests?.length === 2
+    ? `. After the operator answers, the agent writes the answer into both texts and runs gate coordination again: for Acceptance criteria and Definition of done it edits the issue and runs \`edit-pr.mjs --repo ${context.repo} --pr ${context.pr} --sync-checklists\`; for Non-goals it makes the same edit in the issue and in the description`
+    : "";
   const pendingDecision = (ledger, ledgerHead, round, openActCount) => {
     const pinned = ledger.specAuthority?.specDigest;
     const answered = Boolean(pinned) && context.currentSpecDigests?.length > 0 && !context.currentSpecDigests.includes(pinned);
     if (answered || decideCapRound({ round, cap }).reason === "round_cap_reached") return null;
-    const blockers = listOpenActItems(ledger.findings).filter((f) => f.pendingHumanDecision).map((f) => ({ kind: "human_decision", reason: "pending_human_decision", item: `[${normalizeSeverity(f.severity)}] ${String(f.summary ?? "").trim()} (${HUMAN_DECISION_RECOVERY})` }));
+    const blockers = listOpenActItems(ledger.findings).filter((f) => f.pendingHumanDecision).map((f) => ({ kind: "human_decision", reason: "pending_human_decision", item: `[${normalizeSeverity(f.severity)}] ${String(f.summary ?? "").trim()} (${HUMAN_DECISION_RECOVERY}${bothTexts})` }));
     return { headSha: ledgerHead, ...(ledgerHead !== head ? { carriedToHead: head } : {}), openActCount, blockers };
   };
   const pendingCount = allOpen.filter((f) => f.pendingHumanDecision).length;
