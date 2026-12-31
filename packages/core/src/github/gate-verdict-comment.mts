@@ -3,7 +3,7 @@
  */
 
 import { BLOCKED_BY_VALUES, GATE_REVIEW_VERDICT_SET } from "../loop/policy-constants.mts";
-import { EXECUTION_MODES, GATE_NAMES, LIFECYCLE_GATES, isLifecycleGate } from "../loop/gates.mts";
+import { EXECUTION_MODES, GATE_NAMES, LIFECYCLE_GATES, isLifecycleGate, type LifecycleGate } from "../loop/gates.mts";
 import { trimmedOrNull } from "../loop/normalize.mts";
 import { normalizeTimestamp } from "./copilot-helpers.mts";
 
@@ -154,7 +154,7 @@ interface GateCommentFields {
 }
 
 /** The fields after the parser checked that the comment names a gate and a head. */
-type IdentifiedGateFields = GateCommentFields & { gate: "draft_gate" | "pre_approval_gate"; headSha: string };
+type IdentifiedGateFields = GateCommentFields & { gate: LifecycleGate; headSha: string };
 
 function parseGateReviewCommentFields(body: unknown): IdentifiedGateFields | null {
   if (typeof body !== "string" || body.trim().length === 0) {
@@ -377,7 +377,7 @@ function newestGateCandidates<P extends IdentifiedGateFields, E extends object>(
   parseBody: (body: unknown) => P | null,
   extend: (parsed: P) => E | null
 ) {
-  const summary: Record<"draft_gate" | "pre_approval_gate", (GateCandidate & E) | null> = { draft_gate: null, pre_approval_gate: null };
+  const summary: Record<LifecycleGate, (GateCandidate & E) | null> = { draft_gate: null, pre_approval_gate: null };
   const entries = Array.isArray(comments) ? comments : [];
   for (let index = 0; index < entries.length; index += 1) {
     const comment = entries[index];

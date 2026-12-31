@@ -1468,7 +1468,7 @@ async function gatherCheckpointEvidenceRaw(options: GatherOptions, { env = proce
   // coordination path passes recordCarry; a fetch or record failure means no carry (fail closed).
   const carryComments = commentsPayload.filter(isTrustedEvidence);
   const carryUnread = new Set<string>();
-  const resolveGateMarker = async (gate: "draft_gate" | "pre_approval_gate") => {
+  const resolveGateMarker = async (gate: LifecycleGate) => {
     const filtered = normalizeGateMarkerSummary(markerSummary[gate]);
     if (filtered.visible) return { marker: filtered, fanoutMarker: filtered };
     const candidate = normalizeGateMarkerSummary(anyHeadSummary[gate]);

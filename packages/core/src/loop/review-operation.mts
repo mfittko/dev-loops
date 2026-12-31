@@ -27,7 +27,7 @@
 import { resolveReviewerRole, resolveRoleModel } from "../config/role-routing.mts";
 import { resolveGateAngleContract, resolveGateAngles } from "./gate-dispatch-policy.mts";
 import { GATE_CONFIG_KEY } from "./gate-fanin.mts";
-import { GATE_NAMES } from "./gates.mts";
+import { GATE_NAMES, type GateName } from "./gates.mts";
 
 type DevLoopConfig = Parameters<typeof resolveGateAngles>[0];
 
@@ -54,7 +54,7 @@ const OPERATION_GATE_KEY = Object.freeze({ ...GATE_CONFIG_KEY, spike: "spike" })
  * An unrecognized operation throws (arg-identity error, not a config-layer
  * concern; callers validate `--gate` before ever reaching config load).
  * @param {import("../config/config.mts").DevLoopConfig} config
- * @param {"draft_gate"|"pre_approval_gate"|"review"|"spike"} operation
+ * @param {ReviewOperation} operation
  * @returns {string[]}
  */
 export function resolveOperationAnglePool(config: DevLoopConfig | undefined, operation: string): string[] {
@@ -71,7 +71,7 @@ export function resolveOperationAnglePool(config: DevLoopConfig | undefined, ope
   return resolveGateAngleContract(config, OPERATION_GATE_KEY[operation as keyof typeof OPERATION_GATE_KEY]).pool ?? [];
 }
 
-type ReviewOperation = "draft_gate" | "pre_approval_gate" | "review" | "spike";
+type ReviewOperation = GateName | "spike";
 type ReviewHarness = "claude" | "pi" | "codex";
 
 interface OperationReviewerRoleResult {
@@ -98,7 +98,7 @@ interface OperationReviewerRoleResult {
  * none of them may reimplement membership/union/additive/disabled/spike
  * classification locally.
  * @param {{ config: import("../config/config.mts").DevLoopConfig, errors?: Array<unknown> }} loadResult - the `{ config, errors }` shape `loadDevLoopConfig` returns.
- * @param {{ operation: "draft_gate"|"pre_approval_gate"|"review"|"spike", angle: string, harness: "claude"|"pi"|"codex" }} params
+ * @param {{ operation: ReviewOperation, angle: string, harness: "claude"|"pi"|"codex" }} params
  * @returns {OperationReviewerRoleResult}
  */
 export function resolveOperationReviewerRole(loadResult: { config?: DevLoopConfig; errors?: unknown[] } | null | undefined, { operation, angle, harness }: { operation: ReviewOperation; angle: string; harness: ReviewHarness }): OperationReviewerRoleResult {

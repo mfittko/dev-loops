@@ -2,11 +2,6 @@
 // across the gate-review tooling. Imported by write-gate-context.mjs (artifact
 // gate validation) and verify-briefing-prefixes.mjs (wrong-gate scope check) so
 // the two can never drift.
-import {
-  GATE_NAMES as TABLE_GATE_NAMES,
-  GATE_VERDICTS as TABLE_GATE_VERDICTS,
-  LIFECYCLE_GATES as TABLE_LIFECYCLE_GATES,
-} from "@dev-loops/core/loop/gates";
 //
 // The vocabulary is TIERED, not flat, so "gate" implies gating. The
 // discriminator is one question: DOES IT BLOCK A LIFECYCLE TRANSITION?
@@ -25,6 +20,12 @@ import {
 //
 // The names, tiers and verdict words come from the gate table
 // (@dev-loops/core/loop/gates), so no consumer can drift from it.
+import {
+  GATE_NAMES as TABLE_GATE_NAMES,
+  GATE_VERDICTS as TABLE_GATE_VERDICTS,
+  LIFECYCLE_GATES as TABLE_LIFECYCLE_GATES,
+} from "@dev-loops/core/loop/gates";
+
 export const LIFECYCLE_GATES: string[] = [...TABLE_LIFECYCLE_GATES];
 export const REVIEW_GATE = "review";
 export const GATE_NAMES: string[] = [...TABLE_GATE_NAMES];
