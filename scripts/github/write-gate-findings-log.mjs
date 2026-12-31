@@ -1090,6 +1090,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   const priorOptions = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot };
   // The round and execution identity stamped on this ledger: the emit-plan round id and the judge execution directory (`.../<j-id>/judge-verdict.json`), `null` when absent.
   let planRoundId = null;
+  let planBodyOnlyRerun = false;
   if (hasEmitPlan) {
     let plan = {};
     try {
@@ -1098,6 +1099,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
       if (error?.code !== "ENOENT") throw parseError(`the emit plan ${emitPlanPath} could not be read/parsed: ${error instanceof Error ? error.message : String(error)}`);
     }
     planRoundId = typeof plan?.roundId === "string" && plan.roundId.length > 0 ? plan.roundId : null;
+    planBodyOnlyRerun = plan?.bodyOnlyRerun === true;
   }
   const roundIdentity = {
     roundId: planRoundId,
@@ -1414,6 +1416,8 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
     headSha: options.headSha,
     verdict: persistedVerdict,
     roundCause,
+    // GATE-EXEC-BODY-ONLY-RERUN: the emit plan's stamp; a stamped ledger with an earlier ledger of its head is no cap round.
+    ...(planBodyOnlyRerun ? { bodyOnlyRerun: true } : {}),
     loggedAt: new Date().toISOString(),
     ...(typeof prBodyDigest === "string" && /^[0-9a-f]{64}$/.test(prBodyDigest) ? { prBodySha256: prBodyDigest } : {}),
     // Record the round's real execution mode: a fanout_fanin verdict

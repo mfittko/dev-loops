@@ -5977,6 +5977,56 @@ test("resolveBodyOnlyRetire reads the gate of the PR state, the live and the ret
   }
 });
 
+// Issue 4819: a ready PR at its pre_approval_gate cap with a posted ledger of `items` that read an older PR body; `decisions` is the operator focus file (null: none).
+async function detectMixedAtCap(items, decisions) {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "body-only-mixed-"));
+  try {
+    initGitFixture(tempDir, { branch: "main" });
+    await writeFile(path.join(tempDir, ".devloops.json"), JSON.stringify({ version: 1, refinement: { maxCopilotRounds: 0 }, gates: { preApproval: { maxReviewRounds: 1 } } }));
+    const headSha = "abc1234567".repeat(4);
+    const ledger = path.join(tempDir, "tmp", "gate-findings", "owner-repo", "pr-10", `pre_approval_gate-${headSha}.json`);
+    await mkdir(path.dirname(ledger), { recursive: true });
+    await writeFile(ledger, JSON.stringify({ repo: "owner/repo", pr: 10, gate: "pre_approval_gate", headSha, verdict: "findings_present", loggedAt: "2026-11-16T00:00:00.000Z", prBodySha256: "a".repeat(64), findings: items }), "utf8");
+    // Two earlier rounds put the posted round at the ceiling (cap 1 and its two scoped rounds).
+    for (const [i, prior] of ["1", "2"].entries()) {
+      await writeFile(ledger.replace(headSha, prior.repeat(40)), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "pre_approval_gate", headSha: prior.repeat(40), verdict: "findings_present", loggedAt: `2026-11-1${i}T00:00:00.000Z`, findings: [] }), "utf8");
+    }
+    const context = path.join(tempDir, buildGateContextPath({ repo: "owner/repo", pr: 10, gate: "pre_approval_gate", headSha, tmpRoot: "tmp" }));
+    await mkdir(path.dirname(context), { recursive: true });
+    await writeFile(context, JSON.stringify({ resolvedAngles: ["pr-description"] }), "utf8");
+    const bodies = [["draft_gate", "clean"], ["pre_approval_gate", "findings_present"]].map(([gate, verdict]) => renderGateReviewCommentBody({ gate, headSha, verdict, findingsSummary: "findings", nextAction: "fix" }));
+    const env = await capFixedDetectorEnv(tempDir, { isDraft: false, headSha, draftGateBody: bodies });
+    let operatorFocusFile;
+    if (decisions) {
+      operatorFocusFile = path.join(tempDir, "focus.json");
+      await writeFile(operatorFocusFile, JSON.stringify({ items: decisions.map(([item, decision]) => ({ fingerprint: fingerprintFinding(item), decision })) }), "utf8");
+    }
+    return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10, operatorFocusFile }, buildMockRuntime(env, { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness: async () => ({ ok: true }) }));
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+}
+
+const MIXED_BODY = { ...BODY_ACT, angle: "pr-description" };
+const MIXED_CODE = { ...ACT, angle: "correctness" };
+
+for (const decision of ["defer", "reject: not a defect"]) {
+  test(`4819: at the cap an operator ${decision.split(":")[0]} of the code item returns the pre_approval_gate round at the same head`, async () => {
+    const without = await detectMixedAtCap([MIXED_BODY, MIXED_CODE], null);
+    assert.notEqual(without.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, without.reason);
+    const result = await detectMixedAtCap([MIXED_BODY, MIXED_CODE], [[MIXED_CODE, decision]]);
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, result.reason);
+  });
+}
+
+for (const [label, item] of [["high", { ...MIXED_CODE, severity: "high" }], ["fail-open", { ...MIXED_CODE, failOpen: true }]]) {
+  test(`4819: past the cap a mixed list with a ${label} item the operator closed with every other item keeps the clean post`, async () => {
+    const result = await detectMixedAtCap([MIXED_BODY, item], [[MIXED_BODY, "defer"], [item, "defer"]]);
+    assert.notEqual(result.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, result.reason);
+    assert.match(result.reason, /operator|clean/i);
+  });
+}
+
 // Issue 3667: the writer keeps the context under the tmp of the linked worktree it ran in, while the ledger is main-anchored.
 test("resolveBodyOnlyRetire reads the context from a linked worktree tmp while the ledger lives in the main tmp", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "body-only-retire-wt-"));

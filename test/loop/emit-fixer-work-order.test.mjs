@@ -1040,6 +1040,24 @@ test("ADR 0188: the round count comes from the --tmp-root the ledger writer uses
   });
 });
 
+test("4819: a fixer order for a code item that a stamped body-only rerun at the ceiling found is accepted", async () => {
+  await withFixture(async ({ root, wt, head, files, emit }) => {
+    for (const dir of [wt, root]) await writeFile(path.join(dir, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: 2 } } }));
+    const act = { ...ACT[0], severity: "medium", judgeFix: "guard the deref", judgeDisposition: "act" };
+    await writeFile(files.actList, JSON.stringify([withFp(act)]));
+    const ledgers = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`);
+    await mkdir(ledgers, { recursive: true });
+    const write = (name, headSha, extra = {}) => writeFile(path.join(ledgers, name), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha, verdict: "findings_present", findings: [], ...extra }));
+    // Three earlier heads and the superseded round at this head are the four rounds up to the ceiling.
+    for (const sha of ["d", "e", "f"]) await write(`draft_gate-${sha.repeat(40)}.json`, sha.repeat(40), { loggedAt: "2026-11-01T00:00:00.000Z" });
+    await write(`draft_gate-${head}.round-1.json`, head, { loggedAt: "2026-11-02T00:00:00.000Z" });
+    await write(`draft_gate-${head}.json`, head, { loggedAt: "2026-11-03T00:00:00.000Z", findings: [act] });
+    await assert.rejects(emit({ phase: "full" }), (e) => e.refusal === "round_cap_reached");
+    await write(`draft_gate-${head}.json`, head, { loggedAt: "2026-11-03T00:00:00.000Z", findings: [act], bodyOnlyRerun: true });
+    assert.equal((await emit({ phase: "full" })).workOrder.source, "act-list");
+  });
+});
+
 test("F1: free-form brief, payload override and summary-file substitution exit 2", () => {
   ensureOriginHead(REPO_ROOT); // the raw spawn below skips runNode, and the trust-config load runs before option parsing
   for (const flag of ["--brief", "--payload", "--summary-file"]) {

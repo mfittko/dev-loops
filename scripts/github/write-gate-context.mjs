@@ -1958,13 +1958,27 @@ export async function readClosedPriorRoundLogs(options, { repoRoot, onUnreadable
   return rounds.map((round) => (withPaths ? { log: round.log, ledgerPath: round.ledgerPath } : round.log));
 }
 
+/** The fingerprints the operator deferred or rejected in `options.operatorFocusFile`. */
+const readOperatorClosed = async (options, repoRoot) => closedFingerprints(await readOperatorFocusFile(options.operatorFocusFile ? path.resolve(repoRoot, options.operatorFocusFile) : undefined));
+
 /** Closed rounds plus the current round. Unreadable ledgers count conservatively. */
 async function completedRoundState(options, { repoRoot, includeLiveCurrentHead = false }) {
   let unreadable = 0;
   const closed = await readClosedPriorRoundLogs(options, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead, onUnreadable: () => { unreadable += 1; } });
-  // GATE-EXEC-BODY-ONLY-RERUN: a ledger written at the same head right after a body-only superseded round is that round's rerun, no cap round; the superseded round itself counts.
-  const isBodyOnlyRerunLog = (log, i) => i > 0 && String(closed[i - 1].headSha).trim().toLowerCase() === String(log.headSha).trim().toLowerCase() && bodyOnlySupersededDigest(closed[i - 1], log.prBodySha256) !== null;
-  const count = effectiveRounds(closed.filter((log, i) => !isBodyOnlyRerunLog(log, i))).length + unreadable + 1;
+  // GATE-EXEC-BODY-ONLY-RERUN: a rerun is no cap round; the superseded round itself counts. A rerun is a ledger the emitter stamped `bodyOnlyRerun` that has an earlier
+  // ledger of its head, or an unstamped ledger right after a same-head round whose open act items are all PR-body items. The count never reads the operator focus file.
+  const headOf = (log) => String(log.headSha).trim().toLowerCase();
+  const isStampedRerun = (rounds, i) => rounds[i].bodyOnlyRerun === true && rounds.slice(0, i).some((prior) => headOf(prior) === headOf(rounds[i]));
+  const isBodyOnlyRerunLog = (log, i) => isStampedRerun(closed, i) || (i > 0 && headOf(closed[i - 1]) === headOf(log) && bodyOnlySupersededDigest(closed[i - 1], log.prBodySha256) !== null);
+  // A caller that does not read live ledgers counts the current round as the `+ 1`. A stamped live ledger at this head shows that round is a rerun.
+  let current = 1;
+  if (!includeLiveCurrentHead) {
+    const rounds = await readClosedPriorRoundLogs({ ...options, roundIdentity: undefined }, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead: true, withPaths: true });
+    const head = String(options.headSha).trim().toLowerCase();
+    const live = rounds.findIndex((round) => !/\.round-\d+\.json$/.test(round.ledgerPath) && (headOf(round.log).startsWith(head) || head.startsWith(headOf(round.log))));
+    if (live !== -1 && isStampedRerun(rounds.map((round) => round.log), live)) current = 0;
+  }
+  const count = effectiveRounds(closed.filter((log, i) => !isBodyOnlyRerunLog(log, i))).length + unreadable + current;
   return { count, fromHead: closed.at(-1)?.headSha?.trim().toLowerCase() };
 }
 
@@ -2216,12 +2230,12 @@ export async function refusesPastScopedRound(options, { repoRoot, cap, round, in
  * Whether the head's latest ledger (live, or retained once the automatic retirement moved it) is a round of PR-body act items that read a PR body other than `bodySha256` (default: `options.prBody`'s digest; GATE-EXEC-BODY-ONLY-RERUN).
  * With a `config` (issue 3667) it also requires a body-reading angle in the head's gate context `resolvedAngles`, read from the writer's checkout tmp or the ledger tmp root; a missing or unreadable context, or a non-array `resolvedAngles`, gives false.
  */
-export async function isBodyOnlyRerun(options, { repoRoot, bodySha256 = prBodySha256(options.prBody), includeLiveCurrentHead = true, config = null }) {
+export async function isBodyOnlyRerun(options, { repoRoot, bodySha256 = prBodySha256(options.prBody), includeLiveCurrentHead = true, config = null, operatorClosed = new Set() }) {
   if (typeof bodySha256 !== "string") return false;
   const head = String(options.headSha).trim().toLowerCase();
   const closed = await readClosedPriorRoundLogs(options, { repoRoot, includeRetainedCurrentHead: true, includeLiveCurrentHead });
   const latest = closed.filter((log) => String(log.headSha).trim().toLowerCase().startsWith(head)).at(-1);
-  if (!latest || bodyOnlySupersededDigest(latest, bodySha256) === null) return false;
+  if (!latest || bodyOnlySupersededDigest(latest, bodySha256, operatorClosed) === null) return false;
   if (config === null) return true;
   // The emitter retires only when a unit holds a body-reading angle (issue 3667); a missing or unreadable context keeps the earlier routing.
   // shortcut: reads the context's resolvedAngles, not the pending units after carry; upgrade if carried-only rounds matter.
@@ -2248,7 +2262,7 @@ export async function resolveScopedFinalRound(options, { repoRoot, prBase, confi
   if (!(cap > 0)) return null;
   const round = await countCapRounds(options, { repoRoot, prBase, includeLiveCurrentHead: true });
   // Issue 3604: the same-head rerun after a PR-body edit of a round of PR-body act items is no cap round and has no fix to budget.
-  if (await isBodyOnlyRerun(options, { repoRoot })) return null;
+  if (await isBodyOnlyRerun(options, { repoRoot, operatorClosed: await readOperatorClosed(options, repoRoot) })) return null;
   const decision = decideCapRound({ round, cap });
   if (decision.action === "operator") {
     // GATE-EXEC-CAP-BRAKES: a granted round past the ceiling is a full round, checked before the focus-file clear.
@@ -3434,7 +3448,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
       ? buildRetireCommand({ ...retire, reason: `the ${options.gate} round at ${head} ${why}` })
       : buildLiveRoundRecovery({ ...retire, roundId: await readBoundRoundId({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: head, planRoot: findingsRoot, tmpRoot: scanRoot }) });
   };
-  const staleRoundArgs = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: scanRoot, findingsTmpRoot: findingsRoot, verdictRoots: [findingsRoot, scanRoot, resolveGateArtifactTmpRoot(repoRoot)], liveOnly: true };
+  const staleRoundArgs = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: scanRoot, findingsTmpRoot: findingsRoot, verdictRoots: [findingsRoot, scanRoot, resolveGateArtifactTmpRoot(repoRoot)], liveOnly: true, operatorClosed: await readOperatorClosed(options, repoRoot) };
   let rebuildWarning = null;
   let retiredRound = null;
   let rejudge = null;
@@ -3495,7 +3509,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     if (reviewedPrBodySha256 !== null && reviewedPrBodySha256 !== currentPrBodySha256) {
       changedSpecBodySha256 = reviewedPrBodySha256;
       const { names: liveSentinels, scanError } = await scanLiveSentinels(); // a failed scan refuses in the body-only rebuild below
-      let superseded = log?.prBodySha256 === reviewedPrBodySha256 && bodyOnlySupersededDigest(log, currentPrBodySha256) !== null;
+      let superseded = log?.prBodySha256 === reviewedPrBodySha256 && bodyOnlySupersededDigest(log, currentPrBodySha256, staleRoundArgs.operatorClosed) !== null;
       if (superseded) {
         // An earlier round can record the same digest, so loggedAt (a retained copy keeps it, unlike the file time) must be later than every sentinel of the gate at the head, finished or not.
         const loggedMs = Date.parse(log.loggedAt);
