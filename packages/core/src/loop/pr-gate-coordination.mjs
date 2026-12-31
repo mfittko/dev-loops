@@ -152,6 +152,13 @@ function ciAgentRemedy(input, ciStatus) {
   }));
 }
 
+const NO_CI_RESULT_ANSWER = "This head has no usable CI result: either no check is registered, or a check was cancelled."
+  + " Run `node <dev-loops-package-root>/scripts/github/wait-pr-checks.mjs --repo <owner/name> --pr <number> --timeout 600` once, with each `reissue` that it returns; do not use `--timeout 0`, because it reads only once."
+  + " Only a result with `settled: true` and `ciStatus: \"none\"` shows a head without a check. After any other result, handle the check that exists, and run a cancelled check again."
+  + " After `settled: true` with `ciStatus: \"none\"`, do not wait again. When the repository has a CI workflow, find out why it did not run and leave the CI settings unchanged."
+  + " When the repository has no CI workflow, report blocked and ask the operator to choose: add a CI workflow, or run without CI. Then make the chosen change in a pull request."
+  + " To run without CI, that pull request sets four keys together in `.devloops`: `gates.draft.requireCi: false`, `gates.preApproval.requireCi: false`, `validation.mode: local` and `merge.requireCi: false`.";
+
 // A wait_for_ci result keeps the remedy command, never the operator-decision fallback of a missing repo or PR.
 const waitRemedy = (remedy) => (remedy.agentRemedy ? { agentRemedy: remedy.agentRemedy } : {});
 
@@ -1212,6 +1219,12 @@ function evaluatePrGateCoordinationCore(input = {}) {
 
   const allowedNextActions = [];
   const forbiddenActions = [];
+  // A wait alone never ends on a head without a check, so the reason names the way on. An unknown merge state waits for no check.
+  const noCiResultOnRequiredHead = ciStatus === "none" && mergeable !== "UNKNOWN"
+    && (prDraft || lifecycleState === STATE.PR_DRAFT ? draftGateRequireCi : preApprovalRequireCi);
+  const withNoCiAnswer = (fields) => (noCiResultOnRequiredHead && fields.nextAction === PR_CHECKPOINT_ACTION.WAIT_FOR_CI
+    ? { ...fields, reason: `${fields.reason} ${NO_CI_RESULT_ANSWER}` }
+    : fields);
   // Every branch result shares these fields; a branch passes only what differs.
   const result = (fields) => buildResult({
     repo: input.repo ?? null,
@@ -1226,7 +1239,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
     conflictFiles,
     refinementArtifact,
     copilotReviewRoundCount,
-    ...fields,
+    ...withNoCiAnswer(fields),
   });
 
   if (prMerged || prClosed || effectiveLifecycleState === STATE.DONE) {

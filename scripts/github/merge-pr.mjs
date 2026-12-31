@@ -671,6 +671,10 @@ async function hasPassingValidationArtifact({ repo, pr, headSha, cwd }) {
 // Only absent, pending or cancelled checks are waived; a failed check and an unreadable rollup keep their refusal.
 async function resolveCiFact({ rollup, config, repo, pr, headSha, baseRefName, cwd }) {
   const ciGreen = resolveCiGreenFromRollup(rollup);
+  if (!ciGreen.green && config?.merge?.requireCi !== false && Array.isArray(rollup) && deriveLoopCiStatusFromRollup(rollup).status === "none") {
+    const reason = `${ciGreen.reason}; for a repository without a CI workflow, set merge.requireCi: false and validation.mode: local in .devloops; both count only when the base branch holds them`;
+    return { ciGreen: { ...ciGreen, reason }, waived: false };
+  }
   if (ciGreen.green || config?.merge?.requireCi !== false || !Array.isArray(rollup)
     || !["pending", "none"].includes(deriveLoopCiStatusFromRollup(rollup).status)) return { ciGreen, waived: false };
   if (await hasPassingValidationArtifact({ repo, pr, headSha, cwd })) return { ciGreen: { green: true, reason: null }, waived: true };
