@@ -71,11 +71,11 @@ for (const bucket of ["fail", "pending"]) {
     const b = router(s, bucket);
     const result = await prePrReadyGate(opts, { env: {}, repoRoot: s.dir, runChild: b.runChild });
     assert.equal(result.ok, false);
-    assert.match(result.error, /carried from an earlier head and current-head CI is not green/);
+    assert.match(result.error, /blocking CI checks/);
   });
 }
 
-test("non-carried clean verdict: restore-ready and the raw pr-ready guard do not consult CI", async () => {
+test("non-carried clean verdict: restore-ready does not consult CI, the raw pr-ready guard refuses on it", async () => {
   const s = await setup({ carried: false });
   const opts = { repo: REPO, pr: 7 };
   const a = router(s, "fail");
@@ -87,10 +87,9 @@ test("non-carried clean verdict: restore-ready and the raw pr-ready guard do not
   assert.equal(a.ciChecked(), false);
   const b = router(s, "fail");
   const guarded = await prePrReadyGate(opts, { env: {}, repoRoot: s.dir, runChild: b.runChild });
-  assert.equal(guarded.ok, true);
+  assert.equal(guarded.ok, false);
   assert.equal(guarded.currentHeadSha, s.cur);
-  assert.equal(guarded.draftGateSatisfied, true);
-  assert.equal(b.ciChecked(), false);
+  assert.match(guarded.error, /blocking CI checks/);
 });
 
 test("ordinary ready-for-review still checks CI first (unchanged)", async () => {

@@ -23,7 +23,7 @@ Operator decision 2026-12-15: the orchestrator approved slice r33 under the oper
 ## Decision
 
 1. `pr create` reports the three findings as `[create-pr] warning:` lines on stderr and creates the PR. `changelog_incomplete_before_pr` no longer exists.
-2. `ready-for-review.mjs` and `pre-pr-ready-gate.mjs` keep their comment-discipline and PR-body refusals. Each refusal now carries a `recovery` that names a runnable fix, in `ready-for-review.mjs` and in the `pre-pr-ready-gate.mjs` JSON result. The raw `gh pr ready` hook path stays fail-closed on exit 1 and does not surface the recovery. The two recovery texts live in `ready-for-review.mjs`, and the gate and `pr create` import them.
+2. `ready-for-review.mjs` and `pre-pr-ready-gate.mjs` keep their comment-discipline and PR-body refusals. Each refusal now carries a `recovery` that names a runnable fix, in `ready-for-review.mjs` and in the `pre-pr-ready-gate.mjs` JSON result. The raw `gh pr ready` hook path stays fail-closed on exit 1 and does not surface the recovery. The two recovery texts live in `scripts/github/_ready-recoveries.mts`, and the readiness list of both commands and `pr create` import them.
 3. The changelog stays fail-closed through CI (`test:docs`). The slice adds no ready-flip changelog check.
 4. The size, ADR-tripwire and policy-approval refusals at create and at the ready flip are unchanged.
 

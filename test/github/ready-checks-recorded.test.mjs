@@ -11,7 +11,8 @@ import { NO_APPROVAL_KEY_ENV, runForCode, runIdFreeEnv, trustCommentFixtures, us
 import { evidenceDigest, renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mts";
 import { computeBaseMergeCarry } from "../../scripts/github/_base-merge-carry.mts";
 import { buildFindingMarker } from "../../scripts/github/_gate-finding-surface.mts";
-import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY, runCli as readyCli } from "../../scripts/github/ready-for-review.mts";
+import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY } from "../../scripts/github/_ready-recoveries.mts";
+import { runCli as readyCli } from "../../scripts/github/ready-for-review.mts";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { runCli as prePrCli } from "../../scripts/loop/pre-pr-ready-gate.mts";
 
@@ -177,27 +178,19 @@ function fakeGitHub(w) {
 
 const REFUSALS = {
   trust: /^comment trust config: invalid:/,
-  "size-config": /^PR #7 blocked by size budget: .*config/i,
   config: /config/i,
   "pr-missing": /^Could not fetch PR #7$/,
-  "ready:no-head": /^Could not resolve head SHA$/,
-  "prepr:no-head": /^Could not resolve PR head SHA$/,
+  "no-head": /^Could not resolve head SHA$/,
   "not-draft": /^PR #7 is not in draft state$/,
   spike: /spike/,
   title: /title contains merge-blocking marker\(s\): WIP/,
   "ci-blocked": /^PR #7 has blocking CI checks$/,
   "ci-not-green": /^PR #7 CI is not green$/,
   "ci-read": /^gh pr checks failed$/,
-  "carried-ci-blocked": /verdict is carried from an earlier head and current-head CI is not green \(blocked\)/,
-  "carried-ci-none": /verdict is carried from an earlier head and current-head CI is not green \(none\)/,
-  "ready:no-evidence": /^No visible clean draft_gate evidence on /,
-  "ready:marker-missing": /^PR #7 draft_gate marker is missing or incomplete on current head /,
-  "prepr:no-evidence": /^No visible clean draft_gate checkpoint verdict found on PR #7 /,
-  "prepr:stale": /^PR #7 draft_gate evidence exists but does not match current head /,
-  "ready:threads-unread": /^PR #7 could not read review-thread state/,
-  "ready:threads-open": /^PR #7 has 1 unresolved gate-authored review thread\(s\): 1 open nit/,
-  "prepr:threads-unread": /verdict is clean for head \w+ but could not read review-thread state/,
-  "prepr:threads-open": /verdict is clean for head \w+ but 1 unresolved gate-authored review thread\(s\) remain: 1 open nit/,
+  "no-evidence": /^No visible clean draft_gate checkpoint verdict found on PR #7 /,
+  stale: /^PR #7 draft_gate evidence exists but does not match current head /,
+  "threads-unread": /^PR #7 could not read review-thread state/,
+  "threads-open": /^PR #7 has 1 unresolved gate-authored review thread\(s\): 1 open nit/,
   "no-base": /^Could not resolve PR #7 base branch$/,
   size: /^PR #7 blocked by size budget: too big$/,
   "size-read": /^size unreadable$/,
@@ -222,10 +215,10 @@ function recoveryName(recovery) {
   return recovery;
 }
 
-function cell(command, code, text) {
+function cell(code, text) {
   const { ok, error, recovery, repo: _repo, pr: _pr, currentHeadSha: _sha, headSha: _head, ...extra } = JSON.parse(text);
   assert.equal(ok, code === 0);
-  const name = error === undefined ? "ok" : Object.entries(REFUSALS).find(([key, pattern]) => (!key.includes(":") || key.startsWith(`${command}:`)) && pattern.test(error))?.[0] ?? error;
+  const name = error === undefined ? "ok" : Object.entries(REFUSALS).find(([, pattern]) => pattern.test(error))?.[0] ?? error;
   const fields = [];
   if ("draftGateSatisfied" in extra) fields.push(`gate=${extra.draftGateSatisfied}/${extra.unresolvedGateThreadCount}`);
   for (const key of Object.keys(extra)) {
@@ -256,7 +249,7 @@ async function run(command, faults) {
     ...(w.verify ? { verifyPolicyChangeApproval: w.verify } : {}),
     coordinationSnapshotRoot: path.join(root, "snapshots"),
   });
-  return [cell(command, code, stdout || stderr), writes];
+  return [cell(code, stdout || stderr), writes];
 }
 
 // --- the table --------------------------------------------------------------
@@ -270,43 +263,43 @@ const ADR = "+gate=true/0,size:pass,adrTripwire";
 const ROWS = [
   [[], READY_OK, PREPR_OK],
   [["trust"], "3 trust +state", "3 trust +state"],
-  [["config"], "1 config +code,configError", "1 size-config +gate=true/0,size:block"],
+  [["config"], "1 config +code,configError", "1 config +code,configError,hint"], // today: prepr `1 size-config +gate=true/0,size:block`
   [["prRead"], "1 gh-read", "1 gh-read +hint"],
   [["prNull"], "1 pr-missing", "1 pr-missing +hint"],
-  [["noHead"], "1 ready:no-head", "1 prepr:no-head +hint"],
-  [["notDraft"], "1 not-draft", PREPR_OK],
-  [["spike"], "1 spike", PREPR_OK],
-  [["wip"], "1 title", PREPR_OK],
-  [["ciFail"], "1 ci-blocked", PREPR_OK],
-  [["ciPending"], "1 ci-blocked", PREPR_OK],
-  [["ciNone"], "1 ci-not-green", PREPR_OK],
+  [["noHead"], "1 no-head", "1 no-head +hint"], // today: prepr said "Could not resolve PR head SHA"
+  [["notDraft"], "1 not-draft", "1 not-draft"], // today: prepr `0 ok`
+  [["spike"], "1 spike", "1 spike"], // today: prepr `0 ok`
+  [["wip"], "1 title", "1 title"], // today: prepr `0 ok`
+  [["ciFail"], "1 ci-blocked", "1 ci-blocked"], // today: prepr `0 ok`
+  [["ciPending"], "1 ci-blocked", "1 ci-blocked"], // today: prepr `0 ok`
+  [["ciNone"], "1 ci-not-green", "1 ci-not-green"], // today: prepr `0 ok`
   [["ciEmptyList"], READY_OK, PREPR_OK],
-  [["ciUnread"], "1 ci-read", PREPR_OK],
+  [["ciUnread"], "1 ci-read", "1 ci-read +hint"], // today: prepr `0 ok`
   [["carried"], READY_OK, PREPR_OK],
-  [["carried", "ciFail"], "1 ci-blocked", `1 carried-ci-blocked ${UNSATISFIED}`],
-  [["carried", "ciNone"], "1 ci-not-green", `1 carried-ci-none ${UNSATISFIED}`],
+  [["carried", "ciFail"], "1 ci-blocked", "1 ci-blocked"], // today: prepr `1 carried-ci-blocked +gate=false/0`
+  [["carried", "ciNone"], "1 ci-not-green", "1 ci-not-green"], // today: prepr `1 carried-ci-none +gate=false/0`
   [["carried", "ciUnread"], "1 ci-read", "1 ci-read +hint"],
-  // gates.draft.requireCi: false. pre-pr-ready-gate does not read it on a carried verdict.
+  // gates.draft.requireCi: false holds for a carried verdict too.
   [["noCiRequired", "ciFail"], READY_OK, PREPR_OK],
-  [["carriedNoCiRequired", "ciFail"], READY_OK, `1 carried-ci-blocked ${UNSATISFIED}`],
-  [["carriedNoCiRequired", "ciNone"], READY_OK, `1 carried-ci-none ${UNSATISFIED}`],
-  [["noVerdict"], "1 ready:no-evidence", `1 prepr:no-evidence ${UNSATISFIED}`],
-  [["staleVerdict"], "1 ready:marker-missing", `1 prepr:stale ${UNSATISFIED}`],
+  [["carriedNoCiRequired", "ciFail"], READY_OK, PREPR_OK], // today: prepr `1 carried-ci-blocked +gate=false/0`
+  [["carriedNoCiRequired", "ciNone"], READY_OK, PREPR_OK], // today: prepr `1 carried-ci-none +gate=false/0`
+  [["noVerdict"], "1 no-evidence", `1 no-evidence ${UNSATISFIED}`], // today: ready said "No visible clean draft_gate evidence on <sha>"
+  [["staleVerdict"], "1 stale", `1 stale ${UNSATISFIED}`], // today: ready said "draft_gate marker is missing or incomplete on current head <sha>"
   [["commentsUnread"], "1 gh-read", "1 gh-read +hint"],
   [["reviewsUnread"], READY_OK, PREPR_OK],
-  [["threadOpen"], "1 ready:threads-open", "1 prepr:threads-open +gate=false/1"],
-  [["threadsUnread"], "1 ready:threads-unread", "1 prepr:threads-unread +gate=false/-1"],
-  [["loginUnread"], "1 ready:threads-unread", "1 prepr:threads-unread +gate=false/-1"],
+  [["threadOpen"], "1 threads-open", "1 threads-open +gate=false/1"], // today: prepr said "verdict is clean for head <sha> but ..."
+  [["threadsUnread"], "1 threads-unread", "1 threads-unread +gate=false/-1"], // today: as threadOpen
+  [["loginUnread"], "1 threads-unread", "1 threads-unread +gate=false/-1"], // today: as threadOpen
   [["noBase"], "1 no-base", "1 no-base +hint"],
   [["sizeBlock"], "1 size", "1 size +gate=true/0,size:block"],
   [["sizeEscalate"], "0 ok +gate=true/0,action,size:escalate,adrTripwire,body:null", "0 ok +gate=true/0,size:escalate,adrTripwire,body:null"],
   [["sizeUnread"], "1 size-read", "1 size-read +hint"],
-  [["adrBlock"], "1 adr >adr", `1 adr ${ADR}`],
+  [["adrBlock"], "1 adr >adr", `1 adr >adr ${ADR}`], // today: prepr had no recovery
   [["adrUnread"], "1 adr-read", "1 adr-read +hint"],
   [["policy"], "1 policy", `1 policy ${ADR},policyApproval`],
   [["ownerUnread"], "1 gh-read", "1 gh-read +hint"],
   [["approvalReviewsUnread"], "1 gh-read", "1 gh-read +hint"],
-  [["codexHandoff"], "1 policy-handoff >handoff +approvalHandoff", `1 policy-handoff ${ADR},policyApproval`],
+  [["codexHandoff"], "1 policy-handoff >handoff +approvalHandoff", `1 policy-handoff >handoff ${ADR},policyApproval,approvalHandoff`], // today: prepr had no handoff and no recovery
   [["comment"], "1 comment >comment", `1 comment >comment ${ADR},commentDiscipline`],
   [["commentUnread"], "1 comment-read", "1 comment-read +hint"],
   [["body"], "1 body-closes >body", `1 body-closes >body ${ADR},body:false`],
@@ -314,18 +307,18 @@ const ROWS = [
   [["bodyGood"], "0 ok +gate=true/0,action,size:pass,adrTripwire,body:true", "0 ok +gate=true/0,size:pass,adrTripwire,body:true"],
   // Two and three failing checks.
   [["config", "trust"], "3 trust +state", "3 trust +state"],
-  [["config", "prRead"], "1 config +code,configError", "1 gh-read +hint"],
-  [["notDraft", "spike", "wip"], "1 not-draft", PREPR_OK],
-  [["spike", "wip"], "1 spike", PREPR_OK],
-  [["wip", "ciFail", "noVerdict"], "1 title", `1 prepr:no-evidence ${UNSATISFIED}`],
-  [["ciFail", "noVerdict"], "1 ci-blocked", `1 prepr:no-evidence ${UNSATISFIED}`],
-  [["ciFail", "commentsUnread"], "1 ci-blocked", "1 gh-read +hint"],
-  [["carried", "ciFail", "threadOpen"], "1 ci-blocked", "1 prepr:threads-open +gate=false/1"],
-  [["staleVerdict", "threadOpen"], "1 ready:marker-missing", "1 prepr:stale +gate=false/1"],
-  [["threadOpen", "noBase", "sizeBlock"], "1 ready:threads-open", "1 prepr:threads-open +gate=false/1"],
+  [["config", "prRead"], "1 config +code,configError", "1 config +code,configError,hint"], // today: prepr `1 gh-read +hint`
+  [["notDraft", "spike", "wip"], "1 not-draft", "1 not-draft"], // today: prepr `0 ok`
+  [["spike", "wip"], "1 spike", "1 spike"], // today: prepr `0 ok`
+  [["wip", "ciFail", "noVerdict"], "1 title", "1 title"], // today: prepr `1 no-evidence +gate=false/0`
+  [["ciFail", "noVerdict"], "1 ci-blocked", "1 ci-blocked"], // today: prepr `1 no-evidence +gate=false/0`
+  [["ciFail", "commentsUnread"], "1 ci-blocked", "1 ci-blocked"], // today: prepr `1 gh-read +hint`
+  [["carried", "ciFail", "threadOpen"], "1 ci-blocked", "1 ci-blocked"], // today: prepr `1 threads-open +gate=false/1`
+  [["staleVerdict", "threadOpen"], "1 stale", "1 stale +gate=false/1"], // today: ready text as staleVerdict
+  [["threadOpen", "noBase", "sizeBlock"], "1 threads-open", "1 threads-open +gate=false/1"], // today: prepr text as threadOpen
   [["noBase", "sizeBlock"], "1 no-base", "1 no-base +hint"],
   [["sizeBlock", "adrBlock", "comment"], "1 size", "1 size +gate=true/0,size:block"],
-  [["adrBlock", "comment", "body"], "1 adr >adr", `1 adr ${ADR}`],
+  [["adrBlock", "comment", "body"], "1 adr >adr", `1 adr >adr ${ADR}`], // today: prepr had no recovery
   [["policy", "comment", "body"], "1 policy", `1 policy ${ADR},policyApproval`],
   [["comment", "body"], "1 comment >comment", `1 comment >comment ${ADR},commentDiscipline`],
 ];
@@ -344,7 +337,7 @@ test("recorded: a refused ready write is the one write of the run", async () => 
 test("recorded: a second call after the repair succeeds", async () => {
   const faults = ["ciFail", "threadOpen", "comment"];
   assert.deepEqual(await run("ready", faults), ["1 ci-blocked", []]);
-  assert.deepEqual(await run("prepr", faults), ["1 prepr:threads-open +gate=false/1", []]);
+  assert.deepEqual(await run("prepr", faults), ["1 ci-blocked", []]); // today: prepr `1 threads-open +gate=false/1`
   assert.deepEqual(await run("ready", []), [READY_OK, ["ready"]]);
   assert.deepEqual(await run("prepr", []), [PREPR_OK, []]);
 });

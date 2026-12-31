@@ -214,7 +214,7 @@ flowchart TD
 
 Type: `sequenceDiagram`
 
-Shows the one Bash rule whose verdict depends on GitHub state. For `gh pr ready <n>`, the hook runs `scripts/loop/pre-pr-ready-gate.mjs` through the `.claude/bin/dev-loops-run` launcher. Only a clean draft\_gate verdict lets the call through. The insight: a launcher startup failure, or exit 3 (trust config refused), becomes `gateError`. That error is surfaced in the deny reason, so a missing toolchain cannot pass as "no evidence" and the call still fails closed. A raw `gh pr merge` is denied even when its evidence passes. Derived from `.claude/hooks/pre-tool-use-bash-gate.mjs`, `.claude/hooks/_bash-gate-decisions.mjs` and `.claude/bin/dev-loops-run`.
+Shows the one Bash rule whose verdict depends on GitHub state. For `gh pr ready <n>`, the hook runs `scripts/loop/pre-pr-ready-gate.mjs` through the `.claude/bin/dev-loops-run` launcher. That command runs the same readiness checks as `ready-for-review.mjs` (`scripts/github/_ready-checks.mts`), and only a PR that passes all of them gets through. The insight: a launcher startup failure, or exit 3 (trust config refused), becomes `gateError`. That error is surfaced in the deny reason, so a missing toolchain cannot pass as "no evidence" and the call still fails closed. A raw `gh pr merge` is denied even when its evidence passes. Derived from `.claude/hooks/pre-tool-use-bash-gate.mjs`, `.claude/hooks/_bash-gate-decisions.mjs` and `.claude/bin/dev-loops-run`.
 
 ```mermaid
 sequenceDiagram
@@ -226,12 +226,12 @@ sequenceDiagram
   A->>H: gh pr ready 42
   H->>L: pre-pr-ready-gate --repo slug --pr 42
   L->>P: spawn in resolved toolchain
-  alt clean draft_gate verdict
+  alt every readiness check passes
     P-->>H: exit 0
     H->>D: readyGate passed true
     D-->>H: null
     H-->>A: allow
-  else no clean verdict
+  else a check refuses
     P-->>H: nonzero exit, no startup error
     H->>D: readyGate passed false
     D-->>H: GATE-COMMENT-DRAFT-REQUIREMENTS

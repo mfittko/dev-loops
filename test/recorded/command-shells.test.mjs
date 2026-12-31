@@ -149,6 +149,13 @@ const DIFFERENCES = {
       "the file list of the PR. Absent scoping bypasses\n                     onlyIfChanged actions (they run unscoped) with a warning.\n                     The repository is GH_REPO, else the origin remote. In a\n                     fork checkout, set GH_REPO to the base repository.\n",
     ),
   },
+  // The help text changed on the base after the record: the raw guard runs the complete readiness list.
+  "scripts/loop/pre-pr-ready-gate.mjs --help": {
+    stdout: JSON.parse(text).commands["scripts/loop/pre-pr-ready-gate.mjs"]["--help"].stdout
+      .replace("transition). Blocks\nunless", "transition). Runs the\nreadiness checks of ready-for-review.mjs in its order, so it also refuses a PR\nthat is not a draft, has a spike or title marker or (unless\ngates.draft.requireCi is false) has CI that is not green. Blocks\nunless")
+      .replace("Draft gate evidence exists and the size budget does not block", "Every readiness check passes")
+      .replace("Draft gate evidence missing/insufficient, or the size budget blocks", "A readiness check refuses, or a read failed"),
+  },
   // The record holds a `usage` field of the error line that the command does not print.
   ...Object.fromEntries(["submit", "status", "promote"].map((sub) => [`scripts/loop/steer-loop.mjs ${sub} --help`, {
     stdout: JSON.parse(text).commands["scripts/loop/steer-loop.mjs"][`${sub} --help`].stdout.replace('"error": "...", "usage": "..."', '"error": "...", "recovery"?: "...", "hint"?: "..."'),
