@@ -166,7 +166,7 @@ test("decideBashGate denies git stash behind env-assignment/wrapper/path/git-opt
 test("decideBashGate denies ungated gh pr ready in the target repo", () => {
   const d = decideBashGate({ command: "gh pr ready 17", repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET, gatePassed: false });
   assert.equal(d.decision, "deny");
-  assert.match(d.reason, /no visible clean draft_gate/);
+  assert.match(d.reason, /readiness checks did not pass/);
   assert.match(d.reason, /#17/);
 });
 
@@ -1479,7 +1479,7 @@ test("decideBashGate denies a raw gh pr merge in a non-mfittko managed repo (RAW
 test("decideBashGate denies gh pr ready without gate evidence in a non-mfittko managed repo", () => {
   const d = decideBashGate({ command: "gh pr ready 5", ...CONSUMER_CTX, gatePassed: false });
   assert.equal(d.decision, "deny");
-  assert.match(d.reason, /no visible clean draft_gate/);
+  assert.match(d.reason, /readiness checks did not pass/);
 });
 
 test("decideBashGate refuses gh pr merge under humanMergeOnly in a non-mfittko managed repo (STOP-HUMAN-MERGE-001)", () => {

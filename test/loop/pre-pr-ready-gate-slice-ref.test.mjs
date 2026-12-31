@@ -15,7 +15,7 @@ async function runGate(body) {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "pre-pr-refs-slice-"));
   onTestFinished(() => rm(tmpDir, { recursive: true, force: true }));
   const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tmpDir);
-  const { runChild } = makeGhMock(trustGhEntries([
+  const { runChild: mock } = makeGhMock(trustGhEntries([
     { stdout: JSON.stringify({ data: { repository: { pullRequest: {
       id: "PR_123", isDraft: true, headRefOid: headSha, baseRefName: baseBranch, state: "OPEN",
       body, closingIssuesReferences: { nodes: [] },
@@ -28,6 +28,9 @@ async function runGate(body) {
     { assertArgs: ["api", "user"], stdout: `${JSON.stringify({ login: "pi-local-run" })}\n` },
     { assertArgs: ["api", "graphql"], assertArgContains: ["reviewThreads"], stdout: `${JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } } })}\n` },
   ]), { repeatLastOnOverflow: true });
+  const runChild = async (command, args, ...rest) => (args[0] === "pr" && args[1] === "checks"
+    ? { code: 0, stdout: "[]", stderr: "" }
+    : mock(command, args, ...rest));
   return prePrReadyGate({ repo: "owner/repo", pr: 42 }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot: tmpDir, runChild });
 }
 

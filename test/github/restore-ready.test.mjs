@@ -231,7 +231,7 @@ test("refuses on legacy-only (abbreviated-head) evidence, and never calls gh pr 
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: tempDir });
 
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /draft_gate marker/i);
+    assert.match(result.stderr, /draft_gate evidence exists but does not match current head/i);
 
     const calls = await readGhCalls(tempDir);
     assert.ok(!calls.some((c) => c[0] === "pr" && c[1] === "ready"), "gh pr ready must not be called");

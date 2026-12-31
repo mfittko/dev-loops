@@ -27,6 +27,7 @@ const RELAX_TABLE = [
   ["scripts/loop/build-handoff-envelope.mjs", ["--input", "in.json"]],
   ["scripts/loop/outer-loop.mjs", ["--repo", "o/r", "--pr", "1", "--copilot-input", "in.json"]],
   ["scripts/github/ready-for-review.mjs",["--repo", "o/r", "--pr", "1"]],
+  ["scripts/loop/pre-pr-ready-gate.mjs", ["--repo", "o/r", "--pr", "1"]],
 ];
 
 let fixture;
