@@ -519,3 +519,15 @@ export const reorderSubIssue = (client: GitHubClient, target: SubIssue & ({ afte
       const placed = "afterId" in target ? ids[at - 1] === target.afterId : ids[at + 1] === target.beforeId;
       return at >= 0 && placed ? done : undefined;
     });
+
+// ── gists ──────────────────────────────────────────────────────────────
+
+/** A secret gist with one file. */
+export const createGist = (client: GitHubClient, { description, filename, content }: { description: string; filename: string; content: string }) =>
+  post(client, "POST /gists", { description, public: false, files: { [filename]: { content } } }, (data) => {
+    if (!data?.id || !/^https?:\/\//u.test(data.html_url)) throw unusable("GitHub did not return a gist URL.");
+    return { id: data.id as string, url: data.html_url as string };
+  });
+
+export const deleteGist = (client: GitHubClient, { gistId }: { gistId: string }) =>
+  post(client, "DELETE /gists/{gist_id}", { gist_id: gistId }, () => done);

@@ -17,7 +17,21 @@ import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mts"
 import {
   convertPullRequestToDraft as sendDraft, createPendingReview, editPullRequest as sendEdit, markPullRequestReady as sendReady, mergePullRequest as sendMerge, replyToReviewComment,
   rerunWorkflowRun as sendRerun, removeReviewers as sendRemoval, requestReviewers as sendRequest, resolveReviewThread, setPullRequestState, unresolveReviewThread, unwrapWrite,
+  createGist as sendGist, deleteGist as sendGistRemoval,
 } from "./write-transport.mts";
+
+/** A secret gist with one file. */
+export async function createGist(gist: { description: string; filename: string; content: string }, { env = process.env, runChild = defaultRunChild, client, signal }: WriteRuntime = {}) {
+  assertGithubWriteStubbedInTestMode(runChild, "gist create", { env });
+  return unwrapWrite(await sendGist(client ?? await createGitHubClient({ env, signal }), gist),
+    "Gist create failed", "Read your gists before a retry: the gist may exist.");
+}
+
+export async function deleteGist({ gistId }: { gistId: string }, { env = process.env, runChild = defaultRunChild, client, signal }: WriteRuntime = {}) {
+  assertGithubWriteStubbedInTestMode(runChild, "gist delete", { env });
+  unwrapWrite(await sendGistRemoval(client ?? await createGitHubClient({ env, signal }), { gistId }),
+    "Gist delete failed", `Read gist ${gistId} before a retry: the delete may have landed.`);
+}
 
 type ReviewerWrite = { repo: string; pr: number | string; reviewers: string[] };
 

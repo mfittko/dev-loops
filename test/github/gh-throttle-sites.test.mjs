@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, test } from "bun:test";
 
 import { resetThrottleCache, ghExecFileSync } from "@dev-loops/core/github/gh-throttle";
 import { runChild } from "../../scripts/_cli-primitives.mts";
-import { unresolveReviewThread } from "../../scripts/github/unresolve-review-thread.mts";
+import { ghAsync } from "@dev-loops/core/github/gh-call-log";
 
 // Each direct `gh` call site class must take a slot: the shared next-slot file appears under the repo root.
 let root;
@@ -48,7 +48,7 @@ describe("direct gh call sites take a throttle slot", () => {
   });
 
   test("async execFile site", async () => {
-    await unresolveReviewThread({ repo: "o/r", pr: 1, threadId: "T" }).catch(() => {});
+    await ghAsync(["api", "x"], { env: process.env });
     assert.ok(existsSync(slotFile()));
   });
 

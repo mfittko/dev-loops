@@ -80,3 +80,22 @@ export async function listIssuePullLinksBatch(client: GitHubClient, { owner, rep
     return Object.fromEntries(Object.entries(repository).filter(([alias]) => !unanswered.has(alias)));
   }
 }
+
+const REVIEW_THREAD_QUERY = `query ReviewThread($id: ID!) { node(id: $id) { ... on PullRequestReviewThread {
+  id isResolved
+  pullRequest { number state repository { nameWithOwner } }
+  comments(first: 1) { nodes { author { login } pullRequestReview { body } } }
+} } }`;
+
+/** One review thread by its node id, with its first comment, or null when no such node exists. */
+export async function getReviewThread(client: GitHubClient, { threadId }: { threadId: string }): Promise<any> {
+  try {
+    const data: any = await client.graphql(REVIEW_THREAD_QUERY, { id: threadId });
+    // An answer without the field is not "no such thread".
+    if (data?.node === undefined) throw new Error(`GitHub answered no node field for thread ${threadId}.`);
+    return data.node;
+  } catch (error: any) {
+    if (error.name === "GraphqlResponseError" && error.errors.every((entry: any) => entry.type === "NOT_FOUND")) return null;
+    throw error;
+  }
+}

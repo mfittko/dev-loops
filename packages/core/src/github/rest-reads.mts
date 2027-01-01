@@ -6,5 +6,5 @@ export {
   getPullRequest, getPullRequestGateFacts, getReviewComment,
   listOpenMilestoneIssues, listPullRequestReviewsPage, listReviewCommentsPage,
   getPullRequestHeadSha, listCommitPullRequests, searchPullRequests,
-  apiRoot, assertProxyUsable, githubHost,
+  apiRoot, assertProxyUsable, githubHost, getReview, listReviewComments,
 } from "@dev-loops/gh-wire";

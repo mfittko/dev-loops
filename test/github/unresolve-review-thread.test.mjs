@@ -6,74 +6,83 @@ import { FAKE_GITHUB_ENV, fakeGitHubFetch } from "../_github-fake.mjs";
 
 const target = { repo: "owner/repo", pr: 7, threadId: "T1" };
 
-/** The thread read goes through `run`; the mutation goes to a fake GitHub, which records it. */
-async function fakeRun({ isResolved = true, state = "OPEN", number = 7, nameWithOwner = "owner/repo", login = "copilot-pull-request-reviewer", reviewBody = "", answer = { id: "T1", isResolved: false } } = {}) {
-  const run = async () => JSON.stringify({ data: { node: {
+/** The thread read and the mutation go to a fake GitHub; `writes` holds the mutations. */
+async function fakeRun({ isResolved = true, state = "OPEN", number = 7, nameWithOwner = "owner/repo", login = "copilot-pull-request-reviewer", reviewBody = "", answer = { id: "T1", isResolved: false }, read } = {}) {
+  const writes = [];
+  const node = {
     id: "T1", isResolved,
     pullRequest: { number, state, repository: { nameWithOwner } },
     comments: { nodes: [{ author: { login }, pullRequestReview: { body: reviewBody } }] },
-  } } });
-  const { fetch, requests } = fakeGitHubFetch({
-    "POST /graphql": (_url, { query }) => ({ data: query.includes("unresolveReviewThread") ? { unresolveReviewThread: { thread: answer } } : { node: { id: "T1", isResolved: true } } }),
+  };
+  const { fetch } = fakeGitHubFetch({
+    "POST /graphql": (_url, { query }) => {
+      if (query.startsWith("query ReviewThread(")) return read ?? { data: { node } };
+      if (!query.includes("unresolveReviewThread")) return { data: { node: { id: "T1", isResolved: true } } };
+      writes.push(query);
+      return { data: { unresolveReviewThread: { thread: answer } } };
+    },
   });
   const runtime = { env: FAKE_GITHUB_ENV, client: await createGitHubClient({ env: FAKE_GITHUB_ENV, fetch }) };
-  return { run, runtime, requests };
+  return { runtime, writes };
 }
 
+const refusedRead = (type, message) => ({ data: { node: null }, errors: [{ type, path: ["node"], message }] });
+
 test("unresolves a resolved Copilot thread and reports the new state", async () => {
-  const { run, runtime, requests } = await fakeRun();
-  assert.deepEqual(await unresolveReviewThread(target, { run, runtime }), { ok: true, threadId: "T1", isResolved: false });
-  assert.equal(requests.length, 1);
+  const { runtime, writes } = await fakeRun();
+  assert.deepEqual(await unresolveReviewThread(target, { runtime }), { ok: true, threadId: "T1", isResolved: false });
+  assert.equal(writes.length, 1);
 });
 
 test("a mutation response that leaves the thread resolved or null is refused", async () => {
   for (const answer of [{ id: "T1", isResolved: true }, null]) {
-    const { run, runtime } = await fakeRun({ answer });
-    await assert.rejects(unresolveReviewThread(target, { run, runtime }), /did not unresolve/);
+    const { runtime } = await fakeRun({ answer });
+    await assert.rejects(unresolveReviewThread(target, { runtime }), /did not unresolve/);
   }
 });
 
-test("a null node maps to thread_not_on_pr", async () => {
-  const run = async () => JSON.stringify({ data: { node: null } });
-  await assert.rejects(unresolveReviewThread(target, { run }), (e) => e.reason === "thread_not_on_pr");
+test("a null node and an unknown node id map to thread_not_on_pr", async () => {
+  for (const read of [{ data: { node: null } }, refusedRead("NOT_FOUND", "Could not resolve to a node with the global id of 'T1'")]) {
+    const { runtime, writes } = await fakeRun({ read });
+    await assert.rejects(unresolveReviewThread(target, { runtime }), (e) => e.reason === "thread_not_on_pr");
+    assert.deepEqual(writes, []);
+  }
 });
 
-test("a gh 'Could not resolve to a node' failure maps to thread_not_on_pr", async () => {
-  const run = async () => { throw Object.assign(new Error("exit 1"), { stderr: "Could not resolve to a node with the global id of 'T1'" }); };
-  await assert.rejects(unresolveReviewThread(target, { run }), (e) => e.reason === "thread_not_on_pr");
-});
-
-test("a CLOSED PR is refused with pr_closed_or_merged", async () => {
-  const { run } = await fakeRun({ state: "CLOSED" });
-  await assert.rejects(unresolveReviewThread(target, { run }), (e) => e.reason === "pr_closed_or_merged");
-});
-
-test("malformed gh JSON names the thread id", async () => {
-  await assert.rejects(unresolveReviewThread(target, { run: async () => "not json" }), /Malformed gh JSON for thread T1/);
+test("a refused permission and an answer without the node field stay errors and never mutate", async () => {
+  for (const [read, message] of [
+    [refusedRead("FORBIDDEN", "Resource not accessible by integration"), /Resource not accessible/],
+    [{ data: {} }, /no node field for thread T1/],
+  ]) {
+    const { runtime, writes } = await fakeRun({ read });
+    await assert.rejects(unresolveReviewThread(target, { runtime }), (e) => e.reason === undefined && message.test(e.message));
+    assert.deepEqual(writes, []);
+  }
 });
 
 test("unresolves a gate-review thread", async () => {
-  const { run, runtime } = await fakeRun({ login: "mfittko", reviewBody: "<!-- dev-loops:gate-findings-review -->\nfindings" });
-  assert.equal((await unresolveReviewThread(target, { run, runtime })).isResolved, false);
+  const { runtime } = await fakeRun({ login: "mfittko", reviewBody: "<!-- dev-loops:gate-findings-review -->\nfindings" });
+  assert.equal((await unresolveReviewThread(target, { runtime })).isResolved, false);
 });
 
 for (const [name, opts, reason, remedy] of [
   ["an unresolved thread", { isResolved: false }, "thread_not_resolved", /fixer/],
   ["a thread on another PR", { number: 8 }, "thread_not_on_pr", /capture-threads/],
   ["a thread on another repository with the same PR number", { nameWithOwner: "other/repo" }, "thread_not_on_pr", /capture-threads/],
-  ["a closed PR", { state: "MERGED" }, "pr_closed_or_merged", /follow-up issue/],
+  ["a closed PR", { state: "CLOSED" }, "pr_closed_or_merged", /follow-up issue/],
+  ["a merged PR", { state: "MERGED" }, "pr_closed_or_merged", /follow-up issue/],
   ["a human-authored thread", { login: "someone" }, "thread_author_not_reviewer", /operator/],
 ]) {
   test(`refuses ${name} with ${reason} and never mutates`, async () => {
-    const { run, runtime, requests } = await fakeRun(opts);
-    await assert.rejects(unresolveReviewThread(target, { run, runtime }), (e) => e.reason === reason && remedy.test(e.message));
-    assert.deepEqual(requests, []);
+    const { runtime, writes } = await fakeRun(opts);
+    await assert.rejects(unresolveReviewThread(target, { runtime }), (e) => e.reason === reason && remedy.test(e.message));
+    assert.deepEqual(writes, []);
   });
 }
 
 test("a nameWithOwner that differs only in case is accepted", async () => {
-  const { run, runtime } = await fakeRun({ nameWithOwner: "Owner/Repo" });
-  assert.equal((await unresolveReviewThread(target, { run, runtime })).ok, true);
+  const { runtime } = await fakeRun({ nameWithOwner: "Owner/Repo" });
+  assert.equal((await unresolveReviewThread(target, { runtime })).ok, true);
 });
 
 test("parseCliArgs trims a padded --repo and --thread-id", () => {
