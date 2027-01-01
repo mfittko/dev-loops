@@ -3,49 +3,24 @@ import { mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import {
-  applyJudgeDispositions,
-  isFixerActItem,
-  isOpenActItem,
-  assertNoProjectedForbiddenDefer,
-  normalizeSeverity,
-  validateJudgeVerdict,
-} from "@dev-loops/core/loop/gate-fanin";
-import {
-  assertCleanImpliesNoBlockingAct,
-  clusterFindings,
-  clustersFromStampedIds,
-  dedupeActListByCluster,
-  projectClusterDisposition,
-} from "@dev-loops/core/loop/finding-cluster";
+import { isFixerActItem, normalizeSeverity } from "@dev-loops/core/loop/gate-fanin";
+import { assertCleanImpliesNoBlockingAct, dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
 import { ConfigLoadFailedError, configLoadFailure, loadDevLoopConfig, resolveGateConfig, resolveTrackerProvider } from "@dev-loops/core/config";
-import {
-  HUMAN_DECISION_RECOVERY,
-  SPEC_AUTHORITY_OUTCOMES,
-  buildRevisionIdentity,
-  markPendingHumanDecisions,
-  rejectFindingConflicts,
-  resolveAffectedCriteria,
-  resolveCriterionInvalidation,
-  specCriterionIds,
-  PR_SCOPE_SPEC_KIND,
-  stampSpecAuthorityIdentity,
-  validateSpecAuthorityVerdict,
-} from "@dev-loops/core/loop/spec-authority";
+import { HUMAN_DECISION_RECOVERY, stampSpecAuthorityIdentity } from "@dev-loops/core/loop/spec-authority";
 import { commentDeferredFindings } from "../github/_review-writes.mts";
 import { fingerprintFinding } from "../github/_gate-finding-text.mts";
 import { resolveDraftRoundCap } from "../github/_gate-round-cap.mts";
 import { gatePolicyKey } from "@dev-loops/core/loop/gates";
 import { GATE_NAMES } from "../github/_gate-names.mts";
 import { buildGateEmitPlanPath, buildHumanDecisionPath } from "../github/_gate-artifact-paths.mts";
-import { OUT_OF_BAND_WRITE, readSealed, writeSealed } from "../github/_gate-artifact-seal.mts";
+import { writeSealed } from "../github/_gate-artifact-seal.mts";
 import { resolveFindingsInput } from "../github/_findings-input.mts";
-import { raiseVerdictForActedCopilotBlock, severityBeforePromotion, withPinnedJudgeClusters, withoutCopilotBodyDecision } from "../github/_copilot-body-disposition.mts";
+import { raiseVerdictForActedCopilotBlock, withPinnedJudgeClusters } from "../github/_copilot-body-disposition.mts";
+import { JUDGE_PASS_RULES, disposeJudgedRound, enforceSpecAuthority, actsAtInputSeverity, readJsonArtifact, settleJudgedRound, writeApprovalsRecord } from "./_judged-round.mts";
 import { codeTreeSkewNote, materializationHash, verifyPulledResult, workOrderDigest } from "../github/_work-order-protocol.mts";
 import { ANY_SCOPE, findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 import { sha256Hex } from "@dev-loops/core/loop/sha256";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
-import { rejectClosingRefRemoval } from "./_slice-linkage.mts";
 import { requireTokenValue, shellQuote } from "../_cli-primitives.mts";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
@@ -454,49 +429,13 @@ export function questionsForHandback(enriched: Json[]) {
  *             counts: { act: number, defer: number, reject: number } (act excludes evidence-only remedies), headSha: string }}
  */
 export function runJudgePass(findings: Json[], judgeVerdict: Json, headSha: string, { pastCap = false, round = 0, operatorDeferred, operatorRejected }: { pastCap?: boolean; round?: number; operatorDeferred?: string[]; operatorRejected?: string[] } = {}) {
-  const validated = validateJudgeVerdict(judgeVerdict);
-  const verdictHead = validated.headSha.trim().toLowerCase();
-  const currentHead = String(headSha).trim().toLowerCase();
-  if (verdictHead !== currentHead) {
-    throw new Error(
-      `judge verdict headSha ${JSON.stringify(validated.headSha)} does not match current head ${JSON.stringify(headSha)} — refuse a stale verdict; re-run the judge at the current head`
-    );
-  }
-  // applyJudgeDispositions fails closed on both an out-of-range index and an
-  // undisposed finding (the coverage check lives in that shared pure seam),
-  // so runJudgePass inherits fail-closed coverage without restating it here.
-  const applied = applyJudgeDispositions(findings, judgeVerdict, { pastCap, round, operatorDeferred, operatorRejected });
-  // Cluster duplicate root-cause findings, then project the representative
-  // member's judge disposition onto every other member — one judge decision
-  // per root cause, not one per reviewer that happened to report it.
-  // `counts`/`act` below are derived from the PROJECTED array, so a duplicate
-  // a judge only actually disposed once (via its representative) is never
-  // left undisposed on a sibling member.
-  //
-  // When consolidate-fanin.mjs already stamped every finding with a
-  // `clusterId` (the LOSSLESS identity it computed on pre-truncation finding
-  // text), consume that stamp via clustersFromStampedIds rather than
-  // re-running clusterFindings here: `applied.findings`' `recommendation`/
-  // `file` text was TRUNCATED by the ledger pipeline after that lossless
-  // clustering ran, and re-deriving the key from truncated text can merge
-  // two distinct remediations that only share a long truncated prefix —
-  // silently discarding the lossless grouping. Fall back to clusterFindings
-  // only for legacy/unstamped input (a ledger written before consolidate-fanin
-  // stamped clusterId, or a findings array assembled by a caller that never
-  // stamped it).
-  const everyFindingStamped = applied.findings.every((f) => Number.isInteger(f?.clusterId));
-  const clusters = everyFindingStamped
-    ? clustersFromStampedIds(applied.findings)
-    : clusterFindings(applied.findings, { headSha: validated.headSha }).clusters;
-  const enriched = projectClusterDisposition(applied.findings, clusters);
-  // The never-deferred rule also holds after projection: a defer on one member must not reach a high or an all-nit cluster.
-  assertNoProjectedForbiddenDefer(enriched, clusters);
+  const { enriched, clusters, scopeDrift, headSha: verdictHead } = disposeJudgedRound(findings, judgeVerdict, { headSha, pastCap, round, operatorDeferred, operatorRejected }, JUDGE_PASS_RULES);
   return {
     enriched,
     act: enriched.filter((f) => f.judgeDisposition === "act"),
-    scopeDrift: applied.scopeDrift,
+    scopeDrift,
     counts: countByDisposition(enriched),
-    headSha: validated.headSha,
+    headSha: verdictHead,
     clusters,
   };
 }
@@ -567,237 +506,6 @@ async function applyDeferralComment(enriched: Json[], { repo, pr, trackerProvide
   const { issueNumber, closingRelationship } = await commentDeferredFindings({ repo, pr, entries, trackerProvider }, deps);
   for (const f of deferred) f.followUpIssueNumber = issueNumber;
   return closingRelationship;
-}
-
-/**
- * Read + parse a JSON artifact from disk, failing closed with an actionable
- * message. Shared by the spec-file and spec-authority-verdict loads.
- */
-async function readJsonArtifact(artifactPath: string, label: string, parseErr: typeof parseError) {
-  let raw;
-  try {
-    raw = await readSealed(artifactPath);
-  } catch (error: any) {
-    if (error?.code === OUT_OF_BAND_WRITE) throw error;
-    throw parseErr(`Cannot read ${label} "${artifactPath}": ${error instanceof Error ? error.message : String(error)}`);
-  }
-  try {
-    return JSON.parse(raw);
-  } catch {
-    throw parseErr(`${label} "${artifactPath}" must contain valid JSON`);
-  }
-}
-
-/**
- * Enforce the immutable spec-authority gate when --spec-file is supplied.
- *
- * Derives the two revision identities on the LIVE path via buildRevisionIdentity
- * (so SPEC-AUTHORITY-REVISION-IDENTITIES' collision/derivation checks actually
- * run for a real gate, not only in unit tests): specDigest from the normalized
- * spec, plus the reviewed headSha + contentDigest. Then validates the judge's
- * whole-spec authority verdict against those identities, the finding count, and
- * the complete criterion set.
- *
- * Returns the resolved outcomes so the caller can ENFORCE them on the fixer act
- * list (a finding_conflicts finding is dropped — it cannot authorize a fix, and a
- * spec_cannot_decide finding is held back as a pending human decision). When
- * --prior-approvals is supplied, computes resolveCriterionInvalidation against
- * the prior clean round's approval record so a changed revision stales the
- * right approvals (a new specDigest stales all; a fixer push stales affected
- * criteria, carrying an unaffected one forward only with positive proof). The
- * new approval record is persisted durably to --approvals-out for re-entry.
- *
- * @returns {{ specDigest: string, headSha: string, contentDigest: string,
- *   outcomeCounts: Record<string, number>, humanDecisionRequired: boolean,
- *   humanDecisionIndices: number[], findingConflictIndices: number[],
- *   approvedCriteria: string[], invalidation: object|null } | null}
- */
-async function enforceSpecAuthority(options: ValidatedOptions, findings: Json[], resolvedRoot: string, order: Json) {
-  if (options.specFile === undefined) return null;
-  const spec = await readJsonArtifact(path.resolve(resolvedRoot, options.specFile), "--spec-file", parseError);
-  if (spec?.specKind === PR_SCOPE_SPEC_KIND && options.gate !== "review") {
-    throw parseError(`--spec-file has specKind "${PR_SCOPE_SPEC_KIND}", which only the review gate accepts; ${options.gate} requires a formal spec with acceptance criteria`);
-  }
-  let identity;
-  let criterionIds;
-  try {
-    // buildRevisionIdentity computes specDigest from the normalized spec AND
-    // enforces the distinct-identity / not-derived-from-headSha invariants on
-    // this live call, not only in the unit test.
-    identity = buildRevisionIdentity({
-      spec,
-      headSha: options.headSha,
-      // validateCliArgs required --content-digest with --spec-file.
-      contentDigest: options.contentDigest!,
-    });
-    criterionIds = specCriterionIds(spec);
-  } catch (error) {
-    throw parseError(`--spec-file / revision identities invalid: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  const { specDigest, headSha, contentDigest } = identity;
-  const verdict = await readJsonArtifact(
-    path.resolve(resolvedRoot, options.specAuthorityVerdict!), // required with --spec-file
-    "--spec-authority-verdict",
-    parseError,
-  );
-  let validated;
-  try {
-    validated = validateSpecAuthorityVerdict(withoutCopilotBodyDecision(verdict, order), { findingsCount: findings.length, criterionIds, clusterIds: findings.map((f) => f?.clusterId) });
-  } catch (error: any) {
-    const code = error?.code;
-    throw Object.assign(new Error(`spec-authority verdict failed validation${code ? ` [${code}]` : ""}: ${error instanceof Error ? error.message : String(error)}`), code ? { code } : {});
-  }
-  if (validated.specDigest !== specDigest) {
-    throw new Error(
-      `spec-authority verdict.specDigest ${JSON.stringify(validated.specDigest)} does not match the current spec digest ${JSON.stringify(specDigest)} — re-judge against the current spec (fail closed). Recovery: re-run the round from gate-coordinator role template step 3 at this head; after a spec-decision stop, step 3 reports \`rejudge\` and only the judge re-runs when the prefix bytes are unchanged (a linked-issue spec edit changes the evidence hash in the prefix and retires the round)`,
-    );
-  }
-  if (validated.headSha !== headSha) {
-    throw new Error(
-      `spec-authority verdict.headSha ${JSON.stringify(validated.headSha)} does not match current head ${JSON.stringify(headSha)} — re-judge at the current head (fail closed)`,
-    );
-  }
-  if (validated.contentDigest !== contentDigest) {
-    throw new Error(
-      `spec-authority verdict.contentDigest ${JSON.stringify(validated.contentDigest)} does not match --content-digest ${JSON.stringify(contentDigest)} (fail closed)`,
-    );
-  }
-
-  const indicesFor = (outcome: string) => validated.decisions.filter((d) => d.outcome === outcome).map((d) => d.index);
-  const findingConflictIndices = indicesFor(SPEC_AUTHORITY_OUTCOMES.FINDING_CONFLICTS);
-  const remediationConflictIndices = indicesFor(SPEC_AUTHORITY_OUTCOMES.REMEDIATION_CONFLICTS);
-
-  // Criterion-scoped invalidation across re-entry: when a prior clean round's
-  // approval record is supplied, resolve which approvals survive this revision.
-  let invalidation = null;
-  let criterionCoverageUsed;
-  if (options.priorApprovals !== undefined) {
-    const prior = await readJsonArtifact(path.resolve(resolvedRoot, options.priorApprovals), "--prior-approvals", parseError);
-    // Fail closed on a malformed durable record — a non-array approvedCriteria
-    // must not silently degrade to a no-op invalidation.
-    if (!Array.isArray(prior?.approvedCriteria)) {
-      throw new Error("--prior-approvals record is malformed: approvedCriteria must be an array (fail closed)");
-    }
-    let carryForwardProof = {};
-    if (options.carryForwardProof !== undefined) {
-      carryForwardProof = await readJsonArtifact(path.resolve(resolvedRoot, options.carryForwardProof), "--carry-forward-proof", parseError);
-    }
-    // ADR 0061 AC7: when the changed-content->criteria producer's
-    // inputs are BOTH supplied, use it to narrow affectedCriteria instead of the
-    // all-stale fallback. An UNCERTAIN result (some changed path matched no
-    // criterion's coverage) still fails closed to all-stale, but now against the
-    // FULL prior-approved set rather than an unconditional empty array — a
-    // strict improvement, never a loosening (ADR 0061 decision 4).
-    let affectedCriteria: string[] = [];
-    if (options.changedPaths !== undefined && options.coverageMap !== undefined) {
-      const changedPaths = await readJsonArtifact(path.resolve(resolvedRoot, options.changedPaths), "--changed-paths", parseError);
-      const coverageMap = await readJsonArtifact(path.resolve(resolvedRoot, options.coverageMap), "--coverage-map", parseError);
-      let resolved;
-      try {
-        resolved = resolveAffectedCriteria({ changedPaths, criterionCoverage: coverageMap });
-      } catch (error) {
-        throw new Error(`spec-authority affected-criteria resolution failed: ${error instanceof Error ? error.message : String(error)}`);
-      }
-      affectedCriteria = resolved.uncertain ? [...prior.approvedCriteria] : resolved.affectedCriteria;
-      criterionCoverageUsed = coverageMap;
-    }
-    try {
-      invalidation = resolveCriterionInvalidation({
-        priorSpecDigest: prior.specDigest,
-        currentSpecDigest: specDigest,
-        priorApprovedCriteria: prior.approvedCriteria,
-        affectedCriteria,
-        carryForwardProof,
-      });
-    } catch (error) {
-      throw new Error(`spec-authority criterion invalidation failed: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-
-  // ADR 0061 AC6: durable provenance the approval record must
-  // ALSO persist — the human-decision requirement in its own named shape, and
-  // the chosen (authorized) remedy for every valid_compliant decision — derived
-  // straight from the validated whole-spec verdict so writeApprovalsRecord
-  // never re-derives it independently.
-  const humanDecision = {
-    required: validated.humanDecisionRequired,
-    indices: validated.humanDecisionIndices,
-    reason: validated.humanDecisionRequired
-      ? validated.decisions.filter((d) => d.requiresHumanDecision).map((d) => d.rationale).join("; ")
-      : null,
-  };
-  const authorizedRemediations = validated.decisions
-    .filter((d) => d.outcome === SPEC_AUTHORITY_OUTCOMES.VALID_COMPLIANT)
-    .map((d) => ({ index: d.index, checkedCriteria: d.checkedCriteria, authorizedRemediation: d.authorizedRemediation }));
-
-  // The defect class and site query ride the act item to the fixer.
-  const remediationScopes = validated.decisions
-    .filter((d) => d.outcome === SPEC_AUTHORITY_OUTCOMES.VALID_COMPLIANT)
-    .map(({ index, authorizedRemediation, remedyKind, defectClass, siteQuery, defectKind, acceptedForms, rejectedForms, statedSurfaces }: Json) => ({
-      index, authorizedRemediation, remedyKind, defectClass, siteQuery, defectKind,
-      ...(acceptedForms ? { acceptedForms, rejectedForms } : {}),
-      ...(statedSurfaces ? { statedSurfaces } : {}),
-    }));
-
-  return {
-    specDigest,
-    headSha,
-    contentDigest,
-    criterionIds,
-    remediationScopes,
-    outcomeCounts: validated.outcomeCounts,
-    humanDecisionRequired: validated.humanDecisionRequired,
-    humanDecisionIndices: validated.humanDecisionIndices,
-    humanDecisionFindings: validated.decisions
-      .filter((d) => d.requiresHumanDecision)
-      .map((d) => ({ fingerprint: fingerprintFinding(findings[d.index]), rationale: d.rationale })),
-    findingConflictIndices,
-    remediationConflictIndices,
-    invalidation,
-    humanDecision,
-    authorizedRemediations,
-    ...(criterionCoverageUsed !== undefined ? { criterionCoverage: criterionCoverageUsed } : {}),
-  };
-}
-
-/**
- * Persist the durable, re-entry-safe approval record. Written only after the
- * act list is finalized, so `approvedCriteria` reflects a genuinely clean round:
- * the whole checked criterion set is approved ONLY when no act findings remain
- * (a round with open work approves nothing). A fresh process reconstructs the
- * revision identities, the approved criterion set, and the invalidation result
- * without prompt memory.
- */
-async function writeApprovalsRecord(approvalsPath: string, specAuthority: NonNullable<Awaited<ReturnType<typeof enforceSpecAuthority>>>, roundClean: boolean) {
-  const approvedCriteria = roundClean ? specAuthority.criterionIds : [];
-  await mkdir(path.dirname(approvalsPath), { recursive: true });
-  await writeFile(
-    approvalsPath,
-    JSON.stringify(
-      {
-        specDigest: specAuthority.specDigest,
-        headSha: specAuthority.headSha,
-        contentDigest: specAuthority.contentDigest,
-        approvedCriteria,
-        invalidation: specAuthority.invalidation,
-        // ADR 0061 AC6: provenance + the chosen compliant remedy, so a fresh
-        // process reconstructs why the round did/did not need a human spec
-        // decision and what remedy each valid_compliant finding authorized,
-        // without prompt memory.
-        humanDecision: specAuthority.humanDecision,
-        authorizedRemediations: specAuthority.authorizedRemediations,
-        // The coverage map used THIS round (when the ADR 0061 AC7 producer was supplied).
-        // This is a durable audit / re-entry-reconstruction record only: judge-pass
-        // does NOT read prior.criterionCoverage back in. A re-entry round MUST still
-        // pass --coverage-map explicitly for changed-paths narrowing to engage;
-        // without it, the round fails closed to the all-stale fallback.
-        ...(specAuthority.criterionCoverage !== undefined ? { criterionCoverage: specAuthority.criterionCoverage } : {}),
-      },
-      null,
-      2,
-    ) + "\n",
-  );
-  return approvedCriteria;
 }
 
 /**
@@ -926,35 +634,13 @@ export async function judgePassCli(
   const { lowFixCapped, round } = await resolveDraftRoundCap({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: historyRoot(options, resolvedRoot), bodyOnlyRerun, roundIdentity: { roundId, judgeExecution, completed: true } }, { repoRoot: resolvedRoot, includeLiveCurrentHead: true, contextTmpRoot: options.contextTmpRoot });
   const result = runJudgePass(judged, judgeVerdict, options.headSha, { pastCap: lowFixCapped, round, operatorDeferred: pinned.order.operatorDeferred, operatorRejected: pinned.order.operatorRejected });
 
-  // Only the pinned work order's sliceLinkageIssues arm the coercion; the emitter already read the spec and PR body Non-goals.
-  if (rejectClosingRefRemoval(result.enriched, pinned.sliceLinkageIssues) > 0) {
-    result.act = result.enriched.filter(isFixerActItem);
-    result.counts = countByDisposition(result.enriched);
-  }
-
   // Immutable spec-authority gate (opt-in via --spec-file).
-  const specAuthority = await enforceSpecAuthority(options, findings, resolvedRoot, pinned.order);
+  const specAuthority = await enforceSpecAuthority(options, findings, resolvedRoot, pinned.order, parseError);
   if (specAuthority && (specAuthority.specDigest !== pinned.specDigest || specAuthority.contentDigest !== pinned.contentDigest)) {
     throw new Error(`--spec-file/--content-digest (${specAuthority.specDigest}, ${specAuthority.contentDigest}) differ from the judge work order's pinned authority (${pinned.specDigest}, ${pinned.contentDigest}); re-emit the judge work order and re-run the judge`);
   }
-  // Spec-authority outcomes ENFORCE against the act list, not just record it:
-  //  - `finding_conflicts`: the finding conflicts with the spec and is rejected
-  //    regardless of its relevance disposition (act OR defer) — it must neither
-  //    reach the fixer nor land in the deferral comment merely by existing.
-  //  - `remediation_conflicts`: the finding is valid and stays actionable, but
-  //    its PROPOSED remedy is rejected — the act entry is flagged so the fixer
-  //    routes to a spec-compliant alternative instead of applying it as written.
-  if (specAuthority) {
-    rejectFindingConflicts(result.enriched, specAuthority.findingConflictIndices);
-    const remedyRejected = new Set(specAuthority.remediationConflictIndices);
-    for (const [i, f] of result.enriched.entries()) {
-      if (remedyRejected.has(i)) {
-        f.remediationRejected = true;
-        f.judgeRationale = `spec-authority remediation_conflicts: finding valid, proposed remedy rejected — route to a spec-compliant alternative. ${f.judgeRationale ?? ""}`.trim();
-      }
-    }
-    for (const { index, ...scope } of specAuthority.remediationScopes) Object.assign(result.enriched[index], scope);
-    markPendingHumanDecisions(result.enriched, specAuthority.humanDecisionIndices);
+  const { coerced } = settleJudgedRound(result.enriched, { spec: specAuthority, closingRefIssues: pinned.sliceLinkageIssues }, JUDGE_PASS_RULES);
+  if (coerced > 0 || specAuthority) {
     result.act = result.enriched.filter(isFixerActItem);
     result.counts = countByDisposition(result.enriched);
   }
@@ -1000,8 +686,8 @@ export async function judgePassCli(
   // blocking severities come from the same config the consolidator used to
   // compute overallVerdict, so the two cannot disagree on what "blocking" means.
   // A failOpen promotion (ADR 0188) raised a low to medium after the consolidator computed overallVerdict, so check the ORIGINAL severities.
-  const actAtInputSeverity = result.enriched.flatMap((f, i) => (isOpenActItem(f) ? [{ i, f: { ...f, severity: severityBeforePromotion(judged[i], judgeVerdict, f.severity) } }] : []));
-  // Only ledger findings (below findings.length) were weighed by the consolidator; an acted Copilot body cluster at a blocking severity raises the verdict instead.
+  const actAtInputSeverity = actsAtInputSeverity(result.enriched, judged, judgeVerdict);
+  // Only ledger findings (below findings.length) were weighed by the consolidator; an acted Copilot body cluster at a blocking severity raises the verdict instead (evidence_only excepted).
   assertCleanImpliesNoBlockingAct(ledgerVerdict, actAtInputSeverity.filter((a) => a.i < findings.length).map((a) => a.f), blockingSeverities);
   const overallVerdict = raiseVerdictForActedCopilotBlock(ledgerVerdict, actAtInputSeverity.filter((a) => a.i >= findings.length).map((a) => a.f.severity), blockingSeverities);
 

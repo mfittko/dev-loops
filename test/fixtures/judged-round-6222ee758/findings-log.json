@@ -1,0 +1,57 @@
+{
+  "repo": "o/r",
+  "pr": 7,
+  "gate": "pre_approval_gate",
+  "headSha": "0123456789abcdef000000000000000000000000",
+  "verdict": "findings_present",
+  "roundCause": "first",
+  "loggedAt": "2026-12-31T23:42:04.629Z",
+  "prBodySha256": "518e8b21746db65d705955b81efa6dcb4f529176eeb786334afd60db7ddbb806",
+  "executionMode": "fanout_fanin",
+  "roundIdentity": {
+    "roundId": null,
+    "judgeExecution": "j1798760524459-6932fbfc",
+    "completed": true
+  },
+  "findings": [
+    {
+      "severity": "medium",
+      "angle": "correctness",
+      "summary": "a defect",
+      "disposition": "unjudged",
+      "judgeDisposition": "act",
+      "judgeRationale": "why",
+      "judgeTitle": "t",
+      "judgeDetail": "d",
+      "judgeFix": "f",
+      "fingerprint": "ee6231498aa31deb",
+      "clusterId": 0,
+      "judgeReason": "r"
+    },
+    {
+      "severity": "medium",
+      "angle": "correctness",
+      "summary": "later",
+      "disposition": "unjudged",
+      "judgeDisposition": "defer",
+      "judgeRationale": "why",
+      "judgeTitle": "t",
+      "judgeDetail": "d",
+      "judgeFix": "f",
+      "fingerprint": "d367e3baabc7b8f5",
+      "followUpIssueNumber": 7,
+      "clusterId": 1,
+      "judgeReason": "r",
+      "followUpDraft": {
+        "title": "t",
+        "body": "b"
+      }
+    }
+  ],
+  "overallVerdict": "findings_present",
+  "scopeDrift": {
+    "verdict": "within_scope",
+    "rationale": "r",
+    "driftedAreas": []
+  }
+}
