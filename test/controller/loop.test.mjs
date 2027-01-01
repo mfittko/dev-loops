@@ -73,14 +73,19 @@ test("a valid packet leads to the next routine action, and waits and report_done
   const [unclean] = await loop.pass();
   assert.deepEqual([unclean.detail, unclean.recovery], ["the current head is behind, and the round at an earlier head is old.",
     "operator: run `dev-loops loop gate-coordination --repo o/r --pr 7`; it prints the exact recovery for the current head."]);
-  facts.recovery = "operator: fix the branch.";
+  // A refused gate round gives one text as reason and recovery, and its grant question holds the commit id.
+  facts.reason = facts.recovery = `Grant pre_approval_gate round 3 for o/r PR #7 at head ${sha}?`;
+  const [grant] = await loop.pass();
+  assert.equal(grant.detail, grant.recovery, "a recovery inside a reason is replaced, so no altered grant question is shown");
+  assert.doesNotMatch(grant.detail, /Grant|at the current head\?/);
+  facts.recovery ="operator: fix the branch.";
   assert.equal((await loop.pass())[0].recovery, facts.recovery, "a recovery without a commit id is stored unchanged");
   facts.preApprovalGate = { currentHeadClean: true };
   const [behind] = await loop.pass();
   assert.deepEqual([behind.name, behind.recovery], ["stale_base", undefined], "the controller refreshes a clean stale base, so no manual step is named");
   assert.match(behind.detail, /controller refreshes the base/);
   assert.equal(await loop.resume(PR), null, "stale_base");
-  assert.equal(reads.length, waiting.length + 5,"a named wait of the next action is read again");
+  assert.equal(reads.length, waiting.length + 6,"a named wait of the next action is read again");
   facts.nextAction = "report_done";
   assert.deepEqual(await loop.pass(), []);
   assert.equal(site.store.read(PR), null, "report_done drops the claim");

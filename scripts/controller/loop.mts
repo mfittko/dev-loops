@@ -113,7 +113,10 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
             return waitOf(claim, "stale_base", "The pull request needs its base integrated, and its verdict is clean. The controller refreshes the base once the pull request has a merge permission.");
           }
           if (nextAction === PR_CHECKPOINT_ACTION.WAIT_FOR_CI || !(ROUTINE_NEXT_ACTIONS as readonly string[]).includes(nextAction)) {
-            return waitOf(claim, nextAction, withoutHead(reason || "The state read gave no reason, and the controller starts no run for this step."), recovery ? storedRecovery(recovery, prTarget) : undefined);
+            const stored = recovery ? storedRecovery(recovery, prTarget) : undefined;
+            // A reason can hold the recovery (a refused gate round), so it is replaced there too, before the commit ids go.
+            const said = recovery && stored ? reason?.replaceAll(recovery, () => stored) : reason;
+            return waitOf(claim, nextAction, withoutHead(said || "The state read gave no reason, and the controller starts no run for this step."), stored);
           }
           next = nextAction;
         }
