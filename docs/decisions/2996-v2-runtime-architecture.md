@@ -68,7 +68,7 @@ AC1, AC6, AC7, AC8, AC13, AC16 and the rest of AC11 hold for the v2.0.0 scope.
 
 ### 2. Parts and boundaries
 
-The controller is one foreground Node process for one main checkout of one repository. It is a folder `scripts/controller/` in the existing `dev-loops` package, and it adds no package. The operator starts it in a terminal or through a service of the operating system. dev-loops installs no service. On another platform than macOS the controller refuses its start before it takes a lock or a claim (D9).
+The controller is one foreground Node process for one main checkout of one repository. It is a folder `scripts/controller/` in the existing `dev-loops` package, and it adds no package. The operator starts it in a terminal or through a service of the operating system. dev-loops installs no service. On another platform than macOS the controller refuses its start before it takes a lock or a claim (D9). Section 3 names the commands that refuse inside a harness session.
 
 | Part | Task | Existing code it builds on |
 |---|---|---|
@@ -83,7 +83,7 @@ gh-wire makes the GitHub API calls and reports the result of each write. It hold
 ```mermaid
 flowchart TD
     O["Operator"] --> F["Harness session or terminal"]
-    F -->|"start, resume, stop, status"| DB[("SQLite")]
+    F -->|"start, stop, status; resume from a terminal only"| DB[("SQLite")]
     F -->|"approval, as in v1"| GH["GitHub"]
     C["Controller process"] -->|"reads requests, writes claims, actions, results"| DB
     C -->|"asks for the next action"| D["Ported core: decisions"]
@@ -107,7 +107,7 @@ flowchart TD
 
 The controller merges a PR only with a merge permission. It is off by default. The operator gives it to one PR of one repository with one base branch, and can withdraw it until the merge is sent. It survives a base refresh, because it names no head. It ends when the PR is merged or closed, gets another base branch or leaves the controller. It never replaces an approval: the operator approves as in v1, and the v1 rules decide whether that approval still counts after a refresh.
 
-The controller does not start inside a harness session. The merge wrapper asks such a session for a grant ([ADR 3897](./3897-merge-owner-grant-in-the-merge-wrapper.md)), and the controller never removes the marker that shows it.
+The controller does not start inside a harness session. `resume` and the grant of a merge permission refuse there too and name a terminal ([operator decision of 2027-01-01](https://github.com/mfittko/dev-loops/issues/4627#issuecomment-8279325428)). `start`, `stop`, the withdrawal of a permission and `status` also work inside a harness session. The merge wrapper asks such a session for a grant ([ADR 3897](./3897-merge-owner-grant-in-the-merge-wrapper.md)), and the controller never removes the marker that shows it.
 
 ### 4. Start, resume, hand-back and recovery (D2)
 

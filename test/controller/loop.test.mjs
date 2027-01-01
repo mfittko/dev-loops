@@ -299,7 +299,7 @@ test("shutdown stops the coordinators or waits for them, and starts nothing more
   // The run is stopped and gone before the read is released.
   await failing.loop.settled();
   read8.resolve({ nextAction: "run_draft_gate" });
-  await assert.rejects(failed, { message: "GitHub is down" });
+  await assert.rejects(failed, /GitHub is down/);
   assert.deepEqual(await waiting, []);
   // The same error reaches a shutdown that arrives after the run ended, with no pass in between.
   const early = checkout();
@@ -307,7 +307,7 @@ test("shutdown stops the coordinators or waits for them, and starts nothing more
   const gone = loopOn(early, { store: { ...early.store, endRun: down } });
   await gone.loop.pass();
   await gone.loop.settled();
-  await assert.rejects(gone.loop.shutdown("wait"), { message: "GitHub is down" });
+  await assert.rejects(gone.loop.shutdown("wait"), /GitHub is down/);
   // A shutdown that arrives during the state read starts nothing.
   const site = checkout();
   manage(site.store, PR);
@@ -424,4 +424,97 @@ test("a state read and a base refresh at a terminal action keep the claim of the
   });
   assert.equal(refreshed.reason, "verdict_not_current", refreshed.error);
   assert.deepEqual(await holders(), ["run-lane", "controller"]);
+}, 60_000);
+
+test("no third run at one head and next action; a new head, another action and `resume` begin the count again", async () => {
+  for (const change of ["head", "action", "resume"]) {
+    const site = checkout();
+    manage(site.store, PR);
+    const { loop, facts } = loopOn(site, { github: { pr: { closingIssuesReferences: [], body: "", headRefOid: "one" } } });
+    const pass = async () => {
+      const waits = await loop.pass();
+      await loop.settled();
+      return names(waits);
+    };
+    await pass();
+    facts.nextAction = "wait_for_ci";
+    await pass();
+    facts.nextAction = "run_draft_gate";
+    await pass();
+    assert.equal(site.store.runs().length, 2, change);
+    assert.deepEqual([await pass(), site.store.runs().length], [["repeated_run"], 2], change);
+    if (change === "head") facts.pr = { ...facts.pr, headRefOid: "two" };
+    else if (change === "action") facts.nextAction = "run_pre_approval_gate";
+    else assert.equal(await loop.resume(PR), null);
+    assert.deepEqual([await pass(), await pass()], [[], []], change);
+    assert.deepEqual([await pass(), site.store.runs().length], [["repeated_run"], 4], change);
+  }
+}, 120_000);
+
+test("`resume` releases each held wait of the target and starts one new run", async () => {
+  const refusedEmit = async (_argv, { stdout }) => { stdout.write('{"ok":false,"error":"no_order"}\n'); };
+  let broken = true;
+  const emitWorkOrder = (argv, io) => (broken ? refusedEmit : commands.emitWorkOrder)(argv, io);
+  const rows = [
+    ["open_questions", PR, () => ({ mode: "question" })],
+    ["pre_pr_handback", ISSUE, () => ({ mode: "no_pr" })],
+    ["coordinator_not_started", PR, () => ({ options: { commands: { ...commands, emitWorkOrder } } })],
+    ["start_failed", PR, (site) => ({ options: { worktreeOf: () => site.root, commands: { ...commands, emitWorkOrder }, claudeBin: site.claudeBin }, store: { ...site.store, beginRun: (...args) => (broken ? down() : site.store.beginRun(...args)) } })],
+  ];
+  for (const [name, target, setup] of rows) {
+    broken = name !== "open_questions" && name !== "pre_pr_handback";
+    const site = checkout();
+    manage(site.store, target);
+    const { loop } = loopOn(site, setup(site));
+    await loop.pass();
+    await loop.settled();
+    assert.deepEqual(names(await loop.pass()), [name]);
+    await loop.settled();
+    const before = site.store.runs().length;
+    broken = false;
+    assert.equal(await loop.resume(target), null, name);
+    await loop.pass();
+    await loop.settled();
+    assert.equal(site.store.runs().length, before + 1, name);
+  }
+}, 120_000);
+
+test("a run for the merge order does not start over a held wait, and `stop` and `resume` name an unmanaged target", async () => {
+  const site = checkout();
+  manage(site.store, PR);
+  const { loop } = loopOn(site, { mode: "question" });
+  assert.deepEqual(await loop.startRun(PR), { ok: true });
+  await loop.settled();
+  assert.equal((await loop.startRun(PR)).error, "open_questions");
+  assert.equal((await loop.resume({ repo: "o/r", pr: 8 })).name, "not_managed");
+  assert.equal((await loop.stop(PR)).name, "no_run");
+}, 60_000);
+
+test("`manage` takes a target into the controller once, and the next pass starts it", async () => {
+  const site = checkout();
+  const { loop } = loopOn(site);
+  assert.equal(loop.manage(PR), null);
+  assert.equal(loop.manage(PR), null);
+  assert.deepEqual(await loop.pass(), []);
+  await loop.settled();
+  assert.equal(site.store.runs().length, 1);
+}, 60_000);
+
+test("a shutdown names each run whose end could not be recorded, and `resume` does not release it", async () => {
+  const site = checkout();
+  const other = { repo: "o/r", pr: 8 };
+  manage(site.store, PR);
+  manage(site.store, other);
+  const lanes = { 7: site.root, 8: checkout().root };
+  const { loop } = loopOn(site, { mode: "sleep", store: { ...site.store, endRun: down }, options: { worktreeOf: ({ pr }) => lanes[pr] } });
+  await loop.pass();
+  const runs = site.store.runs().map((run) => run.runId);
+  assert.equal(runs.length, 2);
+  await loop.stopRuns();
+  await loop.settled();
+  assert.equal(await loop.resume(PR), null);
+  assert.deepEqual(names(await loop.pass()), ["run_failed", "run_failed"]);
+  const error = await loop.shutdown("wait").then(() => null, (thrown) => thrown);
+  for (const part of [...runs, "PR o/r#7", "PR o/r#8", "interrupted"]) assert.match(error.message, new RegExp(part));
+  assert.match(error.recovery, /controller run.*`resume`/);
 }, 60_000);
