@@ -356,7 +356,7 @@ After write-back (and, for tracker-first or PR-body, after the above verificatio
 
 ## Fresh reader before a slice starts
 
-Directly before the main agent dispatches the coordinator for a slice of a multi-slice issue, it gives the text of the slice to one fresh `review` agent. The reader compares the statements of that text with the code at the head of the base branch and changes nothing. A wrong statement is corrected by a new grill with a new results comment, as after every other change of the spec, and the dispatch follows that grill. An issue with one slice is left out, because its grill reads the code directly before the start.
+Directly before the main agent dispatches the coordinator for a slice of a multi-slice issue, it gives the text of the slice to one fresh `review` agent. The reader compares the statements of that text with the code at the head of the base branch and changes nothing. The brief says that no pull request exists and that the full-PR review mode does not apply. The reader checks no angle, writes no verdict section and posts nothing. It returns only each wrong statement with `file:line`, or that none is wrong. A wrong statement is corrected by a new grill with a new results comment, as after every other change of the spec, and the dispatch follows that grill. An issue with one slice is left out, because its grill reads the code directly before the start.
 
 ## Idempotency guarantee
 

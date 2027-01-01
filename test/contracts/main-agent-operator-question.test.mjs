@@ -8,3 +8,10 @@ test("the main-agent contract keeps the question rule and accepts only the exact
   assert.match(rule, /invalidates head-bound approval/);
   assert.match(main, /Only the answer exactly `Yes` counts/);
 });
+
+// The mirror strips pi-only blocks, so the link must sit outside them.
+test("the source and the Claude mirror both link the fresh reader check", async () => {
+  for (const file of ["skills/docs/main-agent-contract.md", ".claude/skills/docs/main-agent-contract.md"]) {
+    assert.ok((await readRepo(file)).includes("#fresh-reader-before-a-slice-starts"), file);
+  }
+});

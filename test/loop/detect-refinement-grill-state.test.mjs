@@ -174,6 +174,7 @@ test("AC2 (3127): --repo/--number pass the GraphQL body lastEditedAt through to 
     assert.equal(edited.state, "detect_gaps");
     assert.equal(edited.reason, "spec_changed_since_grill");
     assert.equal(edited.snapshot.specChangedSinceGrill, true);
+    assert.match(edited.notice, /no `comments-through:` line/);
     assert.equal((await detectWithEdit(null)).state, "grill_clean");
     assert.equal((await detectWithEdit("2026-11-06T09:00:00Z")).state, "grill_clean");
   } finally {
