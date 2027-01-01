@@ -23,6 +23,7 @@ const HEAD_SHA = "a".repeat(40);
 const tmpRoot = mkdtempSync(path.join(tmpdir(), "ui-review-report-"));
 afterAll(() => rmSync(tmpRoot, { recursive: true, force: true }));
 const tempDir = (prefix) => mkdtempSync(path.join(tmpRoot, prefix));
+const gistHtml = () => { const file = path.join(tempDir("gist-"), "report.html"); writeFileSync(file, "<html></html>"); return file; };
 
 // A ranked findings list shaped exactly like Stage 3 (ui-review-diagnose) emits:
 // two anchorable (a server-log exception + a 500 error response) and one
@@ -583,29 +584,38 @@ test("publishGist: GitHub-native fallback yields a real per-run URL + id from th
   const { runChild, calls } = makeGhMock([
     { stdout: `${gistUrl}\n`, assertArgs: ["gist", "create"] },
   ]);
-  const gist = await publishGist({ htmlPath: "/out/report.html", pr: 42, run: runChild });
+  const gist = await publishGist({ htmlPath: gistHtml(), pr: 42, run: runChild });
 
   assert.equal(gist.url, gistUrl);
   assert.equal(gist.id, "abc123def456");
   assert.equal(gist.rawUrl, `${gistUrl}/raw`);
   // The self-contained HTML file is what gets published.
-  assert.ok(calls[0].args.includes("/out/report.html"));
+  assert.ok(calls[0].args.includes("report.html"));
 });
 
-test("publishGist: fails closed on a non-zero gh exit — no fabricated link", async () => {
+test("publishGist: fails closed on a refused create — no fabricated link", async () => {
   const { runChild } = makeGhMock([
     { exitCode: 1, stderr: "HTTP 401: Bad credentials (missing gist scope)\n" },
   ]);
   await assert.rejects(
-    publishGist({ htmlPath: "/out/report.html", pr: 42, run: runChild }),
-    /gh gist create failed.*gist scope/i,
+    publishGist({ htmlPath: gistHtml(), pr: 42, run: runChild }),
+    /Gist create failed.*gist scope/i,
   );
 });
 
-test("publishGist: fails closed when gh returns no URL — never links empty/garbage", async () => {
+test("publishGist: a lost answer is unknown, is sent once and names the next read", async () => {
+  const { runChild, calls } = makeGhMock([{ exitCode: 1, stderr: "Something went wrong\n" }]);
+  await assert.rejects(
+    publishGist({ htmlPath: gistHtml(), pr: 42, run: runChild }),
+    (error) => error.writeReason === "unknown" && /Read your gists/.test(error.recovery),
+  );
+  assert.equal(calls.length, 1);
+});
+
+test("publishGist: fails closed when the answer has no URL — never links empty/garbage", async () => {
   const { runChild } = makeGhMock([{ stdout: "created but no url line\n" }]);
   await assert.rejects(
-    publishGist({ htmlPath: "/out/report.html", pr: 42, run: runChild }),
+    publishGist({ htmlPath: gistHtml(), pr: 42, run: runChild }),
     /did not return a gist URL/i,
   );
 });

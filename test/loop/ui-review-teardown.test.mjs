@@ -9,7 +9,7 @@ import { teardown, ROW_STATUS, WORKTREE_STATUS, PROCESS_STATUS, GIST_STATUS } fr
 import { driveUiReview } from "@dev-loops/core/loop/ui-review-drive";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { parseUiReviewTeardownCliArgs, killProcess, runCli } from "../../scripts/loop/ui-review-teardown.mts";
-import { runMain } from "../_helpers.mjs";
+import { runMain, useGhBridge } from "../_helpers.mjs";
 
 // A Stage-1 provision result: a booted app (pid), applied migrations, a worktree.
 const PROVISION = {
@@ -457,7 +457,7 @@ test("runCli: prunes the report-result gist via gh gist delete (confirmed), no l
   writeFileSync(reportPath, JSON.stringify(REPORT_WITH_GIST));
 
   const ghCalls = [];
-  const run = async (cmd, args) => { ghCalls.push([cmd, ...args]); return { code: 0, stdout: "", stderr: "" }; };
+  const run = useGhBridge(async (cmd, args) => { ghCalls.push([cmd, ...args]); return { code: 0, stdout: "", stderr: "" }; });
 
   let out = "";
   const sink = { write: (s) => { out += s; return true; } };

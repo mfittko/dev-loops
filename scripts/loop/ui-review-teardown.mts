@@ -20,6 +20,7 @@ import { parseCommandArgs, runChild, shellQuote } from "../_cli-primitives.mts";
 import { loadSettingsForReport } from "@dev-loops/core/config";
 import { resolveUiReviewRunRecipe } from "@dev-loops/core/config/ui-review-recipes";
 import { teardown } from "@dev-loops/core/loop/ui-review-teardown";
+import { deleteGist as removeGist } from "@dev-loops/core/github/pr-writes";
 import { cleanupWorktree } from "./cleanup-worktree.mts";
 import { readDestructiveAck, readResultJson } from "./_ui-review-helpers.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
@@ -202,12 +203,15 @@ function gistFromReport(reportResult: { hosting?: { hosting?: string; gist?: { i
   return id ? { id, url: g?.url ?? null } : null;
 }
 
-/** Delete a hosting gist via `gh gist delete`. Maps a non-zero exit / thrown
- * spawn to the teardown seam's fail-reported contract (never swallowed). */
+/** Delete a hosting gist. Maps a failed delete to the teardown seam's
+ * fail-reported contract (never swallowed). */
 async function deleteGist({ id }: { id: string }, { run = runChild }: Seams = {}) {
-  const res = await run("gh", ["gist", "delete", id], process.env);
-  if (res.code === 0) return { ok: true, detail: "deleted via gh gist delete" };
-  return { ok: false, detail: `gh gist delete exit ${res.code}: ${res.stderr?.trim() || "no stderr"}` };
+  try {
+    await removeGist({ gistId: id }, { runChild: run });
+    return { ok: true, detail: "gist deleted" };
+  } catch (error) {
+    return { ok: false, detail: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 /** The single drive-session id every manifest row shares, or null. Fails closed

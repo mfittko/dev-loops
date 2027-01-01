@@ -344,6 +344,13 @@ export const listCheckRunAnnotations = (client: GitHubClient, { owner, repo, che
 export const getReview = (client: GitHubClient, { owner, repo, pr, reviewId }: RepoTarget & { pr: number; reviewId: number }) =>
   get(client, "GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}", { owner, repo, pull_number: pr, review_id: reviewId });
 
-/** Every comment of one review. */
-export const listReviewComments = (client: GitHubClient, { owner, repo, pr, reviewId }: RepoTarget & { pr: number; reviewId: number }): Promise<any[]> =>
-  client.paginate("GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}/comments", { owner, repo, pull_number: pr, review_id: reviewId, per_page: 100 });
+/** Every comment of one review. An answer that is no list is an error with the code `NOT_A_LIST`. */
+export async function listReviewComments(client: GitHubClient, { owner, repo, pr, reviewId }: RepoTarget & { pr: number; reviewId: number }): Promise<any[]> {
+  const comments: any[] = [];
+  for (let page = 1; ; page += 1) {
+    const batch = await get(client, "GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}/comments", { owner, repo, pull_number: pr, review_id: reviewId, per_page: 100, page });
+    if (!Array.isArray(batch)) throw Object.assign(new Error(`GitHub answered no list of comments for review ${reviewId}.`), { code: "NOT_A_LIST" });
+    comments.push(...batch);
+    if (batch.length < 100) return comments;
+  }
+}

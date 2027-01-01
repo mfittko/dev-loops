@@ -267,6 +267,11 @@ function ghCommandOf(url, { query = "", variables = {} }) {
       },
     };
   }
+  if (/^repos\/.+\/pulls\/\d+\/reviews\/\d+$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
+  if (/^repos\/.+\/pulls\/\d+\/reviews\/\d+\/comments$/u.test(path)) {
+    // The stub prints the pages of `--slurp`.
+    return { args: ["api", "--paginate", "--slurp", `${path}?per_page=100`], answer: (stdout) => { const pages = parsed(stdout); return Array.isArray(pages) ? pages.flat() : pages ?? {}; } };
+  }
   if (/^repos\/.+\/pulls\/comments\/\d+$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
   if (/^repos\/.+\/pulls\/\d+$/u.test(path)) return{ args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
   const files = path.match(/^repos\/(.+)\/pulls\/(\d+)\/files$/u);
@@ -513,6 +518,16 @@ function ghWriteOf(method, url, body = {}, accept = "") {
     if (/^repos\/[^/]+\/[^/]+\/milestones$/u.test(path)) return { body: MILESTONES.map((title, index) => ({ title, number: index + 1 })) };
     return /^repos\/[^/]+\/[^/]+\/(?:labels|assignees)\/[^/]+$/u.test(path) ? { body: {} } : undefined;
   }
+  if (path === "gists" && method === "POST") {
+    // The stub prints the URL of the new gist as its last line.
+    const answer = (stdout) => {
+      const url = stdout.trim().split(/\r?\n/u).pop().trim();
+      return { id: url.split("/").filter(Boolean).pop(), html_url: url };
+    };
+    return { args: ["gist", "create", ...Object.keys(body.files), "--desc", body.description], answer };
+  }
+  const gist = path.match(/^gists\/([^/]+)$/u);
+  if (gist && method === "DELETE") return { args: ["gist", "delete", gist[1]], answer: () => ({}) };
   const [, repo, rest] = path.match(/^repos\/([^/]+\/[^/]+)\/(.+)$/u) ?? [];
   if (!repo) return undefined;
   const run = (args, answer = () => ({}), stdin) => ({ args, answer, stdin });

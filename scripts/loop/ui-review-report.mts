@@ -29,6 +29,7 @@ import {
   severityToEvent,
   ARTIFACT_MAX_SCREENSHOT_BYTES,
 } from "@dev-loops/core/loop/ui-review-report";
+import { createGist } from "@dev-loops/core/github/pr-writes";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
@@ -192,23 +193,11 @@ function postPendingReview({ repo, pr, reviewFile, cwd }: PostInput): Review {
  * id. This is the GitHub-native, harness-agnostic hosting default off-Claude: a
  * real per-run URL with zero repo pollution, deletable by Stage-5 teardown (which
  * consumes the recorded id). A gist renders HTML as source, so the raw file URL
- * is the plain-text/download view. Fails closed: a non-zero gh exit or missing
+ * is the plain-text/download view. Fails closed: a failed create or a missing
  * URL throws — the caller states the reason and never links a fake URL. */
-export async function publishGist({ htmlPath, pr, run = runChild, ghCommand = "gh", env = process.env }: { htmlPath: string; pr: number; run?: typeof runChild; ghCommand?: string; env?: NodeJS.ProcessEnv }) {
-  const desc = `UI review findings — PR #${pr} (self-contained HTML; renders as source on GitHub Gist)`;
-  const result = await run(ghCommand, ["gist", "create", htmlPath, "--desc", desc], env);
-  if (result.code !== 0) {
-    throw new Error(`gh gist create failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
-  }
-  const url = result.stdout
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-    .pop() ?? null;
-  if (url === null || !/^https?:\/\//u.test(url)) {
-    throw new Error(`gh gist create did not return a gist URL (got: ${result.stdout.trim() || "<empty>"})`);
-  }
-  const id = url.split("/").filter((seg) => seg.length > 0).pop() ?? null;
+export async function publishGist({ htmlPath, pr, run = runChild, env = process.env }: { htmlPath: string; pr: number; run?: typeof runChild; env?: NodeJS.ProcessEnv }) {
+  const description = `UI review findings — PR #${pr} (self-contained HTML; renders as source on GitHub Gist)`;
+  const { id, url } = await createGist({ description, filename: path.basename(htmlPath), content: readFileSync(htmlPath, "utf8") }, { env, runChild: run });
   return { url, id, rawUrl: `${url}/raw` };
 }
 

@@ -7,8 +7,8 @@
 
 import { counted } from "./issue-reads.mts";
 import type { Runtime as ReadRuntime } from "./issue-reads.mts";
-import { getPullRequest, getPullRequestGateFacts, getReviewComment, listAllIssueComments, listIssueCommentRows, listPullRequestReviews, listReviewThreads, listOpenMilestoneIssues } from "./rest-reads.mts";
-import { queryPullRequest } from "./ci-issue-transport.mts";
+import { getPullRequest, getPullRequestGateFacts, getReview, getReviewComment, listAllIssueComments, listIssueCommentRows, listPullRequestReviews, listReviewComments, listReviewThreads, listOpenMilestoneIssues } from "./rest-reads.mts";
+import { getPullRequestHeadSha, queryPullRequest } from "./ci-issue-transport.mts";
 import { runChild as defaultRunChild } from "./run-child.mts";
 
 interface PrTarget {
@@ -66,6 +66,26 @@ export async function queryPrTextNode({ repo, pr, query }: Target & { query: str
 export async function readReviewComment({ repo, commentId }: { repo: string; commentId: number | string }, runtime: ReadRuntime = {}): Promise<any> {
   const { client, target } = await counted(repo, runtime);
   return getReviewComment(client, { ...target, commentId: Number(commentId) });
+}
+
+type ReviewTarget = { repo: string; pr: number; reviewId: string | number };
+
+/** One review by its database id, as REST answers it. */
+export async function readPrReview({ repo, pr, reviewId }: ReviewTarget, runtime: ReadRuntime = {}): Promise<any> {
+  const { client, target } = await counted(repo, runtime);
+  return getReview(client, { ...target, pr, reviewId: Number(reviewId) });
+}
+
+/** Every comment of one review. */
+export async function readPrReviewComments({ repo, pr, reviewId }: ReviewTarget, runtime: ReadRuntime = {}): Promise<any[]> {
+  const { client, target } = await counted(repo, runtime);
+  return listReviewComments(client, { ...target, pr, reviewId: Number(reviewId) });
+}
+
+/** The head commit that REST answers for a pull request, or undefined when the answer has none. */
+export async function readPrLiveHead({ repo, pr }: { repo: string; pr: number }, runtime: ReadRuntime = {}): Promise<unknown> {
+  const { client, target } = await counted(repo, runtime);
+  return getPullRequestHeadSha(client, { ...target, pr });
 }
 
 /**
