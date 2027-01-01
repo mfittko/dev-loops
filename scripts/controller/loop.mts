@@ -55,7 +55,7 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
         if (count) count.ended += 1;
         const { packet } = outcome;
         if (packet.openQuestions?.length) hold("open_questions", JSON.stringify(packet.openQuestions));
-        else if (claim.pr === null && packet.pr == null) hold("pre_pr_handback", `Run ${outcome.runId} handed back without a pull request (next action ${packet.nextAction}).`);
+        else if (claim.pr === null && packet.pr == null) hold("pre_pr_handback", `Run ${outcome.runId} handed back without a pull request.`);
       },
       (error: Error) => hold("run_failed", `The end of run ${run.runId} of ${claim.pr === null ? `issue ${claim.repo}#${claim.issue}` : `PR ${claim.repo}#${claim.pr}`} could not be recorded: ${error.message}.`,
         "operator: stop the controller with Ctrl-C, start it with `dev-loops controller run`, then confirm with `resume`."),
@@ -108,7 +108,7 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
             return waitOf(claim, "stale_base", "The pull request needs its base integrated, and its verdict is clean. The controller refreshes the base once the pull request has a merge permission.");
           }
           if (nextAction === PR_CHECKPOINT_ACTION.WAIT_FOR_CI || !(ROUTINE_NEXT_ACTIONS as readonly string[]).includes(nextAction)) {
-            return waitOf(claim, nextAction, reason || `The next action is ${nextAction}.`, recovery ?? undefined);
+            return waitOf(claim, nextAction, reason || "The state read gave no reason, and the controller starts no run for this step.", recovery ?? undefined);
           }
           next = nextAction;
         }
@@ -126,7 +126,7 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
           const count = repeats.get(key);
           // Not held: a new head or another next action must still start.
           if (count?.at === at && count.ended >= 2) {
-            return waitOf(claim, "repeated_run", `Two runs in a row ended with a packet at head ${answer.headRefOid} with next action ${next}, so no third one starts.`, "operator: check why the pull request does not move, then confirm with `resume`.");
+            return waitOf(claim, "repeated_run", "Two runs in a row ended with a packet and moved nothing, so no third one starts.", "operator: check why the pull request does not move, then confirm with `resume`.");
           }
         }
       }

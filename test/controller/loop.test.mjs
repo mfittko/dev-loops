@@ -60,7 +60,9 @@ test("a valid packet leads to the next routine action, and waits and report_done
   const waiting = Object.keys(GATE_ACTION_TRAITS).filter((action) => action === "wait_for_ci" || (action !== "report_done" && !GATE_ACTION_TRAITS[action].routine));
   for (const action of waiting) {
     facts.nextAction = action;
-    assert.deepEqual(names(await loop.pass()), [action]);
+    const waits = await loop.pass();
+    assert.deepEqual(names(waits), [action]);
+    assert.ok(!waits[0].detail.includes(action), `the stored text names no next action: ${action}`);
     // The loop holds none of these, so `resume` has nothing to release and starts nothing.
     assert.equal(await loop.resume(PR), null, action);
   }
@@ -203,6 +205,7 @@ test("a held wait names the pull request that its claim has now", async () => {
   assert.equal(site.store.handoff(ISSUE, { runId: "hand" }).ok, true);
   const [held] = await loop.pass();
   assert.deepEqual([held.name, held.issue, held.pr], ["pre_pr_handback", 5, 7]);
+  assert.doesNotMatch(held.detail, /next action|wait_for_ci/);
 }, 60_000);
 
 test("a run that ends during a pass is not reported as a foreign run", async () => {
@@ -459,7 +462,7 @@ test("no third run at one head and next action; a new head, another action and `
   for (const change of ["head", "action", "resume"]) {
     const site = checkout();
     manage(site.store, PR);
-    const { loop, facts } = loopOn(site, { github: { pr: { closingIssuesReferences: [], body: "", headRefOid: "one" } } });
+    const { loop, facts } = loopOn(site, { github: { pr: { closingIssuesReferences: [], body: "", headRefOid: "head-one" } } });
     const pass = async () => {
       const waits = await loop.pass();
       await loop.settled();
@@ -472,7 +475,8 @@ test("no third run at one head and next action; a new head, another action and `
     await pass();
     assert.equal(site.store.runs().length, 2, change);
     assert.deepEqual([await pass(), site.store.runs().length], [["repeated_run"], 2], change);
-    if (change === "head") facts.pr = { ...facts.pr, headRefOid: "two" };
+    assert.doesNotMatch((await loop.pass())[0].detail, /head-one|run_draft_gate/, "the stored text holds no head and no next action");
+    if (change === "head") facts.pr = { ...facts.pr, headRefOid: "head-two" };
     else if (change === "action") facts.nextAction = "run_pre_approval_gate";
     else assert.equal(await loop.resume(PR), null);
     assert.deepEqual([await pass(), await pass()], [[], []], change);

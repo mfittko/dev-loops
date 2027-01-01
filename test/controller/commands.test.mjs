@@ -54,7 +54,7 @@ const until = async (check) => {
 function controllerOn(made, { mode = "silent", github = {}, io = {} } = {}) {
   const facts = { nextAction: "run_draft_gate", ...github };
   const env = { ...TERMINAL, FAKE_MODE: mode };
-  const readState = async () => ({ nextAction: facts.nextAction });
+  const readState = async (target) => { facts.onRead?.(); return { nextAction: facts.byPr?.[target.pr] ?? facts.nextAction }; };
   const readPr = async () => ({ state: "OPEN", baseRefName: "main", headRefOid: "a".repeat(40), headRefName: "feature", closingIssuesReferences: [], body: "" });
   const signals = new EventEmitter();
   const deps = () => ({
@@ -208,7 +208,17 @@ test("status names for each wait who must act and the next command", async () =>
   }
   // With a permission the controller repeats the merge itself.
   made.store.saveWaits([{ repo: "o/r", issue: null, pr: 7, name: "merge_unknown", message: "no answer" }]);
-  assert.equal((await row(made)).next, "dev-loops controller status");
+  const unclear = await row(made);
+  assert.deepEqual([unclear.mustAct, unclear.next], ["controller", "dev-loops controller status"]);
+  // Two open merges of one repository can block each other, and another wait still needs the operator.
+  for (const [other, mustAct] of [
+    [{ repo: "o/r", pr: 8, name: "merge_unknown" }, "operator"],
+    [{ repo: "o/s", pr: 8, name: "merge_unknown" }, "controller"],
+    [{ repo: "o/r", pr: 7, name: "merge_refused" }, "operator"],
+  ]) {
+    made.store.saveWaits([{ repo: "o/r", issue: null, pr: 7, name: "merge_unknown", message: "no answer" }, { issue: null, message: "other", ...other }]);
+    assert.equal((await row(made)).mustAct, mustAct, `${other.repo} ${other.name}`);
+  }
   // The failed run has no recorded end, so it still reads as running.
   assert.equal(made.store.beginRun(PR, { runId: "open", worktree: made.root, linkedIssue: null, startCommit: "a", clean: true }).ok, true);
   made.store.saveWaits([{ repo: "o/r", issue: null, pr: 7, name: "run_failed", message: "no end" }]);
@@ -292,13 +302,21 @@ test("a merged pull request gets no new worktree for a read, and a broken settin
 
 test("while it stops, the controller carries out `stop` and refuses each other request", async () => {
   const made = site();
-  const { signals, done, log } = controllerOn(made, { mode: "sleep" });
+  const { signals, done, facts, log } = controllerOn(made, { mode: "sleep" });
   await until(async () => (await call(made.root, ["status"])).json.controller === "running");
   await call(made.root, ["start", "--pr", "7"]);
   await until(() => made.store.runs().length === 1);
-  signals.emit("SIGINT");
+  // Two waits for the operator, and the first signal during the state read of one: that pass ends with a part of them.
+  facts.byPr = { 8: "resolve_merge_conflicts", 9: "resolve_merge_conflicts" };
+  for (const pr of ["8", "9"]) await call(made.root, ["start", "--pr", pr]);
+  const held = async () => (await call(made.root, ["status"])).json.targets.filter((target) => target.pr > 7 && target.waits.length > 0);
+  await until(async () => (await held()).length === 2);
+  facts.onRead = () => { facts.onRead = null; signals.emit("SIGINT"); };
+  await until(() => log().includes("Press Ctrl-C again"));
   await call(made.root, ["start", "--issue", "5"]);
   await until(() => log().includes("controller_stopping"));
+  assert.deepEqual((await held()).filter((target) => target.pr).map((target) => [target.pr, target.mustAct, target.waits[0].name]).sort(),
+    [[8, "operator", "resolve_merge_conflicts"], [9, "operator", "resolve_merge_conflicts"]]);
   const refused = (await call(made.root, ["status"])).json.targets.find((target) => target.issue === 5);
   assert.deepEqual(refused.waits.map((wait) => wait.name), ["controller_stopping"]);
   assert.match(refused.waits[0].message, /controller run`, then repeat/);

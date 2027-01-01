@@ -259,8 +259,11 @@ async function runController(root: string, { env, stderr, signals = process, dep
       try {
         while (!mode && requests.length > 0) await handle(carryOut);
         const waits = await live.pass();
-        if (!mode) waits.push(...(await order.pass()));
-        passed = waits;
+        // A signal during the loop pass leaves `waits` partial, so the previous list stays.
+        if (!mode) {
+          waits.push(...(await order.pass()));
+          passed = waits;
+        }
         save();
       } catch (error) {
         say(`The pass failed: ${(error as Error).message}`);
@@ -354,10 +357,13 @@ function status(root: string, env: NodeJS.ProcessEnv) {
                 : has("not_managed", "active_run_exists") ? `start ${flag}`
                   // Every other wait is read again at each pass, and its message carries the recovery.
                   : blocked.length === 0 && permission ? `withdraw ${flag}` : "status";
+      // With a permission the controller repeats an unclear merge, unless a second open merge of the repository can block it.
+      const repeated = permission && blocked.every((wait) => wait.name === "merge_unknown")
+        && !texts.some((text) => text.name === "merge_unknown" && text.repo === target.repo && text.pr !== target.pr);
       return {
         ...target,
         // While a run works, a text can be from the pass before it started.
-        mustAct: !alive || has("run_failed") ? "operator" : running ? "coordinator" : blocked.length > 0 ? "operator" : "controller",
+        mustAct: !alive || has("run_failed") ? "operator" : running ? "coordinator" : blocked.length > 0 && !repeated ? "operator" : "controller",
         running: running?.runId ?? null,
         lastResult: last ? { runId: last.runId, result: last.result, endedAt: last.endedAt } : null,
         permission: permission ? { base: permission.base, approvedBy: permission.approvedBy } : null,
