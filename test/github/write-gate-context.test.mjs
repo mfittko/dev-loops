@@ -12043,7 +12043,7 @@ test("body-only record, rebuild: a scan failure names the tmp/ recovery", { skip
 });
 
 // tmp/ without write permission stops the move after the findings files: the first sentinel rename fails.
-test.failing("body-only record, rebuild: a retirement stopped between two files is completed by the next call", { skip: SKIP_UNDER_ROOT }, async () => {
+test("body-only record, rebuild: a retirement stopped between two files is completed by the next call", { skip: SKIP_UNDER_ROOT }, async () => {
   const stopped = async ({ repoRoot }) => {
     const tmpDir = path.join(repoRoot, "tmp");
     await mkdir(path.join(tmpDir, "retired-gate-rounds", BODY_RERUN_SHA), { recursive: true });

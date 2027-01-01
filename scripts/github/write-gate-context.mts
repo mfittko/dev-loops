@@ -39,8 +39,8 @@ import { anchorBaseRef, normalizeBaseBranch } from "../lib/anchor-base-ref.mts";
 import { checkBaseFreshness as checkBaseFreshnessDefault } from "../loop/pre-write-remote-freshness-guard.mts";
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mts";
 import { HARNESS_VALUES, REVIEWER_UNIT_MAX_ANGLES, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
-import { configuredFanoutGroupNames, dispatchUnitScope, expandDispatchUnits, packDispatchUnits, sanitizeScopeSegment } from "./_dispatch-units.mts";
-import { bodyOnlySupersededDigest, buildLiveRoundRecovery, buildRetireCommand, findUnfinishedSentinels, isFinishedArtifact, readBoundRoundId, retireGateRound, retireStaleRound } from "./_stale-round-retirement.mts";
+import { configuredFanoutGroupNames, expandDispatchUnits, packDispatchUnits } from "./_dispatch-units.mts";
+import { bodyOnlySupersededDigest, buildLiveRoundRecovery, buildRetireCommand, findUnfinishedSentinels, planBodyOnlyRebuild, readBodyOnlyFacts, readBoundRoundId, resumeStoppedRetirement, retireGateRound, retireStaleRound } from "./_stale-round-retirement.mts";
 import { buildAngleRequestGroups, buildReviewDispatchPlan, filterDiffForInline, splitDiffIntoParts, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES } from "@dev-loops/core/loop/review-dispatch-plan";
 import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
 import { classifyFile, parseDiffFileBlocks } from "@dev-loops/core/analysis/diff-analyzer";
@@ -2469,7 +2469,13 @@ async function writeGateContextBody(options: GateContextOptions, { repoRoot = pr
   };
   const staleRoundArgs = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: scanRoot, findingsTmpRoot: findingsRoot, verdictRoots: [findingsRoot, scanRoot, resolveGateArtifactTmpRoot(repoRoot)], liveOnly: true, operatorClosed: await readOperatorClosed(options, repoRoot) };
   let rebuildWarning = null as string | null;
+  // A retirement an earlier call stopped is completed before any guard reads the sentinels.
+  const resumed = await resumeStoppedRetirement({ gate: options.gate, headSha: options.headSha, roots: [scanRoot, findingsRoot] });
   let retiredRound = null as unknown;
+  if (resumed && !resumed.scopes) {
+    const { scopes: _unscoped, ...resumedRound } = resumed;
+    retiredRound = state.retiredRound = resumedRound;
+  }
   let rejudge = null as unknown;
   let changedSpecBodySha256 = null as string | null;
   // A PR whose spec-of-record is the PR body (no linked issue) treats a body edit as a spec edit.
@@ -2494,7 +2500,7 @@ async function writeGateContextBody(options: GateContextOptions, { repoRoot = pr
       // The prefix changed, so every unit's verdict was reviewed against the old briefing: the whole round retires and every unit reruns. Any other posted round keeps the refusal, with its recovery.
       const stale = await retireStaleRound({ ...staleRoundArgs, ...loadedSpecDigests(options), currentPrBodySha256: options.prefixFile ? null : prBodySha256(options.prBody), wholeRound: true });
       if (stale.refusal) throw Object.assign(new Error(`${stale.refusal.error} recovery: ${stale.refusal.recovery}`), { recovery: stale.refusal.recovery });
-      retiredRound = stale.retiredRound;
+      retiredRound = stale.retiredRound ?? retiredRound;
       state.retiredRound = retiredRound;
       const { names: stillLive } = await scanLiveSentinels();
       if (stillLive.length > 0) {
@@ -2539,7 +2545,7 @@ async function writeGateContextBody(options: GateContextOptions, { repoRoot = pr
         // liveOnly false: a retirement that stopped before the findings directory moved finishes here.
         const stale = await retireStaleRound({ ...staleRoundArgs, liveOnly: false, currentPrBodySha256: superseded ? currentPrBodySha256 : null, wholeRound: true });
         if (stale.refusal) throw Object.assign(new Error(`${stale.refusal.error} recovery: ${stale.refusal.recovery}`), { recovery: stale.refusal.recovery });
-        retiredRound = stale.retiredRound;
+        retiredRound = stale.retiredRound ?? retiredRound;
         state.retiredRound = retiredRound;
       }
     }
@@ -2737,16 +2743,9 @@ async function writeGateContextBody(options: GateContextOptions, { repoRoot = pr
     worktreeRoot: path.resolve(repoRoot),
   });
 
-  // Body-only rebuild (GATE-EXEC-BODY-ONLY-RERUN): a changed pr-body digest at
-  // this head (or no readable prior digest) sends every pending dispatch unit
-  // that holds a body-reading angle (readsPrBody) back to a fresh run, as a whole unit. Runs after the
-  // volatile render so a malformed input throws before anything retires. A
-  // finished unit with a live sentinel retires (sentinel, dispatch record, findings artifacts) so
-  // its re-run reviewer starts uncontaminated: every pending unit that holds a body-reading angle, and every
-  // pending non-body unit that finished with a live sentinel (it is re-emitted too). A unit with a live sentinel whose artifacts are not
-  // all valid findings for this head and angle is in flight and refuses the rebuild. A body-reading unit
-  // without a live sentinel still loses its stale artifacts. Other clean units keep their sentinels and artifacts.
-  let bodyOnlyRerun = null as { retired: unknown; retirementDir: unknown; scopes: string[] } | null;
+  // Body-only rebuild (GATE-EXEC-BODY-ONLY-RERUN, planBodyOnlyRebuild): a changed pr-body digest at this head (or no
+  // readable prior digest) reruns units. Runs after the volatile render so a malformed input throws before anything retires.
+  let bodyOnlyRerun = resumed?.scopes ? { retired: resumed.retired, retirementDir: resumed.retirementDir, scopes: resumed.scopes } : null as { retired: unknown; retirementDir: unknown; scopes: string[] } | null;
   if (prBodyRead && options.fanoutDispatch?.pendingGroups) {
     const priorBodySha256 = await readPriorPrBodySha256(options, { repoRoot });
     // The earlier round dispatched its recorded groups (packed under its own carried set), so the in-flight check reads that membership, never this build's.
@@ -2759,87 +2758,20 @@ async function writeGateContextBody(options: GateContextOptions, { repoRoot = pr
     if (rejudge && priorBodySha256 !== prBodyRead.sha256 && !bodyIsSpec) rejudge = null;
     if (priorBodySha256 !== prBodyRead.sha256 && !rejudge) {
       const { names: liveSentinels, scanError } = await scanLiveSentinels();
-      if (scanError !== null) {
-        const recovery = "make tmp/ listable again (restore its read permission), then rerun this write-gate-context command";
-        throw Object.assign(new Error(`GATE-EXEC-BODY-ONLY-RERUN: refusing a body-only rebuild at head ${options.headSha} (${options.gate}): the live-sentinel scan failed (${scanError.code ?? scanError.message}), so an in-flight fan-out cannot be ruled out; ${recovery}`), { recovery });
-      }
-      // Every angle was reviewed against the old spec, so a rerun of the body units alone is not enough (AC3, existing spec-digest refusal).
-      const specBodySha256 = priorBodySha256 ?? changedSpecBodySha256;
-      if (bodyIsSpec && specBodySha256 !== null && liveSentinels.length > 0) {
-        const recovery = await liveRoundRecovery([]); // no names: the retire command then always stands behind `operator:` or `stop:`
-        throw Object.assign(new Error(`GATE-EXEC-BODY-ONLY-RERUN: refusing a body-only rebuild at head ${options.headSha} (${options.gate}): the PR body is the spec of record (the PR closes no issue, or on the all-flags path the body has no closing keyword with a bare #N outside code and no Refs #N [slice: <id>] line, so the rebuild fails closed) and its digest changed from ${specBodySha256.slice(0, 12)} to ${prBodyRead.sha256.slice(0, 12)} while ${liveSentinels.length} reviewer sentinel(s) are live, so every angle was reviewed against the old spec. Retire the round explicitly before rebuilding: ${recovery}`), { recovery });
-      }
-      const fullSha = (name: string) => name.slice(0, -".json".length).split("-").at(-1)!;
-      const reviewsDir = path.resolve(repoRoot, buildGateReviewsDir({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || "tmp" }));
-      const scopes: string[] = [];
-      const findingsFiles: string[] = [];
-      let retireHead = null as string | null;
-      const sentinelOf = (scope: string) => liveSentinels.find((name) => name.startsWith(`${CHECKPOINT_SENTINEL_PREFIX}${scope}-`) && /^[0-9a-f]{40,64}$/.test(name.slice(CHECKPOINT_SENTINEL_PREFIX.length + scope.length + 1, -".json".length)));
-      const artifactOf = (angle: string) => path.join(reviewsDir, `${sanitizeScopeSegment(angle) || "angle"}.json`);
-      const wantHead = String(options.headSha).trim().toLowerCase();
-      // An artifact proves its unit finished only when it is newer than the sentinel (an older one belongs to an earlier round)
-      // and parses as findings JSON that names this head and this angle; a truncated or foreign file is still in flight.
-      const finishedArtifact = (angle: string, sentinel: string) => isFinishedArtifact({
-        file: artifactOf(angle),
-        sentinelFile: path.resolve(repoRoot, "tmp", sentinel),
-        wantHead,
-        sameAngle: (parsedAngle: string) => parsedAngle.trim().toLowerCase() === String(angle).trim().toLowerCase(),
+      const facts = scanError !== null ? { units: [], fresh: [] } : await readBodyOnlyFacts({
+        gate: options.gate, headSha: options.headSha, sentinelRoot: scanRoot, sentinelNames: liveSentinels,
+        reviewsDir: path.resolve(repoRoot, buildGateReviewsDir({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || "tmp" })),
+        priorGroups, configuredGroupNames: configuredFanoutGroupNames(options.config), unitBound: priorUnitBound, priorCarriedAngles, pendingGroups: options.fanoutDispatch.pendingGroups,
       });
-      const refuseInFlight = (scope: string) => {
-        throw new Error(`GATE-EXEC-BODY-ONLY-RERUN: refusing a body-only rebuild at head ${options.headSha} (${options.gate}) while unit ${scope} is in flight; wait for it to write its findings, or retire the round: ${retireCommand}`);
-      };
-      // A unit whose terminal (clean or findings_present) artifact is stamped for this head is absent from pendingGroups, yet a re-dispatch may be in flight
-      // (live sentinel newer than the artifact). Refuse on it too.
-      const pendingScopes = new Set(options.fanoutDispatch.pendingGroups.map((unit: Group) => dispatchUnitScope(options.gate, unit)));
-      // Iterate the cap-split dispatch units: an oversized group runs as <name>-partN sub-units with their own sentinels.
-      // A carried angle is never dispatched (reviewerBudgetPreflight strips it), so the dispatched membership drops it before the scope and artifacts derive.
-      const configuredGroupNames = configuredFanoutGroupNames(options.config);
-      // The dispatched membership is the earlier round's, so both loops strip the prior context's carried set, never the current build's.
-      const priorCarried = new Set(priorCarriedAngles.map((angle: string) => String(angle).trim().toLowerCase()));
-      // The earlier round's recorded units (its own packing, its carried set stripped) are what its sentinels and artifacts belong to.
-      // A unit is pending now when its scope is pending or any of its angles sits in a pending unit (a newly carried angle keeps the group scope; a new packing renames it).
-      const keyOf = (angle: string) => String(angle).trim().toLowerCase();
-      const pendingKeys = new Set(options.fanoutDispatch.pendingGroups.flatMap((unit: Group) => (Array.isArray(unit?.angles) ? unit.angles : []).map(keyOf)));
-      const covered = new Set<string>();
-      for (const group of expandDispatchUnits(priorGroups, configuredGroupNames, priorUnitBound) as Group[]) {
-        if (!Array.isArray(group?.angles)) continue;
-        const unit = { ...group, angles: group.angles.filter((angle: string) => !priorCarried.has(keyOf(angle))) };
-        unit.angles.forEach((angle: string) => covered.add(keyOf(angle)));
-        if (unit.angles.length === 0) continue;
-        const scope = dispatchUnitScope(options.gate, unit);
-        const sentinel = sentinelOf(scope);
-        const pending = pendingScopes.has(scope) || unit.angles.some((angle: string) => pendingKeys.has(keyOf(angle)));
-        // A pending unit that holds no body-reading angle but finished with a live sentinel (a blocked
-        // artifact) is re-emitted too, so its sentinel must retire or the reviewer's fresh-context guard refuses it.
-        if (sentinel) {
-          // Any unfinished unit refuses: a non-body unit left live would be re-dispatched by the next --pending emission under a new execution.
-          if (!(await Promise.all(unit.angles.map((angle: string) => finishedArtifact(angle, sentinel)))).every(Boolean)) refuseInFlight(scope);
-          if (!pending) continue;
-          scopes.push(scope);
-          retireHead = fullSha(sentinel);
-        } else if (!pending || !unit.angles.some((angle: string) => readsPrBody(angle, options.config))) {
-          continue;
-        }
-        findingsFiles.push(...unit.angles.map(artifactOf).filter((file) => existsSync(file)));
-      }
-      // A pending body-reading angle the earlier round never recorded has no sentinel but may hold a stale artifact.
-      for (const unit of options.fanoutDispatch.pendingGroups) {
-        const fresh = (Array.isArray(unit?.angles) ? unit.angles : []).filter((angle: string) => !covered.has(keyOf(angle)));
-        if (fresh.some((angle: string) => readsPrBody(angle, options.config))) findingsFiles.push(...fresh.map(artifactOf).filter((file) => existsSync(file)));
-      }
+      const plan = planBodyOnlyRebuild({
+        ...facts, gate: options.gate, headSha: options.headSha, priorBodySha256, changedSpecBodySha256, bodySha256: prBodyRead.sha256, bodyIsSpec,
+        scanError, sentinelCount: liveSentinels.length, retireCommand, readsBody: (angle) => readsPrBody(angle, options.config),
+        specRecovery: await liveRoundRecovery([]), // no names: the retire command then always stands behind `operator:` or `stop:`
+      });
+      const { refusal, scopes, findingsFiles } = plan;
+      if (refusal) throw Object.assign(new Error(refusal.error), refusal.recovery ? { recovery: refusal.recovery } : {});
       if (scopes.length > 0 || findingsFiles.length > 0) {
-        if (retireHead === null && !/^[0-9a-f]{40}([0-9a-f]{24})?$/i.test(options.headSha)) {
-          throw new Error(`GATE-EXEC-BODY-ONLY-RERUN: refusing a body-only rebuild at head ${options.headSha} (${options.gate}): no unit holds a live sentinel to name the full head, and retirement needs the FULL 40- or 64-char head SHA; rerun with --head-sha <full sha>`);
-        }
-        const retirement = await retireGateRound({
-          gate: options.gate,
-          headSha: retireHead ?? options.headSha,
-          reason: `GATE-EXEC-BODY-ONLY-RERUN: pr-body ${(priorBodySha256 ?? "none").slice(0, 12)} to ${prBodyRead.sha256.slice(0, 12)}`,
-          scopes,
-          findingsFiles,
-          noFindingsArtifacts: true,
-          tmpRoot: path.resolve(repoRoot, "tmp"),
-        });
+        const retirement = await retireGateRound({ gate: options.gate, headSha: plan.retireHead, reason: plan.reason, scopes, findingsFiles, noFindingsArtifacts: true, tmpRoot: scanRoot });
         bodyOnlyRerun = { retired: retirement.retired, retirementDir: retirement.retirementDir, scopes };
       }
     }

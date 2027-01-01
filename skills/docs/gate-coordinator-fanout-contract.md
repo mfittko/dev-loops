@@ -389,7 +389,10 @@ total artifact count. A dispatch-only retirement is non-noop even with
 `retired: 0`; repeating retirement with no matching live evidence is a no-op.
 Failures expose `partiallyRetiredDispatchPromptRecords` for dispatch records
 successfully moved before failure; partial audits list only successfully archived
-records, never failed moves.
+records, never failed moves. A partial audit also holds the planned moves
+(`planned`). The next `write-gate-context.mjs` rebuild or full
+`emit-fanout-dispatch.mjs` emission at that head completes them first, and leaves
+a file that changed since the plan in place.
 
 The caller MUST pass `--findings-dir` whenever the retired round wrote artifacts:
 same-head stamps alone would otherwise let stale findings enter the new fan-in.
