@@ -123,6 +123,8 @@ function normalizeMergeEnum(value: unknown) {
 interface FactsTarget extends Target {
   /** The pull request payload of the caller: head, state, reviews and check rollup. */
   prData: any;
+  /** The rollup that names the PR-visible checks, when `prData` holds the counted one. */
+  visibleRollup?: unknown;
   /** Round reset that the caller resolved (null: none); absent, it is resolved here. */
   draftGateResetAtMs?: number | null;
   /** Threads that the caller already read; absent, they are read here. */
@@ -140,7 +142,7 @@ interface OptionalReads {
 
 /** The Copilot facts of one PR head, as the input of buildSnapshotFromPrFacts. */
 export async function readCopilotFacts(
-  { repo, pr, prData, draftGateResetAtMs, parsedThreads, copilotRequested }: FactsTarget,
+  { repo, pr, prData, visibleRollup = prData?.statusCheckRollup, draftGateResetAtMs, parsedThreads, copilotRequested }: FactsTarget,
   reads: OptionalReads,
   runtime: Partial<Seams> & { cwd?: string },
 ) {
@@ -177,7 +179,7 @@ export async function readCopilotFacts(
     let refreshed: Awaited<ReturnType<typeof fetchCurrentHeadCiEvidence>> = null;
     try {
       refreshed = await fetchCurrentHeadCiEvidence(
-        { repo, headSha, prVisibleCheckNames: extractPrVisibleCheckNames(prData.statusCheckRollup) },
+        { repo, headSha, prVisibleCheckNames: extractPrVisibleCheckNames(visibleRollup) },
         // cast: the CI reader uses env and runChild only.
         runtime as Seams,
       );
@@ -241,12 +243,13 @@ export async function autoDetectSnapshot(
   const prHeadSha = typeof prData.headRefOid === "string" && prData.headRefOid.trim().length > 0
     ? prData.headRefOid.trim()
     : null;
+  const visibleRollup = prData.statusCheckRollup;
   // The counted checks of this head. A moved head or an unreadable second read counts as pending.
   if (prHeadSha !== null) {
     prData.statusCheckRollup = (await readCountedRollup({ repo, pr, headSha: prHeadSha }, { env, runChild })).rollup ?? [{ status: "in_progress" }];
   }
   const { facts, skippedUntrusted } = await readCopilotFacts(
-    { repo, pr, prData, draftGateResetAtMs },
+    { repo, pr, prData, visibleRollup, draftGateResetAtMs },
     { currentHeadCi: true, requestNotObservable: { repoRoot: cwd ?? resolveRepoRoot(process.cwd()), checkpointDir } },
     { env, ghCommand, runChild, cwd },
   );

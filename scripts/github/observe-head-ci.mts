@@ -174,7 +174,8 @@ export async function hasUnfinishedActionsSuite({ repo, headSha }: HeadTarget, {
 async function readRunRule(target: HeadTarget, deps: ReadRuntime): Promise<SelectEntries> {
   const { env, runChild = defaultRunChild as CountedRunChild, signal } = deps;
   runChild.countCalls?.(1);
-  const runs = await readHeadWorkflowRuns(target, { env, signal });  const unreadable = runs === null && await hasUnfinishedActionsSuite(target, deps) ? [{ status: "in_progress" }] : [];
+  const runs = await readHeadWorkflowRuns(target, { env, signal });
+  const unreadable = runs === null && await hasUnfinishedActionsSuite(target, deps) ? [{ status: "in_progress" }] : [];
   return (entries, canShowPending) => {
     const selected = selectCountedCheckEntries(entries, runs, canShowPending);
     return { entries: [...selected.entries, ...unreadable], unfinishedRunIds: selected.unfinishedRunIds };
