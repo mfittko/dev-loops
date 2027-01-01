@@ -109,6 +109,7 @@ export {
   type PullRequestEdit,
 } from "./writes.ts";
 export { createGitHubClient, type GitHubClient, type GitHubClientOptions } from "./client.ts";
+export { apiRoot, assertProxyUsable, githubHost } from "./login.ts";
 export {
   getBranchProtection,
   getCommitComparison,

@@ -317,8 +317,10 @@ export async function detectLinkedIssuePrs({ repo, issues }: { repo: string; iss
         }
         continue;
       }
+      // An error can null the list alone; an unread list is no answer, not an empty one.
+      if (!Array.isArray(connection.nodes)) continue;
       const candidates: LinkedPrCandidate[] = [];
-      for (const node of Array.isArray(connection.nodes) ? connection.nodes : []) {
+      for (const node of connection.nodes) {
         const normalized = normalizeLinkedPrNode(node);
         const candidate = normalized && normalizeSameRepoCandidate(normalized, repo, "OPEN");
         if (candidate) candidates.push(candidate);

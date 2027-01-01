@@ -593,10 +593,10 @@ test("detectLinkedIssuePrs makes one call per 50 issues and matches detectLinked
 
 test("detectLinkedIssuePrs: an errored alias on a non-zero exit leaves only that issue out", async () => {
   const { runChild } = batchChild(
-    () => ({ i1: timeline([connectedNode({ createdAt: "2026-05-12T10:00:00Z", number: 90 })]), i2: null, i3: timeline([]) }),
+    () => ({ i1: timeline([connectedNode({ createdAt: "2026-05-12T10:00:00Z", number: 90 })]), i2: null, i3: timeline([]), i4: timeline(null) }),
     { code: 1 },
   );
-  const map = await detectLinkedIssuePrs({ repo: "owner/repo", issues: [1, 2, 3] }, { env: {}, runChild });
+  const map = await detectLinkedIssuePrs({ repo: "owner/repo", issues: [1, 2, 3, 4] }, { env: {}, runChild });
   assert.deepEqual([...map], [[1, 90], [3, null]]);
 });
 

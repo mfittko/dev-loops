@@ -125,7 +125,7 @@ function parseCliArgs(argv: readonly string[]): AddOptions {
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
-// `signal` bounds the board requests of the caller; `runChild` serves the issue reads and the claim.
+// `signal` bounds the board requests and the issue reads of the caller; `runChild` serves the claim.
 async function main(args: AddOptions, { env = process.env, runChild, cwd = process.cwd(), signal }: any = {}) {
   const child = runChild ?? _runChild;
   const repo = validateProjectsRepo(args.repo);

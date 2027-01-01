@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
-import { createGitHubClient, listPullRequests } from "@dev-loops/core/github/rest-reads";
+import { apiRoot, assertProxyUsable, createGitHubClient, githubHost, listPullRequests } from "@dev-loops/core/github/rest-reads";
 import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { rmSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
@@ -349,12 +349,14 @@ async function abortMerge({ cwd, env }: { cwd: string; env: Env }) {
   await run("git", ["merge", "--abort"], { cwd, env });
 }
 
-// The base of the one open pull request of the current branch in the repository of `origin`, else null. Only a
-// repeated secondary rate limit is thrown: it has no `recovery`, which a used-up limit has.
+// The base of the one open pull request of the current branch in the repository of `origin`, else null. Thrown
+// are an unused proxy or a malformed GH_HOST (no request can be sent) and a repeated secondary rate limit
+// (it has no `recovery`, which a used-up limit has).
 async function openPrBase({ cwd, env }: { cwd: string; env: Env }): Promise<string | null> {
   const branch = (await run("git", ["symbolic-ref", "--short", "-q", "HEAD"], { cwd, env })).stdout.trim();
   const repo = detectRepoSlug(cwd, originHostTest(env));
   if (!branch || !repo) return null;
+  assertProxyUsable(new URL(apiRoot(githubHost(env as NodeJS.ProcessEnv))));
   try {
     const { owner, name } = parseRepoSlug(repo);
     const rows = await listPullRequests(await createGitHubClient({ env: env as NodeJS.ProcessEnv, cwd }), {

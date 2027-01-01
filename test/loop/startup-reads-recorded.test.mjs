@@ -17,7 +17,7 @@ const garbage = { stdout: "not json" };
 const refused = { code: 1, stderr: "HTTP 403: Resource not accessible by integration\n" };
 
 // `routes` is a list of [substring of the joined arguments, answer]; an unrouted call exits 99.
-async function run(dir, routes, file, args, extraEnv = {}) {
+async function run(dir, routes, file, args, extraEnv = {}, execPath) {
   const gh = path.join(dir, "gh");
   await writeFile(gh, `#!/usr/bin/env node
 const fs = require("node:fs");
@@ -31,7 +31,7 @@ process.exitCode = answer.code ?? 0;
 `);
   await chmod(gh, 0o755);
   const env = { ...githubPreloadEnv(gh, runIdFreeEnv()), PATH: `${dir}${path.delimiter}${process.env.PATH}`, DEV_LOOPS_GH_STUB: "1", GH_TOKEN: "stub-token", ...extraEnv };
-  return runNode(script(file), args, { env, cwd: dir });
+  return runNode(script(file), args, { env, cwd: dir, execPath });
 }
 
 const secondaryLimit = { code: 1, stderr: "HTTP 403: You have exceeded a secondary rate limit\n" };
@@ -156,8 +156,11 @@ const baseCases = [
   ["an SSH host alias as origin", baseRead(ok(openPr), ok([openPr])), "develop", "git@github.com-work:o/r.git"],
   ["a detached HEAD", baseRead(refused, ok([openPr])), "main", undefined, true],
   ["a second secondary limit", baseRead(secondaryLimit), null],
+  // Runs under `node`: Bun reads the proxy variables itself.
+  ["a proxy that Node does not use", baseRead(ok(openPr), ok([openPr])), null, undefined, false,
+    { env: { HTTPS_PROXY: "http://127.0.0.1:9", NODE_USE_ENV_PROXY: "", NO_PROXY: "", no_proxy: "" }, execPath: "node", error: /NODE_USE_ENV_PROXY=1/ }],
 ];
-for (const [name, routes, base, origin = "https://github.com/o/r.git", detached = false] of baseCases) {
+for (const [name, routes, base, origin = "https://github.com/o/r.git", detached = false, node = {}] of baseCases) {
   test(`resolve-pr-conflicts base read: ${name}`, { timeout: 90_000 }, async () => {
     await withTempDir(async (dir) => {
       const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir, stdio: "pipe", timeout: 30_000 });
@@ -165,10 +168,10 @@ for (const [name, routes, base, origin = "https://github.com/o/r.git", detached 
       git("commit", "-q", "--allow-empty", "-m", "one");
       git("remote", "add", "origin", origin);
       if (detached) git("checkout", "-q", "--detach");
-      const result = await run(dir, routes, "loop/resolve-pr-conflicts.mts", ["--no-verify", "--json"], { GIT_ALLOW_PROTOCOL: "file", GH_HOST: "" });
+      const result = await run(dir, routes, "loop/resolve-pr-conflicts.mts", ["--no-verify", "--json"], { GIT_ALLOW_PROTOCOL: "file", GH_HOST: "", ...node.env }, node.execPath);
       assert.equal(result.code, 1, result.stdout);
       const { error } = JSON.parse(result.stderr);
-      if (base === null) assert.match(error, /secondary rate limit/);
+      if (base === null) assert.match(error, node.error ?? /secondary rate limit/);
       else assert.match(error, new RegExp(`git fetch origin ${base} failed`));
     });
   });

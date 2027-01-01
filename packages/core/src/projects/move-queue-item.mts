@@ -24,7 +24,7 @@ export interface MoveQueueItemOptions {
   signal?: AbortSignal;
 }
 
-// `signal` bounds the board requests of the caller; `runChild` serves the issue reads and the claim.
+// `signal` bounds the board requests and the issue reads of the caller; `runChild` serves the claim.
 async function main(request: MoveQueueItemRequest, { env = process.env, runChild, cwd = null, expectedColumn, signal }: MoveQueueItemOptions = {}) {
   const child = runChild ?? _runChild;
   const repo = validateProjectsRepo(request.repo);
