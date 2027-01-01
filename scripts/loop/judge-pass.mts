@@ -604,13 +604,13 @@ async function verifyJudgeDelivery(options: ValidatedOptions, resolvedRoot: stri
 // The ledger root of the round history: the writer's --tmp-root, else the canonical root.
 const historyRoot = (options: JudgePassOptions, resolvedRoot: string) => (options.tmpRoot ? path.resolve(resolvedRoot, options.tmpRoot) : resolveGateArtifactTmpRoot(resolvedRoot));
 
-// The fan-out round id the writer stamps on its ledger (its emit plan under --context-tmp-root), null without a readable plan.
-async function emitPlanRoundId(options: ValidatedOptions, resolvedRoot: string) {
+// The fan-out round id and body-only rerun stamp the writer copies to its ledger (its emit plan under --context-tmp-root); null and false without a readable plan.
+async function emitPlanRound(options: ValidatedOptions, resolvedRoot: string) {
   try {
     const plan = JSON.parse(await readFile(path.resolve(resolvedRoot, buildGateEmitPlanPath({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.contextTmpRoot || "tmp" })), "utf8"));
-    return typeof plan?.roundId === "string" && plan.roundId.length > 0 ? plan.roundId : null;
+    return { roundId: typeof plan?.roundId === "string" && plan.roundId.length > 0 ? plan.roundId : null, bodyOnlyRerun: plan?.bodyOnlyRerun === true };
   } catch {
-    return null;
+    return { roundId: null, bodyOnlyRerun: false };
   }
 }
 
@@ -630,7 +630,8 @@ export async function judgePassCli(
   );
   // The durable log is written after this pass, and its writer counts the completed live same-head ledger of an earlier round: count it here too, with this judge execution as the round identity (a repeated write of this round is not counted).
   const judgeExecution = /^j\d+-[0-9a-f]+$/.exec(path.basename(path.dirname(path.resolve(resolvedRoot, options.judgeVerdict))))?.[0] ?? null;
-  const { lowFixCapped, round } = await resolveDraftRoundCap({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: historyRoot(options, resolvedRoot), roundIdentity: { roundId: await emitPlanRoundId(options, resolvedRoot), judgeExecution, completed: true } }, { repoRoot: resolvedRoot, includeLiveCurrentHead: true, contextTmpRoot: options.contextTmpRoot });
+  const { roundId, bodyOnlyRerun } = await emitPlanRound(options, resolvedRoot);
+  const { lowFixCapped, round } = await resolveDraftRoundCap({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: historyRoot(options, resolvedRoot), bodyOnlyRerun, roundIdentity: { roundId, judgeExecution, completed: true } }, { repoRoot: resolvedRoot, includeLiveCurrentHead: true, contextTmpRoot: options.contextTmpRoot });
   const result = runJudgePass(judged, judgeVerdict, options.headSha, { pastCap: lowFixCapped, round, operatorDeferred: pinned.order.operatorDeferred, operatorRejected: pinned.order.operatorRejected });
 
   // Immutable spec-authority gate (opt-in via --spec-file).

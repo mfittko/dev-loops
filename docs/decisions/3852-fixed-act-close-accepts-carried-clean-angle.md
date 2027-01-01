@@ -12,6 +12,8 @@ Amended by [ADR 4532](./4532-low-only-draft-round-exits-with-the-converged-post.
 
 Amended by [ADR 4529](./4529-fixed-act-close-needs-a-pr-commit.md): a different head alone is not enough, and the close also reads git for a PR commit after the act head (decision 6).
 
+Amended by [ADR 4802](./4802-inline-round-records-checked-act-threads.md): an inline round closes a thread on its own record for that thread, with no provenance (decisions 1 and 6).
+
 ## Context
 
 ADR 3651 keeps the fresh-round condition of the fixed-act close: the current round must have reviewed the thread's angle fresh. A `findings_present` verdict post runs no close. The clean round is the only round whose verdict post runs the close.
