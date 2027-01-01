@@ -18,7 +18,7 @@ import { REVIEWER_WORK_ORDER_MAX_BYTES, WorkOrderRefusal, materializationHash, p
 import { assertContextReads, assertPinnedKeys, pinRoleTemplate } from "./_role-template.mts";
 import { buildCarryForwardPlanPath, buildGateContextPath, buildGateEmitPlanPath, buildGateReviewsDir, mapGateToConfigKey } from "./_gate-artifact-paths.mts";
 import { readCompletedAnglesForHead, readsPrBody, renderRequiredReadLine } from "./_gate-context-reader.mts";
-import { listPriorFindingsLogHeads, readClosedPriorRoundLogs } from "./_gate-rounds.mts";
+import { isBodyOnlyRerun, listPriorFindingsLogHeads, readClosedPriorRoundLogs } from "./_gate-rounds.mts";
 import { classifyFile, parseDiffFileBlocks } from "@dev-loops/core/analysis/diff-analyzer";
 import { isQuarantinedHead, latestQuarantineMs } from "./_gate-quarantine-cutoff.mts";
 import { retireStaleRound } from "./_stale-round-retirement.mts";
@@ -29,7 +29,7 @@ import { resolveReviewerRole } from "@dev-loops/core/config/role-routing";
 import { resolveFanoutEffectiveConcurrency, resolveFanoutSequential, resolveGateAngleContract } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET, REVIEWER_UNIT_MAX_ANGLES, computeReviewerUnitBudget, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
 import { preFanoutCiObservation } from "../loop/_coordinator-handback.mts";
-import { OperatorFocusRefusal, operatorFocusDigestEntry, readOperatorFocusFile, renderOperatorFocusSection } from "../loop/_operator-focus.mts";
+import { OperatorFocusRefusal, closedFingerprints, operatorFocusDigestEntry, readOperatorFocusFile, renderOperatorFocusSection } from "../loop/_operator-focus.mts";
 import { configuredFanoutGroupNames, dispatchUnitScope, expandDispatchUnits, normalizeUnitAngles, sanitizeScopeSegment } from "./_dispatch-units.mts";
 
 const USAGE = `Usage: emit-fanout-dispatch.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> [--pending [--retry-pending] [--retry-crashed <unit>]...] [--operator-focus-file <path>] [--ci-file <path>] [--tmp-root <path>] [--help]
@@ -137,7 +137,8 @@ Optional:
                                finding text off the command line.
   --operator-focus-file <path> A JSON file { round?: string, items?: [...] }. Its round is rendered as a bounded, sanitized
                                "Operator focus" section in every unit's prompt and pinned by the
-                               unit work-order digest (GATE-EXEC-OPERATOR-FOCUS). Items are validated and not used.
+                               unit work-order digest (GATE-EXEC-OPERATOR-FOCUS). Deferred and rejected items select
+                               the body-only rerun after a PR-body edit (GATE-EXEC-BODY-ONLY-RERUN).
   --ci-file <path>             The CI wait result JSON the coordinator read immediately before this fan-out (GATE-EXEC-GATE-COORDINATOR).
                                Optional for --gate draft_gate: without it the emitter reads current-head CI itself
                                (wait-pr-checks.mjs --timeout 0, parsed at any exit code) unless gates.draft.requireCi is false.
@@ -159,6 +160,8 @@ Output (stdout, JSON):
       "workOrder": { "role", "target", "operation", "roundIdentity", "headSha", "configSha256", "assignedAngles",
         "requiredReads", "outputRefs", "executionRules" } } ] }
   "preApprovalVerificationId" is present on a scoped draft verification emission.
+  "bodyOnlyRerun": true is present only when the emission is a body-only rerun (GATE-EXEC-BODY-ONLY-RERUN);
+  --operator-focus-file supplies the deferred and rejected items the rerun leaves out of a mixed act list.
   "unitBound" is present only when the round's recorded bound (fanout.unitBound)
   differs from 5; its absence means 5. "budget.maxAngles" carries the round's
   resolved unit bound.
@@ -551,9 +554,15 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   const priorPlanSidecar = `${buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot })}.prior`;
   let priorPlan = null;
   let priorText = null;
+  // Only ENOENT shows that no prior plan exists; any other read error gives no body-only stamp.
+  let priorReadFailed = false;
+  const readPrior = (file: string) => readFile(file, "utf8").catch((err) => {
+    if (err?.code !== "ENOENT") priorReadFailed = true;
+    return null;
+  });
   if (pendingOnly) {
-    priorText = await readFile(buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot }), "utf8").catch(() => null)
-      ?? await readFile(priorPlanSidecar, "utf8").catch(() => null);
+    priorText = await readPrior(buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot }))
+      ?? await readPrior(priorPlanSidecar);
     try {
       priorPlan = priorText === null ? null : JSON.parse(priorText);
     } catch {
@@ -954,9 +963,11 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   const sharedReads = Array.isArray(artifact.requiredReads) ? artifact.requiredReads.filter((read: any) => read?.kind !== "scoped-evidence") : [];
   const configSha256 = createHash("sha256").update(JSON.stringify(config ?? {})).digest("hex");
   let operatorFocus = null;
+  let operatorClosed = new Set<string>();
   try {
     const focusFile = await readOperatorFocusFile(operatorFocusArg ? path.resolve(process.cwd(), operatorFocusArg) : undefined);
     if (focusFile?.round !== undefined) operatorFocus = { round: focusFile.round };
+    operatorClosed = closedFingerprints(focusFile);
   } catch (err) {
     if (!(err instanceof OperatorFocusRefusal)) throw err;
     return finish({ ok: false, error: err.message, recovery: `operator: fix the --operator-focus-file ${shellQuote(operatorFocusArg)} as the error states, then re-run this fan-out` }, false);
@@ -986,6 +997,8 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     return finish({ ok: false, refusal: err.refusal, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — ${err.message}`, recovery: err.recovery ?? "rebuild the review role template (scripts/github/_role-template.mjs), then run the emission again" }, false);
   }
   let bodyOnlyRetired = null;
+  // The context's pr-body digest is the body this emission reviews.
+  const currentPrBodySha256 = artifact.requiredReads?.find((read: any) => read?.kind === "pr-body")?.sha256 ?? null;
   // Issue 3416: a full emission mints a new round, so the undispatched or partial round at this head is retired first
   // (GATE-EXEC-ROUND-RETIREMENT). A --pending emission resumes the round and keeps it. A posted verdict is never retired, except a round of PR-body act items whose body changed (issue 3604, GATE-EXEC-BODY-ONLY-RERUN).
   if (!pendingOnly) {
@@ -993,11 +1006,10 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     try {
       // Sentinels always live under <cwd>/tmp (verify-fresh-review-context); the round's findings and dispatch records follow --tmp-root;
       // a verdict marker may sit under --tmp-root, the ledger root or the main worktree's tmp.
-      // The context's pr-body digest is the body this emission reviews: a posted round of PR-body act items that read an older body retires (issue 3604).
-      const currentPrBodySha256 = artifact.requiredReads?.find((read: any) => read?.kind === "pr-body")?.sha256 ?? null;
+      // A posted round of PR-body act items that read an older body retires (issue 3604).
       const units = dispatchUnits.map((unit) => ({ scope: dispatchUnitScope(gate, unit), angles: unit.angles }));
       const bodyReadingUnits = units.filter((unit) => unit.angles.some((angle) => readsPrBody(angle, config)));
-      stale = await retireStaleRound({ repo, pr, gate, headSha, tmpRoot: tmpRootDefault, findingsTmpRoot: tmpRoot, recordsTmpRoot: tmpRoot, verdictRoots: [...new Set([tmpRoot, ledgerTmpRoot, ledgerTmpRootDefault])], currentPrBodySha256, bodyReadingUnits, units });
+      stale = await retireStaleRound({ repo, pr, gate, headSha, tmpRoot: tmpRootDefault, findingsTmpRoot: tmpRoot, recordsTmpRoot: tmpRoot, verdictRoots: [...new Set([tmpRoot, ledgerTmpRoot, ledgerTmpRootDefault])], currentPrBodySha256, bodyReadingUnits, units, operatorClosed });
     } catch (err) {
       process.stderr.write(`${formatCliError(err)}\n`);
       return 2;
@@ -1162,8 +1174,19 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // success emit runs after the persist, so guarding here (rather than around
   // each earlier finish call, all of which run before the persist) is the one
   // complete seam.
+  // GATE-EXEC-BODY-ONLY-RERUN: the plan stamps a body-only rerun. A --pending emission that resumes a round (the prior plan's roundId differs from the latest ledger's)
+  // keeps that plan's stamp. An equal roundId or an absent prior plan starts a round. An unreadable prior plan or a missing roundId gives no stamp.
+  const startsBodyOnlyRerun = () => isBodyOnlyRerun({ repo, pr, gate, headSha, tmpRoot: ledgerTmpRoot }, { repoRoot: process.cwd(), bodySha256: currentPrBodySha256, operatorClosed });
+  let bodyOnlyRerun = false;
+  if (priorText === null) bodyOnlyRerun = !priorReadFailed && await startsBodyOnlyRerun();
+  else if (priorPlan !== null && !priorReadFailed) {
+    const logs = await readClosedPriorRoundLogs({ repo, pr, gate, headSha, tmpRoot: ledgerTmpRoot }, { repoRoot: process.cwd(), includeRetainedCurrentHead: true, includeLiveCurrentHead: true });
+    const latestId = logs.filter((log) => String(log.headSha).trim().toLowerCase() === headSha.toLowerCase()).at(-1)?.roundIdentity?.roundId;
+    if (latestId && priorPlan.roundId) bodyOnlyRerun = priorPlan.roundId === latestId ? await startsBodyOnlyRerun() : priorPlan.bodyOnlyRerun === true;
+  }
   // Every gate artifact persists pr as a number, like write-gate-context.mjs.
   const payload: Record<string, unknown> = { ok: true, gate, headSha, repo, pr: Number(pr), pending: pendingOnly, roundId, count: emitted.length, maxConcurrent, ...(unitBound !== REVIEWER_UNIT_MAX_ANGLES ? { unitBound } : {}), units: emitted };
+  if (bodyOnlyRerun) payload.bodyOnlyRerun = true;
   if (preApprovalVerificationId) payload.preApprovalVerificationId = preApprovalVerificationId;
   if (retiredRound) payload.retiredRound = retiredRound;
   if (carryProof !== undefined) payload.carried = carryProof;
