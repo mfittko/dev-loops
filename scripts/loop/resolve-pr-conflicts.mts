@@ -355,7 +355,7 @@ async function abortMerge({ cwd, env }: { cwd: string; env: Env }) {
 // `recovery`, which a used-up limit has).
 async function openPrBase({ cwd, env }: { cwd: string; env: Env }): Promise<string | null> {
   // Before the origin match, which a malformed GH_HOST never passes.
-  const host = githubHost(env as NodeJS.ProcessEnv);
+  githubHost(env as NodeJS.ProcessEnv);
   const branch = (await run("git", ["symbolic-ref", "--short", "-q", "HEAD"], { cwd, env })).stdout.trim();
   const repo = detectRepoSlug(cwd, originHostTest(env));
   if (!branch || !repo) return null;

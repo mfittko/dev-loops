@@ -183,9 +183,10 @@ const baseCases = [
   ["an SSH host alias as origin", baseRead(ok(openPr), ok([openPr])), "develop", "git@github.com-work:o/r.git"],
   ["a detached HEAD", baseRead(refused, ok([openPr])), "main", undefined, true],
   ["a second secondary limit", baseRead(secondaryLimit), null],
-  // Runs under `node`: Bun reads the proxy variables itself.
+  // Runs under `node`: Bun reads the proxy variables itself. Outside test mode, because the client skips its
+  // proxy check for the fake GitHub. The refusal comes before any request.
   ["a proxy that Node does not use", baseRead(ok(openPr), ok([openPr])), null, undefined, false,
-    { env: { HTTPS_PROXY: "http://127.0.0.1:9", NODE_USE_ENV_PROXY: "", NO_PROXY: "", no_proxy: "" }, execPath: "node", error: /NODE_USE_ENV_PROXY=1/ }],
+    { env: { NODE_ENV: "", HTTPS_PROXY: "http://127.0.0.1:9", NODE_USE_ENV_PROXY: "", NO_PROXY: "", no_proxy: "" }, execPath: "node", error: /NODE_USE_ENV_PROXY=1/ }],
 ];
 for (const [name, routes, base, origin = "https://github.com/o/r.git", detached = false, node = {}] of baseCases) {
   test(`resolve-pr-conflicts base read: ${name}`, { timeout: 90_000 }, async () => {
