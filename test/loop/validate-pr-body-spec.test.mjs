@@ -161,3 +161,11 @@ test("runCli --input exits 0 for a complete body", async () => {
   assert.equal(code, 0);
   assert.equal(parsed.ok, true);
 });
+
+test("a failed PR body read is an error, never an empty body", async () => {
+  await withTempDir(async (dir) => {
+    const ghCommand = path.join(dir, "gh");
+    await writeFile(ghCommand, "#!/bin/sh\necho 'gh: no such PR' >&2\nexit 1\n", { mode: 0o755 });
+    await assert.rejects(() => validatePrBodySpecFromOptions({ repo: "o/n", pr: 7 }, { ghCommand }), /gh command failed: gh: no such PR/);
+  });
+});
