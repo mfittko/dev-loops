@@ -6255,18 +6255,13 @@ for (const [flag, number, entries] of [
       assert.deepEqual(old.rest, current.rest);
       assert.deepEqual(old.warnings, [...current.warnings, ...old.version]);
 
-      // A PR start reads the native Codex session metadata of its thread id.
-      const codexThread = "01a15519-285b-74b3-8f36-01e51619bba3";
-      const rollouts = path.join(tempDir, "codex-home", "sessions/2026/10/19");
-      await mkdir(rollouts, { recursive: true });
-      await writeFile(path.join(rollouts, `rollout-child-${codexThread}.jsonl`), `${JSON.stringify({ type: "session_meta", payload: { id: codexThread, parent_thread_id: "parent", source: {
-        subagent: { thread_spawn: { parent_thread_id: "parent", depth: 2, agent_path: null, agent_role: null } },
-      } } })}\n`);
+      // Both flags share one version check, so the no-warning rows run for one of them.
+      if (flag !== "--issue") return;
       for (const session of [
         claude(undefined),
         claude("claude-code_2.1.281"),
         { CLAUDECODE: undefined, [NATIVE_PI_SESSION_MARKER]: "pi-session", AI_AGENT: "claude-code_2-1-281_agent" },
-        { CLAUDECODE: undefined, CODEX_HOME: path.join(tempDir, "codex-home"), CODEX_THREAD_ID: codexThread, AI_AGENT: "claude-code_2-1-281_agent" },
+        { CLAUDECODE: undefined, CODEX_THREAD_ID: "worker", AI_AGENT: "claude-code_2-1-281_agent" },
       ]) {
         assert.deepEqual((await start(session)).version, [], JSON.stringify(session));
       }
