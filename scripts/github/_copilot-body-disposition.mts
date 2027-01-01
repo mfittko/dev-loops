@@ -396,6 +396,42 @@ export async function resolveCurrentHeadBodyFeedback(
     };
 }
 
+const pinsCopilotBody = (order: any): boolean => Boolean(order?.requiredReads?.some((read: any) => read?.kind === "copilot-body-feedback"));
+
+/**
+ * The sources a judge work order appends as clusters after the findings read, in cluster order. `pins`: the order pins
+ * the source. `start`: its first cluster id. `clusterIds`: all of its cluster ids.
+ */
+const APPENDED_JUDGE_SOURCES = [
+  {
+    angle: COPILOT_BODY_ANGLE,
+    pins: pinsCopilotBody,
+    start: (order: any) => order?.copilotBodyClusterId,
+    clusterIds: (order: any): number[] => (pinsCopilotBody(order) ? [order.copilotBodyClusterId] : []),
+  },
+  {
+    angle: SECOND_MODEL_ANGLE,
+    pins: (order: any) => Boolean(order?.secondModelClusterIds),
+    start: (order: any) => order?.secondModelClusterIds?.[0],
+    // The spread refuses a value that is not iterable.
+    clusterIds: (order: any): number[] => [...(order?.secondModelClusterIds ?? [])],
+  },
+];
+
+// Tested from the last source: the second-model test reads no `requiredReads`, so it answers for a plan whose reads are malformed.
+export const pinsAppendedJudgeSource = (order: any) => [...APPENDED_JUDGE_SOURCES].reverse().some((source) => source.pins(order));
+
+/**
+ * The count of findings before the appended clusters. A judge-pass --ledger-out input already carries them as its tail,
+ * and pinning from this prefix appends none twice. Any other input is all prefix.
+ */
+export function reviewerPrefixLength(findings: any[], order: any): number {
+  const start = APPENDED_JUDGE_SOURCES.map((source) => source.start(order)).find((id) => id != null);
+  const appended = Number.isInteger(start) && findings.length > start
+    && findings.slice(start).every((f) => f?.clusterId >= start && APPENDED_JUDGE_SOURCES.some((source) => source.angle === f.angle));
+  return appended ? start : findings.length;
+}
+
 /**
  * GATE-EXEC-COPILOT-BODY-TO-JUDGE: the findings the judge disposes, plus the pinned Copilot body finding as one cluster.
  * A work order that pins no `copilot-body-feedback` read leaves `findings` unchanged. Otherwise the order must carry `copilotBodyClusterId`
@@ -461,7 +497,7 @@ export function raiseVerdictForActedCopilotBlock(verdict: string, actedCopilotSe
  * body or a second-model finding (both keep their relevance disposition). A work order with neither leaves the verdict unchanged.
  */
 export function withoutCopilotBodyDecision(verdict: any, order: any) {
-  const appended = [...(order?.requiredReads?.some((read: any) => read?.kind === "copilot-body-feedback") ? [order.copilotBodyClusterId] : []), ...(order?.secondModelClusterIds ?? [])];
+  const appended = APPENDED_JUDGE_SOURCES.flatMap((source) => source.clusterIds(order));
   if (appended.length === 0 || !Array.isArray(verdict?.decisions)) return verdict;
   return { ...verdict, decisions: verdict.decisions.filter((d: any) => !appended.includes(d?.index)) };
 }
