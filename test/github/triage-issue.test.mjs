@@ -54,8 +54,8 @@ async function withOrder(fn, { verdict = VERDICT, pulled = true, github = fakeGi
   }, { prefix: "dev-loops-triage-" });
 }
 
-async function assertRefused(context, refusal) {
-  await assert.rejects(context.record(), (error) => {
+async function assertRefused(context, refusal, over) {
+  await assert.rejects(context.record(over), (error) => {
     assert.equal(error.refusal, refusal, error.message);
     assert.ok(error.recovery);
     return true;
@@ -187,6 +187,8 @@ test("refuses a superseded order", async () => {
 for (const [name, verdict] of [
   ["an accept without a level", { ...VERDICT, level: "none" }],
   ["an unknown decision", { ...VERDICT, decision: "maybe" }],
+  ["the level none in an array", { ...VERDICT, level: ["none"] }],
+  ["a level in an array", { ...VERDICT, level: ["P1"] }],
   ["no evidence", { ...VERDICT, evidence: [] }],
   ["no reason", { ...VERDICT, reason: " " }],
 ]) {
@@ -194,6 +196,23 @@ for (const [name, verdict] of [
     await withOrder((context) => assertRefused(context, "invalid_verdict"), { verdict });
   });
 }
+
+test("refuses a plan whose pinned issue text was edited after the pull", async () => {
+  await withOrder(async (context) => {
+    const plan = JSON.parse(await readFile(context.plan.planPath, "utf8"));
+    plan.workOrder.issue.body = "edited";
+    const edited = path.join(context.root, "edited.json");
+    await writeFile(edited, JSON.stringify(plan));
+    await assertRefused(context, "plan_integrity", { planPath: edited });
+  });
+});
+
+test("records a refuse verdict with the level none", async () => {
+  await withOrder(async ({ record }) => {
+    const result = await record();
+    assert.deepEqual([result.decision, result.level, result.label.skipped], ["refuse", null, "no_level"]);
+  }, { verdict: { ...VERDICT, decision: "refuse", level: "none" } });
+});
 
 test("refuses a plan that is no triage order", async () => {
   await withOrder(async (context) => {

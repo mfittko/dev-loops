@@ -16,3 +16,7 @@ test("one section owns the triage and start order, and the priority, lane and re
     assert.ok(section.includes(RULE), `${rule} names ${RULE}`);
   }
 });
+
+test("the coordinator template names the triage dispatch", async () => {
+  assert.ok((await readRepo("agents/templates/coordinator.md")).includes(RULE));
+});

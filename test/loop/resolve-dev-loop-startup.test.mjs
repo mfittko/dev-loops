@@ -6414,7 +6414,7 @@ async function triageStart(entry, { linkedPr = false, uxRefine = false, phaseDoc
 }
 
 for (const [reason, facts, recovery] of [
-  ["triage_needed", { labels: ["prio:1"] }, /emit-judge-work-order\.mjs'? --repo mfittko\/dev-loops --triage-issue 735.*issue triage --record --plan <planPath>.*No operator step is needed/u],
+  ["triage_needed", { labels: ["prio:1"] }, /^The dev-loop coordinator runs .*emit-judge-work-order\.mjs'? --repo mfittko\/dev-loops --triage-issue 735.*issue triage --record --plan <planPath>.*No operator step is needed/u],
   ["priority_p3", { labels: ["prio:3"], comments: [triageVerdict("accept", "P1")] }, /`Approve start of mfittko\/dev-loops issue #735\?` exists yet: it comes with the confirm slice\. The issue waits in `Backlog`/u],
   ["triage_refused", { comments: [triageVerdict("refuse", "none")] }, /comes with the confirm slice\. The issue waits in `Backlog`/u],
 ]) {

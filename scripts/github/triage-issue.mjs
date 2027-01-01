@@ -42,7 +42,7 @@ const LEVEL_RE = /^(P[0-3]|none)$/;
 function checkVerdict(verdict) {
   const text = (value) => typeof value === "string" && value.trim() !== "";
   if (!TRIAGE_DECISIONS.includes(verdict?.decision)) return `needs a decision of ${TRIAGE_DECISIONS.join(", ")}`;
-  if (!LEVEL_RE.test(verdict.level) || (verdict.decision === "accept" && verdict.level === "none")) return "needs a level P0, P1, P2 or P3 (or none on refuse and duplicate)";
+  if (typeof verdict.level !== "string" || !LEVEL_RE.test(verdict.level) || (verdict.decision === "accept" && verdict.level === "none")) return "needs a level P0, P1, P2 or P3 (or none on refuse and duplicate)";
   if (!text(verdict.reason)) return "needs a reason";
   return Array.isArray(verdict.evidence) && verdict.evidence.length > 0 && verdict.evidence.every(text) ? null : "needs the evidence that it checked";
 }

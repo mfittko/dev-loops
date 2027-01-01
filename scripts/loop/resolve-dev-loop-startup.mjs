@@ -565,7 +565,7 @@ function triageStartRefusal({ repo, issue, repoRoot, env }) {
       : `node ${shellWord(fileURLToPath(new URL("./emit-judge-work-order.mjs", import.meta.url)))}`;
     detail = { issue };
     message = `issue #${issue} has no triage verdict`;
-    recovery = `Run \`${emit} --repo ${repo} --triage-issue ${issue}\`, dispatch the judge with the printed dispatchPrompt, run \`${cliLauncher(shellWord(repoRoot), env)} issue triage --record --plan <planPath>\`, and rerun startup. No operator step is needed.`;
+    recovery = `The dev-loop coordinator runs \`${emit} --repo ${repo} --triage-issue ${issue}\`, dispatches the judge with the printed dispatchPrompt, runs \`${cliLauncher(shellWord(repoRoot), env)} issue triage --record --plan <planPath>\`, and reruns startup. No operator step is needed.`;
   } else if (answer === "priority_p3") {
     detail = { issue, labelLevel, verdictLevel: verdict?.level ?? null };
     message = `issue #${issue} is P3 (label level: ${labelLevel ?? "none"}, verdict level: ${verdict?.level ?? "none"}), and a P3 issue does not start automatically`;
