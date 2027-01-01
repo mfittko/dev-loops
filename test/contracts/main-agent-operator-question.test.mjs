@@ -12,6 +12,6 @@ test("the main-agent contract keeps the question rule and accepts only the exact
 // The mirror strips pi-only blocks, so the link must sit outside them.
 test("the source and the Claude mirror both link the fresh reader check", async () => {
   for (const file of ["skills/docs/main-agent-contract.md", ".claude/skills/docs/main-agent-contract.md"]) {
-    assert.ok((await readRepo(file)).includes("#fresh-reader-before-a-slice-starts"), file);
+    assert.match(await readRepo(file), /Before the coordinator dispatch for a slice of a multi-slice issue[^\n]*--entry fresh[^\n]*#fresh-reader-before-a-slice-starts\)/, file);
   }
 });
