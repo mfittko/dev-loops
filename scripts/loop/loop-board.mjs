@@ -1,31 +1,29 @@
 #!/usr/bin/env node
-import { readdir } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { loadDevLoopConfig, resolveHumanMergeOnly } from "@dev-loops/core/config";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { buildLoopBoard } from "@dev-loops/core/loop/loop-board";
-import { ASYNC_CONTEXT_ENV_MARKERS } from "@dev-loops/core/loop/run-context";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { assertGhSuccess, runChild } from "../_cli-primitives.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { repoSlugFor } from "../github/_gate-artifact-paths.mjs";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
 import { countCompletedRounds } from "../github/write-gate-context.mjs";
 import { defaultRunnerCoordinationFilePathForTarget, loadRunnerCoordinationState, resolveRepoCoordinationRoot } from "./_pr-runner-coordination.mjs";
-import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
-import { detectPrGateCoordinationState } from "./detect-pr-gate-coordination-state.mjs";
-import { evaluateEarlySurface } from "./early-surface-checks.mjs";
+import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { buildLaneInfo } from "./info.mjs";
-import { checkBaseFreshness } from "./pre-write-remote-freshness-guard.mjs";
 
 const USAGE = `Usage:
   dev-loops loop board [--repo <owner/name>] [--json]
-Read-only board of every open PR with an active runner claim or a coordination history entry in the
-last 24 hours, plus the pending operator actions. Units with nextAction report_done are omitted.
-It lists at most 1000 open PRs. A claim of a PR that is not open is not read further.
-It writes nothing to GitHub. Prints JSON.
-It runs no git fetch. A board read does not record a base-only carried verdict, so it can show a
-gate as needed. The base check uses the last fetched origin ref, so approve merge can show for a
-head that is behind its base. An old origin ref can also show a false size growth stop as unblock.
+Read-only board of the changes in work, plus the pending operator actions. A change is an open PR, or
+an issue without one that has a coordinator work order. Each unit is "here" (a claim, a claim history
+entry or a work order in the last 24 hours, or an open question) or "elsewhere". A GitHub refresh makes two
+gh calls: the open PR list (at most 1000) and one GraphQL query for the open milestones, the last 50
+merged PRs and the issues without a PR. A failed query keeps the changes and gives release null.
+Gate state, hand-back and work order come from local records under the main checkout's tmp/; no gate
+is evaluated. It writes nothing. Prints JSON.
 Optional:
   --repo <slug>  Repository slug (auto-detected from git remote when omitted)
   --json         Accepted for symmetry; the output is always JSON
@@ -34,10 +32,12 @@ Optional:
 ${JQ_OUTPUT_USAGE}
 
 Exit codes:
-  0  Success (a unit that cannot be read carries an error field)
+  0  Success (a unit whose claim or lane cannot be read carries an error field)
   1  Runtime failure, including a list of open PRs that cannot be read
   2  Argument error or invalid --jq filter
   3  Comment trust config refused`;
+
+const PR_FIELDS = "number,title,body,url,author,isDraft,headRefOid,baseRefName,mergeStateStatus,statusCheckRollup,closingIssuesReferences";
 
 function parseCliArgs(argv) {
   const opts = { help: false, repo: undefined };
@@ -67,9 +67,26 @@ function parseCliArgs(argv) {
 
 // shortcut: one list of at most 1000 open PRs, raise the limit when a repo holds more.
 async function readOpenPrs(run, repo, env, cwd) {
-  const result = await run("gh", ["pr", "list", "--repo", repo, "--state", "open", "--limit", "1000", "--json", "number"], env, undefined, { cwd });
+  const result = await run("gh", ["pr", "list", "--repo", repo, "--state", "open", "--limit", "1000", "--json", PR_FIELDS], env, undefined, { cwd });
   assertGhSuccess(result, "gh pr list");
-  return JSON.parse(result.stdout).map((pr) => pr.number);
+  return JSON.parse(result.stdout);
+}
+
+const githubQuery = (issueNumbers) => `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){
+milestones(states:OPEN,first:50){nodes{title dueOn issues(states:OPEN,first:100){totalCount nodes{number title}}}}
+pullRequests(states:MERGED,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{body mergedAt closingIssuesReferences(first:10){nodes{number repository{name owner{login}}}}}}
+${issueNumbers.map((n) => `i${n}:issueOrPullRequest(number:${n}){__typename ... on Issue{state title url author{login}}}`).join("\n")}
+}}`;
+
+async function readGithub(run, repo, issueNumbers, env, cwd) {
+  const [owner, name] = repo.split("/");
+  const result = await run("gh", ["api", "graphql", "-f", `query=${githubQuery(issueNumbers)}`, "-f", `owner=${owner}`, "-f", `name=${name}`], env, undefined, { cwd });
+  let repository;
+  // gh exits 1 on a partial error (one unknown number) and still prints the data.
+  try { repository = JSON.parse(result.stdout)?.data?.repository; } catch { /* not JSON: the gh error below */ }
+  if (!repository) assertGhSuccess(result, "gh api graphql");
+  if (!repository) throw new Error("gh api graphql returned no repository");
+  return repository;
 }
 
 async function readStates(repo, cwd) {
@@ -89,17 +106,54 @@ async function readStates(repo, cwd) {
   }));
 }
 
+const readJson = (file) => readFile(file, "utf8").then(JSON.parse).catch(() => null);
+const isTime = (value) => typeof value === "string" && Number.isFinite(Date.parse(value));
+
+/** The work order and hand-back records under `<tmp>/coordinator-work-orders/`, keyed by issue or PR number. */
+async function readWorkRecords(tmpRoot, repo) {
+  const root = path.join(tmpRoot, "coordinator-work-orders");
+  const slug = repoSlugFor(repo);
+  const workOrders = {};
+  const handbacks = {};
+  // The emitter keeps the case of the slug it was given.
+  for (const name of (await readdir(root).catch(() => [])).filter((entry) => entry.toLowerCase() === slug)) {
+    for (const n of (await readdir(path.join(root, name)).catch(() => [])).filter((entry) => /^[1-9]\d*$/.test(entry))) {
+      const currentFile = path.join(root, name, n, "current.json");
+      const fileAt = await stat(currentFile).then((stats) => stats.mtimeMs, () => null);
+      if (fileAt === null) continue;
+      // A damaged record, or one without an execution identity, keeps only its file time.
+      const identity = (await readJson(currentFile))?.executionIdentity;
+      workOrders[n] = { executionIdentity: /^c\d+-/.test(identity ?? "") ? identity : null, fileAt };
+      const record = await readJson(path.join(root, name, n, "handback.json"));
+      if (/^c\d+-/.test(record?.executionIdentity ?? "") && isTime(record.at)) {
+        const questions = Array.isArray(record.openQuestions) ? record.openQuestions.filter((q) => typeof q?.question === "string") : [];
+        handbacks[n] = { ...record, pr: Number.isInteger(record.pr) ? record.pr : null, openQuestions: questions };
+      }
+    }
+  }
+  return { workOrders, handbacks };
+}
+
+async function readGateState(tmpRoot, repo, pr) {
+  const record = await readJson(path.join(tmpRoot, "gate-coordination", repoSlugFor(repo), `pr-${pr}`, "result.json"));
+  return typeof record?.headSha === "string" && isTime(record.readAt) ? record : null;
+}
+
+/** `autonomy.humanMergeOnly`; a config that does not load counts as true, so a merge is never taken as the agent's. */
+async function readHumanMergeOnly(repoRoot) {
+  const loaded = await loadDevLoopConfig({ repoRoot }).catch(() => null);
+  return !loaded || loaded.errors?.length > 0 || resolveHumanMergeOnly(loaded.config);
+}
+
 export async function runCli(argv = process.argv.slice(2), {
   stdout = process.stdout,
   stderr = process.stderr,
   cwd = process.cwd(),
   env = process.env,
-  detect = detectPrGateCoordinationState,
   laneInfo = buildLaneInfo,
   countRounds = countCompletedRounds,
   runChild: run = runChild,
 } = {}) {
-  // Bounds each child. An injected runChild also keeps the read-only result out of the shared context snapshot.
   const boundedRunChild = (command, args, childEnv, stdinText, options) => run(command, args, childEnv, stdinText, { timeoutMs: 60_000, ...options });
   let opts;
   try {
@@ -114,23 +168,15 @@ export async function runCli(argv = process.argv.slice(2), {
   const repo = opts.repo ?? normalizeRepoSlug(detectRepoSlug(cwd), { errorMessage: "Repo auto-detection failed. Set origin remote or use --repo." });
   const repoRoot = resolveRepoRoot(cwd);
   const mainRoot = resolveRepoCoordinationRoot(cwd);
-  // No run identity: a board read must neither refresh, release nor be refused by any runner claim.
-  const runtime = {
-    repoRoot,
-    cwd: mainRoot,
-    env: Object.fromEntries(Object.entries(env).filter(([key]) => !ASYNC_CONTEXT_ENV_MARKERS.includes(key))),
-    runChild: boundedRunChild,
-    // Skips the detector's carried-verdict comment, its local judge-file write, its local conflict-file read and its stale or exited runner claim refusal.
-    readOnly: true,
-    // The detector drops these two checks for an injected runChild unless they are passed.
-    checkBaseFreshness: (args) => checkBaseFreshness({ ...args, fetch: false }),
-    evaluateEarlySurface,
-    releaseAsyncRunnerOwnershipImpl: async () => ({}),
-  };
+  const tmpRoot = resolveGateArtifactTmpRoot(cwd);
   const board = await buildLoopBoard({
-    readOpenPrs: () => readOpenPrs(boundedRunChild, repo, runtime.env, mainRoot),
+    repo,
+    humanMergeOnly: await readHumanMergeOnly(repoRoot),
+    readOpenPrs: () => readOpenPrs(boundedRunChild, repo, env, mainRoot),
     readCoordinationStates: () => readStates(repo, cwd),
-    readGateCoordination: (pr) => detect({ repo, pr, lightweight: false, spike: false }, runtime),
+    readWorkRecords: () => readWorkRecords(tmpRoot, repo),
+    readGateState: (pr) => readGateState(tmpRoot, repo, pr),
+    readGithub: (issueNumbers) => readGithub(boundedRunChild, repo, issueNumbers, env, mainRoot),
     readLaneInfo: (pr) => laneInfo({ kind: "pr", number: pr, repo, prNumber: pr, cwd }),
     countRounds: async (pr, gate, headSha) => await countRounds({ repo, pr, gate, headSha }, { repoRoot, includeLiveCurrentHead: true }) - 1,
   });

@@ -23,6 +23,7 @@ import { checkBaseFreshness } from "./pre-write-remote-freshness-guard.mjs";
 import { CONFLICT_FORBIDDEN_ACTIONS, buildAdrTripwireField, buildSizeBudgetField, evaluatePrGateCoordination, isRoundCapReachedCleanGrant, PR_CHECKPOINT, PR_CHECKPOINT_ACTION, PRE_APPROVAL_BOUNDARIES, REFINEMENT_ARTIFACT_SPEC_SOURCE } from "@dev-loops/core/loop/pr-gate-coordination";
 import { shouldGuardCopilotReviewRequest } from "@dev-loops/core/loop/pr-gate-coordination";
 import { PLAN_FILE_PROMOTION_DOC_PATH_PATTERN } from "@dev-loops/core/loop/plan-file-promote-contract";
+import { writeRecord } from "@dev-loops/core/loop/loop-board";
 import { UI_E2E_CHECK_NAMES } from "@dev-loops/core/loop/ui-e2e-scoping";
 import { repoSlugFor } from "../github/_gate-artifact-paths.mjs";
 import { OUT_OF_BAND_WRITE, readSealed, writeSealed } from "../github/_gate-artifact-seal.mjs";
@@ -102,8 +103,11 @@ Optional:
                   yet recorded reports at its earlier head), write no Copilot
                   body judge file and no coordination snapshot, read no local
                   conflict files, skip the stale or exited runner claim
-                  refusal and release no runner claim. The base ref fetch is
-                  unchanged.
+                  refusal, release no runner claim and write no gate state
+                  record. The base ref fetch is unchanged.
+                  Without it, the result is also recorded for \`loop board\` in
+                  tmp/gate-coordination/<repo-slug>/pr-<n>/result.json of the
+                  main checkout; no gate reads that record.
   --operator-focus-file <path>
                   Operator decision file (GATE-EXEC-OPERATOR-FOCUS, items with
                   fingerprint and decision): a decision on every act item of
@@ -2109,24 +2113,42 @@ export async function detectPrGateCoordinationState(options, baseRuntime = {}) {
   }
   return result;
 }
-async function main() {
+/**
+ * The gate state record that `loop board` displays. No gate, merge or claim reads it, and a failed
+ * write changes neither the output nor the exit code.
+ */
+export async function recordGateState(options, result, runtime = {}, readAtMs = Date.now()) {
+  if (options.readOnly) return;
+  try {
+    // The board reads the directory of the lower-case slug. An injected runChild without a snapshot root writes nothing.
+    const snapshot = coordinationSnapshotPath({ ...options, repo: options.repo.toLowerCase() }, runtime);
+    if (!snapshot) return;
+    const { currentHeadSha: headSha, lifecycleState, nextAction, reason, blockedOn = null, mergeStateStatus } = result;
+    const record = { headSha, readAt: new Date(readAtMs).toISOString(), lifecycleState, nextAction, reason, blockedOn, mergeStateStatus };
+    await writeRecord(path.join(path.dirname(snapshot), "result.json"), record, runtime.recordIo);
+  } catch { /* display only */ }
+}
+
+export async function main(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, runtime = {} } = {}) {
   let options;
   try {
-    options = parseDetectPrGateCoordinationCliArgs(process.argv.slice(2));
+    options = parseDetectPrGateCoordinationCliArgs(argv);
   } catch (error) {
-    process.stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
+    stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
     process.exitCode = 1;
     return;
   }
   if (options.help) {
-    process.stdout.write(`${USAGE}\n`);
+    stdout.write(`${USAGE}\n`);
     return;
   }
   try {
-    const result = await detectPrGateCoordinationState(options);
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
+    const readAtMs = Date.now();
+    const result = await detectPrGateCoordinationState(options, runtime);
+    await recordGateState(options, result, runtime, readAtMs);
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   } catch (error) {
-    process.stderr.write(`${formatCliError(error)}\n`);
+    stderr.write(`${formatCliError(error)}\n`);
     process.exitCode = 1;
   }
 }

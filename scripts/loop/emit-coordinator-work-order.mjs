@@ -15,6 +15,7 @@ import { buildCoordinatorWorkOrder, buildFreshCoordinatorWorkOrder } from "@dev-
 import { assertConfigLoaded, loadDevLoopConfig, resolveConductorDispatch, resolveRoleModel } from "@dev-loops/core/config";
 import { workOrderDigest as digestWorkOrder } from "@dev-loops/core/loop/work-order-digest";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
+import { writeRecord } from "@dev-loops/core/loop/loop-board";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { WorkOrderRefusal, assertDispatchAdapter, buildDispatchPayload, executionIndexPath, materializationHash, publishExecution, registerWorkOrderRole, renderTemplatePullRead } from "../github/_work-order-protocol.mjs";
@@ -76,8 +77,8 @@ ${JSON.stringify(workOrder, null, 2)}
 `;
 }
 
-export function buildCoordinatorDispatchPayload({ harness, dispatchPrompt, cwd, executionIdentity, nativeOverrides = {}, model = null, pr = null }) {
-  const payload = buildDispatchPayload({ role: "coordinator", harness, prompt: dispatchPrompt, cwd, executionIdentity, model, unit: pr ? `PR ${pr}` : null });
+export function buildCoordinatorDispatchPayload({ harness, dispatchPrompt, cwd, executionIdentity, nativeOverrides = {}, model = null, pr = null, issue = null }) {
+  const payload = buildDispatchPayload({ role: "coordinator", harness, prompt: dispatchPrompt, cwd, executionIdentity, model, unit: pr ? `PR ${pr}` : issue ? `issue ${issue}` : null });
   return harness === "codex" ? { ...payload, ...nativeOverrides } : payload;
 }
 
@@ -133,8 +134,25 @@ export async function materializeCoordinatorWorkOrder({ workOrder, workOrderDige
   await writeAtomic(planPath, `${JSON.stringify({ workOrderRef: identity.workOrderRef, workOrderDigest, workOrder }, null, 2)}\n`);
   const dispatchPrompt = await publishExecution({ tmpRoot, identity });
   // The record follows a successful publish, so a failed emission supersedes nothing.
-  await writeAtomic(currentPath(tmpRoot, repo, n), `${JSON.stringify({ workOrderRef: identity.workOrderRef })}\n`);
+  // The identity holds the emission time, which `loop board` compares with the hand-back and gate state records.
+  await writeAtomic(currentPath(tmpRoot, repo, n), `${JSON.stringify({ workOrderRef: identity.workOrderRef, executionIdentity })}\n`);
   return { ...identity, dispatchPrompt, planPath };
+}
+
+/**
+ * Record an accepted hand-back beside the `current.json` of its work order, for `loop board` only:
+ * no gate, merge or claim reads it. The tmp root that indexes the execution holds the record.
+ */
+export async function recordCoordinatorHandback({ execution, tmpRoots, packet, recordIo }) {
+  for (const tmpRoot of tmpRoots) {
+    const indexed = await readFile(executionIndexPath(tmpRoot, execution), "utf8").then(JSON.parse).catch(() => null);
+    const match = COORDINATOR_REF_RE.exec(indexed?.workOrderRef ?? "");
+    if (!match) continue;
+    const { pr = null, status, nextAction, openQuestions = [] } = packet;
+    const file = path.join(path.dirname(currentPath(tmpRoot, match[1], match[2])), "handback.json");
+    await writeRecord(file, { executionIdentity: execution, at: new Date().toISOString(), pr, status, nextAction, openQuestions }, recordIo);
+    return;
+  }
 }
 
 // Coordinator adapter: the ref names the unit directory; the execution index binds an execution identity to the ref.
@@ -273,7 +291,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       workOrderDigest = digestWorkOrder(workOrder);
       const unit = await materializeCoordinatorWorkOrder({ workOrder, workOrderDigest, entry: values.entry, tmpRoot });
       const { workOrderRef, executionIdentity, dispatchPrompt, planPath } = unit;
-      return emitResult({ ok: true, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, dispatchPayload: buildCoordinatorDispatchPayload({ harness: values.harness, dispatchPrompt, cwd, executionIdentity, nativeOverrides, model, pr: workOrder.target.pr }), planPath },
+      return emitResult({ ok: true, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, dispatchPayload: buildCoordinatorDispatchPayload({ harness: values.harness, dispatchPrompt, cwd, executionIdentity, nativeOverrides, model, pr: workOrder.target.pr, issue: workOrder.target.issue }), planPath },
         { jq: values.jq, silent: values.silent, fields: values.fields, stdout, stderr });
     }
     return emitResult(out, { jq: values.jq, silent: values.silent, fields: values.fields, stdout, stderr });
