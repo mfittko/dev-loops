@@ -40,6 +40,7 @@ import { specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { renderPrChecklistSections } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { writeFixerDelivery } from "../_fixer-delivery.mjs";
+import { CI_SCENARIOS, scenarioStub } from "../github/_replaced-run-fixture.mjs";
 
 const scriptPath = path.resolve("scripts/loop/detect-pr-gate-coordination-state.mjs");
 
@@ -912,7 +913,7 @@ const PASS_EARLY_SURFACE = async () => ({
 });
 
 // ADR-TRIPWIRE-EARLY-SURFACE: one draft/non-draft PR fixture carrying clean draft_gate evidence.
-async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurface, linkedIssues = [], runtimeExtra = {} }) {
+async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurface, linkedIssues = [], runtimeExtra = {}, ci = null }) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-early-surface-"));
   try {
     const headSha = "abc1234567";
@@ -929,7 +930,7 @@ async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurfa
           body: "## Objective\n\nShip.\n\n## In scope\n\n- x\n\n## Explicit non-goals\n\n- y\n\n## Acceptance criteria\n\n- [ ] x\n\n## Definition of done\n\n- [ ] tests pass\n\n## Open questions/risks\n\n- none\n",
           closingIssuesReferences: linkedIssues.map(({ number }) => ({ number })),
           reviews: [],
-          statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
+          statusCheckRollup: ci?.rollup ?? [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
         }) + "\n",
       },
       { stdout: "{\"users\":[]}\n" },
@@ -940,10 +941,22 @@ async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurfa
       { stdout: "\n" },
       ...linkedIssues.map(({ body, fail }) => (fail ? { stdout: "", stderr: "issue view failed\n", exitCode: 1 } : { stdout: JSON.stringify({ body }) + "\n" })),
     ]);
-    return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, buildMockRuntime(env, { evaluateEarlySurface, ...runtimeExtra }));
+    const runtime = buildMockRuntime(env, { evaluateEarlySurface, ...runtimeExtra });
+    const base = runtime.runChild;
+    if (ci) runtime.runChild = async (cmd, args, ...rest) => scenarioStub(args, headSha, ci) ?? base(cmd, args, ...rest);
+    return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, runtime);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
+}
+
+const BLOCKED_BY_CI = ["report_blocked", "blocked_needs_user_decision"];
+const CI_NOT_BLOCKING = ["run_pre_approval_gate", "pr_ready_no_feedback"];
+for (const [name, expected] of [["replaced", BLOCKED_BY_CI], ["unfinished", CI_NOT_BLOCKING], ["failed", BLOCKED_BY_CI], ["unreadable", CI_NOT_BLOCKING], ["moved", CI_NOT_BLOCKING]]) {
+  test(`replaced-run rule: gate coordination answers ${expected[0]} for the ${name} CI case`, async () => {
+    const result = await runEarlySurfaceFixture({ isDraft: false, baseRefName: "main", evaluateEarlySurface: PASS_EARLY_SURFACE, ci: CI_SCENARIOS[name] });
+    assert.deepEqual([result.nextAction, result.lifecycleState], expected);
+  });
 }
 
 test("ADR-TRIPWIRE-EARLY-SURFACE: a draft PR with clean draft evidence and an ADR block stops with resolve_adr_tripwire", async () => {

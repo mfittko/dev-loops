@@ -10,6 +10,7 @@ import { test } from "bun:test";
 import { defaultReadCi, parseResolveValidationArgs, readBaseValidation, readCheckoutValidation, resolveValidation, validationDifferenceRefusal } from "../../scripts/loop/resolve-validation.mjs";
 import { buildValidationResultsPath } from "../../scripts/github/write-gate-context.mjs";
 import { runNode } from "../_helpers.mjs";
+import { CI_SCENARIOS } from "../github/_replaced-run-fixture.mjs";
 
 // Hermetic: the default PR title reader would otherwise shell out to gh.
 process.env.DEVLOOPS_SKIP_PR_TITLE_READ = "1";
@@ -1001,6 +1002,54 @@ for (const [name, editPaths] of [["a paths-only edit", true], ["equal paths", fa
 test("a hung CI read times out so the gate resolves incomplete", async () => {
   await assert.rejects(defaultReadCi({ repo: "o/r", pr: 1 }, { read: () => new Promise(() => {}), timeoutMs: 20 }), /timed out/);
 });
+
+// Runs `work` against a fake `gh` on PATH, so the real CI reader answers one CI case.
+async function withScenarioGh(headSha, { rollup: entries, runs }, work) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "resolve-validation-gh-"));
+  // A shell script, because the shared gh stub waits for stdin to close and execFile keeps it open.
+  const answers = {
+    view: { headRefOid: headSha, statusCheckRollup: entries },
+    runs: [{ workflow_runs: runs }],
+    suites: [{ check_suites: [{ app: { slug: "github-actions" }, status: "in_progress" }] }],
+  };
+  for (const [name, payload] of Object.entries(answers)) await writeFile(path.join(dir, name), JSON.stringify(payload));
+  await writeFile(path.join(dir, "gh"), `#!/bin/sh
+case "$*" in
+  "pr view"*) cat "${dir}/view" ;;
+  *check-suites*) cat "${dir}/suites" ;;
+  *actions/runs*) ${runs === null ? "exit 1" : `cat "${dir}/runs"`} ;;
+  *) exit 97 ;;
+esac
+`, { mode: 0o755 });
+  const savedPath = process.env.PATH;
+  process.env.PATH = `${dir}${path.delimiter}${savedPath}`;
+  try {
+    return await work();
+  } finally {
+    process.env.PATH = savedPath;
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+for (const [name, status] of [["replaced", "failed"], ["unfinished", "complete"], ["failed", "failed"], ["unreadable", "complete"]]) {
+  test(`replaced-run rule: ci-only resolves ${status} for the ${name} CI case`, async () => {
+    const { repoRoot, headSha } = await bareFixture("version: 1\nvalidation:\n  mode: ci-only\n");
+    try {
+      const result = await withScenarioGh(headSha, CI_SCENARIOS[name], () => resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot }));
+      assert.equal(result.status, status, result.reason);
+    } finally { await rm(repoRoot, { recursive: true, force: true }); }
+  });
+}
+
+for (const [name, currentHeadCi] of [["replaced", undefined], ["unfinished", "success"], ["failed", undefined], ["unreadable", "success"]]) {
+  test(`replaced-run rule: local currentHeadCi is ${currentHeadCi} for the ${name} CI case`, async () => {
+    const { repoRoot, headSha } = await bareFixture("version: 1\nvalidation:\n  mode: local\n  fullCommand: 'true'\n");
+    try {
+      const result = await withScenarioGh(headSha, CI_SCENARIOS[name], () => resolveValidation(parseResolveValidationArgs(args(headSha, "full-repository", "pre_approval_gate")), { repoRoot }));
+      assert.equal(result.artifact?.currentHeadCi, currentHeadCi, result.reason);
+    } finally { await rm(repoRoot, { recursive: true, force: true }); }
+  });
+}
 
 const commit = (repoRoot, message) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qam", message, "--allow-empty"], { cwd: repoRoot });
 const headOf = (repoRoot) => execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).trim();
