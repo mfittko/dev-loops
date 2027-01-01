@@ -17,6 +17,7 @@ import {
   planOverWriterUnits,
   runGitCommand,
 } from "../../scripts/github/resolve-angle-carry-forward.mts";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mts";
 import { useGhBridge } from "../_helpers.mjs";
 import { buildLogPath, checkProvenanceAngleCoverage, parseProvenanceJson } from "../../scripts/github/write-gate-findings-log.mts";
@@ -992,8 +993,91 @@ test("CLI fails closed (exit 1, prior gate findings-log not found) on a first ro
     assert.equal(stdout, "", "no carry-forward plan is emitted when there is no prior log to carry from");
     assert.match(stderr, /"ok":false/);
     assert.match(stderr, /not found/);
+    const { recovery } = JSON.parse(stderr);
+    assert.ok(recovery.includes(`gate prior-heads`) && recovery.includes(`gate-prior-heads.mjs --repo o/n --pr 7 --gate draft_gate --head-sha ${headSha}`), recovery);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+// Move the fixture's live log at prevHead to its retained round-1 name, sealed and with a full ledger identity.
+async function retireFixtureLog({ repoRoot, prevHead }, extra = {}) {
+  const live = path.join(repoRoot, buildLogPath({ repo: "o/n", pr: 7, gate: "draft_gate", headSha: prevHead, tmpRoot: "tmp" }));
+  const log = { ...JSON.parse(await readFile(live, "utf8")), repo: "o/n", pr: 7, gate: "draft_gate", ...extra };
+  const retained = live.replace(/\.json$/, ".round-1.json");
+  await writeSealed(retained, JSON.stringify(log));
+  await rm(live);
+  return { live, retained, log };
+}
+
+const resolveRetired = ({ repoRoot, prevHead, headSha }) => runMainRaw([
+  "--repo", "o/n", "--pr", "7", "--gate", "draft_gate", "--prev-head", prevHead, "--head-sha", headSha,
+], { repoRoot });
+
+const retiredFixture = () => makeCarryForwardRepo({
+  perAngle: [{ angle: "correctness", reviewer: "review-a" }],
+  mutate: async (root) => { await writeFile(path.join(root, "docs/guide.md"), "# Guide\n\nmore.\n", "utf8"); },
+});
+
+const readPlan = async ({ repoRoot, headSha }) => JSON.parse(await readFile(path.join(repoRoot, buildCarryForwardPlanPath({ repo: "o/n", pr: 7, gate: "draft_gate", headSha, tmpRoot: "tmp" })), "utf8"));
+
+test("CLI records the fallback plan when --prev-head has only a retained closed log", async () => {
+  const fixture = await retiredFixture();
+  try {
+    await retireFixtureLog(fixture);
+    const { exitCode, stderr } = await resolveRetired(fixture);
+    assert.equal(exitCode, 1);
+    assert.match(stderr, /retained/);
+    const plan = await readPlan(fixture);
+    assert.equal(plan.ok, false);
+    assert.equal(plan.fallback, true);
+    assert.equal(plan.prevHead, fixture.prevHead);
+    assert.deepEqual(plan.carried, []);
+  } finally {
+    await rm(fixture.repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("CLI refuses with recovery and no plan when the only retained log of --prev-head is blocked", async () => {
+  const fixture = await retiredFixture();
+  try {
+    await retireFixtureLog(fixture, { verdict: "blocked" });
+    const { exitCode, stderr } = await resolveRetired(fixture);
+    assert.equal(exitCode, 1);
+    assert.match(stderr, /not found/);
+    assert.match(JSON.parse(stderr).recovery, /gate prior-heads/);
+    await assert.rejects(readPlan(fixture));
+  } finally {
+    await rm(fixture.repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("CLI stops on a retained log with a broken seal and records no plan", async () => {
+  const fixture = await retiredFixture();
+  try {
+    const { retained, log } = await retireFixtureLog(fixture);
+    await writeFile(retained, JSON.stringify({ ...log, verdict: "findings_present" }), "utf8");
+    const { exitCode, stderr } = await resolveRetired(fixture);
+    assert.equal(exitCode, 1);
+    assert.equal(JSON.parse(stderr).code, "gate_artifact_out_of_band_write");
+    await assert.rejects(readPlan(fixture));
+  } finally {
+    await rm(fixture.repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("CLI reads the live log when a retained log of --prev-head sits beside it", async () => {
+  const fixture = await retiredFixture();
+  try {
+    const { live, log } = await retireFixtureLog(fixture);
+    await writeFile(live, JSON.stringify(log), "utf8");
+    const result = await runMain([
+      "--repo", "o/n", "--pr", "7", "--gate", "draft_gate", "--prev-head", fixture.prevHead, "--head-sha", fixture.headSha,
+    ], { repoRoot: fixture.repoRoot });
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.carried.map((c) => c.angle), ["correctness"]);
+  } finally {
+    await rm(fixture.repoRoot, { recursive: true, force: true });
   }
 });
 

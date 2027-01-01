@@ -37,7 +37,8 @@ import {
 } from "@dev-loops/core/loop/gate-carry-forward";
 import { baseAngleName, checkFanoutAngleCoverage, ledgerAngleNames, orderAnglesByCatalog, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
 
-import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mts";
+import { parsePrNumber, requireTokenValue, shellQuote } from "../_cli-primitives.mts";
+import { readClosedPriorRoundLogs } from "./_gate-rounds.mts";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { assertWorktreeAtHead, captureDiffFromBase, captureMainRelativeChangedFilesSince, resolveBaseBranch, runGitCommand } from "../lib/git-delta.mts";
@@ -71,7 +72,8 @@ Required:
   --gate <draft_gate|pre_approval_gate>
   --prev-head <sha>              FULL head SHA the prior findings-log (clean or findings_present) was
                                  recorded on (head A); the log path is keyed by the full SHA, so a
-                                 prefix refuses "not found"
+                                 prefix refuses "not found". With no live log, a retained closed
+                                 round of this head records the full-fallback plan (nothing carries)
   --head-sha <sha>              Current head SHA (head B); must be the CWD worktree HEAD
 Optional:
   --rerun-angle <angle>         Repeatable. Force the named angle (a perAngle row or an orphan finding
@@ -528,14 +530,26 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
     } catch (err: any) {
       if (err && err.code === "ENOENT") {
         // A matching quarantine audit means the log was moved on purpose: record the fresh fallback
-        // plan (GATE-EXEC-FINDINGS-LOG-QUARANTINE). An unaudited missing log stays an operational failure.
+        // plan (GATE-EXEC-FINDINGS-LOG-QUARANTINE).
         if (await isQuarantinedHead({ repo: options.repo, pr: options.pr, gate: options.gate, tmpRoot: path.resolve(repoRoot, tmpRootForLog), prevHead: options.prevHead })) {
           throw Object.assign(
             new Error(`prior gate findings-log at ${logPath} was quarantined — nothing to carry forward (fail-closed)`),
             { carryForwardRefusal: true },
           );
         }
-        throw new Error(`prior gate findings-log not found at ${logPath} — cannot carry forward (fail-closed)`);
+        // A retirement followed by an early stop leaves only the retained copy of a closed round (the set
+        // `gate prior-heads` prints): record the fresh fallback plan, so nothing carries.
+        const closed = await readClosedPriorRoundLogs({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: tmpRootForLog }, { repoRoot });
+        if (closed.some((round) => round.headSha.trim().toLowerCase() === options.prevHead)) {
+          throw Object.assign(
+            new Error(`prior gate findings-log at ${logPath} has only a retained closed round — nothing to carry forward (fail-closed)`),
+            { carryForwardRefusal: true },
+          );
+        }
+        const tmpRootFlag = options.tmpRoot ? ` --tmp-root ${shellQuote(options.tmpRoot)}` : "";
+        throw Object.assign(new Error(`prior gate findings-log not found at ${logPath} — cannot carry forward (fail-closed)`), {
+          recovery: `run \`gate prior-heads\` for the new head (dev-loops-run scripts/loop/gate-prior-heads.mjs --repo ${shellQuote(options.repo)} --pr ${options.pr} --gate ${options.gate} --head-sha ${options.headSha}${tmpRootFlag}) and pass its last entry as --prev-head; with an empty list, skip the resolver`,
+        });
       }
       throw err;
     }
