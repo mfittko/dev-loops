@@ -46,7 +46,7 @@ The check is a gate precondition in `evaluatePrGateCoordination` (`packages/core
 - **Registered artifact, but UI e2e suite did not pass for this head** (`uiE2ePassed` is `false`/unknown) → gate blocks with the same action, reason that the suite must run and pass first.
 - **Non-UI change** → `required: false`, gate passes through untouched.
 
-The detect layer reads the changed-file set from `gh pr view --json files` and derives `uiE2ePassed` from the `statusCheckRollup` UI e2e check(s) (`UI_E2E_CHECK_NAMES`). Every present UI e2e check must be `SUCCESS`. If none is present, the value is unknown and the gate fails closed.
+The detect layer reads the changed-file set from `gh pr view --json files` and derives `uiE2ePassed` from the counted UI e2e check(s) (`UI_E2E_CHECK_NAMES`, see [Replaced workflow runs](copilot-ci-status-contract.md#replaced-workflow-runs)). Every counted UI e2e check must be `SUCCESS` or `SKIPPED`. If none is counted, the value is unknown and the gate fails closed.
 
 Each rendered-artifact family has a satisfiable CI job in `.github/workflows/ci.yml`. The `changes` job path-conditions each one, and each is named to match `UI_E2E_CHECK_NAMES`:
 
