@@ -47,7 +47,7 @@ import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
-import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
+import { resolveWorktreePath } from "@dev-loops/core/loop/worktree-path";
 import { normalizeToBareBranch, resolveBaseBranch } from "../lib/git-delta.mts";
 import { detectRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { viewPr } from "../github/view-pr.mts";

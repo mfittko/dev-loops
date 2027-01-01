@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
 import * as handoffEnvelope from "../packages/core/src/loop/handoff-envelope.mts";
+import * as routingContract from "../packages/core/src/loop/public-dev-loop-routing-contract.mts";
 
 const templatePath = path.resolve("skills/docs/workflow-handoff-contract.md");
 
@@ -39,9 +40,9 @@ test("workflow-handoff-contract documents three authoritative sources", async ()
 test("workflow-handoff-contract names the exported acceptance and stop rule tables", async () => {
   const content = await readTemplate();
 
-  for (const name of ["ACCEPTANCE_TEMPLATES", "STRATEGY_DEFAULT_STOP_RULES"]) {
+  for (const [name, source] of [["ACCEPTANCE_TEMPLATES", handoffEnvelope], ["DEV_LOOP_STRATEGY_TRAITS", routingContract]]) {
     assert.ok(content.includes(`\`${name}\``), name);
-    assert.ok(handoffEnvelope[name], `${name} must be exported`);
+    assert.ok(source[name], `${name} must be exported`);
   }
 });
 

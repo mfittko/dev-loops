@@ -85,6 +85,7 @@
     "./loop/pr-title-markers": "./src/loop/pr-title-markers.mts",
     "./loop/public-dev-loop-routing": "./src/loop/public-dev-loop-routing.mts",
     "./loop/public-dev-loop-routing-contract": "./src/loop/public-dev-loop-routing-contract.mts",
+    "./loop/worktree-path": "./src/loop/worktree-path.mts",
     "./loop/gate-no-dead-end": "./src/loop/gate-no-dead-end.mts",
     "./loop/size-budget": "./src/loop/size-budget.mts",
     "./loop/fix-loop-state": "./src/loop/fix-loop-state.mts",
