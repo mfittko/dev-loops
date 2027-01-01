@@ -1,0 +1,196 @@
+{
+  "closureByReader": {
+    "detector draft_gate open act list": {
+      "open": "open 1",
+      "deferred": "open 0, deferredAll, operatorClosed",
+      "rejected": "open 0, deferredAll, operatorClosed",
+      "declined": "open 0, deferredAll"
+    },
+    "detector pre_approval_gate open act list": {
+      "open": "open 1",
+      "deferred": "open 0, deferredAll, operatorClosed",
+      "rejected": "open 0, deferredAll, operatorClosed",
+      "declined": "open 0, deferredAll"
+    },
+    "detector low-only draft exit": {
+      "open": "null",
+      "deferred": "exit",
+      "rejected": "exit",
+      "declined": "exit"
+    },
+    "poster clean post and row tick": {
+      "open": "refused, contradicts open act item",
+      "deferred": "posted, row ticked",
+      "rejected": "posted, row ticked",
+      "declined": "posted, row ticked"
+    },
+    "merge check act list": {
+      "open": "refused, 1 open",
+      "deferred": "refused, 1 open",
+      "rejected": "accepted",
+      "declined": "refused, 1 open"
+    },
+    "context writer open items before a base merge": {
+      "open": "open 1",
+      "deferred": "null",
+      "rejected": "null",
+      "declined": "null"
+    },
+    "body-only round retirement": {
+      "open": "keeps the refusal",
+      "deferred": "retires",
+      "rejected": "retires",
+      "declined": "keeps the refusal"
+    },
+    "ignores closures: prior act items": {
+      "open": "listed 1",
+      "deferred": "listed 1",
+      "rejected": "listed 1",
+      "declined": "listed 1"
+    },
+    "ignores closures: cap round residue": {
+      "open": "residue 1",
+      "deferred": "residue 1",
+      "rejected": "residue 1",
+      "declined": "residue 1"
+    },
+    "ignores closures: review verdict": {
+      "open": "findings_present",
+      "deferred": "findings_present",
+      "rejected": "findings_present",
+      "declined": "findings_present"
+    },
+    "ignores closures: open act list": {
+      "open": "open 1",
+      "deferred": "open 1",
+      "rejected": "open 1",
+      "declined": "open 1"
+    },
+    "poster clean post over its unresolved gate thread": { "open": "GATE-EXEC-ROUND-CAP-THREAD-ROUTE refuses", "deferred": "posted, row ticked", "rejected": "posted, row ticked", "declined": "posted, row ticked" },
+    "poster closes deferred gate threads": { "open": "resolved 0", "deferred": "resolved 1", "rejected": "resolved 1", "declined": "resolved 0" },
+    "poster body-only converged post": { "open": "refused: converged.actList must be the round's non-empty act list", "deferred": "posted", "rejected": "posted", "declined": "posted" },
+    "poster low-only converged post": { "open": "refused: above_low", "deferred": "posted", "rejected": "posted", "declined": "posted" },
+    "close pass: fixed act": { "open": "closed 1", "deferred": "closed 1", "rejected": "closed 1", "declined": "closed 0" },
+    "close pass: fixed act, inline round": { "open": "closed 0, failures 1", "deferred": "closed 0", "rejected": "closed 0", "declined": "closed 0" },
+    "close pass: converged act": { "open": "closed 1", "deferred": "closed 0", "rejected": "closed 0", "declined": "closed 0" },
+    "close pass: evidence only": { "open": "closed 1", "deferred": "closed 1", "rejected": "closed 1", "declined": "closed 0" },
+    "fixer admission": { "open": "admitted 1", "deferred": "admitted 1", "rejected": "admitted 1", "declined": "admitted 1" },
+    "fixer work order": { "open": "1 PR-body item(s)", "deferred": "0 PR-body item(s)", "rejected": "0 PR-body item(s)", "declined": "1 PR-body item(s)" },
+    "judge work order": { "open": "deferred 0, rejected 0", "deferred": "deferred 1, rejected 0", "rejected": "deferred 0, rejected 1", "declined": "deferred 0, rejected 0" },
+    "body-only rerun: detector": { "open": "false", "deferred": "rerun", "rejected": "rerun", "declined": "false" },
+    "body-only rerun: fan-out emitter input": { "open": "no rerun", "deferred": "rerun", "rejected": "rerun", "declined": "no rerun" },
+    "body-only rerun: scoped final round": { "open": "scoped round", "deferred": "full round", "rejected": "full round", "declined": "scoped round" },
+    "round-cap operator clear": { "open": "not cleared", "deferred": "cleared", "rejected": "cleared", "declined": "not cleared" },
+    "cap brakes": { "open": "items 1", "deferred": "items 1, operatorCleared", "rejected": "items 1, operatorCleared", "declined": "items 1" },
+    "ignores closures: carried angles": { "open": "added 1, skipped 0", "deferred": "added 1, skipped 0", "rejected": "added 1, skipped 0", "declined": "added 1, skipped 0" },
+    "ignores closures: findings-log verdict": { "open": "findings_present", "deferred": "findings_present", "rejected": "findings_present", "declined": "findings_present" },
+    "ignores closures: poster next action": { "open": "stay draft and fix", "deferred": "stay draft and fix", "rejected": "stay draft and fix", "declined": "stay draft and fix" }
+  },
+  "mergeCheckRefusals": {
+    "accepted": [],
+    "no clean draft_gate comment": [
+      "missing visible clean draft_gate comment"
+    ],
+    "malformed Converged marker": [
+      "draft_gate comment carries a malformed Converged marker (expected `fixer <sha> delta sha256:<digest>`)"
+    ],
+    "no clean current-head pre_approval_gate comment": [
+      "missing visible clean current-head pre_approval_gate comment"
+    ],
+    "size budget, reviews unreadable": [
+      "size-budget merge gate cannot verify human approval/unresolved CHANGES_REQUESTED state for this escalated/T1 PR: PR reviews could not be read (fail closed)"
+    ],
+    "size budget, no human approval": [
+      "size-budget requires a human APPROVED review OR a head-pinned \"approve merge <headSha>\" operator comment (or an \"approve merge <sha> patch-id <patch-id>\" comment matching the current diff), with zero unresolved CHANGES_REQUESTED, for this escalated/T1 PR; under Claude Code the operator answers the approval question (MERGE-ASK-APPROVAL)"
+    ],
+    "inline verdict": [
+      "draft_gate: requireFanoutEvidence is enabled but executionMode is \"inline_single_agent\" (expected \"fanout_fanin\"); inline gate verdicts are not accepted"
+    ],
+    "inline verdict with cause and light-track recovery": [
+      "draft_gate: requireFanoutEvidence is enabled but executionMode is \"inline_single_agent\" (expected \"fanout_fanin\"); inline gate verdicts are not accepted. Cause: too large. Recovery: ask for a grant."
+    ],
+    "weakened mandatory angle": [
+      "draft_gate: base mandatory angle kiss differs from the base in: prompt; restore the base definition at the PR head .devloops, or align the invoking checkout's .pi/dev-loop/defaults with the base, then rerun the gate round at the new head. To change the definition of an angle that .devloops marks mandatory: true, first merge a PR that drops mandatory: true and keeps the base definition, then change the definition in a second PR. An angle that the toolchain's extension-defaults.yaml marks mandatory changes through a toolchain release. Differing name variants of kiss: Kiss; remove each one or make it match the base definition.",
+      "draft_gate: requireFanoutEvidence is enabled but no findings-log ledger exists for the reviewed head (tmp/ledger.json)"
+    ],
+    "no ledger": [
+      "draft_gate: requireFanoutEvidence is enabled but no findings-log ledger exists for the reviewed head (tmp/ledger.json)"
+    ],
+    "edited log": [
+      "draft_gate: <seal failure of the edited log>"
+    ],
+    "provenance invalid": [
+      "draft_gate: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (provenance must be an object); fan-out unavailable — route to conductor"
+    ],
+    "reviewers below the floor": [
+      "draft_gate: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (need provenance.distinctReviewers >= 2, got 1); fan-out unavailable — route to conductor"
+    ],
+    "one reviewer for two angles": [
+      "draft_gate: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (fan-out provenance violates the one-scoped-reviewer-per-angle contract (2 distinct reviewer(s) for 3 fresh angle(s)): reviewer \"r1\" declares group \"g\" for fresh angles: kiss, dry, but the configured gates.fanout.groups table does not place all of them in one group (no recorded dispatch membership) — use executionMode inline_single_agent + --inline-reason for a sanctioned single-reviewer run); fan-out unavailable — route to conductor"
+    ],
+    "uncorroborated unit bound": [
+      "draft_gate: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (fan-out provenance violates the one-scoped-reviewer-per-angle contract (2 distinct reviewer(s) for 3 fresh angle(s)): reviewer \"r1\" declares group \"g\" for fresh angles: kiss, dry, but the recorded dispatch units does not place all of them in one group — use executionMode inline_single_agent + --inline-reason for a sanctioned single-reviewer run; the ledger's unit bound 8 is not corroborated by the gate-context artifact, so re-run the gate-context build and emit-fanout-dispatch for this head so the ledger and artifact agree (a pruned worktree also loses the artifact, and the read path reads only the default tmp root, so for a bundle relocated with --tmp-root rebuild the gate-context artifact and re-emit at the default root)); fan-out unavailable — route to conductor"
+    ],
+    "head fan-out settings below the base unit count": [
+      "draft_gate: the head gates.fanout settings resolve the round's fresh angles into 1 dispatch unit(s), fewer than the 2 dispatch unit(s) the base gates.fanout settings resolve; restore the base gates.fanout settings at the PR head, or align the invoking checkout's .pi/dev-loop/defaults with the base, then rerun the gate round"
+    ],
+    "base per-angle mode": [
+      "draft_gate: the head gates.fanout settings resolve the round's fresh angles into 2 dispatch unit(s), fewer than the 3 dispatch unit(s) the base gates.fanout settings resolve; restore the base gates.fanout settings at the PR head, or align the invoking checkout's .pi/dev-loop/defaults with the base, then rerun the gate round",
+      "draft_gate: the base gates.fanout.mode is per-angle, but the ledger records one reviewer for two fresh angles or a fresh angle with no reviewer; restore the base gates.fanout.mode: per-angle at the PR head, then rerun the gate round (per-angle mode skips single-wave packing)"
+    ],
+    "mandatory angles without provenance": [
+      "draft_gate: mandatory angle coverage is configured (kiss) but the findings-log ledger records no valid fan-out provenance to verify it against; in the worktree of the round, rerun its consolidate-fanin command with --emit-plan and --ledger-out, then its gate write-findings-log command; if the emit plan is gone, run the gate round again; fan-out unavailable — route to conductor"
+    ],
+    "missing mandatory angle": [
+      "draft_gate: fan-out provenance is missing mandatory angle(s): yagni; keep each missing angle enabled at the PR head and rerun the gate round with that angle in it; fan-out unavailable — route to conductor"
+    ],
+    "angle outside the pool": [
+      "draft_gate: fan-out provenance names angle(s) outside the configured pool: dry; fan-out unavailable — route to conductor"
+    ],
+    "angle outside the pool, warning mode": [
+      "warning: draft_gate: fan-out provenance names angle(s) outside the configured pool: dry (gates.rejectForeignAngles is false; recorded as a warning)"
+    ],
+    "unreadable act list": [
+      "pre_approval_gate: findings-log ledger is unreadable or malformed (/w/tmp/ledger.json); cannot verify the judge act list (GATE-COMMENT-VERDICT-VALUES)"
+    ],
+    "unjudged act list": [
+      "pre_approval_gate: judge act list unknown in /w/tmp/ledger.json (2 finding(s) carry no judge disposition); write the ledger with --judge-verdict (GATE-COMMENT-VERDICT-VALUES)"
+    ],
+    "open act items": [
+      "pre_approval_gate: judge act list is not empty in /w/tmp/ledger.json (1 open act item(s): [medium] retry loop never backs off); fix each item and re-gate, or, for an item closed without a commit that the fixer did not decline, rerun the judge at this head, rewrite the ledger with --judge-verdict, and re-post the verdict; for an item the operator rejected, rerun with --operator-focus-file <path>; an operator `defer` does not close an item at this check, and the operator may change it to `reject:`; for an item the fixer declined, ask the operator for a `reject:` decision, record it in that file for the item's fingerprint (9b64cbf76b37f949, in item order) and rerun with the flag (GATE-COMMENT-VERDICT-VALUES)"
+    ],
+    "thread state unknown": [
+      "could not fetch review thread state from GitHub API; re-run gate evidence check when API connectivity is restored"
+    ],
+    "unresolved threads": [
+      "unresolved review threads present (2); must resolve all threads before merge"
+    ],
+    "stale runner": [
+      "<stale runner failure>"
+    ],
+    "size budget, no human approval, Codex session": [
+      "The size-budget merge gate requires fresh human approval. MERGE-ASK-APPROVAL: For fresh consent in Codex, protected approval interaction: unverified, independent owner authentication: unverified, trusted approval recording: unverified, consuming reader verification: unverified. The consuming reader can load its signing trust. Verification of a matching signed record is unconfirmed. No alternate session has been verified here. Stop before requesting consent. Have the operator confirm protected interaction and independent owner authentication in the proposed session, use its trusted recorder with disposable data, and confirm that the actual gate reader verifies a signed record in an isolated test. Only after all four checks pass, obtain fresh consent through that session and rerun the affected gates."
+    ],
+    "size budget, T1 touched on a pass outcome": [
+      "size-budget requires a human APPROVED review OR a head-pinned \"approve merge <headSha>\" operator comment (or an \"approve merge <sha> patch-id <patch-id>\" comment matching the current diff), with zero unresolved CHANGES_REQUESTED, for this escalated/T1 PR; under Claude Code the operator answers the approval question (MERGE-ASK-APPROVAL)"
+    ],
+    "size budget, approval beside CHANGES_REQUESTED": [
+      "size-budget requires a human APPROVED review OR a head-pinned \"approve merge <headSha>\" operator comment (or an \"approve merge <sha> patch-id <patch-id>\" comment matching the current diff), with zero unresolved CHANGES_REQUESTED, for this escalated/T1 PR; under Claude Code the operator answers the approval question (MERGE-ASK-APPROVAL)"
+    ],
+    "size budget, human approval": [],
+    "skipped ledger check, no ledger and open act items": [],
+    "skipped ledger check, inline verdict": [
+      "draft_gate: requireFanoutEvidence is enabled but executionMode is \"inline_single_agent\" (expected \"fanout_fanin\"); inline gate verdicts are not accepted"
+    ],
+    "accepted light inline verdict": [],
+    "reviewers below a floor above 2": [
+      "draft_gate: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (need provenance.distinctReviewers >= 3 [max(2, 3 fresh dispatch unit(s))], got 2); fan-out unavailable — route to conductor"
+    ],
+    "size budget, CHANGES_REQUESTED, Codex session": [
+      "The size-budget merge gate requires resolution of the outstanding human change requests."
+    ],
+    "head config does not load": [
+      "config_load_failed: fix the head .devloops, push, then rerun the gate round"
+    ]
+  }
+}
