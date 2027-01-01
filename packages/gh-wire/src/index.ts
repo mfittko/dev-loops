@@ -139,6 +139,7 @@ export {
   listReviewCommentsPage,
   searchPullRequests,
   listRulesetsPage,
+  listBranchRules,
   listRunJobsPage,
   listSubIssues,
   listOpenMilestoneIssues,

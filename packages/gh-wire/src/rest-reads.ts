@@ -49,6 +49,9 @@ export const listCollaboratorsPage = (client: GitHubClient, target: PageTarget &
 export const listRulesetsPage = (client: GitHubClient, target: PageTarget) => get(client, "GET /repos/{owner}/{repo}/rulesets", paged({ ...target }));
 export const getRuleset = (client: GitHubClient, { owner, repo, rulesetId }: RepoTarget & { rulesetId: number }) =>
   get(client, "GET /repos/{owner}/{repo}/rulesets/{ruleset_id}", { owner, repo, ruleset_id: rulesetId });
+/** The first 100 ruleset rules that apply to one branch. Classic branch protection is not in them. */
+export const listBranchRules = (client: GitHubClient, { owner, repo, branch }: RepoTarget & { branch: string }) =>
+  get(client, "GET /repos/{owner}/{repo}/rules/branches/{branch}", { owner, repo, branch, per_page: 100 });
 export const getRelease = (client: GitHubClient, { owner, repo, tag }: RepoTarget & { tag: string }) =>
   get(client, "GET /repos/{owner}/{repo}/releases/tags/{tag}", { owner, repo, tag });
 /** Up to 100 runs of one workflow file for a commit, in the field names of `gh run list --json`. A 404 (no such workflow) is thrown. */

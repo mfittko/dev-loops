@@ -102,6 +102,7 @@ function pullNode(view) {
   for (const name of ["author", "mergedBy"]) if (name in node) node[name] = actorNode(node[name]);
   for (const name of ["labels", "assignees", "closingIssuesReferences", "files"]) if (Array.isArray(node[name])) node[name] = pageOf(node[name]);
   if (Array.isArray(node.comments)) node.comments = pageOf(node.comments.map(pagedRow));
+  if (Array.isArray(node.reviewRequests)) node.reviewRequests = pageOf(node.reviewRequests.map((row) => ({ requestedReviewer: { __typename: "User", ...row } })));
   if (Array.isArray(node.reviews)) node.reviews = pageOf(node.reviews.map((review) => pagedRow({ commit: null, state: null, ...review })));
   return node;
 }
@@ -228,6 +229,7 @@ function ghCommandOf(url, { query = "", variables = {} }) {
   if (/^repos\/.+\/issues$/u.test(path) && url.searchParams.has("milestone")) {
     return { args: ["api", "--paginate", "--slurp", `${path}?milestone=${url.searchParams.get("milestone")}&state=open&per_page=100`], answer: (stdout) => (parsed(stdout) ?? []).flat() };
   }
+  if (/^repos\/.+\/rules\/branches\/[^/]+$/u.test(path)) return { args: ["api", `${path.replaceAll("%2F", "/")}?per_page=100`], answer: (stdout) => parsed(stdout) ?? {} };
   if (/^repos\/.+\/compare\/[^/]+$/u.test(path)) return { args: ["api", decodeURIComponent(path)], answer: (stdout) => parsed(stdout) ?? {} };
   if (/^repos\/.+\/pulls\/\d+\/requested_reviewers$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
   if (/^repos\/.+\/issues\/\d+\/timeline$/u.test(path)) {
@@ -388,7 +390,7 @@ function ghCommandOf(url, { query = "", variables = {} }) {
         if (view === null || typeof view !== "object") return { data: { repository: { pullRequest: null } } };
         const { statusCheckRollup, files, ...rest } = view;
         const empty = Object.fromEntries(fields.split(",").map((name) => [name, null]));
-        const node = pullNode({ ...empty, closingIssuesReferences: [], reviews: [], ...rest });
+        const node = pullNode({ ...empty, closingIssuesReferences: [], reviews: [], reviewRequests: [], ...rest });
         delete node.statusCheckRollup;
         node.closingIssuesReferences ??= pageOf([]);
         node.reviews ??= pageOf([]);

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { ghSync } from "@dev-loops/core/github/gh-call-log";
-import { ghCommandFailed } from "@dev-loops/core/github/gh";
+import { readPrGateFacts, viewPr } from "@dev-loops/core/github/pr-reads";
+import { viewIssue } from "@dev-loops/core/github/issue-reads";
+import { createGitHubClient, listBranchRules } from "@dev-loops/core/github/rest-reads";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
@@ -51,7 +52,6 @@ interface Options extends OutputOptions {
 }
 
 interface Seams {
-  gh?: typeof ghSync;
   readback?: typeof runReadback;
 }
 
@@ -173,16 +173,6 @@ function validateRepo(repo: string | null | undefined) {
     return normalizeRepoSlug(repo, { errorMessage: "--repo must match <owner/name>" });
   } catch (err) {
     throw parseError(`Invalid repo slug: ${err instanceof Error ? err.message : String(err)}`);
-  }
-}
-
-export function ghJson(args: string[], cwd: string, exec = ghSync) {
-  try {
-    const stdout = exec(args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-    // cast: the utf8 encoding gives a string.
-    return JSON.parse(stdout as string);
-  } catch (err) {
-    throw ghCommandFailed(err);
   }
 }
 
@@ -466,8 +456,9 @@ export function formatIssueSummary(issueData: IssueData, startupBundle: Startup 
   return lines.join("\n");
 }
 
-function buildPrInfo(prNumber: number, repo: string, cwd: string, { gh, readback }: Required<Seams>) {
-  const prData = ghJson(["pr", "view", String(prNumber), "--repo", repo, "--json", "number,title,body,state,isDraft,headRefName,headRefOid,baseRefName,author,mergedAt,mergeable,mergeStateStatus,statusCheckRollup,url,reviewRequests,reviewDecision"], cwd, gh);
+async function buildPrInfo(prNumber: number, repo: string, cwd: string, { readback }: Required<Seams>) {
+  // The gate facts read takes the checks and the fields in one query, so they belong to one head.
+  const prData = await readPrGateFacts({ repo, pr: prNumber, fields: "number,title,body,state,isDraft,headRefName,headRefOid,baseRefName,author,mergedAt,mergeable,mergeStateStatus,statusCheckRollup,url,reviewRequests,reviewDecision".split(",") });
   const read = (scriptPath: string, args: string[]) => {
     try {
       return readback(scriptPath, args, cwd);
@@ -486,8 +477,8 @@ function buildPrInfo(prNumber: number, repo: string, cwd: string, { gh, readback
     let rules: unknown = null;
     try {
       if (prData.baseRefName) {
-        const branch: string = prData.baseRefName.split("/").map(encodeURIComponent).join("/");
-        rules = ghJson(["api", `repos/${repo}/rules/branches/${branch}?per_page=100`], cwd, gh);
+        const [owner, name] = repo.split("/");
+        rules = await listBranchRules(await createGitHubClient({ cwd }), { owner, repo: name, branch: prData.baseRefName });
       }
     } catch {
       rules = null;
@@ -506,8 +497,8 @@ function detectLinkage(issueNumber: number, repo: string, cwd: string) {
   }
 }
 
-function buildIssueInfo(issueNumber: number, repo: string, cwd: string, linkage: ReturnType<typeof detectLinkage>) {
-  const issueData = ghJson(["issue", "view", String(issueNumber), "--repo", repo, "--json", "number,title,body,state,labels,assignees,milestone,url"], cwd);
+async function buildIssueInfo(issueNumber: number, repo: string, cwd: string, linkage: ReturnType<typeof detectLinkage>) {
+  const { issue: issueData } = await viewIssue({ repo, issue: issueNumber, fields: "number,title,body,state,labels,assignees,milestone,url" });
   
   // Run startup resolver with a synthetic neutral run id to avoid
   // async-start contract rejection for GitHub-first issue routes.
@@ -530,7 +521,7 @@ function buildIssueInfo(issueNumber: number, repo: string, cwd: string, linkage:
   let linkedPrInfo: LinkedPr | null = null;
   try {
     if (linkage?.hasOpenLinkedPr && linkage.prNumber) {
-      const prData = ghJson(["pr", "view", String(linkage.prNumber), "--repo", repo, "--json", "number,title,state,isDraft,headRefName,baseRefName,author,url"], cwd);
+      const { pr: prData } = await viewPr({ repo, pr: linkage.prNumber, fields: "number,title,state,isDraft,headRefName,baseRefName,author,url" });
       
       let handoffResult = null;
       try {
@@ -604,7 +595,7 @@ function formatLaneLines(lane: Awaited<ReturnType<typeof buildLaneInfo>>) {
   return `\n${lines.join("\n")}`;
 }
 
-async function operate(opts: Options, { gh = ghSync, readback = runReadback }: CommandContext & Seams) {
+async function operate(opts: Options, { readback = runReadback }: CommandContext & Seams) {
   const cwd = process.cwd();
   const rawRepo = opts.repo || detectRepoSlug(cwd);
   // validateRepo normalizes (trims) the slug
@@ -614,13 +605,13 @@ async function operate(opts: Options, { gh = ghSync, readback = runReadback }: C
     // The lane is read before any handoff readback: that readback can refresh the claim it reports.
     const linkage = detectLinkage(opts.issue, repo, cwd);
     const lane = await buildLaneInfo({ kind: "issue", number: opts.issue, repo, prNumber: linkage?.hasOpenLinkedPr ? linkage.prNumber ?? null : null, cwd });
-    const { issueData, startupBundle, linkedPrInfo } = buildIssueInfo(opts.issue, repo, cwd, linkage);
+    const { issueData, startupBundle, linkedPrInfo } = await buildIssueInfo(opts.issue, repo, cwd, linkage);
     return { ok: true, kind: "issue" as const, issue: issueData, startup: startupBundle, linkedPr: linkedPrInfo, lane };
   }
   // cast: the parser requires one of --issue and --pr.
   const pr = opts.pr as number;
   const lane = await buildLaneInfo({ kind: "pr", number: pr, repo, prNumber: pr, cwd });
-  const { prData, handoffResult, branchRules, gate } = buildPrInfo(pr, repo, cwd, { gh, readback });
+  const { prData, handoffResult, branchRules, gate } = await buildPrInfo(pr, repo, cwd, { readback });
   return { ok: true, kind: "pr" as const, pr: prData, handoff: handoffResult, branchRules, gate, lane };
 }
 

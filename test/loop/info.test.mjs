@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { ASYNC_CONTEXT_ENV_MARKERS, RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";
 import { formatIssueSummary } from "../../scripts/loop/info.mts";
-import { ensureTrustConfigCheckout, initGitFixture, runNode as runNodeHelper } from "../_helpers.mjs";
+import { ensureTrustConfigCheckout, initGitFixture, runNode as runNodeHelper, useGhBridge } from "../_helpers.mjs";
 import { githubPreloadEnv } from "../_github-fake-preload.mjs";
 
 const infoScriptPath = path.resolve("scripts/loop/info.mts");
@@ -812,7 +812,7 @@ test("info.mjs --pr reads the lane before a readback can refresh the stale claim
       "})();",
     ].join("\n"));
     chmodSync(ghPath, 0o755);
-    const env = { ...process.env, PATH: `${root}:${process.env.PATH}` };
+    const env = { ...githubPreloadEnv(ghPath), PATH: `${root}:${process.env.PATH}` };
     const result = await runNode(["--pr", "7", "--repo", "o/r", "--json", "--jq", ".lane"], { env, cwd: root });
     assert.equal(JSON.parse(result.stdout).stale, true, result.stderr);
   } finally { await rm(root, { recursive: true, force: true }); }
@@ -837,7 +837,7 @@ test("info.mjs --issue from a linked lane worktree leaves the run-context file b
       "process.exit(1);",
     ].join("\n"));
     chmodSync(ghPath, 0o755);
-    const env = { ...process.env, PATH: `${root}:${process.env.PATH}` };
+    const env = { ...githubPreloadEnv(ghPath), PATH: `${root}:${process.env.PATH}` };
     for (const marker of RUN_ID_MARKERS) delete env[marker];
     const result = await runNode(["--issue", "9", "--repo", "o/r", "--json", "--jq", ".lane"], { env, cwd: issueWorktree });
     assert.equal(JSON.parse(result.stdout).stale, true, result.stderr);
@@ -858,7 +858,7 @@ test("info.mjs --pr --json prints the lane object and text prints the stale line
       "process.exit(1);",
     ].join("\n"));
     chmodSync(ghPath, 0o755);
-    const env = { ...process.env, PATH: `${root}:${process.env.PATH}` };
+    const env = { ...githubPreloadEnv(ghPath), PATH: `${root}:${process.env.PATH}` };
     const json = await runNode(["--pr", "7", "--repo", "o/r", "--json", "--jq", ".lane"], { env, cwd: worktree });
     const lane = JSON.parse(json.stdout);
     assert.equal(lane.stale, true);
@@ -889,19 +889,13 @@ test("info.mjs --pr with a run id leaves the claim byte-identical and gives the 
       "process.exit(1);",
     ].join("\n"));
     chmodSync(ghPath, 0o755);
-    const env = { ...process.env, PATH: `${root}:${process.env.PATH}`, DEVLOOPS_RUN_ID: "caller-run" };
+    const env = { ...githubPreloadEnv(ghPath), PATH: `${root}:${process.env.PATH}`, DEVLOOPS_RUN_ID: "caller-run" };
     const result = await runNode(["--pr", "7", "--repo", "o/r", "--json", "--jq", ".handoff"], { env, cwd: root });
     assert.equal(readFileSync(claimFile, "utf8"), before);
     const ids = readFileSync(seen, "utf8").split("\n").slice(0, -1);
     // info's own gh calls keep the caller's run id; a gh call with none is the readback child's.
     assert.ok(ids.includes(""), `expected the readback to call gh without a run id: ${result.stdout} ${ids}`);
   } finally { await rm(root, { recursive: true, force: true }); }
-});
-
-test("info.mjs ghJson keeps the RATE_LIMITED code from the gh seam", async () => {
-  const { ghJson } = await import("../../scripts/loop/info.mts");
-  const limited = Object.assign(new Error("gh command failed: secondary rate limit"), { code: "RATE_LIMITED", resetAt: null });
-  assert.throws(() => ghJson(["x"], undefined, () => { throw limited; }), (error) => error.code === "RATE_LIMITED" && error.cause === limited);
 });
 
 // ── Gate state ───────────────────────────────────────────────────────
@@ -957,10 +951,16 @@ async function runPrCli(extraArgs, readback, {
 } = {}) {
   const { runCli } = await import("../../scripts/loop/info.mts");
   let out = "";
+  useGhBridge(async (_command, args) => {
+    try {
+      return { code: 0, stdout: gh(args), stderr: "" };
+    } catch (error) {
+      return { code: 1, stdout: "", stderr: error.message };
+    }
+  });
   await runCli(["--pr", pr, "--repo", repo, ...extraArgs], {
     stdout: { write: (chunk) => { out += chunk; } },
     stderr,
-    gh,
     readback,
   });
   return out;
