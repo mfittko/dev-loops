@@ -556,7 +556,7 @@ test("create-pr --issue <n> with a matching Closes #n succeeds and forwards args
     const { env, ghLogPath } = await writeGhStub(tempDir, [
       { stdout: issueViewPayload() },
       { stdout: graphqlNoLinkedPrPayload() },
-      { stdout: `${JSON.stringify({ labels: [] })}\n` },
+      { assertArgs: ["labels"], stdout: `${JSON.stringify({ labels: [] })}\n` },
       { stdout: "https://github.com/owner/repo/pull/1\n" },
     ]);
     const result = await runNode([
@@ -590,7 +590,7 @@ for (const [title, labelRead, forwarded, warned] of [
       const { env, ghLogPath } = await writeGhStub(tempDir, [
         { stdout: issueViewPayload() },
         { stdout: graphqlNoLinkedPrPayload() },
-        labelRead,
+        { ...labelRead, assertArgs: ["labels"] },
         { stdout: "https://github.com/owner/repo/pull/1\n" },
       ]);
       const result = await runNode(["--repo", "owner/repo", "--base", "main", "--head", "feature", "--title", "Add feature", "--issue", "123", "--body", conformantBody("Closes #123")], { env });
@@ -2148,7 +2148,8 @@ test("create-pr skips the LOCAL-COMMENT-DISCIPLINE preflight (only) when --base 
 const NO_MATRIX_ISSUE_BODY = "No matrix here.\n";
 const bodyWarningStub = (issueBody) => [{ stdout: issueViewPayload(issueBody) },{ stdout: graphqlNoLinkedPrPayload() }, { stdout: "https://github.com/owner/repo/pull/1\n" }];
 // `--issue` adds one label read of the issue before the create.
-const withLabelRead = (stubs) => stubs.toSpliced(-1, 0, { stdout: `${JSON.stringify({ labels: [] })}\n` });
+// `assertArgs` scripts that read; without it the stub's start-check default answers it.
+const withLabelRead = (stubs) => stubs.toSpliced(-1, 0, { assertArgs: ["labels"], stdout: `${JSON.stringify({ labels: [] })}\n` });
 
 test("create-pr warns at create when a tracker-backed body omits the spec sections, with the same validate-pr-body-spec codes, and still creates the PR", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-body-spec-fail-"));
