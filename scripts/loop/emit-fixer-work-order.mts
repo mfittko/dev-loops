@@ -49,6 +49,7 @@ import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mt
 import { SMOKE_JOB_NAMES, failedCauseJobs, findHeadCiRun, isGreen, isRerunnableAttempt, isSmokeOnly, isSmokeTimeoutOnlyRun, rerunCommand } from "../github/rerun-failed-ci.mts";
 import { readPrViewOnce } from "../github/_pr-view-memo.mts";
 import { readImplementationAngleDiff, resolveImplementationAngles } from "./_self-check-items.mts";
+import { evaluatePrSizeBudget } from "./check-size-budget.mts";
 
 const USAGE = `Usage: emit-fixer-work-order.mjs --harness <claude|pi|codex> --repo <owner/name> --pr <n> --head-sha <sha> --phase full (--act-list-file <path> --gate <draft_gate|pre_approval_gate> | --threads-file <path> | --review-id <review node id> | --ci-file <path> [--act-list-file <path> --gate <draft_gate|pre_approval_gate>]) [--completion-only] [--reclaim-stale-lock] [--operator-focus-file <path>] [--tmp-root <path>] (--completion-only source: --act-list-file, --threads-file or --ci-file)
 Derives the fixer's work order from typed sources: the gate act list (judge-pass --out)
@@ -534,7 +535,7 @@ async function emitPlan({
     throw new Refusal(`Act fingerprint ${conflicting.fingerprint} names both a PR-body item and a fixer item. The fixer exclusion would skip both.`, "mixed_act_fingerprint_ownership", `${prerequisite} Once checks pass, recheck gate-coordination for the current head. Rebuild the review context with fresh evidence and rerun the gate review with distinct summaries. Emit a fresh judge work order, rerun the judge, then run judge-pass. Refresh the round's findings ledger and post the new verdict before retrying with the regenerated --act-list-file.`);
   }
   const repoRoot = resolveRepoRoot(cwd);
-  const angleDiff = await readImplementationAngleDiff(config, { repoRoot, head: headSha, baseRefName: prState.baseRefName });
+  const angleDiff = await readImplementationAngleDiff(config, { repoRoot, head: headSha, baseRefName: prState.baseRefName, evaluateSize: evaluatePrSizeBudget });
   const angleSelection = await resolveImplementationAngles(config, {
     diff: { nameStatusOutput: "" }, ...angleDiff,
     fullLabel: prState.labels?.some((label: Json) => (label?.name ?? label) === GATE_FULL_LABEL),

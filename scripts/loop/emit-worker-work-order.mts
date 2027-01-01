@@ -26,6 +26,7 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, outputStatus, runCommandCli, 
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { buildImplementationBrief } from "./implementation-brief.mts";
 import { readImplementationAngleDiff, resolveImplementationAngles } from "./_self-check-items.mts";
+import { evaluatePrSizeBudget } from "./check-size-budget.mts";
 import { forecastPaths } from "@dev-loops/core/loop/size-forecast";
 import { lintSpec } from "./spec-lint.mts";
 
@@ -189,7 +190,7 @@ async function emitOrder(options: Options, { cwd = process.cwd(), stderr }: Comm
     assertContextReads(role, { requiredReads }, checkout);
     const configResult = await loadDevLoopConfigStrict({ repoRoot: checkout });
     const { config } = configResult;
-    const angleDiff = refining ? {} : await readImplementationAngleDiff(config, { repoRoot: checkout, head: target.headSha, baseRefName: prState?.baseRefName });
+    const angleDiff = refining ? {} : await readImplementationAngleDiff(config, { repoRoot: checkout, head: target.headSha, baseRefName: prState?.baseRefName, evaluateSize: evaluatePrSizeBudget });
     const angleSelection = await resolveImplementationAngles(config, {
       ...angleDiff,
       // casts: an implementation projection holds the brief, and its touched paths are strings.

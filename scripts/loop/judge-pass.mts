@@ -19,7 +19,7 @@ import { raiseVerdictForActedCopilotBlock, withPinnedJudgeClusters } from "../gi
 import { JUDGE_PASS_RULES, disposeJudgedRound, enforceSpecAuthority, actsAtInputSeverity, readJsonArtifact, settleJudgedRound, writeApprovalsRecord } from "./_judged-round.mts";
 import { codeTreeSkewNote, materializationHash, verifyPulledResult, workOrderDigest } from "../github/_work-order-protocol.mts";
 import { ANY_SCOPE, findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
-import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { sha256Hex } from "@dev-loops/core/loop/sha256";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { requireTokenValue, shellQuote } from "../_cli-primitives.mts";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";

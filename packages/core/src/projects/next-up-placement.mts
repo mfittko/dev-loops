@@ -51,13 +51,13 @@ export function decideAdmission({ refinement, ownership }: AdmissionFacts): { re
  * card is refused. `auto` turns a missing refinement into `action: "divert"` in place of a refusal.
  * The claim and the Status write are two calls; a crash between them is safe to run again.
  */
-export async function admitToNextUp({ issueNumber, repo, env, runChild, repoRoot, auto = false }: {
-  issueNumber: number; repo: string; env: any; runChild: any; repoRoot: string | null; auto?: boolean;
+export async function admitToNextUp({ issueNumber, repo, env, runChild, signal, repoRoot, auto = false }: {
+  issueNumber: number; repo: string; env: any; runChild: any; signal?: AbortSignal; repoRoot: string | null; auto?: boolean;
 }): Promise<RefinementFact> {
   const facts: AdmissionFacts = { refinement: NOT_READ, ownership: NOT_READ };
   if (repoRoot) {
-    facts.refinement = await runPickupRefinementGate({ issueNumber, repo, env, runChild, auto, repoRoot });
-    facts.ownership = await assertIssuePromotable({ issueNumber, repo, env, runChild });
+    facts.refinement = await runPickupRefinementGate({ issueNumber, repo, env, signal, auto, repoRoot });
+    facts.ownership = await assertIssuePromotable({ issueNumber, repo, env, signal });
   }
   const { refinement, claim } = decideAdmission(facts);
   if (claim) await editIssue({ repo, issue: issueNumber, addAssignees: ["@me"] }, { env, run: runChild });

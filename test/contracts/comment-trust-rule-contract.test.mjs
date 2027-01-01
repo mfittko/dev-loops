@@ -88,7 +88,8 @@ test("every entry script that reads trust-filtered text loads the trust config",
 // request-copilot-review tests comment rows of every author but the Copilot reviewer for a bare summon and emits only their ids.
 // The loop snapshots, the withdrawal and the watch read reviews and use authors, states and heads only; the reviewer
 // snapshot also matches the gate header. The watch prints only trusted Copilot reviews and comments.
-const PR_READS_IMPORTERS = ["loop/_copilot-loop-snapshot", "loop/_reviewer-loop-snapshot", "github/withdraw-copilot-review-request", "github/probe-copilot-review","github/view-pr", "github/merge-pr", "github/_merge-post-steps", "github/capture-review-threads", "github/post-gate-findings", "github/detect-checkpoint-evidence", "loop/emit-fixer-work-order","github/_review-threads-read", "github/_round-ledger", "github/_review-writes",
+// _gate-angles reads the labels of the PR only.
+const PR_READS_IMPORTERS = ["github/_gate-angles","loop/_copilot-loop-snapshot", "loop/_reviewer-loop-snapshot", "github/withdraw-copilot-review-request", "github/probe-copilot-review","github/view-pr", "github/merge-pr", "github/_merge-post-steps", "github/capture-review-threads", "github/post-gate-findings", "github/detect-checkpoint-evidence", "loop/emit-fixer-work-order","github/_review-threads-read", "github/_round-ledger", "github/_review-writes",
   "github/_copilot-body-disposition", "github/verify-fixer-disposition", "github/wait-issue-comment", "loop/detect-pr-gate-coordination-state", "loop/outer-loop", "loop/copilot-pr-handoff", "github/request-copilot-review"]
   .map((name) => `scripts/${name}.mjs`);
 const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUERY", "LIST_REVIEW_THREADS_QUERY", "readReviewThreads"];
@@ -99,6 +100,15 @@ const THREAD_FILTERS = ["parseReviewThreads", "parseUnresolvedThreadBodies", "is
 const REST_READ_NAMES = new Map([
   ["scripts/loop/ui-review-diagnose.mjs", ["createGitHubClient", "getPullRequestDiff"]],
   ["scripts/loop/loop-board.mjs", ["createGitHubClient", "listPullRequests"]],
+  // The round metrics of a run inspection use the authors and times of these rows only. The names of the
+  // other files read pull request numbers, states, titles, branch names and commit data, and no comment text.
+  ["scripts/loop/_inspect-run.mjs", ["createGitHubClient", "getPullRequestHeadSha", "listPullRequestCommits", "listPullRequestReviewsPage", "listReviewCommentsPage", "listTimelinePage"]],
+  ["scripts/loop/_inspect-run-viewer-adapter.mjs", ["createGitHubClient", "searchPullRequests"]],
+  ["scripts/loop/_loop-pr-aggregation.mjs", ["createGitHubClient", "listPullRequests"]],
+  ["scripts/loop/_retrospective-checkpoint.mjs", ["createGitHubClient", "listCommitPullRequests"]],
+  ["scripts/loop/detect-tracker-first-loop-state.mjs", ["createGitHubClient", "listPullRequests"]],
+  // apiRoot, assertProxyUsable and githubHost read no GitHub data.
+  ["scripts/loop/resolve-pr-conflicts.mjs", ["apiRoot", "assertProxyUsable", "createGitHubClient", "githubHost", "listPullRequests"]],
 ].map(([file, names]) => [commandName(file), names]));
 const isExemptReadImport = (file, node) => REST_READ_NAMES.has(commandName(file))
   && ts.isImportDeclaration(node) && !node.importClause?.name

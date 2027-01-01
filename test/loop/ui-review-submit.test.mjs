@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { composeBody, previewHash, renderError, runCli } from "../../scripts/loop/ui-review-submit.mts";
-import { runMain } from "../_helpers.mjs";
+import { runMain, useGhBridge } from "../_helpers.mjs";
 
 const HEAD = "a".repeat(40);
 const REPO = "o/r";
@@ -57,6 +57,8 @@ function makeStub({ review = pending(), afterReview, live = HEAD, login = "me", 
 }
 
 const run = async (args, stub) => {
+  // The viewer read is a request of the client, which bounds it itself.
+  useGhBridge((command, ghArgs) => stub.runChild(command, ghArgs, {}, undefined, { timeoutMs: 1 }));
   const { code, stdout, stderr } = await runMain(runCli, args, { env: {}, runChild: stub.runChild, loadTrustConfig: () => ({}) });
   if (code !== 0) throw Object.assign(new Error(), JSON.parse(stderr), { message: JSON.parse(stderr).error });
   return JSON.parse(stdout);

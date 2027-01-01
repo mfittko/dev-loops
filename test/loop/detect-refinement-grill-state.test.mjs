@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { runCli } from "../../scripts/loop/detect-refinement-grill-state.mts";
 import { evaluateJqFilter } from "../../scripts/lib/jq-filter.mts";
+import { useGhBridge } from "../_helpers.mjs";
 
 // Minimal writable that accumulates written strings, matching how the detector
 // writes JSON to `stdout` / errors to `stderr` via emitResult.
@@ -139,7 +140,8 @@ test("AC2 (3127): --repo/--number pass the GraphQL body lastEditedAt through to 
         return { code: 0, stdout: JSON.stringify({ body: REFINED_BODY, lastEditedAt, comments: { nodes: [{ body: NO_GAPS_COMMENT, createdAt: "2026-11-06T10:00:00Z" }] } }), stderr: "" };
       };
       const stdout = makeCapture();
-      await runCli(["--body-file", bodyPath, "--surface", "pr", "--comments-file", commentsPath, "--repo", "o/r", "--number", "7"], { stdout, stderr: makeCapture(), runChild });
+      useGhBridge(runChild);
+      await runCli(["--body-file", bodyPath, "--surface", "pr", "--comments-file", commentsPath, "--repo", "o/r", "--number", "7"], { stdout, stderr: makeCapture() });
       assert.equal(calls.length, 1, "exactly one api graphql call per CLI run");
       assert.ok(calls[0].includes("number=7"));
       return JSON.parse(stdout.text());
@@ -166,7 +168,8 @@ test("3462: --repo/--number take the fetched comment window over --comments-file
     const window = Array.from({ length: 100 }, (_, i) => ({ body: `note ${i}`, createdAt: "2026-11-06T11:00:00Z" }));
     const runChild = async () => ({ code: 0, stdout: JSON.stringify({ body: REFINED_BODY, lastEditedAt: null, comments: { pageInfo: { hasPreviousPage: true }, nodes: window } }), stderr: "" });
     const stdout = makeCapture();
-    await runCli(["--body-file", bodyPath, "--comments-file", commentsPath, "--repo", "o/r", "--number", "7"], { stdout, stderr: makeCapture(), runChild });
+    useGhBridge(runChild);
+    await runCli(["--body-file", bodyPath, "--comments-file", commentsPath, "--repo", "o/r", "--number", "7"], { stdout, stderr: makeCapture() });
     const out = JSON.parse(stdout.text());
     assert.equal(out.state, "detect_gaps");
     assert.equal(out.reason, "spec_changed_since_grill");

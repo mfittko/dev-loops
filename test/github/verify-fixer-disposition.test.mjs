@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { runInNewContext } from "node:vm";
 import { afterAll, test } from "bun:test";
-import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { sha256Hex } from "@dev-loops/core/loop/sha256";
 import { parseReviewThreads } from "@dev-loops/core/github/review-threads";
 
 import { initGitFixture, makeGhMock, runIdFreeEnv, runNode, useGhBridge } from "../_helpers.mjs";

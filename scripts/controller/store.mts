@@ -1,10 +1,11 @@
-// The SQLite store of the claims and coordinator runs, in `.pi/controller/controller.db` of the main checkout. It
-// holds no head, phase, next action or gate verdict: GitHub and the gate files own those.
+// The SQLite store of the claims, coordinator runs, merge permissions and writes, in `.pi/controller/controller.db` of
+// the main checkout. It holds no phase, next action or gate verdict, and a head only as the target of a write.
 import { existsSync, mkdirSync, realpathSync, renameSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { isValidGithubLogin } from "@dev-loops/core/loop/merge-approval";
 import { resolveRepoCoordinationRoot } from "../loop/_pr-runner-coordination.mts";
 import {
   assertRule, bindPrRule, claimRule, controllerClaimRule, dropRule, handoffRule, releaseRule,
@@ -12,7 +13,7 @@ import {
 } from "../loop/_pr-claim-rules.mts";
 import { acquireControllerLock, operatorRefusal, sqliteCode } from "./lock.mts";
 
-// No release creates a database yet, so the runs table joins version 1 without a migration.
+// No release creates a database yet, so new tables join version 1 without a migration.
 export const SCHEMA_VERSION = 1;
 const SCHEMA = `
   CREATE TABLE claims (id INTEGER PRIMARY KEY, repo TEXT NOT NULL, issue INTEGER, pr INTEGER,
@@ -23,6 +24,10 @@ const SCHEMA = `
     result TEXT CHECK (result IN ('handback', 'crashed', 'stopped', 'interrupted', 'unstarted')), confirmed_at TEXT);
   CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   INSERT INTO meta VALUES ('runs_confirmed', '0');
+  CREATE TABLE permissions (repo TEXT NOT NULL, pr INTEGER NOT NULL, base TEXT NOT NULL, approved_by TEXT NOT NULL, PRIMARY KEY (repo, pr));
+  CREATE TABLE writes (id INTEGER PRIMARY KEY, repo TEXT NOT NULL, pr INTEGER NOT NULL, base TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('merge', 'push', 'rerun', 'after_merge')), head TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('sent', 'confirmed', 'already satisfied', 'rejected', 'partial', 'unknown')), detail TEXT);
   PRAGMA user_version = ${SCHEMA_VERSION};`;
 const DAMAGE_CODES = [11, 26]; // SQLITE_CORRUPT, SQLITE_NOTADB
 const START = "Stop a running controller. Start the controller, which creates a new one.";
@@ -39,6 +44,13 @@ export type RunStart = { runId: string; worktree: string; linkedIssue: number | 
 type RunRow = { run_id: string; repo: string; issue: number | null; pr: number | null; worktree: string; start_commit: string; clean: number; ended_at: string | null; result: RunResult | null };
 /** A run that waits for the confirmation of the operator. */
 export type PendingRun = { runId: string; repo: string; issue: number | null; pr: number | null; worktree: string; startCommit: string; clean: boolean; result: RunResult; message: string; recovery: string };
+
+/** A permission to merge one pull request into one base branch. `approvedBy` is the approver that the merge check verifies. */
+export type MergePermission = { repo: string; pr: number; base: string; approvedBy: string };
+export type WriteKind = "merge" | "push" | "rerun" | "after_merge";
+export type Write = { id: number; repo: string; pr: number; base: string; kind: WriteKind; head: string; state: "sent" | "unknown"; detail: string | null };
+/** A write in one of these states has no result: GitHub decides, or the operator. */
+const OPEN_WRITE = "state IN ('sent', 'unknown')";
 
 /** These ends prove nothing about the shell commands of the run (U1), so the operator confirms them. */
 const UNCONFIRMED = "result IN ('crashed', 'stopped', 'interrupted') AND confirmed_at IS NULL";
@@ -133,6 +145,15 @@ function normalizeTarget({ repo, issue, pr }: Target): Target {
   return { repo: slug, ...(pr === undefined ? { issue } : { pr }) };
 }
 
+const NAME_PR = "Name the pull request number.";
+
+/** Permissions and writes belong to a pull request. An issue target would match no row and report nothing. */
+function pullRequest(target: Target): { repo: string; pr: number } {
+  const { repo, pr } = normalizeTarget(target);
+  if (pr === undefined) throw operatorRefusal(`A permission and a write belong to a pull request, got an issue of ${repo}.`, NAME_PR);
+  return { repo, pr };
+}
+
 function find(db: DatabaseSync, file: string, { repo, issue, pr }: Target): Row | null {
   const column = pr === undefined ? "issue" : "pr";
   const row = db.prepare(`SELECT id, issue, pr, kind, active_run, previous_run FROM claims WHERE repo = ? AND ${column} = ?`)
@@ -155,6 +176,19 @@ function save(db: DatabaseSync, { repo, issue, pr }: Target, row: Row | null, ne
   const values = [next.kind, next.activeRun && JSON.stringify(next.activeRun), next.previousRun && JSON.stringify(next.previousRun)];
   if (row) db.prepare("UPDATE claims SET kind = ?, active_run = ?, previous_run = ? WHERE id = ?").run(...values, row.id);
   else db.prepare("INSERT INTO claims (kind, active_run, previous_run, repo, issue, pr) VALUES (?, ?, ?, ?, ?, ?)").run(...values, repo, issue ?? null, pr ?? null);
+}
+
+/**
+ * The run that keeps the controller from a target and its worktree: it has no end, or it waits for its confirmation.
+ * A pull request is blocked by the runs of that PR, and by the issue runs that bound no PR (`any_pr`) of its linked
+ * issue or of its claim's issue. An issue is blocked by its own runs, by the runs linked to it and by the runs of its
+ * claim's PR. `except` names a run that the operator confirms now.
+ */
+function blockerOf(db: DatabaseSync, target: Target, row: Row | null, { dir, linkedIssue, except = null }: { dir: string; linkedIssue: number | null; except?: string | null }): RunRow | undefined {
+  const targetIssue = target.issue ?? null;
+  return db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE ((repo = ? AND (issue = ? OR (any_pr = 1 AND issue IN (?, ?)) OR pr = ? OR linked_issue = ?)) OR worktree = ?) AND (ended_at IS NULL OR ${UNCONFIRMED}) AND run_id IS NOT ? ORDER BY started_at, run_id LIMIT 1`)
+    // NULL matches nothing, so two pull requests of one issue still run at the same time.
+    .get(target.repo, targetIssue, row?.issue ?? targetIssue, linkedIssue, row?.pr ?? target.pr ?? null, targetIssue, dir, except) as RunRow | undefined;
 }
 
 /** The claim operations for one checkout. It never creates the database. */
@@ -183,7 +217,71 @@ export function openClaimStore(cwd: string = process.cwd()) {
     assertOwner: apply(assertRule),
     release: apply(releaseRule),
     handoff: apply(handoffRule),
-    drop: (target: Target): Result => apply((claim, request) => dropRule(claim, request.target))(target, { runId: "" }),
+    /** The claim leaves the controller, and so does the merge permission of its pull request. */
+    drop: (target: Target): Result => update(target, { runId: "" }, (db, row, request) => {
+      const decision = dropRule(row?.claim ?? null, request.target);
+      if (decision.next !== undefined) save(db, request.target, row, decision.next);
+      if (decision.result.ok) db.prepare("DELETE FROM permissions WHERE repo = ? AND pr = ?").run(request.target.repo, row?.pr ?? request.target.pr ?? 0);
+      return decision;
+    }),
+    /** Only a pull request that the controller manages gets a permission. A second grant replaces the first. */
+    grantMerge: (target: Target, { base, approvedBy }: Pick<MergePermission, "base" | "approvedBy">): Result => update(target, { runId: "" }, (db, row, request) => {
+      const { repo, pr } = request.target;
+      if (pr === undefined || row?.claim.kind !== "controller") return refusedRun("not_managed", "The controller manages no pull request with this number.", "operator: start the pull request with `start`, then grant the permission again.");
+      if (!base.trim() || !isValidGithubLogin(approvedBy)) return refusedRun("invalid_permission", "A merge permission needs a base branch and the GitHub login of the approver.", "operator: grant it with both.");
+      db.prepare("INSERT OR REPLACE INTO permissions VALUES (?, ?, ?, ?)").run(repo, pr, base.trim(), approvedBy);
+      return { result: { ok: true } };
+    }),
+    /** Refused once the merge is sent. */
+    withdrawMerge: (target: Target): Result => {
+      const { repo, pr } = normalizeTarget(target);
+      if (pr === undefined) return { ok: false, error: "not_a_pull_request", message: `A merge permission belongs to a pull request, got an issue of ${repo}.`, recovery: `operator: ${NAME_PR}` };
+      return withDatabase(file, (db): Result => {
+        if (db.prepare(`SELECT 1 FROM writes WHERE repo = ? AND pr = ? AND kind = 'merge' AND ${OPEN_WRITE}`).get(repo, pr)) {
+          return { ok: false, error: "merge_sent", message: `The merge of PR ${repo}#${pr} is sent.`, recovery: "operator: run `status` to see its result." };
+        }
+        db.prepare("DELETE FROM permissions WHERE repo = ? AND pr = ?").run(repo, pr);
+        return { ok: true };
+      });
+    },
+    /**
+     * Ends the permission of this base, also while a merge row is open: the pull request ended, changed its base or is
+     * merged. A newer permission for another base stays. True: a permission ended.
+     */
+    endPermission: (target: Target, base: string): boolean => {
+      const { repo, pr } = pullRequest(target);
+      return withDatabase(file, (db) => db.prepare("DELETE FROM permissions WHERE repo = ? AND pr = ? AND base = ?").run(repo, pr, base).changes > 0);
+    },
+    /**
+     * The permission check and the row of the merge in one transaction, so a withdrawal is either before the send or
+     * refused. An open row of this pull request is used again with the present base and head. Null: no permission.
+     */
+    beginMerge: ({ repo, pr, base, approvedBy, head }: MergePermission & { head: string }): number | null => withDatabase(file, (db) => {
+      if (!db.prepare("SELECT 1 FROM permissions WHERE repo = ? AND pr = ? AND base = ? AND approved_by = ?").get(repo, pr, base, approvedBy)) return null;
+      const open = db.prepare(`SELECT id FROM writes WHERE repo = ? AND pr = ? AND kind = 'merge' AND ${OPEN_WRITE}`).get(repo, pr) as { id: number } | undefined;
+      if (!open) return Number(db.prepare("INSERT INTO writes (repo, pr, base, kind, head, state) VALUES (?, ?, ?, 'merge', ?, 'sent')").run(repo, pr, base, head).lastInsertRowid);
+      db.prepare("UPDATE writes SET base = ?, head = ?, state = 'sent', detail = NULL WHERE id = ?").run(base, head, open.id);
+      return open.id;
+    }),
+    mergePermissions: (): MergePermission[] =>withDatabase(file, (db) => (db.prepare("SELECT repo, pr, base, approved_by AS approvedBy FROM permissions ORDER BY repo, pr").all() as MergePermission[]).map((row) => ({ ...row })), "DEFERRED"),
+    /** The row of a write, before its call. */
+    beginWrite: ({ repo, pr, base, kind, head }: Pick<Write, "repo" | "pr" | "base" | "kind" | "head">): number => withDatabase(file, (db) =>
+      Number(db.prepare("INSERT INTO writes (repo, pr, base, kind, head, state) VALUES (?, ?, ?, ?, ?, 'sent')").run(repo, pr, base, kind, head).lastInsertRowid)),
+    endWrite: (id: number, state: "sent" | "confirmed" | "already satisfied" | "rejected" | "partial" | "unknown", detail: string | null = null): void => withDatabase(file, (db) =>
+      void db.prepare("UPDATE writes SET state = ?, detail = ? WHERE id = ?").run(state, detail, id)),
+    openWrites: (): Write[] => withDatabase(file, (db) => (db.prepare(`SELECT id, repo, pr, base, kind, head, state, detail FROM writes WHERE ${OPEN_WRITE} ORDER BY id`).all() as Write[]).map((row) => ({ ...row })), "DEFERRED"),
+    /**
+     * The operator answered a stopped pull request: its open writes end, and nothing is repeated. The rows stay, so a
+     * call that is still in flight ends its own row, and an unknown result opens it again. The release of an open merge
+     * also ends the permission for its base, so a new merge needs a new grant.
+     */
+    releaseWrites: (target: Target): void => {
+      const { repo, pr } = pullRequest(target);
+      withDatabase(file, (db) => {
+        db.prepare(`DELETE FROM permissions WHERE repo = ? AND pr = ? AND base IN (SELECT base FROM writes WHERE repo = ? AND pr = ? AND kind = 'merge' AND ${OPEN_WRITE})`).run(repo, pr, repo, pr);
+        db.prepare(`UPDATE writes SET state = 'rejected', detail = 'released by the operator' WHERE repo = ? AND pr = ? AND ${OPEN_WRITE}`).run(repo, pr);
+      });
+    },
     /** The pull request that the run of an issue claim opened. */
     bindPr: (issue: Target, pr: number, options: Options): Result => update(issue, options, (db, row, request) => {
       const prTarget = normalizeTarget({ repo: issue.repo, pr });
@@ -199,12 +297,9 @@ export function openClaimStore(cwd: string = process.cwd()) {
       return decision;
     }),
     /**
-     * The controller claims the target and records a new run, or refuses while an earlier run has no end or waits for
-     * its confirmation in the same worktree or for this target. A pull request is blocked by the runs of that PR, and by
-     * the issue runs that bound no PR (`any_pr`) of its linked issue or of its claim's issue. An issue is blocked by its
-     * own runs, by the runs linked to it and by the runs of its claim's PR. `resumes` names the run of this target that
-     * the operator confirms. Only a start that records the new run confirms it, in one transaction, so one confirmation
-     * starts at most one run.
+     * The controller claims the target and records a new run, or refuses while an earlier run blocks it (`blockerOf`).
+     * `resumes` names the run of this target that the operator confirms. Only a start that records the new run confirms
+     * it, in one transaction, so one confirmation starts at most one run.
      */
     beginRun: (target: Target, { runId, worktree, linkedIssue, startCommit, clean, resumes }: RunStart): Result & { resumed?: PendingRun } => {
       let resumed: PendingRun | undefined;
@@ -219,9 +314,7 @@ export function openClaimStore(cwd: string = process.cwd()) {
           resumed = pending(run);
         }
         const targetIssue = request.target.issue ?? null;
-        const blocker = db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE ((repo = ? AND (issue = ? OR (any_pr = 1 AND issue IN (?, ?)) OR pr = ? OR linked_issue = ?)) OR worktree = ?) AND (ended_at IS NULL OR ${UNCONFIRMED}) AND run_id IS NOT ? ORDER BY started_at, run_id LIMIT 1`)
-          // NULL matches nothing, so two pull requests of one issue still run at the same time.
-          .get(request.target.repo, targetIssue, issue, linkedIssue, pr, targetIssue, dir, resumes ?? null) as RunRow | undefined;
+        const blocker = blockerOf(db, request.target, row, { dir, linkedIssue, except: resumes });
         if (blocker?.ended_at === null) return refusedRun("run_active", `Run ${blocker.run_id} of ${targetLabel(blocker)} still runs in worktree ${blocker.worktree}.`, `operator: wait for run ${blocker.run_id} or stop it.`);
         if (blocker) return refusedRun("unconfirmed_run", pending(blocker).message, pending(blocker).recovery);
         const decision = controllerClaimRule(row?.claim ?? null, request);
@@ -235,6 +328,11 @@ export function openClaimStore(cwd: string = process.cwd()) {
       });
       return resumed && result.ok ? { ...result, resumed } : result;
     },
+    /** True when `beginRun` would refuse the target for an earlier run. */
+    runBlocks: (target: Target, { worktree, linkedIssue }: Pick<RunStart, "worktree" | "linkedIssue">): boolean => withDatabase(file, (db) => {
+      const normalized = normalizeTarget(target);
+      return blockerOf(db, normalized, find(db, file, normalized), { dir: realpathSync(worktree), linkedIssue }) !== undefined;
+    }, "DEFERRED"),
     recordProcessGroup: (runId: string, pgid: number): void => withDatabase(file, (db) => void db.prepare("UPDATE runs SET pgid = ? WHERE run_id = ?").run(pgid, runId)),
     /** `unconfirm` names the resumed run of a start that failed: its confirmation was not used. */
     endRun: (runId: string, result: RunResult, unconfirm?: string): void => withDatabase(file, (db) => {

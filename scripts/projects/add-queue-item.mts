@@ -125,7 +125,7 @@ function parseCliArgs(argv: readonly string[]): AddOptions {
 
 // ── Main logic ──────────────────────────────────────────────────────────
 
-// `signal` bounds the board requests of the caller; `runChild` serves the issue reads and the claim.
+// `signal` bounds the board requests and the issue reads of the caller; `runChild` serves the claim.
 async function main(args: AddOptions, { env = process.env, runChild, cwd = process.cwd(), signal }: any = {}) {
   const child = runChild ?? _runChild;
   const repo = validateProjectsRepo(args.repo);
@@ -253,7 +253,7 @@ async function main(args: AddOptions, { env = process.env, runChild, cwd = proce
   let effectiveTargetOption = targetOption;
   let effectiveColumn = columnRef;
   if (issueNumber !== null && columnRef.logical === "next_up") {
-    const decision = await admitToNextUp({ issueNumber, repo, env, runChild: child, repoRoot: cwd, auto: !!args.auto });
+    const decision = await admitToNextUp({ issueNumber, repo, env, runChild: child, signal, repoRoot: cwd, auto: !!args.auto });
     if (decision.action === "divert") {
       const parkedColumn = nonSuccessBoardColumn(cwd);
       // `!`: `resolveStatusColumn` answers only a field with options.
