@@ -192,7 +192,7 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 - P2: a normal defect or feature.
 - P3: nice to have. It is a candidate for closing at triage.
 
-Both P0 and P1 outrank feature work. A level does not decide milestone membership; the milestone rules `RELEASE-MILESTONE-SAVINGS-FIRST` and, for the 1.x line, `RELEASE-PATCH-LINE-SCOPE` in the [release runbook](release-runbook.md) own it. The top-level `.devloops` `priorities` key maps each level to a GitHub label name (default `prio:0` to `prio:3`). Readers resolve a label to a level only through `labelToLevel` with `resolvePriorities` in `packages/core/src/config/config.mjs`; the model never infers a level. An independent judge sets the level in the triage verdict of `ARTIFACT-TRIAGE-START-ORDER`. A label that already exists stays, and the grill checks that the issue text supports its level.
+Both P0 and P1 outrank feature work, within the order of `ARTIFACT-TRIAGE-START-ORDER`. A level does not decide milestone membership; the milestone rules `RELEASE-MILESTONE-SAVINGS-FIRST` and, for the 1.x line, `RELEASE-PATCH-LINE-SCOPE` in the [release runbook](release-runbook.md) own it. The top-level `.devloops` `priorities` key maps each level to a GitHub label name (default `prio:0` to `prio:3`). Readers resolve a label to a level only through `labelToLevel` with `resolvePriorities` in `packages/core/src/config/config.mjs`; the model never infers a level. An independent judge sets the level in the triage verdict of `ARTIFACT-TRIAGE-START-ORDER`. A label that already exists stays, and the grill checks that the issue text supports its level.
 
 ## Triage and start order
 
@@ -203,9 +203,9 @@ Both P0 and P1 outrank feature work. A level does not decide milestone membershi
 2. When none exists, a judge decides whether the finding is severe enough to file.
 3. A filed issue has a priority level, and an independent judge sets it. An issue that the operator asks for is filed at once, and the judge sets its level before the first automatic start.
 4. No P3 issue starts automatically.
-5. P0 is first. It stops the merges of all other lanes and gets an additional lane when no lane is free (`MAIN-AGENT-LANE-LIMIT`).
-6. P1 is second. It starts as soon as a lane is free, weighted against the other P1 issues.
-7. All other issues follow the order on the board.
+5. P0 is first. It takes the next free lane, gets one additional lane when none is free (`MAIN-AGENT-LANE-LIMIT`) and stops the merges of all other lanes. The reserved P1 lane of `RELEASE-MILESTONE-SAVINGS-FIRST` stays.
+6. Then the earlier milestone goes first. Open milestones are ordered by their due date, milestones without a date follow and are equal to each other, and issues without a milestone come last.
+7. Inside the same milestone, or between equal ones, the higher level goes first. Issues of the same rank follow the order on the board.
 
 **The start check.** `loop startup --issue <n>` refuses an issue without an open closing PR before it writes anything, unless the issue may start. A `Refs` slice PR is no closing PR. A start by `--pr` and `--ux-refine` are not checked, and neither is a start from a plan file, a spike or an issue-less lightweight text. The first matching row counts:
 
@@ -220,7 +220,7 @@ A failed read refuses with `triage_read_failed`, and a retry is the recovery. Th
 
 **The verdict.** `emit-judge-work-order.mjs --triage-issue <n>` emits the judge order. It pins the title, the body and the level definitions, and leaves out the labels and the milestone. `issue triage --record --plan <planPath>` posts the verdict as one comment whose first line is its marker, and adds the label of the level to an issue without a priority label. An issue gets one verdict, and the oldest verdict of a trusted author (`GATE-REVIEW-COMMENT-TRUST`) counts. A later body edit does not void it. The checks prevent mistakes. They are no authentication.
 
-The filing steps 1 to 3 and the P0 merge stop of step 5 are agent duties: no command checks them yet. Steps 5 to 7 order the eligible issues, and no command checks that order.
+The filing steps 1 to 3 and the P0 merge stop of step 5 are agent duties: no command checks them yet. Steps 5 to 7 order the eligible issues. The command check of this order comes with the slice `order-check`, and until then the order is an agent duty.
 
 ## Local-first plan-file flow
 
