@@ -436,3 +436,35 @@ export function deriveLoopCiStatusFromRollup(rollup: unknown): { status: CiStatu
     : [];
   return { status, excludedFailureDetails };
 }
+
+// Terminal run conclusions that count as a failure in a list of workflow runs. Any other conclusion reads as
+// success: an explicit success list would need to grow with every conclusion GitHub adds.
+const FAILURE_RUN_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"]);
+
+/**
+ * Classify the workflow runs of one commit (`gh run list` fields). `noChecks` is the caller's rule for a
+ * commit without runs.
+ */
+export function classifyWorkflowRuns(runs: readonly { name?: unknown; status?: unknown; conclusion?: unknown }[], { noChecks }: { noChecks: "pending" }) {
+  const failedRuns = runs
+    .filter((run) => FAILURE_RUN_CONCLUSIONS.has(run?.conclusion as string))
+    .map((run) => ({ name: typeof run?.name === "string" ? run.name : "unknown", conclusion: run.conclusion as string }));
+  let ciStatus: "success" | "failure" | "pending" = "success";
+  if (failedRuns.length > 0) ciStatus = "failure";
+  else if (runs.length === 0) ciStatus = noChecks;
+  else if (runs.some((run) => run?.status !== "completed")) ciStatus = "pending";
+  return { ciStatus, failedRuns, runCount: runs.length };
+}
+
+/** A completed run that needs no fix. */
+export const isGreenRun = (run: { status: string; conclusion: string }) => run.status === "completed" && ["success", "skipped", "neutral"].includes(run.conclusion);
+
+/**
+ * Classify the rows of `gh pr checks` by their bucket. `noChecks` is the caller's rule for a head without
+ * checks.
+ */
+export function classifyPrChecks<Row extends { bucket: string }>(checks: readonly Row[], { noChecks }: { noChecks: "success" | "none" }): { status: "success" | "blocked" | "none"; blocking: Row[] } {
+  if (checks.length === 0) return { status: noChecks, blocking: [] };
+  const blocking = checks.filter((check) => !["pass", "skipping"].includes(check.bucket));
+  return { status: blocking.length === 0 ? "success" : "blocked", blocking };
+}

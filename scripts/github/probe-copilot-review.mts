@@ -12,7 +12,7 @@ import {
   DEFAULT_POLL_INTERVAL_MS,
   COPILOT_REVIEW_WAIT_TIMEOUT_MS,
 } from "@dev-loops/core/loop/policy-constants";
-import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mts";
+import { assertWaitClaimLive, ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mts";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { waitWithHeartbeat } from "./_watch-heartbeat.mts";
 import { loadCommentTrustConfig, TRUST_REFUSAL }from "./_comment-trust-config.mts";
@@ -285,11 +285,15 @@ export async function watchCopilotReview(
     runChild = defaultRunChild,
     delayImpl = delay,
     now = Date.now,
-    ensureOwnershipImpl = ensureAsyncRunnerOwnership,
+    ensureOwnershipImpl = undefined,
     onBaseline = undefined,
   }: WatchDeps = {},
 ): Promise<ProbeResult> {
   const leaseCwd = resolveRepoRoot(process.cwd());
+  // Only a command that owns a run passes the renewal of its claim; its wait stops on an expired claim.
+  if (ensureOwnershipImpl && options.timeoutMs > 0) {
+    await assertWaitClaimLive({ repo: options.repo, pr: options.pr, env, cwd: leaseCwd });
+  }
   const readActivity = async () => {
     const target = { repo: options.repo, pr: options.pr };
     const deps = { env, ghCommand, runChild };
@@ -345,11 +349,10 @@ export async function watchCopilotReview(
         now,
         delayImpl,
         // The blocking review wait can span the full watch budget, which equals
-        // the runner-coordination stale window; refresh the lease alongside each
-        // heartbeat so the claim stays fresh for every caller of this engine.
-        // No-ops without DEVLOOPS_RUN_ID; waitWithHeartbeat swallows any throw,
-        // so a lease-refresh failure here never affects the watch.
-        onHeartbeat: () =>
+        // the runner-coordination stale window; an owner passes the renewal of
+        // its claim so that the claim stays fresh. waitWithHeartbeat swallows
+        // any throw, so a lease-refresh failure here never affects the watch.
+        onHeartbeat: ensureOwnershipImpl && (() =>
           ensureOwnershipImpl({
             repo: options.repo,
             pr: options.pr,
@@ -357,7 +360,7 @@ export async function watchCopilotReview(
             cwd: leaseCwd,
             claimIfMissing: true,
             requireExisting: false,
-          }),
+          })),
       });
     }
     const activity = findFreshCopilotActivity(baseline, await readActivity());
@@ -418,7 +421,7 @@ async function main({ argv, ...requested }: ProbeOptions, context: CommandContex
   // GATE-EXEC-BOUNDED-WAIT-CAP: one call waits at most the cap; a longer request returns a pending result.
   const { timeoutMs, remainingMs } = capWait(requested.timeoutMs);
   let baseline: Activity | undefined;
-  const result = await watchCopilotReview({ ...requested, timeoutMs }, { ...context, onBaseline: (b) => { baseline = b; } });
+  const result = await watchCopilotReview({ ...requested, timeoutMs }, { ensureOwnershipImpl: ensureAsyncRunnerOwnership, ...context, onBaseline: (b) => { baseline = b; } });
   if (result.status !== "timeout" || remainingMs === 0) return result;
   const ids = Object.fromEntries(BASELINE_KINDS.map((kind) => [kind, baseline?.[kind].map((item) => item.id)]));
   return { ...result, ...pendingFields({ remainingMs, command: scriptCommand(import.meta.url), argv, carry: { "--baseline-ids": JSON.stringify(ids) } }) };

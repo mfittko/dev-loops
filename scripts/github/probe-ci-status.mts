@@ -3,20 +3,22 @@ import { setTimeout as delay } from "node:timers/promises";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { listCommitRuns, readPrHead } from "@dev-loops/core/github/ci-reads";
+import { listCommitRuns, readPrHead, readRateLimit } from "@dev-loops/core/github/ci-reads";
+import { isRateLimitError, rateLimitedResult, withGraphqlRateLimitWait } from "@dev-loops/core/github/gh";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
-import { WAIT_CAP_MS, capWait, parseBaselineSha, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mts";
+import { WAIT_CAP_MS, capWait, freshWaitCommand, parseBaselineSha, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import {
   normalizeHeadScopedCiContract,
   LOOP_DERIVED_CI_CHECK_NAMES,
+  classifyWorkflowRuns,
 } from "@dev-loops/core/loop/copilot-ci-status";
 import {
   DEFAULT_POLL_INTERVAL_MS,
   COPILOT_REVIEW_WAIT_TIMEOUT_MS,
 } from "@dev-loops/core/loop/policy-constants";
-import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mts";
+import { assertWaitClaimLive, ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mts";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { hasUnfinishedActionsSuite, observeHeadCiSignals, type CountedRunChild } from "./observe-head-ci.mts";
 import { rerunCommand } from "./rerun-failed-ci.mts";
@@ -79,9 +81,11 @@ No-checks rule (grace, race-safe):
   is pending (checks expected, not yet reported), never none. A failed or
   unusable read is never treated as empty — it forces pending so the watch keeps
   polling, and a persistent error settles as "timeout", never fabricated green.
-  A rate limit on a check, status or check-suite read is no such failure: the
-  command ends with an error: \`GitHub rate limit exceeded\` with the reset time for
-  a used-up limit, and the text of GitHub for a secondary limit after one wait.
+  A rate limit is no such failure: the PR-scoped wait sits it out inside --timeout,
+  as wait-pr-checks does (see "Rate limit" in its --help), and otherwise returns
+  { "ok": false, "code": "RATE_LIMITED", "resetAt", "budget" } (exit 1). A "changed"
+  result carries "recovery", the command that waits for the new head. A wait whose
+  own runner claim expired stops and names the claim command as "recovery".
   Exception: when the GraphQL head read is rate limited, the head is read over
   REST, expected checks are unknown, and a check-less head stays pending (no
   grace settle and no --timeout 0 settle).
@@ -395,24 +399,28 @@ function terminalStatusFor({ ciStatus, noChecks }: { ciStatus: string; noChecks:
   return null;
 }
 
-export async function watchCiStatus(
+type PollSeams = Seams & {
+  env?: NodeJS.ProcessEnv;
+  ghCommand?: string;
+  random?: () => number;
+  onBaseline?: (sha: string) => void;
+  onStall?: (startedAtMs: number | null) => void;
+};
+
+// One pass over the PR-scoped polls; watchCiStatus repeats it after a rate limit.
+async function pollCiStatus(
   options: PrWatchOptions,
   {
     env = process.env,
     ghCommand = "gh",
     delayImpl = delay,
     now = Date.now,
-    ensureOwnershipImpl = ensureAsyncRunnerOwnership,
+    ensureOwnershipImpl = undefined,
     runChild = defaultRunChild,
     onBaseline = undefined,
     onStall = undefined,
     headsNeverCheckless = undefined,
-  }: Seams & {
-    env?: NodeJS.ProcessEnv;
-    ghCommand?: string;
-    onBaseline?: (sha: string) => void;
-    onStall?: (startedAtMs: number | null) => void;
-  } = {},
+  }: PollSeams = {},
 ) {
   const leaseCwd = resolveRepoRoot(process.cwd());
   // Strict load: a broken `.devloops` throws instead of reading as off and settling a false green.
@@ -464,11 +472,10 @@ export async function watchCiStatus(
         now,
         delayImpl,
         // The blocking CI wait can span the full watch budget, which equals the
-        // runner-coordination stale window; refresh the lease alongside each
-        // heartbeat so the claim stays fresh for every caller of this engine.
-        // No-ops without DEVLOOPS_RUN_ID; waitWithHeartbeat swallows any throw,
+        // runner-coordination stale window; an owner passes the renewal of its claim
+        // so that the claim stays fresh. waitWithHeartbeat swallows any throw,
         // so a lease-refresh failure here never affects the watch.
-        onHeartbeat: () =>
+        onHeartbeat: ensureOwnershipImpl && (() =>
           ensureOwnershipImpl({
             repo: options.repo,
             pr: options.pr,
@@ -476,7 +483,7 @@ export async function watchCiStatus(
             cwd: leaseCwd,
             claimIfMissing: true,
             requireExisting: false,
-          }),
+          })),
       });
     }
     // Re-resolve the head SHA every poll: a new push must short-circuit to
@@ -550,6 +557,126 @@ export async function watchCiStatus(
   });
 }
 
+export const BACKOFF_BASE_MS = 30_000;
+export const BACKOFF_MAX_MS = 120_000;
+
+// An out-of-range time is an invalid Date whose toISOString throws; map it to null.
+const isoOrNull = (ms: number) => { const d = new Date(ms); return Number.isNaN(d.getTime()) ? null : d.toISOString(); };
+
+/** The result of one wait: a watch result, a rate-limit refusal or a pending reset wait. */
+export interface WaitResult extends Record<string, unknown> {
+  ok: boolean;
+  status?: string;
+}
+
+/**
+ * The one wait for the CI of a PR head. It polls to a terminal state and goes on after a rate limit.
+ * `requestedTimeoutMs` above `timeoutMs` marks a capped call, whose caller re-issues the rest.
+ * `ensureOwnershipImpl` renews a runner claim; only a command that owns a run passes it.
+ */
+export async function watchCiStatus(
+  options: PrWatchOptions & { requestedTimeoutMs?: number },
+  seams: PollSeams = {},
+): Promise<WaitResult> {
+  const { env = process.env, ghCommand = "gh", delayImpl = delay, now = Date.now, runChild = defaultRunChild, random = Math.random, ensureOwnershipImpl, onBaseline, onStall } = seams;
+  const requestedTimeoutMs = options.requestedTimeoutMs ?? options.timeoutMs;
+  const capped = requestedTimeoutMs > options.timeoutMs;
+  const leaseCwd = resolveRepoRoot(process.cwd());
+  if (ensureOwnershipImpl && requestedTimeoutMs > 0) {
+    await assertWaitClaimLive({ repo: options.repo, pr: Number(options.pr), env, cwd: leaseCwd });
+  }
+  // Remember the last rate-limit text of the watch: the shared wait helper rethrows its own message, which drops retry-after.
+  let lastLimitText = "";
+  const startedAt = now();
+  const remainingMs = () => options.timeoutMs - (now() - startedAt);
+  let isRetry = false;
+  // The first watch's baseline head. The retry reuses it, so a push during the
+  // reset wait returns "changed" instead of settling an un-baselined head.
+  let baselineSha = options.baselineSha;
+  let stallStartedAtMs = options.stallStartedAtMs;
+  // Refresh the runner lease during a reset wait, as the watch loop does between polls.
+  const waitResetWithHeartbeat = (ms: number) => waitWithHeartbeat(ms, {
+    attempt: 1, attemptBudget: 1, watchStartedAtMs: startedAt, timeoutMs: options.timeoutMs, now, delayImpl,
+    onHeartbeat: ensureOwnershipImpl && (() => ensureOwnershipImpl({
+      repo: options.repo, pr: options.pr, env, cwd: leaseCwd, claimIfMissing: true, requireExisting: false,
+    })),
+  });
+  let backoffStep = 0;
+  for (;;) try {
+    lastLimitText = "";
+    return await withGraphqlRateLimitWait(
+      () => {
+        // The retry after a rate-limit wait only gets the remaining budget. The
+        // floor of 1 keeps it a real watch: timeoutMs 0 would switch to
+        // single-check semantics and settle a no-checks head green at once.
+        const timeoutMs = isRetry ? Math.max(1, remainingMs()) : options.timeoutMs;
+        isRetry = true;
+        return pollCiStatus(
+          { ...options, timeoutMs, baselineSha, stallStartedAtMs },
+          {
+            ...seams,
+            onBaseline: (sha) => { baselineSha = sha; onBaseline?.(sha); },
+            onStall: (startedAtMs) => { stallStartedAtMs = startedAtMs; onStall?.(startedAtMs); },
+          },
+        ).catch((error) => {
+          if (isRateLimitError(error)) lastLimitText = error.message;
+          throw error;
+        });
+      },
+      {
+        maxWaitMs: remainingMs,
+        sleep: waitResetWithHeartbeat,
+        now,
+        env,
+        ghCommand,
+        runChild,
+      },
+    );
+  } catch (caught) {
+    // cast: any thrown value; only the fields of a RATE_LIMITED error are read.
+    const error = caught as Error & { code?: string; resetAt?: string | null };
+    if (error?.code !== "RATE_LIMITED") throw error;
+    const budgetLeftMs = requestedTimeoutMs - (now() - startedAt);
+    let budget = "secondary";
+    let limits = null;
+    try {
+      limits = Object(await readRateLimit({ env })).resources;
+    } catch {
+      // unreadable: treat as a secondary limit, which stays bounded by the budget
+    }
+    if (limits?.graphql?.remaining === 0) budget = "primary_graphql";
+    else if (limits?.core?.remaining === 0) budget = "primary_core";
+    if (budget === "primary_core") {
+      const resetAt = Number.isFinite(limits.core.reset) ? isoOrNull(limits.core.reset * 1000) : null;
+      return { ...rateLimitedResult(Object.assign(new Error(`GitHub core rate limit exhausted; retry after ${resetAt ?? "unknown reset"}`), { resetAt })), budget };
+    }
+    let resetAt = error.resetAt;
+    let resetInMs = Date.parse(resetAt ?? "") - now();
+    if (budget === "secondary") {
+      // The client keeps no retry-after header, so the plain exponential step applies unless the error text carries one.
+      const retryAfter = /retry-after:?\s*(\d+)/i.exec(lastLimitText);
+      const stepMs = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** backoffStep);
+      resetInMs = Math.max(retryAfter ? Number(retryAfter[1]) * 1000 : 0, stepMs * (0.5 + random() * 0.5));
+      backoffStep += 1;
+      resetAt = isoOrNull(now() + resetInMs);
+      if (resetInMs <= remainingMs()) {
+        await waitResetWithHeartbeat(resetInMs);
+        continue;
+      }
+    }
+    if (capped && resetInMs > 0 && resetInMs <= budgetLeftMs) {
+      // The reset is past this call's cap but inside the requested budget: the re-issue waits it out.
+      const pending = { ok: true, status: "timeout", settled: false, repo: options.repo, pr: options.pr, ciStatus: "pending", headSha: baselineSha ?? null, rateLimitResetAt: resetAt };
+      // Sleep inside this call's cap first: a re-issue that hits the same limit at once would loop hot.
+      await waitResetWithHeartbeat(Math.min(resetInMs, Math.max(0, options.timeoutMs - (now() - startedAt))));
+      return pending;
+    }
+    return budget === "secondary"
+      ? { ...rateLimitedResult(Object.assign(new Error(`GitHub secondary rate limit hit; earliest retry ${resetAt ?? "unknown"}`), { resetAt })), budget }
+      : { ...rateLimitedResult(error), budget };
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Commit-scoped mode (--commit): the post-merge "main jobs green" read. Unlike
 // the PR-scoped path above, a commit is a fixed target (no advancing head, no
@@ -561,19 +688,6 @@ export async function watchCiStatus(
 // the --jq/--silent output contract are shared.
 // ---------------------------------------------------------------------------
 
-// Terminal (non-queued/in_progress) run conclusions that count as a failure.
-// ponytail: any other terminal conclusion (success/neutral/skipped) reads as
-// success — a narrower explicit success allowlist would need to grow every
-// time GitHub adds a conclusion value.
-const FAILURE_RUN_CONCLUSIONS = new Set([
-  "failure",
-  "cancelled",
-  "timed_out",
-  "action_required",
-  "startup_failure",
-  "stale",
-]);
-
 /**
  * Read the combined GitHub Actions workflow-run state for one commit.
  * ponytail: an empty run list reads as "pending" (no grace window) — a run
@@ -583,20 +697,7 @@ const FAILURE_RUN_CONCLUSIONS = new Set([
  * @returns {{ ciStatus: "success"|"failure"|"pending", failedRuns: Array<{ name: string, conclusion: string }>, runCount: number }}
  */
 async function fetchCommitCiState({ repo, commit }: { repo: string; commit: string }, { env }: { env: NodeJS.ProcessEnv }) {
-  const runs = await listCommitRuns({ repo, commit }, { env });
-  const failedRuns = runs
-    .filter((run) => FAILURE_RUN_CONCLUSIONS.has(run?.conclusion))
-    .map((run) => ({ name: typeof run?.name === "string" ? run.name : "unknown", conclusion: run.conclusion }));
-  const stillRunning = runs.some((run) => run?.status !== "completed");
-  let ciStatus;
-  if (failedRuns.length > 0) {
-    ciStatus = "failure";
-  } else if (runs.length === 0 || stillRunning) {
-    ciStatus = "pending";
-  } else {
-    ciStatus = "success";
-  }
-  return { ciStatus, failedRuns, runCount: runs.length };
+  return classifyWorkflowRuns(await listCommitRuns({ repo, commit }, { env }), { noChecks: "pending" });
 }
 
 function commitSettledResult(commit: string, state: Awaited<ReturnType<typeof fetchCommitCiState>>, { settled, status, attempts }: { settled: boolean; status: string; attempts: number }) {
@@ -656,7 +757,7 @@ export async function watchCommitCiStatus(
   });
 }
 
-async function watchCi(requested: Options & { argv: string[] }, { env, ghCommand, stderr, ...watchDeps }: CommandContext & Seams) {
+async function watchCi(requested: Options & { argv: string[] }, { env, ghCommand, stderr, ensureOwnershipImpl = ensureAsyncRunnerOwnership, ...watchDeps }: CommandContext & Seams) {
   // GATE-EXEC-BOUNDED-WAIT-CAP: one call waits at most the cap; a longer request returns a pending result.
   const { timeoutMs, remainingMs } = capWait(requested.timeoutMs);
   // Only a capped call clamps: a poll interval above the cap would leave one poll per call, so the no-checks grace never accrues.
@@ -666,13 +767,17 @@ async function watchCi(requested: Options & { argv: string[] }, { env, ghCommand
   const { commit } = options;
   const result = commit !== undefined
     ? await watchCommitCiStatus({ ...options, commit }, { env, ...watchDeps })
-    : await watchCiStatus(options, {
+    : await watchCiStatus({ ...options, requestedTimeoutMs: requested.timeoutMs }, {
       env,
       ghCommand,
+      ensureOwnershipImpl,
       ...watchDeps,
       onBaseline: (sha) => { carry["--baseline-sha"] = sha; },
       onStall: (startedAtMs) => { carry["--stall-started-at-ms"] = startedAtMs; },
     });
+  // --jq/--silent would filter the refusal away; always keep code/resetAt on stderr.
+  if (commit === undefined && !result.ok) stderr.write(`${JSON.stringify(result)}\n`);
+  if (result.status === "changed") return { ...result, recovery: freshWaitCommand(scriptCommand(import.meta.url), requested.argv) };
   const leftMs = remainingMs > 0 ? requested.timeoutMs - ((watchDeps.now ?? Date.now)() - startedAtMs) : 0;
   if (result.status === "timeout" && leftMs > 0) {
     // The re-issue deducts actual elapsed time, not the cap: a default-poll slice ends before the cap.

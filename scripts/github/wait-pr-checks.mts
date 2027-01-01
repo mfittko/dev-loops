@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { WAIT_CAP_MS, capWait, parseBaselineSha, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mts";
+import { WAIT_CAP_MS, capWait, freshWaitCommand, parseBaselineSha, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mts";
 import { parseCommandArgs, parsePositiveInteger, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
@@ -14,17 +14,11 @@ import {
 // not-yet-registered-check grace/race guard, head-change detection) instead of
 // re-implementing it. This wrapper only adds seconds-based flags and a direct
 // process-exit-code contract for shell/scripted callers.
-import { watchCiStatus, type EnsureOwnership } from "./probe-ci-status.mts";
+import { BACKOFF_BASE_MS, BACKOFF_MAX_MS, watchCiStatus, type EnsureOwnership, type WaitResult } from "./probe-ci-status.mts";
 import { setTimeout as delay } from "node:timers/promises";
-import { isRateLimitError, rateLimitedResult, withGraphqlRateLimitWait } from "@dev-loops/core/github/gh";
-import { readRateLimit } from "@dev-loops/core/github/ci-reads";
-import { waitWithHeartbeat } from "./_watch-heartbeat.mts";
 import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mts";
-import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 
 const DEFAULT_TIMEOUT_SECONDS = COPILOT_REVIEW_WAIT_TIMEOUT_MS / 1000;
-const BACKOFF_BASE_MS = 30_000;
-const BACKOFF_MAX_MS = 120_000;
 
 const DEFAULT_POLL_SECONDS = DEFAULT_POLL_INTERVAL_MS / 1000;
 
@@ -78,7 +72,9 @@ or "timeout" result with such an entry also carries "recovery": the
 rerun-failed-ci.mjs --check-state-mismatch command for that run. Run it once per head,
 then wait again. When the result carries both "reissue" and "recovery", run the
 "recovery" first.
-"changed" means the head SHA advanced during the wait; re-baseline and re-run.
+"changed" means the head SHA advanced during the wait; "recovery" is the command
+that waits for the new head. A wait whose own runner claim expired stops (exit 1)
+and names the claim command as "recovery".
 "stuck" means a zero-allocation stall bail (#1631): every check-run stayed
 QUEUED with zero jobs allocated for ~5 min; bailed early instead of the full
 budget.
@@ -150,12 +146,6 @@ interface Seams {
   headsNeverCheckless?: boolean;
 }
 
-/** The result of one call: a watch result, a rate-limit refusal or a pending reset wait. */
-interface WaitResult extends Record<string, unknown> {
-  ok: boolean;
-  status?: string;
-}
-
 const OPTIONS: Record<string, OptionSpec> = {
   ...COMMAND_OPTIONS,
   repo: { type: "string" },
@@ -203,9 +193,6 @@ export function exitCodeForWaitResult(result: WaitResult) {
   return 2;
 }
 
-// An out-of-range time is an invalid Date whose toISOString throws; map it to null.
-const isoOrNull = (ms: number) => { const d = new Date(ms); return Number.isNaN(d.getTime()) ? null : d.toISOString(); };
-
 async function waitPrChecks(
   requested: Options & { argv: string[] },
   {
@@ -226,109 +213,22 @@ async function waitPrChecks(
     ? (args: Parameters<EnsureOwnership>[0]) => ensureOwnershipBase({ ...args, claimIfMissing: false })
     : ensureOwnershipBase;
   // One call waits at most the cap (GATE-EXEC-BOUNDED-WAIT-CAP); a longer request returns a pending result.
-  const { timeoutMs: cappedMs, remainingMs: capRemainingMs } = capWait(requested.timeoutMs);
-  const options = { ...requested, timeoutMs: cappedMs };
-  // Remember the last rate-limit text of the watch: the shared wait helper rethrows its own message, which drops retry-after.
-  let lastLimitText = "";
+  const { timeoutMs, remainingMs: capRemainingMs } = capWait(requested.timeoutMs);
   const startedAt = now();
-  const remainingMs = () => options.timeoutMs - (now() - startedAt);
-  let result: WaitResult;
-  let isRetry = false;
-  // The first watch's baseline head. The retry reuses it, so a push during the
-  // reset wait returns "changed" instead of settling an un-baselined head.
-  let baselineSha = options.baselineSha;
-  let stallStartedAtMs = options.stallStartedAtMs;
-  let pendingRemainingMs: number | undefined; // set by the rate-limit path; otherwise derived from actual elapsed time below
-  // Refresh the runner lease during a reset wait, as the watch loop does between polls.
-  const waitResetWithHeartbeat = (ms: number) => waitWithHeartbeat(ms, {
-    attempt: 1, attemptBudget: 1, watchStartedAtMs: startedAt, timeoutMs: options.timeoutMs, now, delayImpl,
-    onHeartbeat: () => ensureOwnershipImpl({
-      repo: options.repo, pr: options.pr, env, cwd: resolveRepoRoot(process.cwd()), claimIfMissing: true, requireExisting: false,
-    }),
-  });
-  let backoffStep = 0;
-  for (;;) try {
-    lastLimitText = "";
-    result = await withGraphqlRateLimitWait(
-      () => {
-        // The retry after a rate-limit wait only gets the remaining budget. The
-        // floor of 1 keeps it a real watch: timeoutMs 0 would switch to
-        // single-check semantics and settle a no-checks head green at once.
-        const timeoutMs = isRetry ? Math.max(1, remainingMs()) : options.timeoutMs;
-        isRetry = true;
-        return watchCiStatus(
-          { repo: options.repo, pr: options.pr, timeoutMs, pollIntervalMs: capRemainingMs > 0 ? Math.min(options.pollIntervalMs, options.timeoutMs) : options.pollIntervalMs, baselineSha, stallStartedAtMs },
-          {
-            env, ghCommand, delayImpl, now, ensureOwnershipImpl, runChild, headsNeverCheckless,
-            onBaseline: (sha) => { baselineSha = sha; },
-            onStall: (startedAtMs) => { stallStartedAtMs = startedAtMs; },
-          },
-        ).catch((error) => {
-          if (isRateLimitError(error)) lastLimitText = error.message;
-          throw error;
-        });
-      },
-      {
-        maxWaitMs: remainingMs,
-        sleep: waitResetWithHeartbeat,
-        now,
-        env,
-        ghCommand,
-        runChild,
-      },
-    );
-    break;
-  } catch (caught) {
-    // cast: any thrown value; only the fields of a RATE_LIMITED error are read.
-    const error = caught as Error & { code?: string; resetAt?: string | null };
-    if (error?.code !== "RATE_LIMITED") throw error;
-    const budgetLeftMs = requested.timeoutMs - (now() - startedAt);
-    let budget = "secondary";
-    let limits = null;
-    try {
-      limits = Object(await readRateLimit({ env })).resources;
-    } catch {
-      // unreadable: treat as a secondary limit, which stays bounded by the budget
-    }
-    if (limits?.graphql?.remaining === 0) budget = "primary_graphql";
-    else if (limits?.core?.remaining === 0) budget = "primary_core";
-    if (budget === "primary_core") {
-      const resetAt = Number.isFinite(limits.core.reset) ? isoOrNull(limits.core.reset * 1000) : null;
-      result = { ...rateLimitedResult(Object.assign(new Error(`GitHub core rate limit exhausted; retry after ${resetAt ?? "unknown reset"}`), { resetAt })), budget };
-      stderr.write(`${JSON.stringify(result)}\n`);
-      break;
-    }
-    let resetAt = error.resetAt;
-    let resetInMs = Date.parse(resetAt ?? "") - now();
-    if (budget === "secondary") {
-      // The client keeps no retry-after header, so the plain exponential step applies unless the error text carries one.
-      const retryAfter = /retry-after:?\s*(\d+)/i.exec(lastLimitText);
-      const stepMs = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** backoffStep);
-      resetInMs = Math.max(retryAfter ? Number(retryAfter[1]) * 1000 : 0, stepMs * (0.5 + random() * 0.5));
-      backoffStep += 1;
-      resetAt = isoOrNull(now() + resetInMs);
-      if (resetInMs <= remainingMs()) {
-        await waitResetWithHeartbeat(resetInMs);
-        continue;
-      }
-    }
-    if (capRemainingMs > 0 && resetInMs > 0 && resetInMs <= budgetLeftMs) {
-      // The reset is past this call's cap but inside the requested budget: the re-issue waits it out.
-      result = { ok: true, status: "timeout", settled: false, repo: options.repo, pr: options.pr, ciStatus: "pending", headSha: baselineSha ?? null, rateLimitResetAt: resetAt };
-      // Sleep inside this call's cap first: a re-issue that hits the same limit at once would loop hot.
-      await waitResetWithHeartbeat(Math.min(resetInMs, Math.max(0, options.timeoutMs - (now() - startedAt))));
-      pendingRemainingMs = requested.timeoutMs - (now() - startedAt);
-      break;
-    } else {
-      result = budget === "secondary"
-        ? { ...rateLimitedResult(Object.assign(new Error(`GitHub secondary rate limit hit; earliest retry ${resetAt ?? "unknown"}`), { resetAt })), budget }
-        : { ...rateLimitedResult(error), budget };
-      // --jq/--silent would filter the envelope away; always keep code/resetAt on stderr.
-      stderr.write(`${JSON.stringify(result)}\n`);
-      break;
-    }
-  }
-  pendingRemainingMs ??= capRemainingMs > 0 ? requested.timeoutMs - (now() - startedAt) : 0;
+  let baselineSha = requested.baselineSha;
+  let stallStartedAtMs = requested.stallStartedAtMs;
+  let result: WaitResult = await watchCiStatus(
+    { repo: requested.repo, pr: requested.pr, timeoutMs, requestedTimeoutMs: requested.timeoutMs, pollIntervalMs: capRemainingMs > 0 ? Math.min(requested.pollIntervalMs, timeoutMs) : requested.pollIntervalMs, baselineSha, stallStartedAtMs },
+    {
+      env, ghCommand, delayImpl, now, random, ensureOwnershipImpl, runChild, headsNeverCheckless,
+      onBaseline: (sha) => { baselineSha = sha; },
+      onStall: (startedAtMs) => { stallStartedAtMs = startedAtMs; },
+    },
+  );
+  // --jq/--silent would filter the refusal away; always keep code/resetAt on stderr.
+  if (!result.ok) stderr.write(`${JSON.stringify(result)}\n`);
+  if (result.status === "changed") return { ...result, recovery: freshWaitCommand(scriptCommand(import.meta.url), argv) };
+  const pendingRemainingMs = capRemainingMs > 0 ? requested.timeoutMs - (now() - startedAt) : 0;
   if (result.status === "timeout" && pendingRemainingMs > 0) {
     const carry = { "--baseline-sha": baselineSha, "--stall-started-at-ms": stallStartedAtMs };
     result = { ...result, ...pendingFields({ remainingMs: pendingRemainingMs, command: scriptCommand(import.meta.url), argv, carry }) };

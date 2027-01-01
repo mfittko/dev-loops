@@ -603,7 +603,9 @@ export async function runWatchCycle(
       attachExecutionRecord(ciGate.owner ?? null);
       return result;
     }
-    const ciWatch = await watchCiStatusImpl(ciWatchArgs, { env, ghCommand, runChild: countedRunChild });
+    const ciWatch = await watchCiStatusImpl(ciWatchArgs, { env, ghCommand, runChild: countedRunChild, ensureOwnershipImpl });
+    // A rate limit that the wait cannot sit out fails the cycle.
+    if (ciWatch.ok === false) result.ok = false;
     result.ciWatchArgs = ciWatchArgs;
     result.ciWatch = ciWatch;
     result.watchStatus = ciWatch.status;
@@ -660,7 +662,7 @@ export async function runWatchCycle(
     ...handoff.watchArgs!,
     timeoutMs: persistentWatchTimeoutMs,
   } as WatchArgs & { repo: string; pr: number };
-  const watch = await watchCopilotReviewImpl(watchOptions, { env, ghCommand, runChild: countedRunChild });
+  const watch = await watchCopilotReviewImpl(watchOptions, { env, ghCommand, runChild: countedRunChild, ensureOwnershipImpl });
   result.watchArgs = watchOptions;
   result.watchStatus = watch.status;
   result.watch = watch;

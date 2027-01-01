@@ -40,6 +40,13 @@ export const shellWord = (word: string): string => (/^[\w@%+=:,./-]+$/u.test(wor
 /** The reissue launcher: the sanctioned `dev-loops-run --repo-root <checkout> <repo-relative script>` form (WORKTREE-SCRIPT-LAUNCHER-CWD), so the re-issue keeps the original checkout from any cwd. */
 export const scriptCommand = (importMetaUrl: string): string => `dev-loops-run --repo-root ${shellWord(resolveRepoRoot(process.cwd()))} ${shellWord(path.relative(fileURLToPath(new URL("../..", import.meta.url)), fileURLToPath(importMetaUrl)).replace(/\.mts$/u, ".mjs"))}`;
 
+/** The command of a wait that starts over at the current head: the call without its carried baseline. */
+export function freshWaitCommand(command: string, argv: string[]): string {
+  const carried = ["--baseline-sha", "--stall-started-at-ms"];
+  const kept = argv.filter((token, i) => !carried.includes(argv[i - 1]) && !carried.some((flag) => token === flag || token.startsWith(`${flag}=`)));
+  return [command, ...kept.map(shellWord)].join(" ");
+}
+
 /**
  * The fields a capped wait adds to its non-terminal result: `outcome: "pending"` and the exact
  * command to re-issue, with the original args minus the timeout flags and `--timeout <remaining>`.

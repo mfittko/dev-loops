@@ -568,6 +568,23 @@ export async function claimRunnerOwnership({
   });
 }
 /**
+ * A wait of an owner stops when that owner's claim expired. Reads only. A caller without a run id, and a
+ * caller that another run's claim stands against, owns nothing here and passes.
+ */
+export async function assertWaitClaimLive({ repo, pr, env = process.env, cwd = process.cwd() }: { repo: string; pr: number; env?: NodeJS.ProcessEnv; cwd?: string }) {
+  const runId = normalizeRunId(resolveRunId(env, { cwd }));
+  if (runId === null) return;
+  const { state } = await loadRunnerCoordinationState({ repo, pr, cwd });
+  if (state?.activeRun?.runId !== runId) return;
+  const { stale, staleReason } = ownerLiveness(state, { env });
+  if (!stale) return;
+  throw Object.assign(
+    new Error(`The runner claim of run ${runId} on ${repo}#${pr} expired (${staleReason}); the wait stops.`),
+    { recovery: `dev-loops-run scripts/loop/pr-runner-coordination.mjs claim --repo ${shellQuote(repo)} --pr ${pr} --run-id ${shellQuote(runId)}, then run this wait again` },
+  );
+}
+
+/**
  * Verify the caller still owns the PR's runner claim.
  *
  * A successful owner-confirmed assert (the active owner's runId matches the

@@ -5,6 +5,7 @@ import { fetchDraftGateEvidence } from "./_round-ledger.mts";
 import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { loadDevLoopConfigStrict, resolveGateConfig } from "@dev-loops/core/config";
 import { findBlockingTitleMarkers } from "@dev-loops/core/loop/pr-title-markers";
+import { classifyPrChecks } from "@dev-loops/core/loop/copilot-ci-status";
 import { evaluateAdrTripwire as realEvaluateAdrTripwire } from "../loop/_adr-tripwire.mts";
 import { verifyPolicyChangeApproval as realVerifyPolicyChangeApproval, policyChangeApprovalRefusal } from "./_policy-change-approval.mts";
 import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY } from "./_ready-recoveries.mts";
@@ -101,9 +102,8 @@ export async function fetchCiStatus({ repo, pr }: { repo: string; pr: number }, 
   if (!stdout) return { status: "none" };
   const payload = parseJsonText(stdout);
   if (!Array.isArray(payload)) return { status: "none" };
-  const checks = payload.map(c => ({ bucket: normalizeCheckBucket(c) }));
-  const blocking = checks.filter(c => !["pass","skipping"].includes(c.bucket));
-  return { status: blocking.length === 0 ? "success" : "blocked", blockingSummary: blocking.length > 0 ? `Blocking: ${blocking.map(c=>c.bucket).join(", ")}` : null };
+  const { status, blocking } = classifyPrChecks(payload.map(c => ({ bucket: normalizeCheckBucket(c) })), { noChecks: "success" });
+  return { status, blockingSummary: blocking.length > 0 ? `Blocking: ${blocking.map(c=>c.bucket).join(", ")}` : null };
 }
 
 /** A verdict of an evaluator that lives in a command module, which each command passes in. */
