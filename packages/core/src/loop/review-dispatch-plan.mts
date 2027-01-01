@@ -7,7 +7,6 @@
  */
 import { diffBlockPaths, isDevLoopConfigSourcePath, matchesGlob } from "../analysis/diff-analyzer.mts";
 import { HARNESS_VALUES } from "./reviewer-unit-bound.mts";
-import { sha256Hex } from "./sha256.mts";
 
 /* ------------------------------------------------------------------ *
  * 1. Hashing

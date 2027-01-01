@@ -418,6 +418,11 @@ export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = []
   return { prevHead: headSha, carried: wholeCarried, mustRerun };
 }
 
+/** The findings-log writer's unit derivation over `angles`: the catalog-ordered angle set, grouped by `resolveFanoutGroups`. */
+export function deriveBaseUnits(config: Parameters<typeof resolveFanoutGroups>[0], catalogKey: string, pool: string[], angles: string[]): string[][] {
+  return resolveFanoutGroups(config, catalogKey, orderAnglesByCatalog([...new Set(angles)], pool)).map((g) => g.angles);
+}
+
 /**
  * Plan the carry over the base units the findings-log writer will derive. The writer sees the angles this head resolves plus the carried ones,
  * and positional auto-chunking depends on that set, so a prior angle that neither re-runs at this head nor carries must not shape the units.
@@ -613,7 +618,7 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
       }, repoRoot)).recommendedAngles ?? [];
     }
     const fixedAngles = [...alwaysRerun, ...resolvedAngles].map(baseAngleName);
-    const deriveUnits = (angles: string[]) => resolveFanoutGroups(config, catalogKey, orderAnglesByCatalog([...new Set(angles)], pool)).map((g) => g.angles);
+    const deriveUnits = (angles: string[]) => deriveBaseUnits(config, catalogKey, pool, angles);
     // ADR 3977: the plan stays inside the gate's contract pool, the pool the findings-log writer checks (an empty pool skips the check, as in the writer).
     const inGatePool = (angle: string) => checkFanoutAngleCoverage([{ angle }], { pool }).foreignAngles.length === 0;
     const poolPlan = planOverWriterUnits({

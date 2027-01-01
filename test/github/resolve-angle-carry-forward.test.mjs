@@ -7,11 +7,11 @@ import path from "node:path";
 import { test } from "bun:test";
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
-import { resolveFanoutGroups, resolveGateAngleContract } from "@dev-loops/core/loop/gate-dispatch-policy";
-import { orderAnglesByCatalog } from "@dev-loops/core/loop/gate-fanin";
+import { resolveGateAngleContract } from "@dev-loops/core/loop/gate-dispatch-policy";
 
 import {
   buildCarryForwardPlan,
+  deriveBaseUnits,
   main,
   parseResolveAngleCarryForwardCliArgs,
   planOverWriterUnits,
@@ -352,8 +352,8 @@ test("CLI derives base units over the angles the head resolves, so a group membe
     const { recommendedAngles } = await resolveHeadAngles(config, id.gate, {
       diff: captureDiffFromBase("origin/main", { repoRoot }), fullLabel: false, sizeOutcome: await OFFLINE.evaluateSize(), checkFloors: true, seamInput: id,
     }, repoRoot);
-    const unitAngles = orderAnglesByCatalog([...new Set([...recommendedAngles, ...[...result.carried, ...result.mustRerun].map((a) => a.angle)])], pool);
-    assert.deepEqual(units, resolveFanoutGroups(config, "draft", unitAngles).map((g) => g.angles));
+    const unitAngles = [...recommendedAngles, ...[...result.carried, ...result.mustRerun].map((a) => a.angle)];
+    assert.deepEqual(units, deriveBaseUnits(config, "draft", pool, unitAngles));
     assert.deepEqual([...units.find((angles) => angles.includes("link-check"))].sort(), ["contract-surface", "link-check"]);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -364,7 +364,7 @@ test("planOverWriterUnits derives the units over the writer's angle set: a touch
   // Default maxAnglesPerGroup (5), no configured groups: ungrouped angles chunk by position.
   const pool = ["link-check", "correctness", "coverage", "determinism", "state-concurrency", "input-validation"];
   const config = { gates: { fanout: { groups: [] } } };
-  const deriveUnits = (angles) => resolveFanoutGroups(config, "draft", orderAnglesByCatalog([...new Set(angles)], pool)).map((g) => g.angles);
+  const deriveUnits = (angles) => deriveBaseUnits(config, "draft", pool, angles);
   const log = { headSha: "aaaaaaa", verdict: "clean", provenance: { distinctReviewers: 6, perAngle: pool.map((angle) => ({ angle, reviewer: `r-${angle}` })) } };
   // The delta touches link-check's docs surface; the head resolves the first four code angles, not link-check.
   const fixedAngles = pool.slice(1, 5);
@@ -388,7 +388,7 @@ test("a contract-doc-only delta carries the code angles and re-runs the doc and 
   const head = pool.filter((a) => [...codeAngles, ...rerunAngles].includes(a));
   assert.ok(codeAngles.every((a) => head.includes(a)), "the head resolves every code angle");
   const log = { headSha: "aaaaaaa", verdict: "clean", provenance: { distinctReviewers: head.length, perAngle: head.map((angle) => ({ angle, reviewer: `r-${angle}` })) } };
-  const deriveUnits = (angles) => resolveFanoutGroups(config, "draft", orderAnglesByCatalog([...new Set(angles)], pool)).map((g) => g.angles);
+  const deriveUnits = (angles) => deriveBaseUnits(config, "draft", pool, angles);
   const plan = (changedFiles) => planOverWriterUnits({
     priorAngles: head, fixedAngles: [...mandatoryAngles, "pr-description", "gate-evidence"], deriveUnits,
     buildPlan: (baseUnits) => buildCarryForwardPlan({ log, changedFiles, deltaComplete: true, alwaysRerun: mandatoryAngles, baseUnits, freshAngles: [] }),
