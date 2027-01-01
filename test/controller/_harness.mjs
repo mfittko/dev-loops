@@ -24,12 +24,23 @@ pull();
 const template = pull("--role", "coordinator");
 fs.writeFileSync("seen.json", JSON.stringify({ args: process.argv.slice(2), runId: process.env.DEVLOOPS_RUN_ID, interrupted: process.env.DEVLOOPS_INTERRUPTED_RUN_START ?? null, template }));
 const mode = process.env.FAKE_MODE;
+const emit = (event) => console.log(JSON.stringify(event));
+// A mode with "late_" ends only when the case writes \`release\`.
+while (mode.startsWith("late_") && !fs.existsSync("release")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+// The ends for a missing login, a used-up quota and a server throttle, with the fields of the Claude Code documentation.
+const ended = mode.replace("late_", "");
 if (mode === "sleep") setInterval(() => {}, 1000);
-else {
+else if (["login", "login_text", "quota", "quota_no_reset", "quota_overage_rejected", "overage_allowed", "overage_warning", "throttle"].includes(ended)) {
+  const login = ended.startsWith("login");
+  const overageStatus = { quota_overage_rejected: "rejected", overage_allowed: "allowed", overage_warning: "allowed_warning" }[ended];
+  if (overageStatus || ended.startsWith("quota")) emit({ type: "rate_limit_event", rate_limit_info: { status: "rejected", overageStatus, ...(ended !== "quota_no_reset" && { resetsAt: 1798819200 }) } });
+  // A later event of another status follows the rejection.
+  if (ended === "quota") emit({ type: "rate_limit_event", rate_limit_info: { status: "allowed" } });
+  if (ended !== "login_text")emit({ type: "assistant", parent_tool_use_id: null, error: login ? "authentication_failed" : "rate_limit" });
+  emit({ type: "result", is_error: true, result: login ? "Not logged in · Please run /login" : "You've hit your 5-hour limit · resets 12:20pm (Europe/Berlin)" });
+} else {
   const packet = { pr: 7, head: "a".repeat(40), nextAction: process.env.FAKE_NEXT ?? "wait_for_ci", status: "blocked", workerRunning: mode === "worker" };
   if (mode === "no_pr") { delete packet.pr; delete packet.head; }
-  // "late_question" ends only when the case writes \`release\`.
-  while (mode === "late_question" && !fs.existsSync("release")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
   if (mode.endsWith("question")) packet.openQuestions = [{ question: "Which store?", scope: "mechanism_choice" }];
   fs.writeFileSync("packet.json", JSON.stringify(packet));
   if (mode === "untrusted") console.error("Ignoring 8 permissions.allow entries from .claude/settings.json: this workspace has not been trusted.");

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "bun:test";
 import { startController } from "../../scripts/controller/store.mts";
+import { createMergeOrder } from "../../scripts/controller/merge-order.mts";
 import { createControllerLoop } from "../../scripts/controller/loop.mts";
 import { claimRunnerOwnership, loadRunnerCoordinationState } from "../../scripts/loop/_pr-runner-coordination.mts";
 import { detectPrGateCoordinationState } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
@@ -280,6 +281,7 @@ test("a coordinator without a packet, a killed controller and a stop start nothi
   assert.deepEqual(names(waits), ["unconfirmed_run"]);
   assert.match(waits[0].detail, new RegExp(`Run ${run.runId} .*can still work.*\`resume\``));
   assert.match(waits[0].recovery, new RegExp(`\`resume\` for run ${run.runId}`));
+  assert.ok(waits[0].detail.endsWith(`Its output is in ${path.join(site.store.dir, "runs", `${run.runId}.log`)}.`), waits[0].detail);
   assert.equal(crashed.reads.length, 1);
   assert.throws(() => startController(site.root), /already runs/, "a second controller fails at once");
 
@@ -543,6 +545,48 @@ test("a run for the merge order does not start over a held wait, and `stop` and 
   assert.equal((await loop.startRun(PR)).error, "open_questions");
   assert.equal((await loop.resume({ repo: "o/r", pr: 8 })).name, "not_managed");
   assert.equal((await loop.stop(PR)).name, "no_run");
+}, 60_000);
+
+test("the merge order starts no coordinator while two runs wait for a login and a quota, and `resume` of a run starts one", async () => {
+  const site = checkout();
+  const [other, third] = [{ repo: "o/r", pr: 8 }, { repo: "o/r", pr: 9 }];
+  const lanes = Object.fromEntries([PR, other, third].map(({ pr }) => {
+    const dir = path.join(site.root, `tmp/lane-${pr}`);
+    site.git("worktree", "add", "-q", "--detach", dir);
+    return [pr, dir];
+  }));
+  const { loop, env } = loopOn(site, { options: { worktreeOf: (target) => lanes[target.pr] } });
+  // Both runs are under way before one of them ends.
+  for (const [target, mode] of [[PR, "late_login"], [other, "late_quota"]]) {
+    manage(site.store, target);
+    env.FAKE_MODE = mode;
+    assert.deepEqual(await loop.startRun(target), { ok: true });
+  }
+  for (const { pr } of [PR, other]) writeFileSync(path.join(lanes[pr], "release"), "");
+  await loop.settled();
+
+  manage(site.store, third);
+  assert.equal(site.store.grantMerge(third, { base: "main", approvedBy: "human" }).ok, true);
+  const order = createMergeOrder(site.store, {
+    root: site.root,
+    env,
+    readState: async () => ({ nextAction: "resolve_merge_conflicts", preApprovalGate: { currentHeadClean: true } }),
+    readPr: async () => ({ state: "OPEN", baseRefName: "main", headRefOid: "a".repeat(40), headRefName: "feature", closingIssuesReferences: [], body: "" }),
+    worktreeOf: (target) => lanes[target.pr],
+    startRun: loop.startRun,
+    commands: { refreshBase: async () => ({ ok: true, pushed: false, reason: "conflicts_resolved" }) },
+  });
+  const [refused] = await order.pass();
+  assert.deepEqual([refused.pr, refused.name], [third.pr, "login_missing"]);
+  assert.match(refused.detail, /login of Claude Code is missing\. The quota of Claude Code is used up\..* ended for these causes/);
+  assert.match(refused.recovery, /`dev-loops controller resume`/);
+  for (const run of site.store.pendingRuns()) assert.ok(refused.detail.includes(`Run ${run.runId} (start commit ${run.startCommit}, worktree ${run.worktree})`), refused.detail);
+  assert.equal(site.store.runs().length, 2);
+
+  assert.equal(await loop.resume(PR, site.store.pendingRuns()[0].runId), null);
+  writeFileSync(path.join(lanes[PR.pr], "release"), "");
+  await loop.settled();
+  assert.equal(site.store.runs().length, 3);
 }, 60_000);
 
 test("`resume` without the run that it confirms starts nothing over a run that waits", async () => {

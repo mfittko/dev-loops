@@ -51,14 +51,14 @@ const until = async (check) => {
 };
 
 /** `controller run` on the fake harness, in this process. */
-function controllerOn(made, { mode = "silent", github = {}, io = {} } = {}) {
+function controllerOn(made, { mode = "silent", github = {}, io = {}, worktreeOf = () => made.root } = {}) {
   const facts = { nextAction: "run_draft_gate", ...github };
   const env = { ...TERMINAL, FAKE_MODE: mode };
   const readState = async (target) => { facts.onRead?.(); return { nextAction: facts.byPr?.[target.pr] ?? facts.nextAction }; };
   const readPr = async () => ({ state: "OPEN", baseRefName: "main", headRefOid: "a".repeat(40), headRefName: "feature", closingIssuesReferences: [], body: "" });
   const signals = new EventEmitter();
   const deps = () => ({
-    loop: { commands, claudeBin: made.claudeBin, env, readState, readPr, worktreeOf: () => made.root },
+    loop: { commands, claudeBin: made.claudeBin, env, readState, readPr, worktreeOf },
     merge: { env, readState, readPr, worktreeOf: () => made.root, commands: {} },
   });
   let log = "";
@@ -190,6 +190,8 @@ test("status names for each wait who must act and the next command", async () =>
     ["controller_stopping", "operator", "status"],
     ["request_failed", "operator", "status"],
     ["not_started", "operator", "status"],
+    ["login_missing", "operator", "resume"],
+    ["quota_used_up", "operator", "resume"],
   ];
   // Each other next action that the loop can wait on, so a new one gets a row here.
   for (const action of Object.keys(GATE_ACTION_TRAITS)) {
@@ -428,6 +430,65 @@ test("a new claim database starts nothing until `resume` without a target confir
   await call(made.root, ["start", "--pr", "7"]);
   await until(() => made.store.runs().length === 1);
 }, 60_000);
+
+/** Two pull requests, each in its own worktree, whose runs end together for a used-up quota. */
+async function twoQuotaWaits() {
+  const made = site();
+  const dirs = Object.fromEntries([7, 8, 9].map((pr) => {
+    const dir = path.join(made.root, `tmp/lane-${pr}`);
+    made.git("worktree", "add", "-q", "--detach", dir);
+    return [pr, dir];
+  }));
+  const options = { mode: "late_quota", worktreeOf: (target) => dirs[target.pr] };
+  const controller = controllerOn(made, options);
+  await until(async () => (await call(made.root, ["status"])).json.controller === "running");
+  for (const pr of ["7", "8"]) await call(made.root, ["start", "--pr", pr]);
+  await until(() => made.store.runs().length === 2);
+  const release = (end) => { for (const dir of Object.values(dirs)) end(path.join(dir, "release")); };
+  release((file) => writeFileSync(file, ""));
+  const targets = async () => (await call(made.root, ["status"])).json.targets;
+  const waiting = (count) => until(async () => {
+    const list = await targets();
+    return list.filter((target) => target.waits[0]?.name === "quota_used_up").length === count && list;
+  });
+  await waiting(2);
+  return { made, controller, options, release, targets, waiting };
+}
+const runsOf = (made) => made.store.runs().map((run) => run.pr).sort();
+
+test("a used-up quota of two runs starts no third run, and one `resume` releases both", async () => {
+  const { made, release, waiting } = await twoQuotaWaits();
+  await call(made.root, ["start", "--pr", "9"]);
+  const list = await waiting(3);
+  assert.deepEqual(list.map((target) => [target.mustAct, target.next]), Array(3).fill(["operator", "dev-loops controller resume"]));
+  assert.match(list[0].waits[0].message, /quota of Claude Code is used up\. It resets at 2027-01-01T16:00:00\.000Z/);
+  assert.match(list[0].waits[0].message, /Run ctl-\S+ \(start commit [0-9a-f]{40}, worktree [^)]*lane-7\)/);
+  assert.deepEqual(runsOf(made), [7, 8]);
+  const write = made.store.beginWrite({ ...PR, base: "main", kind: "merge", head: "a".repeat(40) });
+  assert.equal(made.store.grantMerge(PR, { base: "main", approvedBy: "human" }).ok, true);
+  release((file) => rmSync(file));
+  assert.match((await call(made.root, ["resume"])).json.message, /confirmation requested for runs that waited for a login or a quota: 2\. The controller takes these requests; `status` shows the result\./i);
+  // One new run for each confirmed one, and the other target starts once the wait has ended.
+  await until(() => made.store.runs().length === 5);
+  assert.deepEqual([runsOf(made), made.store.pendingRuns()], [[7, 7, 8, 8, 9], []]);
+  // A plain `resume` confirms runs only.
+  assert.deepEqual([made.store.openWrites().map((row) => row.id), made.store.mergePermissions().length], [[write], 1]);
+}, 120_000);
+
+test("a restart of the controller forgets the quota wait: the runs stay unconfirmed and other starts are open", async () => {
+  const { made, controller, options, targets } = await twoQuotaWaits();
+  controller.signals.emit("SIGINT");
+  await controller.done;
+  controllerOn(made, options);
+  await until(async () => (await call(made.root, ["status"])).json.controller === "running");
+  await call(made.root, ["start", "--pr", "9"]);
+  await until(() => made.store.runs().length === 3);
+  const names = await until(async () => {
+    const list = (await targets()).filter((target) => target.pr !== 9);
+    return list.every((target) => target.waits.length > 0) && list.map((target) => target.waits[0].name);
+  });
+  assert.deepEqual(names, ["unconfirmed_run", "unconfirmed_run"]);
+}, 120_000);
 
 test("the CLI routes `controller status` in this process", async () => {
   const made = site();
