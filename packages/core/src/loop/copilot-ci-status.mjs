@@ -65,6 +65,9 @@ export function actionsJobRunId(url) {
 
 const lower = (value) => (typeof value === "string" ? value.toLowerCase() : "");
 
+// The loop never waits for its own signal: such a run adds no pending entry, so it replaces no run either.
+const GATE_EVIDENCE_WORKFLOW_NAME = "Gate evidence";
+
 /**
  * Apply the replaced-run rule to the checks of one head ("Replaced workflow runs"
  * in skills/docs/copilot-ci-status-contract.md). Accepts check runs
@@ -81,7 +84,7 @@ export function selectCountedCheckEntries(entries, runs) {
   const runIdOf = (entry) => actionsJobRunId(entry?.details_url ?? entry?.detailsUrl);
   const laterRuns = (run) => (run?.status === "completed" && run.conclusion === "cancelled" && Number.isInteger(run.workflow_id)
     ? runs.filter((later) => later?.workflow_id === run.workflow_id && later.event === run.event && later.run_number > run.run_number
-      && (later.status !== "completed" || later.conclusion === "success"))
+      && later.name !== GATE_EVIDENCE_WORKFLOW_NAME &&(later.status !== "completed" || later.conclusion === "success"))
     : []);
   const byId = new Map(runs.map((run) => [run?.id, run]));
   const counted = list.filter((entry) => {
@@ -94,8 +97,7 @@ export function selectCountedCheckEntries(entries, runs) {
     return !(name && list.some((other) => ids.has(runIdOf(other)) && checkEntryName(other) === name && lower(other.conclusion) !== "skipped"));
   });
   const showsPending = new Set(counted.filter((entry) => lower(entry?.status) && lower(entry.status) !== "completed").map(runIdOf));
-  // The loop never waits for its own signal, so an unfinished Gate evidence run adds nothing.
-  const pending = runs.filter((run) => run && run.status !== "completed" && run.name !== "Gate evidence" && !showsPending.has(run.id));
+  const pending = runs.filter((run) => run && run.status !== "completed" && run.name !== GATE_EVIDENCE_WORKFLOW_NAME&& !showsPending.has(run.id));
   return {
     entries: [...counted, ...pending.map((run) => ({ status: run.status ?? "in_progress" }))],
     pendingRunIds: pending.map((run) => run.id),

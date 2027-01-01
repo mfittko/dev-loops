@@ -43,7 +43,8 @@ const ROWS = [
   ["green old run beside an unfinished run without checks", [job(10, "verify", "success")], [wfRun({ conclusion: "success" }), RUNNING], "pending"],
   ["only failed check belongs to a run that the unfinished run replaces", [OLD_FAIL], [wfRun(), RUNNING], "pending"],
   ["a failed check that still counts wins over pending", [job(30, "x", "failure"), OLD_FAIL], [wfRun(), RUNNING], "failure"],
-  ["an unfinished Gate evidence run alone", [job(10, "verify", "success")], [laterRun({ name: "Gate evidence", status: "queued", conclusion: null, workflow_id: 9 })], "success"],
+  ["a later Gate evidence run replaces nothing", [OLD_FAIL], [wfRun({ name: "Gate evidence" }), laterRun({ name: "Gate evidence", status: "queued", conclusion: null })], "failure"],
+  ["an unfinished Gate evidence run alone",[job(10, "verify", "success")], [laterRun({ name: "Gate evidence", status: "queued", conclusion: null, workflow_id: 9 })], "success"],
 ];
 
 const SHAPES = {
