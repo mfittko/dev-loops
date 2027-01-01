@@ -142,20 +142,6 @@ export const DEV_LOOP_ISSUE_READINESS = Object.freeze({
   NOT_APPLICABLE: "not_applicable",
 });
 
-export const DEV_LOOP_ISSUE_ASSIGNMENT_STATE = Object.freeze({
-  UNASSIGNED: "unassigned",
-  ASSIGNED_TO_COPILOT: "assigned_to_copilot",
-  NOT_APPLICABLE: "not_applicable",
-});
-
-export const DEV_LOOP_ISSUE_ASSIGNMENT_SEAM = Object.freeze({
-  NEEDS_REFINEMENT: "needs_refinement",
-  READY_NEEDS_ASSIGNMENT_CONFIRMATION: "ready_needs_assignment_confirmation",
-  READY_ASSIGN_NOW: "ready_assign_now",
-  ASSIGNED_TO_COPILOT: "assigned_to_copilot",
-  NOT_APPLICABLE: "not_applicable",
-});
-
 /**
  * Bounded first-slice target preference values for the `targetPreference` variation parameter.
  *

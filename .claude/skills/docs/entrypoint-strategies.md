@@ -4,7 +4,7 @@ State vocabulary, first actions and required reads by strategy.
 
 ## Copilot PR follow-up
 
-State vocabulary: `waiting_for_initial_copilot_implementation`, `waiting_for_copilot_review`, `linked_pr_ready_for_followup`, `blocked_needs_user_decision`
+State vocabulary: `waiting_for_copilot_review`, `blocked_needs_user_decision`
 
 Next-action sentence: "Load PR state from `detect-copilot-loop-state.mjs`, resolve gate coordination, then execute the appropriate follow-up action (fix, review, wait, or escalate)."
 
@@ -48,9 +48,9 @@ Required reading:
 
 ## Issue intake
 
-State vocabulary: `waiting_for_initial_copilot_implementation`, `needs_refinement`, `ready_needs_assignment_confirmation`, `ready_assign_now`, `assigned_to_copilot`
+State vocabulary: `needs_clarification`, `ready`
 
-Next-action sentence: "Resolve issue readiness, handle assignment seam, then bootstrap PR creation or wait for Copilot implementation."
+Next-action sentence: "Resolve issue readiness, then implement the issue and open a draft PR."
 
 Helpers to run first:
 1. `dev-loops-run cli/index.mjs loop linked-issue-pr --repo <owner/name> --issue <N>` — resolve issue↔PR linkage
@@ -87,13 +87,12 @@ Required reading:
 
 ## Wait / watch
 
-State vocabulary: `waiting`, `waiting_for_initial_copilot_implementation`, `waiting_for_copilot_review`
+State vocabulary: `waiting`, `waiting_for_copilot_review`
 
 Next-action sentence: "Enter healthy-watch mode with configured timeout; escalate only on genuine blocked/authorization/reconcile states."
 
 Helpers to run first:
-1. `dev-loops-run cli/index.mjs loop watch-initial --repo <owner/name> --issue <N>` — bootstrap watcher
-2. `dev-loops-run cli/index.mjs loop watch-cycle --repo <owner/name> --pr <N>` — cycle watcher
+1. `dev-loops-run cli/index.mjs loop watch-cycle --repo <owner/name> --pr <N>` — cycle watcher
 
 Required reading:
 - [Public Dev Loop Contract](public-dev-loop-contract.md)

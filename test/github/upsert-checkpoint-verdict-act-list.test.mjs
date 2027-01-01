@@ -11,7 +11,7 @@ import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upser
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
-import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
 import { resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mts";
 import { judgePassCli } from "../../scripts/loop/judge-pass.mts";
 import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mts";

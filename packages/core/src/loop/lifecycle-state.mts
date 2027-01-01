@@ -117,7 +117,7 @@ export const LIFECYCLE_NEXT_ACTIONS = Object.freeze({
   [LIFECYCLE_STATE.REFINEMENT]:
     "Refine the issue: elaborate spec, run bounded audit if needed, harden acceptance criteria.",
   [LIFECYCLE_STATE.IMPLEMENTATION]:
-    "Implement the accepted scope on a feature branch or via Copilot handoff.",
+    "Implement the accepted scope on a feature branch and open a draft PR.",
   [LIFECYCLE_STATE.DRAFT_GATE]:
     "Run draft gate review before marking the PR ready for review.",
   [LIFECYCLE_STATE.FEEDBACK_RESOLUTION]:

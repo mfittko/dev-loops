@@ -5,7 +5,8 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { parseCliTokens } from "../_cli-primitives.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mts";
-import { verifyPromptLeadingAlignment, sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { verifyPromptLeadingAlignment } from "@dev-loops/core/loop/review-dispatch-plan";
+import { sha256Hex } from "@dev-loops/core/loop/sha256";
 import { validateBriefingPrefixPath } from "./record-dispatch-prompt-layout.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 

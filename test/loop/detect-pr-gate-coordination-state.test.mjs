@@ -20,7 +20,7 @@ import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposi
 import { detectPostConvergenceSignificantChange } from "../../scripts/loop/_post-convergence-change.mts";
 import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mts";
 import { resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mts";
-import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
 import { countUnresolvedGateAuthoredThreadsFromRawNodes } from "../../scripts/github/_round-ledger.mts";
 import { resolvedGateThreadsOf } from "../../scripts/github/_finding-markers.mts";
 import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mts";
@@ -36,7 +36,7 @@ import { decideCapRound } from "../../packages/core/src/loop/review-round-cap.mt
 import { forecastWlocs } from "@dev-loops/core/loop/size-forecast";
 import { buildPlanFilePromotionMarker, buildPromotionPrBody } from "@dev-loops/core/loop/plan-file-promote-contract";
 import { pullReceiptPath, templateReceiptPath, workOrderDigest } from "../../scripts/github/_work-order-protocol.mts";
-import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { sha256Hex } from "@dev-loops/core/loop/sha256";
 import { specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { writeFixerDelivery } from "../_fixer-delivery.mjs";

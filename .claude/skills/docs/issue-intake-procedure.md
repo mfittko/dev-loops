@@ -1,12 +1,12 @@
 # Issue intake procedure
 
-Canonical owner for the routed `issue_intake` procedure behind the public `dev-loop` façade: preflight, normalization, async refinement, epic decomposition, and Copilot handoff.
+Canonical owner for the routed `issue_intake` procedure behind the public `dev-loop` façade: preflight, normalization, async refinement, epic decomposition, and implementation handoff.
 
 Use it with:
 - [Copilot PR Follow-up Skill](../copilot-pr-followup/SKILL.md)
 - [Public Dev Loop Contract](./public-dev-loop-contract.md), owner of the `FACADE-*` rules cited below
 - [Retrospective Checkpoint Contract](./retrospective-checkpoint-contract.md) when the current step depends on async start/resume/status or retrospective enforcement
-- [Stop Conditions](./stop-conditions.md), owner of `STOP-INITIAL-COPILOT-001` and the other strategy-wide stop/wait rules
+- [Stop Conditions](./stop-conditions.md), owner of the strategy-wide stop/wait rules
 - [Merge Preconditions](./merge-preconditions.md), the merge gate this procedure defers to
 
 Use this issue-refinement specialist procedure for issue-first routed work before entering the shared post-PR loop.
@@ -71,11 +71,8 @@ Under that unattended execution contract:
 - use the deterministic helper/state-machine surface as the authority for current-state routing and next-step selection
 - if local facts, GitHub facts, and helper/state-machine output do not agree, or the state is materially unclear, contradictory, off-trail, or not cleanly covered, stop and ask for human direction rather than guessing
 - a pre-existing PR is not a stop-by-default condition
-- If a PR already exists, classify the post-assignment seam before follow-up
-- `waiting_for_initial_copilot_implementation`: keep waiting
-- `linked_pr_ready_for_followup`: route to the existing PR follow-up path immediately; resume from that PR
-- when routing leaves bootstrap wait for `linked_pr_ready_for_followup`, follow [FACADE-BOOTSTRAP-ISOLATED-WORKTREE-CONTINUATION](public-dev-loop-contract.md): re-enter the same PR follow-up from a safe isolated checkout/worktree instead of stopping solely because local isolation is required
-- When the draft PR appears, classify whether it is still the bootstrap-only Copilot draft before entering normal follow-up
+- If a PR already exists, route to the existing PR follow-up path immediately and resume from that PR
+- when the follow-up handoff requires local isolation, follow [FACADE-BOOTSTRAP-ISOLATED-WORKTREE-CONTINUATION](public-dev-loop-contract.md): re-enter the same PR follow-up from a safe isolated checkout/worktree instead of stopping solely for that reason
 - if a child async run exits while the deterministic state is still non-terminal (for example `waiting_for_copilot_review`), automatically resume/restart follow-up when continuation is feasible instead of requiring manual operator restart
 - continue unattended until the human approval checkpoint unless a genuine stop condition is reached
 - stop for a human approval decision by default
@@ -114,26 +111,14 @@ Preflight verdicts:
 - detect an existing linked PR with the deterministic linked-PR helper:
   `dev-loops-run scripts/github/detect-linked-issue-pr.mjs --repo <resolved-repo> --issue <number>`
 - treat the helper output as authoritative for linked-PR detection/selection
+- on `issue_intake`, ask the operator before implementation starts in these two situations (on `local_implementation`, startup continues as usual):
+  - The issue is assigned to Copilot and has no linked PR: ask the operator to remove the assignment, or to start again when the PR exists.
+  - An earlier linked PR was closed without a merge (`hasPriorClosedUnmergedPr` of `detect-linked-issue-pr.mjs`): ask the operator before new work starts.
 - <!-- rule: INTAKE-LINKED-PR-HELPER-DELEGATION --> `INTAKE-LINKED-PR-HELPER-DELEGATION`: Agents MUST NOT re-implement linked-event query behavior, pagination, repo filtering, or tie-break logic, and MUST NOT rely only on PR title/body containing a literal issue number.
 - treat an open linked PR as the active implementation for this issue
 - once an open linked PR exists, attach follow-up work to it per `FACADE-LINKED-PR-SINGLE-ARTIFACT` (owned in [Public Dev Loop Contract](public-dev-loop-contract.md)) for the `issue_intake` strategy
 - follow-up-capture rule: a follow-up discovered while working a PR or loop goes as a comment on the originating issue, in the PR body, or as a comment on an existing issue or epic. A standalone issue is filed only under `MAIN-AGENT-FILING-BLOCKER-ONLY` in [Main Agent Contract](./main-agent-contract.md#filing-from-runner-findings). See [Sub-Issue Tree Contract](./sub-issue-tree-contract.md).
-- if a PR already exists, classify bootstrap-wait versus follow-up:
-  `dev-loops-run scripts/loop/detect-initial-copilot-pr-state.mjs --repo <resolved-repo> --issue <number>`
-- `waiting_for_initial_copilot_implementation`: keep waiting; in durable-auto mode use:
-  ```sh
-  dev-loops-run scripts/loop/watch-initial-copilot-pr.mjs --repo <resolved-repo> --issue <number>
-  ```
-  - durable-auto ownership of this seam (the dedicated watcher + its default 1-hour watch budget) is owned by [FACADE-BOOTSTRAP-WATCH-ROUTE](public-dev-loop-contract.md); this procedure does not restate that rule
-  - quiet/no-activity watch observations alone are non-terminal
-  - `ready_for_followup`: linked PR has become substantive; resume from that PR
-  - `timed_out` with `outcome: "pending"`: the per-call cap was reached and the watch budget is not exhausted; run the returned `reissue` unchanged per `GATE-EXEC-BOUNDED-WAIT-CAP`, and never re-run `watch-initial` with a fresh budget
-  - `timed_out`: observational first; refresh authoritative state
-  - if refreshed state is still `waiting_for_initial_copilot_implementation`, remain attached to the same durable wait seam and continue waiting
-  - <!-- rule: INTAKE-TIMEOUT-ROUTE-ON-SEAM-EXIT --> `INTAKE-TIMEOUT-ROUTE-ON-SEAM-EXIT`: if the refreshed state exits this seam, route based on that refreshed state instead of surfacing timeout attention
-  - when the refreshed state is `linked_pr_ready_for_followup`, re-enter normal PR follow-up per [FACADE-BOOTSTRAP-ISOLATED-WORKTREE-CONTINUATION](public-dev-loop-contract.md): if the follow-up handoff carries `conductorRouting.handoffEnvelope.requiresLocalIsolation=true`, perform the expected isolated-checkout/worktree handoff and continue
-  - <!-- rule: INTAKE-TIMEOUT-SURFACE-BUDGET-EXHAUSTED --> `INTAKE-TIMEOUT-SURFACE-BUDGET-EXHAUSTED`: only surface timeout attention when the seam's durable watch budget is actually exhausted
-  - for explicit inspect/status requests, report the still-waiting state and exit normally
+- if a PR already exists, resume it through PR follow-up. When the follow-up handoff carries `conductorRouting.handoffEnvelope.requiresLocalIsolation=true`, follow [FACADE-BOOTSTRAP-ISOLATED-WORKTREE-CONTINUATION](public-dev-loop-contract.md)
 - carry that resolved repo slug through every later GitHub issue/PR command
 - before invoking `resolve-dev-loop-startup.mjs --issue <number>` for local implementation on this directly-targeted issue, claim ownership by adding `--claim` to that startup call (`loop startup --issue <number> --claim`; it assigns the viewer only when the issue is unassigned, and only on the user's explicit start or continue request for that issue). The resolver's single-contributor ownership gate fails closed on a foreign or unclaimed assignee — see [Public dev-loop maintainer contract](public-dev-loop-maintainer-contract.md#single-contributor-ownership-gate-resolve-dev-loop-startup)
 
@@ -148,7 +133,7 @@ Preflight verdicts:
   ```
 - If a matching issue exists:
   - if the matching issue is closed, stop for a user decision before proceeding
-  - if a PR already exists, classify bootstrap-wait versus follow-up
+  - if a PR already exists, resume it through PR follow-up
 - if a governing plan doc or roadmap section actually applies, follow the plan-doc normalization path above
 
 ### From an abstract idea
@@ -159,7 +144,7 @@ Preflight verdicts:
 
 ## Phase 3 — Async issue refinement
 
-Before updating or assigning the issue, refine it asynchronously when practical. Keep issue refinement separate from the phase-scoped refiner used by the local implementation workflow. Use the `refiner` agent for this review-only issue-refinement chain, including the consolidation/fan-in step; do not route those comparison/synthesis steps through `dev-loop` + `local_implementation` (the strategy loaded by `skills/local-implementation`).
+Before updating the issue, refine it asynchronously when practical. Keep issue refinement separate from the phase-scoped refiner used by the local implementation workflow. Use the `refiner` agent for this review-only issue-refinement chain, including the consolidation/fan-in step; do not route those comparison/synthesis steps through `dev-loop` + `local_implementation` (the strategy loaded by `skills/local-implementation`).
 
 Use [Refiner dispatch](./main-agent-contract.md#refiner-dispatch). When a draft or synthesis input adds material beyond the current issue, record it with the issue text in an input plan and emit with `--plan-file`. Keep that input distinct from the synthesized proposal.
 
@@ -189,20 +174,17 @@ dev-loops-run scripts/github/manage-sub-issues.mjs list \
 
 The [Epic Tree Refinement Procedure](./epic-tree-refinement-procedure.md) owns scope alignment, AC/DoD contracts and delegation-boundary refinement of an existing tree across all levels. This procedure creates the tree.
 
-## Phase 4 — Copilot handoff and bootstrap wait
+## Phase 4 — Implementation handoff
 
 Before updating the GitHub issue body, show the diff and get explicit confirmation. Then use:
 ```sh
 dev-loops-run cli/index.mjs issue edit --repo <resolved-repo> --issue <number> --body-file <updated-body-file>
-dev-loops-run cli/index.mjs issue edit --repo <resolved-repo> --issue <number> --add-assignee copilot-swe-agent
 ```
 (source-repo fallback: `dev-loops-run scripts/github/edit-issue.mjs ...`)
-Verify assignment with:
-```sh
-dev-loops-run scripts/github/view-issue.mjs --repo <resolved-repo> --issue <number> --json assignees
-```
 
-When the linked PR becomes substantive, keep the shared loop scoped to the resolved repo, for example:
+The session then implements the issue. It creates the worktree with `loop ensure-worktree`, follows the [tracker-backed loop of the Local Implementation skill](../local-implementation/SKILL.md#tracker-backed-local-implementation), and opens the draft pull request under `OPS-DRAFT-FIRST-PR`.
+
+When the PR exists, keep the shared loop scoped to the resolved repo, for example:
 ```sh
 dev-loops-run scripts/loop/copilot-pr-handoff.mjs --repo <resolved-repo> --pr <number>
 dev-loops-run scripts/github/edit-pr.mjs --repo <resolved-repo> --pr <pr-number> --title "..." --body-file <body-file>
@@ -222,5 +204,3 @@ dev-loops-run scripts/github/merge-pr.mjs --repo <resolved-repo> --pr <pr-number
 ```
 
 Pass the operator focus file of the PR's gate rounds, when one exists, to both the `--check` run and the merge. The deferral follow-up then skips each finding the operator rejected (ADR 4242).
-
-Bootstrap-wait interpretation stays fail-closed: `timed_out` is observational first; refresh authoritative state and apply the Phase 2 still-waiting versus seam-exit branching above.

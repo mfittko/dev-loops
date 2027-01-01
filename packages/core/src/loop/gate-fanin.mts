@@ -44,6 +44,7 @@ import {
   resolveFindingFile,
 } from "./finding.mts";
 import type { Finding } from "./finding.mts";
+import { GATES, GATE_VERDICTS, LIFECYCLE_GATES, gateRow, type LifecycleGate } from "./gates.mts";
 
 // Findings are parsed agent JSON, so every field is optional and checked where it is read.
 type FindingRecord = Partial<Finding> & { reportedSeverity?: string; angle?: string; line?: number };
@@ -228,7 +229,7 @@ export function isValidDefectKey(value: unknown): value is string {
 // Marker gate name → gates.<key> config key. Owned here so every caller of
 // resolveFanoutGroups maps the same way; passing the marker name verbatim
 // resolves no groups and silently downgrades pairing enforcement.
-export const GATE_CONFIG_KEY = Object.freeze({ draft_gate: "draft", pre_approval_gate: "preApproval" });
+export const GATE_CONFIG_KEY = Object.freeze(Object.fromEntries(LIFECYCLE_GATES.map((gate) => [gate, GATES[gate].settingsKey]))) as { readonly [G in LifecycleGate]: (typeof GATES)[G]["settingsKey"] }; // cast: `fromEntries` widens the keys.
 
 /**
  * Resolve the config section whose ANGLE CATALOG (pool order) a gate's
@@ -236,7 +237,7 @@ export const GATE_CONFIG_KEY = Object.freeze({ draft_gate: "draft", pre_approval
  * orders angles exactly as the emitter did before `resolveFanoutGroups`
  * auto-chunks them.
  *
- * The two lifecycle gates map through {@link GATE_CONFIG_KEY}. The standalone
+ * Reads the `catalogKey` of the gate table. The standalone
  * `review` gate has no config section of its own: its dispatch resolves the
  * DRAFT catalog (write-gate-context.mjs maps review → draft for its
  * scope/fanout/catalog lookups), so its ledger re-derivation must use the same
@@ -244,15 +245,13 @@ export const GATE_CONFIG_KEY = Object.freeze({ draft_gate: "draft", pre_approval
  * ones and a legitimate shared auto-chunk reviewer is refused by
  * `fanoutReviewerPairingError` ("is not a union of whole base units" /
  * "does not place all of them in one group"). An unrecognized gate falls back
- * to its own name, preserving the pre-existing `GATE_CONFIG_KEY[gate] ?? gate`
- * read/write behavior.
+ * to its own name.
  *
  * @param {string} gate marker gate name (`draft_gate` | `pre_approval_gate` | `review`)
  * @returns {string}
  */
 export function resolveGateAngleCatalogKey(gate: string) {
-  // An unknown gate reads undefined and falls back to its own name.
-  return gate === "review" ? "draft" : GATE_CONFIG_KEY[gate as keyof typeof GATE_CONFIG_KEY] ?? gate;
+  return gateRow(gate)?.catalogKey ?? gate;
 }
 
 /**
@@ -1381,11 +1380,11 @@ export function isFullyJudged(findings: unknown) {
  * judge disposition. A round with no judged finding or a partly judged ledger
  * keeps the fan-in verdict unless an act item is open (fail closed: an unjudged
  * finding never drops out), and `blocked` is never lowered.
- * @param {"clean"|"findings_present"|"blocked"} overallVerdict
+ * @param {(typeof GATE_VERDICTS)[number]} overallVerdict
  * @param {unknown} findings
- * @returns {"clean"|"findings_present"|"blocked"}
+ * @returns {(typeof GATE_VERDICTS)[number]}
  */
-export function composeReviewVerdict(overallVerdict: "clean" | "findings_present" | "blocked", findings: unknown) {
+export function composeReviewVerdict(overallVerdict: (typeof GATE_VERDICTS)[number], findings: unknown) {
   const list = Array.isArray(findings) ? findings : [];
   if (overallVerdict === "blocked") return overallVerdict;
   if (listOpenActItems(list).length > 0) return "findings_present";

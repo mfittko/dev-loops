@@ -4,7 +4,6 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
-  GATE_CONFIG_KEY,
   applyJudgeDispositions,
   isFixerActItem,
   isOpenActItem,
@@ -36,6 +35,7 @@ import {
 import { commentDeferredFindings } from "../github/_review-writes.mts";
 import { fingerprintFinding } from "../github/_gate-finding-text.mts";
 import { resolveDraftRoundCap } from "../github/_gate-round-cap.mts";
+import { gatePolicyKey } from "@dev-loops/core/loop/gates";
 import { GATE_NAMES } from "../github/_gate-names.mts";
 import { buildGateEmitPlanPath, buildHumanDecisionPath } from "../github/_gate-artifact-paths.mts";
 import { OUT_OF_BAND_WRITE, readSealed, writeSealed } from "../github/_gate-artifact-seal.mts";
@@ -43,7 +43,7 @@ import { resolveFindingsInput } from "../github/_findings-input.mts";
 import { raiseVerdictForActedCopilotBlock, severityBeforePromotion, withPinnedJudgeClusters, withoutCopilotBodyDecision } from "../github/_copilot-body-disposition.mts";
 import { codeTreeSkewNote, materializationHash, verifyPulledResult, workOrderDigest } from "../github/_work-order-protocol.mts";
 import { ANY_SCOPE, findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
-import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { sha256Hex } from "@dev-loops/core/loop/sha256";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { rejectClosingRefRemoval } from "./_slice-linkage.mts";
 import { requireTokenValue, shellQuote } from "../_cli-primitives.mts";
@@ -817,16 +817,8 @@ async function resolveGateSettings(options: JudgePassOptions, resolvedRoot: stri
       `--gate ${options.gate} config (repo-root ${JSON.stringify(resolvedRoot)}) could not be fully loaded/validated: ${new ConfigLoadFailedError(failure).message}`,
     );
   }
-  // Resolve the gate's config section via the owned GATE_CONFIG_KEY map (the
-  // single source for gate-name -> config-section) rather than a hand-rolled
-  // ternary, so the two lifecycle gates resolve the SAME section
-  // consolidate-fanin.mjs does. GATE_CONFIG_KEY only covers the two LIFECYCLE
-  // gates; the informational `review` gate has no config section of its own, so
-  // it reuses pre_approval_gate's blocking severities — the exact fallback
-  // consolidate-fanin.mjs's `=== "draft_gate" ? "draft" : "preApproval"` also
-  // takes for review. options.gate is validated against GATE_NAMES above.
-  // `review` has no entry, and the fallback covers it.
-  const gateKey = GATE_CONFIG_KEY[options.gate as keyof typeof GATE_CONFIG_KEY] ?? "preApproval";
+  // The gate's policy section, the same one consolidate-fanin reads. options.gate is validated against GATE_NAMES above.
+  const gateKey = gatePolicyKey(options.gate);
   return { blockingSeverities: resolveGateConfig(config, gateKey).blockCleanOnFindingSeverities, trackerProvider: resolveTrackerProvider(config) };
 }
 

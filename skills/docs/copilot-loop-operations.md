@@ -71,7 +71,7 @@ For a status/progress/readiness/merge-state/next-step question (including “wha
 
 ### Step 2: Confirm issue scope before execution
 
-Before Copilot handoff or follow-up fixes, summarize the issue number/title, parent
+Before implementation or follow-up fixes, summarize the issue number/title, parent
 epic if present, milestone, labels, exact acceptance criteria, intended narrow scope
 and non-goals inferred from the issue/plan.
 
@@ -83,15 +83,16 @@ If the work item is phase-like, ambiguous, or likely to shape more than one down
 
 If the issue text is too vague, stop and ask a short clarification question rather than guessing.
 
-### Step 3: Decide whether Copilot or Pi should act next
+### Step 3: Decide the next action
 
 Use this heuristic:
 
-#### Prefer Copilot when
+#### Start the implementation in this session when
 - there is a ready implementation issue with clear acceptance criteria
 - no PR exists yet for that issue
-- the user wants the repository's normal GitHub/Copilot path
 - the next step is “start work” rather than “finish this already-open PR right now”
+
+Follow Phase 4 of the [Issue Intake Procedure](issue-intake-procedure.md).
 
 #### Prefer Pi follow-up when
 - a PR already exists
@@ -104,19 +105,18 @@ Use this heuristic:
 - authorization for GitHub state changes has not been given yet
 - the issue/PR state is unclear and needs inspection first
 
-### Step 4: Copilot handoff rules
+### Step 4: Implementation handoff rules
 
 Use the GitHub issue as authority; preserve its acceptance criteria and narrow scope,
 without adjacent backlog work. Prefer one issue per PR unless the user requests bundling.
 
 Before any GitHub mutation such as assigning the issue, posting instructions, or changing labels, confirm first unless explicitly authorized.
 
-Assign `copilot-swe-agent`, referencing the issue and acceptance criteria in
-implementation-focused, test-aware instructions.
+Implement the issue as [Issue Intake Procedure](issue-intake-procedure.md) Phase 4 describes, with implementation-focused, test-aware changes.
 
 ## PR description contract
 
-This section governs tracker-backed (Copilot-handoff) PRs; issue-less/plan-file-backed PRs are governed by merge precondition 7 in merge-preconditions.md instead.
+This section governs tracker-backed PRs; issue-less/plan-file-backed PRs are governed by merge precondition 7 in merge-preconditions.md instead.
 
 Author a detailed structured description ([Agent Instructions](../../AGENTS.md) when present, otherwise the [PR Body Skeleton](../dev-loop/templates/pr-body.md)). At minimum include change summary, scope/context, explicit acceptance criteria, explicit definition of done (`pr create` renders both sections from the issue matrix), explicit non-goals, and `Closes #N` (or `Fixes #N`, or a `Refs #N [slice: <id>]` line for a slice PR) for the linked issue.
 
@@ -213,7 +213,7 @@ or local notes to determine "where we left off."
 
 ## Hard rule: no agent-authored shell polling
 
-Helper-owned sleep inside `run-watch-cycle.mjs`, `probe-copilot-review.mjs`, or `watch-initial-copilot-pr.mjs` is allowed and is not a blocker. Agent-authored shell polling (`sleep`, `for`, `while`, `timeout` wrappers around tool invocations) is a contract breach. The one exception is the bounded local loop of `COPILOT-FOLLOWUP-WAIT-TOOLS`; the [copilot-pr-followup skill](../copilot-pr-followup/SKILL.md) owns its limits. This rule applies to ALL repos using the dev-loop workflow.
+Helper-owned sleep inside `run-watch-cycle.mjs` or `probe-copilot-review.mjs` is allowed and is not a blocker. Agent-authored shell polling (`sleep`, `for`, `while`, `timeout` wrappers around tool invocations) is a contract breach. The one exception is the bounded local loop of `COPILOT-FOLLOWUP-WAIT-TOOLS`; the [copilot-pr-followup skill](../copilot-pr-followup/SKILL.md) owns its limits. This rule applies to ALL repos using the dev-loop workflow.
 
 ## Runner handoff teardown
 

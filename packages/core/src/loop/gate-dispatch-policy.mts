@@ -7,6 +7,7 @@ import { GATE_KEYS, isPlainObject, resolveClassifyRules, resolveGateConfig } fro
 import { BUILTIN_PERSONAS } from "../config/role-routing.mts";
 import type { ConfigInput, DevLoopConfig } from "../config/config.mts";
 import { normalizeSeverity } from "./gate-fanin.mts";
+import { LIFECYCLE_SETTINGS_KEYS } from "./gates.mts";
 import { FANOUT_DEFAULTS } from "./reviewer-unit-bound.mts";
 import { isClaudeHarness } from "./run-context.mjs";
 
@@ -484,7 +485,7 @@ export function resolveFanoutSizeTier(config: ConfigInput, gate: string, { sizeO
   const none = (reason: string) => ({ tier: null, reason });
   if (!Array.isArray(tiers) || tiers.length === 0) return none("size_tiers_unconfigured");
   if (fanout!.mode === "per-angle") return none("per_angle_mode"); // `!`: a tier list exists only inside `fanout`
-  if (gate !== "draft" && gate !== "preApproval") return none("gate_not_tiered");
+  if (!LIFECYCLE_SETTINGS_KEYS.some((key) => key === gate)) return none("gate_not_tiered");
   if (hasFullLabel) return none("gate_full_label");
   const loc = sizeOutcome?.wholeLogicLoc;
   if (sizeOutcome == null || typeof sizeOutcome !== "object" || typeof loc !== "number" || !Number.isFinite(loc) || loc < 0) return none("size_outcome_unavailable");
@@ -673,7 +674,7 @@ function resolveGateContractBasePool(config: ConfigInput, gate: string) {
 /** Angle the gate-review contract never drops on a SECURITY_SENSITIVE_SEAM diff. */
 export const SECURITY_SEAM_ANGLE = "threat-model";
 /** Gate keys whose rounds the seam override applies to. */
-export const SEAM_GATES = new Set(["draft", "preApproval"]);
+export const SEAM_GATES = new Set<string>(LIFECYCLE_SETTINGS_KEYS);
 
 /**
  * Resolve the diff-class angle tier for a gate from its ordered

@@ -10,7 +10,7 @@ import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { loadKnownRuleIds } from "../lib/known-rule-ids.mts";
 import { buildLogPath } from "./write-gate-findings-log.mts";
-import { listRestPrReviews } from "./_gate-finding-surface.mts";
+import { listRestPrReviews } from "@dev-loops/core/github/pr-reads";
 import { isTrustedDispositionAuthor, readReviewBodyMarkers, readReviewMarkerCommits } from "./_copilot-body-disposition.mts";
 import { resolveAuthenticatedLogin } from "./_viewer-login.mts";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
@@ -32,7 +32,7 @@ import {
   normalizeFixerDispositionHandoff,
   siteCoverageGaps,
 } from "@dev-loops/core/loop/fixer-disposition";
-import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { sha256Hex } from "@dev-loops/core/loop/sha256";
 import { LOOP_DERIVED_CI_CHECK_NAMES } from "@dev-loops/core/loop/copilot-ci-status";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { fixerEmitCarryAccepts } from "./_carried-verdict.mts";

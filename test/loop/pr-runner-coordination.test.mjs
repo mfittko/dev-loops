@@ -1687,6 +1687,35 @@ test("a persisted watch with an unparseable updatedAt normalizes to null (fail-c
   }
 });
 
+test("a lease with the removed wait kind workflow_run keeps its owner and takes a review wait claim of the same run", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-runner-coordination-"));
+  try {
+    const filePath = defaultRunnerCoordinationFilePathForTarget({ repo: "owner/repo", pr: 17 }, tempDir);
+    await mkdir(path.dirname(filePath), { recursive: true });
+    await writeFile(filePath, JSON.stringify({
+      schemaVersion: 2,
+      target: { repo: "owner/repo", pr: 17 },
+      activeRun: {
+        runId: "run-1",
+        claimedAt: "2026-06-05T08:00:00.000Z",
+        updatedAt: "2026-06-05T08:05:00.000Z",
+        watch: { head: "abc123", waitKind: "workflow_run", updatedAt: "2026-06-05T08:05:00.000Z" },
+      },
+      previousRun: null,
+      history: [],
+      exitSignals: [],
+    }));
+    const loaded = await loadRunnerCoordinationState({ repo: "owner/repo", pr: 17, cwd: tempDir });
+    assert.equal(loaded.state.activeRun.runId, "run-1");
+    assert.equal(loaded.state.activeRun.watch ?? null, null);
+    const claim = await recordWatchClaim({ repo: "owner/repo", pr: 17, runId: "run-1", head: "abc123", waitKind: "copilot_review", cwd: tempDir });
+    assert.equal(claim.ok, true);
+    assert.equal(claim.watch.waitKind, "copilot_review");
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("recordWatchClaim requires a non-empty run id", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-runner-coordination-"));
   try {

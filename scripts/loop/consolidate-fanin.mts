@@ -51,6 +51,7 @@ import { shellQuote, unknownArgumentError } from "@dev-loops/core/cli/primitives
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
+import { gatePolicyKey } from "@dev-loops/core/loop/gates";
 import { GATE_NAMES, LIFECYCLE_GATES, gateScopePrefix } from "../github/_gate-names.mts";
 import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../github/_gate-artifact-paths.mts";
 import { readGateContext } from "../github/_gate-context-reader.mts";
@@ -1440,7 +1441,7 @@ export async function consolidateGateFanin(options: RoundOptions) {
     // bar) purely to decide "clean" vs "findings_present" truthfully — review
     // carries no gate obligations and no mandatory-angle enforcement of its
     // own.
-    const gateKey = options.gate === "draft_gate" ? "draft" : "preApproval";
+    const gateKey = gatePolicyKey(options.gate);
     blockCleanOnFindingSeverities = resolveGateConfig(config, gateKey).blockCleanOnFindingSeverities;
     if (options.gate === "review") {
       mandatoryAngles = [];

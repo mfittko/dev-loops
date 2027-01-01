@@ -27,11 +27,12 @@
 import { resolveReviewerRole, resolveRoleModel } from "../config/role-routing.mts";
 import { resolveGateAngleContract, resolveGateAngles } from "./gate-dispatch-policy.mts";
 import { GATE_CONFIG_KEY } from "./gate-fanin.mts";
+import { GATE_NAMES, LIFECYCLE_SETTINGS_KEYS, type GateName } from "./gates.mts";
 
 type DevLoopConfig = Parameters<typeof resolveGateAngles>[0];
 
 /** The closed review-operation vocabulary. Standalone `review` is only ever selected by name, never inferred. */
-export const REVIEW_OPERATIONS = Object.freeze(["draft_gate", "pre_approval_gate", "review", "spike"]);
+export const REVIEW_OPERATIONS: readonly string[] = Object.freeze([...GATE_NAMES, "spike"]);
 
 // GATE_CONFIG_KEY (gate-fanin.mts) has no `spike` entry — other code relies on
 // its absence of review/spike — so this operation-scoped table adds it locally
@@ -53,7 +54,7 @@ const OPERATION_GATE_KEY = Object.freeze({ ...GATE_CONFIG_KEY, spike: "spike" })
  * An unrecognized operation throws (arg-identity error, not a config-layer
  * concern; callers validate `--gate` before ever reaching config load).
  * @param {import("../config/config.mts").DevLoopConfig} config
- * @param {"draft_gate"|"pre_approval_gate"|"review"|"spike"} operation
+ * @param {ReviewOperation} operation
  * @returns {string[]}
  */
 export function resolveOperationAnglePool(config: DevLoopConfig | undefined, operation: string): string[] {
@@ -61,16 +62,13 @@ export function resolveOperationAnglePool(config: DevLoopConfig | undefined, ope
     throw new Error(`Unknown review operation: ${JSON.stringify(operation)} (expected one of ${REVIEW_OPERATIONS.join(", ")})`);
   }
   if (operation === "review") {
-    return [...new Set([
-      ...(resolveGateAngles(config, "draft") ?? []),
-      ...(resolveGateAngles(config, "preApproval") ?? []),
-    ])];
+    return [...new Set(LIFECYCLE_SETTINGS_KEYS.flatMap((key) => resolveGateAngles(config, key) ?? []))];
   }
   // REVIEW_OPERATIONS is checked above, and "review" returned.
   return resolveGateAngleContract(config, OPERATION_GATE_KEY[operation as keyof typeof OPERATION_GATE_KEY]).pool ?? [];
 }
 
-type ReviewOperation = "draft_gate" | "pre_approval_gate" | "review" | "spike";
+type ReviewOperation = GateName | "spike";
 type ReviewHarness = "claude" | "pi" | "codex";
 
 interface OperationReviewerRoleResult {
@@ -97,7 +95,7 @@ interface OperationReviewerRoleResult {
  * none of them may reimplement membership/union/additive/disabled/spike
  * classification locally.
  * @param {{ config: import("../config/config.mts").DevLoopConfig, errors?: Array<unknown> }} loadResult - the `{ config, errors }` shape `loadDevLoopConfig` returns.
- * @param {{ operation: "draft_gate"|"pre_approval_gate"|"review"|"spike", angle: string, harness: "claude"|"pi"|"codex" }} params
+ * @param {{ operation: ReviewOperation, angle: string, harness: "claude"|"pi"|"codex" }} params
  * @returns {OperationReviewerRoleResult}
  */
 export function resolveOperationReviewerRole(loadResult: { config?: DevLoopConfig; errors?: unknown[] } | null | undefined, { operation, angle, harness }: { operation: ReviewOperation; angle: string; harness: ReviewHarness }): OperationReviewerRoleResult {

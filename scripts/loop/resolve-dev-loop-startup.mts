@@ -57,7 +57,8 @@ import {
   parseSpecChangeFacts,
 } from "@dev-loops/core/loop/refinement-grill-state";
 import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
-import { enqueueBoardItem } from "../github/create-pr.mts";
+import { enqueueBoardItem } from "../lib/enqueue-board-item.mts";
+import { main as addQueueItemMain } from "../projects/add-queue-item.mts";
 import { main as reconcileQueue } from "./_reconcile-queue.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
@@ -731,7 +732,6 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
         artifactState: "not_applicable",
         issueLinkageResolution: "not_applicable",
         issueReadiness: "not_applicable",
-        issueAssignmentState: "not_applicable",
         loopState: "implementation_pending",
         currentState: {
           target: { kind: "local_phase", issue, pr: null, linkedPr: null, branch: null, phase: `issue-${issue}` },
@@ -812,12 +812,10 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
     // Classification here uses `classifyOwnership(assignees, null)` — never
     // the viewer login — because the copilot check short-circuits before any
     // viewer comparison, so this is always safe regardless of gate/bypass
-    // state and is enough to derive issueAssignmentState (which only
-    // distinguishes copilot vs not-copilot; see the comment below). The real
-    // ownership-gate enforcement (which does need the viewer login to tell
-    // assigned_to_me from assigned_to_other) is deferred below, after peeking
-    // the strategy the pure routing evaluator would select for this
-    // canonical state.
+    // state and is enough for the claim below. The real ownership-gate
+    // enforcement (which does need the viewer login to tell assigned_to_me
+    // from assigned_to_other) is deferred below, after peeking the strategy
+    // the pure routing evaluator would select for this canonical state.
     let assignees = [];
     let assigneesRead = false;
     try {
@@ -825,19 +823,9 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
       assignees = assigneesJson.assignees || [];
       assigneesRead = true;
     } catch {
-      warnings.push('issueAssignmentState: using default "unassigned" — gh issue view failed');
+      warnings.push("assignees: using default [] — gh issue view failed");
     }
     const routingOwnership = classifyOwnership(assignees, null);
-    // Only assigned_to_me and assigned_to_copilot pass the gate below. The pure
-    // routing evaluator's issueAssignmentState authoritative issue-state input
-    // (not a variation parameter — see public-dev-loop-contract.md) only
-    // distinguishes copilot vs not-copilot (DEV_LOOP_ISSUE_ASSIGNMENT_STATE has
-    // no assigned_to_me value) — assigned_to_me is passed through as
-    // "unassigned" for that purpose; the gate below already proves the viewer
-    // is the sole human owner whenever it applies.
-    const issueAssignmentState = routingOwnership.state === OWNERSHIP_STATE.ASSIGNED_TO_COPILOT
-      ? "assigned_to_copilot"
-      : "unassigned";
     const loopState = uxRefine ? "issue_ux_refine_start" : "issue_intake_start";
     const result = {
       intent: uxRefine ? "refine_issue_ux" : "start_issue_locally",
@@ -849,7 +837,6 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
       ...(issueReadinessReason ? { issueReadinessReason } : {}),
       ...(grillState ? { grillState } : {}),
       ...(issueBaseBranch ? { issueBaseBranch } : {}),
-      issueAssignmentState,
       loopState,
       warnings: warnings.length > 0 ? warnings : undefined,
       currentState: {
@@ -997,10 +984,10 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
       // owner owns the whole loop. This only checks for a FOREIGN linked
       // issue (not unassigned): the PR's own ownership gate covers the
       // unclaimed case, and an unassigned linked issue is not evidence
-      // anyone else owns it. Copilot-assigned PRs short-circuit: the
-      // Copilot-first flow governs them, and their path stays immune to
-      // viewer-login resolution entirely. Read-only; with --claim it runs
-      // BEFORE the claim write so a refusal leaves no assignment behind.
+      // anyone else owns it. A Copilot assignee short-circuits this check,
+      // so the viewer login is never resolved for it. Read-only; with
+      // --claim it runs BEFORE the claim write so a refusal leaves no
+      // assignment behind.
       const claimNow = claim && prRead && prOwnership.state === OWNERSHIP_STATE.UNASSIGNED;
       const checkLinkedIssues = async ({ strict = false } = {}) => {
         for (const linkedIssueNumber of prOwnership.state === OWNERSHIP_STATE.ASSIGNED_TO_COPILOT ? [] : linkedIssueNumbers) {
@@ -1270,7 +1257,6 @@ export function buildLightweightIssuelessInput({ config, cwd, base, key }: { con
     artifactState: "not_applicable",
     issueLinkageResolution: "not_applicable",
     issueReadiness: "not_applicable",
-    issueAssignmentState: "not_applicable",
     loopState: "implementation_pending",
     canonicalSpecSource: "pr_body",
     planFileExempt: true,
@@ -1597,7 +1583,7 @@ async function claimLaneOnBoard({ item, repo, root, env, runChild }: { item: num
     };
     // The same deadline for the board requests, which run without a child.
     const signal = AbortSignal.timeout(STARTUP_RECONCILE_BUDGET_MS);
-    const board = await enqueueBoardItem({ repo, itemNumber: item, column, cwd: root, env, runChild: boundedRunChild, signal });
+    const board = await enqueueBoardItem({ repo, itemNumber: item, column, cwd: root, env, runChild: boundedRunChild, signal, addItem: addQueueItemMain });
     if (!board.enqueued) {
       failure = board.reason;
     } else if ("alreadyPresent" in board && board.alreadyPresent && board.status !== column) {

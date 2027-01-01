@@ -17,7 +17,7 @@ import { resolveScriptPath } from "../lib/command-routes.mts";
 import { TOOLCHAIN_ROOT, resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { shellQuote } from "../_cli-primitives.mts";
 import { writeJson } from "@dev-loops/core/loop/phase-files";
-import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { sha256Hex } from "@dev-loops/core/loop/sha256";
 import { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, IDENTITY_ROLES, executionIndexPath, workOrderDigest } from "@dev-loops/core/loop/work-order-digest";
 import { WORKER_CONTEXT_ROLES } from "@dev-loops/core/claude/hook-decisions";
 

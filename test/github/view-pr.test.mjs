@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 
 import { parseViewPrCliArgs, viewPr, runCli as commandCli } from "../../scripts/github/view-pr.mts";
-import { readFullLabel } from "../../scripts/github/write-gate-context.mts";
+import { readFullLabel } from "../../scripts/github/_gate-angles.mts";
 import { defaultReadCi } from "../../scripts/loop/resolve-validation.mts";
 import { captureStream, exitCodeOf, makeJsonGhStub as stubGh } from "../_helpers.mjs";
 

@@ -6,7 +6,7 @@ import { onTestFinished, test } from "bun:test";
 import { runIdFreeEnv, runNode as runNodeHelper, trustGhEntries, writeGhStub as writeGhStubRaw } from "../_helpers.mjs";
 
 const writeGhStubHelper = (tempDir, entries, options) => writeGhStubRaw(tempDir, trustGhEntries(entries), options);
-import { buildFindingMarker } from "../../scripts/github/_gate-finding-surface.mts";
+import { buildFindingMarker } from "../../scripts/github/_gate-finding-text.mts";
 import { countUnresolvedGateAuthoredThreadsFromRawNodes } from "../../scripts/github/_round-ledger.mts";
 import { detectCheckpointEvidence } from "../../scripts/github/detect-checkpoint-evidence.mts";
 import { RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";

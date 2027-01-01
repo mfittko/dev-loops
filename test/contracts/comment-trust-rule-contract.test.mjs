@@ -82,12 +82,14 @@ test("every entry script that reads trust-filtered text loads the trust config",
 // The gate detector passes review text only to summarizeCopilotReviews, which keeps the sanctioned Copilot reviewer.
 // merge-pr filters approval comments with filterAskApprovalComments and the approver, and closing-issue comments with
 // resolveTrustedEvidencePredicate; _merge-post-steps filters closing-issue comments with the same predicate.
+// emit-fixer-work-order filters the review rows with resolveTrustedEvidencePredicate.
 // outer-loop reads only headRefName and headRefOid of the PR, which hold no comment text.
 // copilot-pr-handoff reads PR comments and previews only those that pass isTrustedRestComment.
 // request-copilot-review tests comment rows of every author but the Copilot reviewer for a bare summon and emits only their ids.
 // The loop snapshots, the withdrawal and the watch read reviews and use authors, states and heads only; the reviewer
 // snapshot also matches the gate header. The watch prints only trusted Copilot reviews and comments.
-const PR_READS_IMPORTERS = ["loop/_copilot-loop-snapshot", "loop/_reviewer-loop-snapshot", "github/withdraw-copilot-review-request", "github/probe-copilot-review","github/view-pr", "github/merge-pr", "github/_merge-post-steps", "github/capture-review-threads", "github/post-gate-findings", "github/_gate-finding-surface", "github/_review-threads-read", "github/_round-ledger", "github/_review-writes",
+// _gate-angles reads the labels of the PR only.
+const PR_READS_IMPORTERS = ["github/_gate-angles","loop/_copilot-loop-snapshot", "loop/_reviewer-loop-snapshot", "github/withdraw-copilot-review-request", "github/probe-copilot-review","github/view-pr", "github/merge-pr", "github/_merge-post-steps", "github/capture-review-threads", "github/post-gate-findings", "github/detect-checkpoint-evidence", "loop/emit-fixer-work-order","github/_review-threads-read", "github/_round-ledger", "github/_review-writes",
   "github/_copilot-body-disposition", "github/verify-fixer-disposition", "github/wait-issue-comment", "loop/detect-pr-gate-coordination-state", "loop/outer-loop", "loop/copilot-pr-handoff", "github/request-copilot-review"]
   .map((name) => `scripts/${name}.mjs`);
 const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUERY", "LIST_REVIEW_THREADS_QUERY", "readReviewThreads"];

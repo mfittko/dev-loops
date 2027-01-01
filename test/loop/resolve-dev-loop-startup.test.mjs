@@ -3023,6 +3023,58 @@ test("3105 AC49: a ready, viewer-assigned PR carries readyStart whatever its aut
   }
 });
 
+test("--issue without a linked PR follows targetPreference for a viewer-assigned and a Copilot-assigned issue", async () => {
+  for (const login of ["test-viewer", "copilot-swe-agent"]) {
+    for (const [targetPreference, strategy] of [["prefer_local", "local_implementation"], ["prefer_github_first", "issue_intake"]]) {
+      await withTempDir(async (tempDir) => {
+        await initRepoWithOrigin(tempDir);
+        const stub = await writeGhStubHelper(tempDir, [
+          noLinkedPrGraphqlEntry(),
+          grillGraphqlEntry({}),
+          { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login }] }) },
+          { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
+          parentEntry(735),
+        ], { matchMode: "claims" });
+        const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) };
+        const input = await buildAutoResolvedInput({ issue: 735, cwd: tempDir, targetPreference, env });
+        const result = buildResolveDevLoopStartupResult(input, { env: { ...env, DEVLOOPS_WORKTREE_BYPASS: "1" }, cwd: tempDir });
+        assert.equal(result.selectedStrategy, strategy, `${login} ${targetPreference}`);
+      }, { prefix: "resolve-dev-loop-issue-route-" });
+    }
+  }
+});
+
+test("--pr --claim on a Copilot PR: no start marker while assigned to Copilot, a start marker without an assignee", async () => {
+  for (const isDraft of [true, false]) {
+    for (const assignees of [[{ login: "copilot-swe-agent" }], []]) {
+      await withTempDir(async (tempDir) => {
+        await initRepoWithOrigin(tempDir);
+        execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--quiet", "--allow-empty", "-m", "init"], { cwd: tempDir, stdio: "ignore" });
+        const checkout = path.join(tempDir, "tmp", "worktrees", "issue-3105");
+        execFileSync("git", ["worktree", "add", "--quiet", "-b", "issue-3105", checkout], { cwd: tempDir, stdio: "ignore" });
+        const prData = {
+          number: 3239, url: "https://github.com/mfittko/dev-loops/pull/3239", headRefName: "issue-3105",
+          headRefOid: execFileSync("git", ["rev-parse", "HEAD"], { cwd: checkout, encoding: "utf8" }).trim(),
+          headRepository: { name: "dev-loops" }, headRepositoryOwner: { login: "mfittko" },
+          author: { login: "copilot-swe-agent" }, state: "OPEN", isDraft, mergedAt: null, assignees, closingIssuesReferences: [], body: "",
+        };
+        const ghStub = await writeGhStubHelper(tempDir, [
+          { assertArgs: ["pr", "view", "3239"], stdout: JSON.stringify(prData) },
+          { assertArgs: ["pr", "view", "3239"], stdout: JSON.stringify(prData) },
+          { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
+          { assertArgs: ["issue", "edit", "3239", "--add-assignee", "@me"], stdout: "" },
+        ], { matchMode: "claims" });
+        const env = { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }), DEVLOOPS_RUN_ID: "run-copilot-claim" };
+        const result = await runNode(["--pr", "3239", "--claim"], { cwd: checkout, env });
+        assert.equal(result.code, 0, result.stderr);
+        const parsed = JSON.parse(result.stdout);
+        const marker = isDraft ? parsed.draftStart : parsed.readyStart;
+        assert.equal(marker?.reviewGate, assignees.length ? undefined : (isDraft ? "draft_gate" : "pre_approval_gate"), `${isDraft} ${assignees.length}: ${result.stdout}`);
+      }, { prefix: "resolve-dev-loop-copilot-claim-" });
+    }
+  }
+});
+
 test("#2456: --input strips an injected draftStart", async () => {
   await withTempDir(async (tempDir) => {
     const inputPath = await writeTempJson(tempDir, "startup.json", {
@@ -3358,7 +3410,6 @@ test("viewer-login memo is reset per buildAutoResolvedInput invocation (no stale
     Object.assign(process.env, ghStubAlice.env);
     const resultAlice = await buildAutoResolvedInput({ issue: 12, cwd: tempDirAlice });
     assert.equal(resultAlice.currentState.target.issue, 12);
-    assert.equal(resultAlice.issueAssignmentState, "unassigned"); // assigned_to_me maps to "unassigned" for the pure evaluator
 
     // Call 2: viewer is now bob, but the SAME issue #12 is still (only)
     // assigned to alice. Without resetting the memo, this call would reuse
@@ -3628,7 +3679,6 @@ test("buildResolveDevLoopStartupResult threads canonicalSpecSource:pr_body onto 
     artifactState: "not_applicable",
     issueLinkageResolution: "not_applicable",
     issueReadiness: "not_applicable",
-    issueAssignmentState: "not_applicable",
     loopState: "implementation_pending",
     canonicalSpecSource: "pr_body",
     currentState: {
@@ -3652,7 +3702,6 @@ test("buildResolveDevLoopStartupResult omits canonicalSpecSource on the default 
     artifactState: "not_applicable",
     issueLinkageResolution: "not_applicable",
     issueReadiness: "not_applicable",
-    issueAssignmentState: "not_applicable",
     loopState: "implementation_pending",
     currentState: {
       target: { kind: "local_phase", issue: 1025, pr: null, linkedPr: null, branch: null, phase: "issue-1025" },
@@ -3674,7 +3723,6 @@ test("ADDITIVE: --lightweight only adds canonicalSpecSource; the rest of the res
     artifactState: "not_applicable",
     issueLinkageResolution: "not_applicable",
     issueReadiness: "not_applicable",
-    issueAssignmentState: "not_applicable",
     loopState: "implementation_pending",
     currentState: {
       target: { kind: "local_phase", issue: 1025, pr: null, linkedPr: null, branch: null, phase: "issue-1025" },
@@ -5543,7 +5591,7 @@ test("a grill stop names no worktree command when the worktree bypass is set or 
     await initRepoWithOrigin(tempDir);
     const stub = await grillStub(tempDir, { comments: [] });
     const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_WORKTREE_BYPASS: "0" }) };
-    const input = { ...await buildAutoResolvedInput({ issue: 735, cwd: tempDir, targetPreference: "prefer_github_first", env }), issueAssignmentState: "assigned_to_copilot" };
+    const input = await buildAutoResolvedInput({ issue: 735, cwd: tempDir, targetPreference: "prefer_github_first", env });
     const copilot = buildResolveDevLoopStartupResult(input, { cwd: tempDir, env });
     assert.match(copilot.nextAction, /loop-grill 735 --auto/);
     assert.doesNotMatch(copilot.nextAction, /ensure-worktree/);
