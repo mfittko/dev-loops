@@ -1,6 +1,9 @@
 // ARTIFACT-TRIAGE-START-ORDER: the verdict comment of an issue and the one answer whether it may start automatically.
 import { PRIORITY_LEVELS, labelToLevel } from "../config/config.mjs";
 import { isTrustedGraphqlComment } from "../github/comment-trust.mjs";
+import { assertGhSuccess, runChild } from "../cli/primitives.mjs";
+import { parseRepoSlug } from "../github/repo-slug.mjs";
+import { parseJsonText } from "../github/review-threads.mjs";
 
 export const TRIAGE_DECISIONS = Object.freeze(["accept", "refuse", "duplicate"]);
 
@@ -20,7 +23,31 @@ export function parseTriageVerdict(body, issue) {
   return { decision, level: level === "none" ? null : level, execution, reason: /^Reason: (.*)$/m.exec(text)?.[1]?.trim() ?? "" };
 }
 
-/** The oldest verdict of a trusted author among `gh issue view --json comments` nodes (GATE-REVIEW-COMMENT-TRUST). */
+// `gh issue view --json comments` drops the author type, which the trust check needs for a bot.
+const TRIAGE_COMMENTS_QUERY = "query TriageComments($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){issue(number:$number){comments(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{body createdAt viewerDidAuthor authorAssociation author{login __typename}}}}}}";
+
+/** gh args that read all comment pages of an issue; parse the output with `parseTriageComments`. */
+export function buildTriageCommentsGhArgs({ repo, issue }) {
+  const { owner, name } = parseRepoSlug(repo);
+  return ["api", "graphql", "--paginate", "--slurp", "-f", `query=${TRIAGE_COMMENTS_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${issue}`];
+}
+
+/** The comment nodes of the slurped pages. An incomplete read throws, because the oldest verdict counts. */
+export function parseTriageComments(pages) {
+  const connections = Array.isArray(pages) ? pages.map((page) => page?.data?.repository?.issue?.comments) : [];
+  if (connections.length === 0 || !connections.every((connection) => Array.isArray(connection?.nodes)) || connections.at(-1).pageInfo?.hasNextPage !== false) {
+    throw new Error("gh returned an incomplete read of the issue comments");
+  }
+  return connections.flatMap((connection) => connection.nodes);
+}
+
+export async function readTriageComments({ repo, issue }, { env = process.env, run = runChild } = {}) {
+  const result = await run("gh", buildTriageCommentsGhArgs({ repo, issue }), env);
+  assertGhSuccess(result, "gh api graphql");
+  return parseTriageComments(parseJsonText(result.stdout, { label: "gh api graphql" }));
+}
+
+/** The oldest verdict of a trusted author among the comment nodes (GATE-REVIEW-COMMENT-TRUST). */
 export function findTriageVerdict(comments, issue) {
   const found = (comments ?? []).filter((comment) => isTrustedGraphqlComment(comment))
     .map((comment) => ({ at: String(comment.createdAt ?? ""), verdict: parseTriageVerdict(comment.body, issue) }))

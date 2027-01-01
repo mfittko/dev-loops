@@ -6384,8 +6384,12 @@ const triageVerdict = (decision, level) => ({
   body: `<!-- dev-loops:triage-verdict issue=735 decision=${decision} level=${level} execution=j1-aa -->\n## Triage verdict\n\nReason: not worth it`,
   createdAt: "2027-01-01T00:00:00Z", authorAssociation: "OWNER", author: { login: "o" },
 });
-const triageEntry = ({ labels = [], comments = [] } = {}) => ({ assertArgs: ["issue", "view", "--json", "labels,comments"], stdout: JSON.stringify({ labels: labels.map((name) => ({ name })), comments }) });
-const failedTriageRead = { assertArgs: ["issue", "view", "--json", "labels,comments"], exitCode: 1, stderr: "gh: offline\n" };
+const commentPages = (nodes, hasNextPage = false) => JSON.stringify([{ data: { repository: { issue: { comments: { pageInfo: { hasNextPage }, nodes } } } } }]);
+const triageEntry = ({ labels = [], comments = [] } = {}) => [
+  { assertArgs: ["issue", "view", "--json", "labels"], stdout: JSON.stringify({ labels: labels.map((name) => ({ name })) }) },
+  { assertArgContains: ["query TriageComments"], stdout: commentPages(comments) },
+];
+const failedTriageRead = [{ assertArgs: ["issue", "view", "--json", "labels"], exitCode: 1, stderr: "gh: offline\n" }];
 const NO_WRITE = /"edit"|"comment"|mutation|"item-add"|--add-assignee/u;
 
 async function triageStart(entry, { linkedPr = false, uxRefine = false, phaseDocs = false, claim = true, defaultRef = true, devloops } = {}) {
@@ -6396,7 +6400,7 @@ async function triageStart(entry, { linkedPr = false, uxRefine = false, phaseDoc
     const prData = { author: { login: "test-viewer" }, state: "OPEN", isDraft: true, assignees: [{ login: "test-viewer" }], closingIssuesReferences: [{ number: 735 }] };
     const stub = await writeGhStubHelper(tempDir, [
       ...(linkedPr ? [...linkedPrEntries(), { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(prData) }] : [noLinkedPrGraphqlEntry(), grillGraphqlEntry(grilledFacts()), bodyEntry()]),
-      entry,
+      ...entry,
       { assertArgs: ["issue", "view", "735", "assignees"], stdout: OWN },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
       parentEntry(735),
@@ -6448,8 +6452,20 @@ test("an open closing PR and --ux-refine read no triage facts and continue", asy
     const { result, error, log } = await triageStart(failedTriageRead, options);
     assert.equal(error, undefined, error?.message);
     assert.ok(result);
-    assert.doesNotMatch(log, /labels,comments/u);
+    assert.doesNotMatch(log, /"labels"|TriageComments/u);
   }
+});
+
+test("another account starts an issue that github-actions accepted", async () => {
+  const verdict = { ...triageVerdict("accept", "P2"), authorAssociation: "NONE", viewerDidAuthor: false, author: { login: "github-actions", __typename: "Bot" } };
+  assert.equal((await triageStart(triageEntry({ comments: [verdict] }))).error, undefined);
+});
+
+test("an incomplete comment read refuses with triage_read_failed", async () => {
+  const [labels] = triageEntry();
+  const { error } = await triageStart([labels, { assertArgContains: ["query TriageComments"], stdout: commentPages([triageVerdict("accept", "P2")], true) }]);
+  assert.equal(error?.reason, "triage_read_failed", error?.message);
+  assert.match(error.message, /incomplete read of the issue comments/u);
 });
 
 test("the phase-docs start warns on a failed triage read and continues with an open closing PR", async () => {
@@ -6500,7 +6516,7 @@ test("a labeled issue without a verdict is refused, records one and then starts,
       const stubDir = mkdtempSync(path.join(os.tmpdir(), "dev-loop-triage-stub-"));
       try {
         const stub = await writeGhStubHelper(stubDir, [
-          noLinkedPrGraphqlEntry(), grillGraphqlEntry(grilledFacts()), triageEntry({ labels: ["prio:1"], comments }),
+          noLinkedPrGraphqlEntry(), grillGraphqlEntry(grilledFacts()), ...triageEntry({ labels: ["prio:1"], comments }),
           { assertArgs: ["issue", "view", "735", "assignees"], stdout: OWN }, parentEntry(735),
         ], { matchMode: "claims" });
         return buildAutoResolvedInput({ issue: 735, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } });
@@ -6516,7 +6532,8 @@ test("a labeled issue without a verdict is refused, records one and then starts,
     await pullWorkOrder({ ...pull, templateRole: "judge" });
     await writeVerdictAfterPull(plan.workOrder.outputRefs[0], JSON.stringify({ decision: "accept", level: "P1", reason: "r", evidence: ["e"] }));
     const run = async (_gh, args) => {
-      if (args[1] === "view") return { code: 0, stdout: JSON.stringify({ title: "T", body: "B", labels: [{ name: "prio:1" }], comments }), stderr: "" };
+      if (args[1] === "view") return { code: 0, stdout: JSON.stringify({ title: "T", body: "B", labels: [{ name: "prio:1" }] }), stderr: "" };
+      if (args[1] === "graphql") return { code: 0, stdout: commentPages(comments), stderr: "" };
       comments.push({ body: args[args.indexOf("--body") + 1], createdAt: "2027-01-02T00:00:00Z", viewerDidAuthor: true, author: { login: "me" } });
       return { code: 0, stdout: `https://github.com/${repo}/issues/735#issuecomment-1\n`, stderr: "" };
     };

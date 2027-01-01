@@ -10,7 +10,7 @@ import { rethrowParseArgsError, shellQuote } from "@dev-loops/core/cli/primitive
 import { labelToLevel, resolvePriorities } from "@dev-loops/core/config";
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { viewIssue } from "@dev-loops/core/github/issue-ops";
-import { buildTriageMarker, findTriageVerdict, TRIAGE_DECISIONS } from "@dev-loops/core/loop/issue-triage";
+import { buildTriageMarker, findTriageVerdict, readTriageComments, TRIAGE_DECISIONS } from "@dev-loops/core/loop/issue-triage";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
@@ -91,8 +91,8 @@ export async function recordTriageVerdict({ planPath, cwd = process.cwd(), env =
   const invalid = checkVerdict(verdict);
   if (invalid) throw new Refusal("invalid_verdict", `judge verdict ${verdictPath} ${invalid}`, `command rm -f ${shellQuote(verdictPath)}, then ${redispatch}`);
 
-  const { issue: live } = await viewIssue({ repo, issue, fields: "title,body,labels,comments" }, { env, run });
-  const existing = findTriageVerdict(live.comments, issue);
+  const { issue: live } = await viewIssue({ repo, issue, fields: "title,body,labels" }, { env, run });
+  const existing = findTriageVerdict(await readTriageComments({ repo, issue }, { env, run }), issue);
   const recorded = existing?.execution === plan.executionIdentity;
   if (existing && !recorded) throw new Refusal("verdict_exists", `issue #${issue} already has a triage verdict, and an issue gets one verdict`, `re-run \`loop startup --issue ${issue}\`: it reads the existing verdict`);
   const { decision } = recorded ? existing : verdict;
@@ -123,7 +123,12 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
   try {
     ({ values } = parseArgs({ args: argv, options: CLI_OPTIONS }));
   } catch (error) {
-    rethrowParseArgsError(error, { help: true });
+    try {
+      rethrowParseArgsError(error, { help: true });
+    } catch (usageError) {
+      process.stderr.write(`${formatCliError(usageError)}\n`);
+      return 2;
+    }
   }
   if (values.help) {
     process.stdout.write(`${USAGE}\n\n${JQ_OUTPUT_USAGE}\n`);

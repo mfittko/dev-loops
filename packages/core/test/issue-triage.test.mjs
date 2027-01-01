@@ -3,7 +3,7 @@ import { test } from "bun:test";
 
 import { resolvePriorities } from "../src/config/config.mjs";
 import { detectSpecChangedSinceGrill } from "../src/loop/refinement-grill-state.mjs";
-import { buildTriageMarker, decideTriageEligibility, findTriageVerdict, parseTriageVerdict } from "../src/loop/issue-triage.mjs";
+import { buildTriageMarker, decideTriageEligibility, findTriageVerdict, parseTriageComments, parseTriageVerdict } from "../src/loop/issue-triage.mjs";
 
 const verdict = (decision, level) => ({ decision, level, execution: "j1-aa", reason: "r" });
 const DEFAULTS = resolvePriorities(undefined);
@@ -53,6 +53,22 @@ test("only a comment of a trusted author counts", () => {
   const untrusted = comment(marked("accept", "P1"), { authorAssociation: "NONE", login: "stranger" });
   assert.equal(findTriageVerdict([untrusted], 7), null);
   assert.equal(findTriageVerdict([{ ...untrusted, viewerDidAuthor: true }], 7).level, "P1");
+});
+
+for (const [__typename, level] of [["Bot", "P1"], ["User", undefined]]) {
+  test(`a github-actions verdict with the type ${__typename} ${level ? "counts" : "does not count"}`, () => {
+    const posted = { ...comment(marked("accept", "P1"), { authorAssociation: "NONE" }), author: { login: "github-actions", __typename } };
+    assert.equal(findTriageVerdict([posted], 7)?.level, level);
+  });
+}
+
+const page = (nodes, hasNextPage) => ({ data: { repository: { issue: { comments: { pageInfo: { hasNextPage }, nodes } } } } });
+
+test("the comment read joins all pages and refuses an incomplete one", () => {
+  assert.deepEqual(parseTriageComments([page([1], true), page([2], false)]), [1, 2]);
+  for (const pages of [[], null, [page([1], true)], [{ data: { repository: { issue: null } } }]]) {
+    assert.throws(() => parseTriageComments(pages), /incomplete read/);
+  }
 });
 
 for (const [first, second] of [["P1", "P3"], ["P3", "P1"]]) {

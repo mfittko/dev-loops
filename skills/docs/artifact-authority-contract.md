@@ -207,7 +207,7 @@ Both P0 and P1 outrank feature work, within the order of `ARTIFACT-TRIAGE-START-
 6. Then the earlier milestone goes first. Open milestones are ordered by their due date, milestones without a date follow and are equal to each other, and issues without a milestone come last.
 7. Inside the same milestone, or between equal ones, the higher level goes first. Issues of the same rank follow the order on the board.
 
-**The start check.** `loop startup --issue <n>` refuses an issue without an open closing PR before it writes anything, unless the issue may start. A `Refs` slice PR is no closing PR. The first matching row counts:
+**The start check.** `loop startup --issue <n>` refuses an issue without an open closing PR before it writes anything, unless the issue may start. A `Refs` slice PR is no closing PR. A start by `--pr` continues existing work and `--ux-refine` is read-only, so neither is checked. The first matching row counts:
 
 | Facts | Answer | Recovery |
 |---|---|---|

@@ -60,7 +60,7 @@ import {
 } from "@dev-loops/core/loop/plan-file-intake-contract";
 import { evaluateSpikeIntakeState } from "@dev-loops/core/loop/spike-intake-contract";
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { decideTriageEligibility, findTriageVerdict } from "@dev-loops/core/loop/issue-triage";
+import { buildTriageCommentsGhArgs, decideTriageEligibility, findTriageVerdict, parseTriageComments } from "@dev-loops/core/loop/issue-triage";
 import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import { loadCommentTrustConfig } from "../github/_comment-trust-config.mjs";
 import {
@@ -540,10 +540,11 @@ function triageStartRefusal({ repo, issue, repoRoot, env }) {
   try {
     // Loaded here, not at entry: a start that reads no verdict needs no trust config.
     loadCommentTrustConfig({ repoRoot });
-    const facts = ghJson(["issue", "view", String(issue), "--repo", repo, "--json", "labels,comments"], repoRoot, env);
+    const facts = ghJson(["issue", "view", String(issue), "--repo", repo, "--json", "labels"], repoRoot, env);
+    const comments = parseTriageComments(ghJson(buildTriageCommentsGhArgs({ repo, issue }), repoRoot, env));
     const settings = readDevloopsSettings(repoRoot);
     if (settings.error) throw new Error(settings.error);
-    verdict = findTriageVerdict(facts.comments, issue);
+    verdict = findTriageVerdict(comments, issue);
     ({ answer, labelLevel } = decideTriageEligibility({
       labels: facts.labels.map((label) => label.name),
       verdict,

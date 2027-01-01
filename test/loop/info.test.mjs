@@ -1063,7 +1063,7 @@ test("info.mjs --issue shows the startup state and the triage answer of an ineli
     const noLinkedPr = { assertArgs: ["api", "graphql"], stdout: JSON.stringify({ data: { repository: { issue: { timelineItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } } }) };
     const entries = [
       { assertArgs: ["issue", "view", "number,title,body,state,labels,assignees,milestone,url"], stdout: JSON.stringify({ number: 7, title: "T", body: "B", state: "OPEN", labels: [], assignees: [] }) },
-      { assertArgs: ["issue", "view", "labels,comments"], stdout: JSON.stringify({ labels: [{ name: "prio:3" }], comments: [] }) },
+      { assertArgs: ["issue", "view", "labels"], stdout: JSON.stringify({ labels: [{ name: "prio:3" }] }) },
       { assertArgs: ["issue", "view", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
       noLinkedPr,
       noLinkedPr,
@@ -1073,6 +1073,7 @@ test("info.mjs --issue shows the startup state and the triage answer of an ineli
         comments: { nodes: [{ body: "## 🔬 Grill / refinement results\n\nVerdict: grill-clean.\n\nsimplicity-review: 1 findings, 1 corrected, 0 rejected", createdAt: "2026-11-06T10:00:00Z" }] },
       }) },
       { assertArgs: ["api", "graphql", "number=7"], stdout: JSON.stringify({ data: { repository: { issue: { parent: null } } } }) },
+      { assertArgContains: ["query TriageComments"], stdout: JSON.stringify([{ data: { repository: { issue: { comments: { pageInfo: { hasNextPage: false }, nodes: [] } } } } }]) },
     ];
     const run = async (extra) => {
       const stubDir = await mkdtemp(path.join(os.tmpdir(), "info-test-triage-gh-"));
@@ -1094,7 +1095,7 @@ test("info.mjs --issue shows the startup state and the triage answer of an ineli
     assert.equal(startup.error, undefined);
 
     // Untriaged, and the resolver refuses the invalid Base branch line after the triage answer.
-    entries[1].stdout = JSON.stringify({ labels: [], comments: [] });
+    entries[1].stdout = JSON.stringify({ labels: [] });
     entries[5].stdout = entries[5].stdout.replace("One predicate.", "One predicate.\\n\\nBase branch: main");
     const failed = await run([]);
     assert.match(failed, /^ {2}Startup: unavailable \(.*Base branch/m);

@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 import { findTriageVerdict } from "@dev-loops/core/loop/issue-triage";
 import { main, recordTriageVerdict } from "../../scripts/github/triage-issue.mjs";
 import { emitTriageJudgeWorkOrder, main as emitMain } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { pullWorkOrder } from "../../scripts/github/_work-order-protocol.mjs";
 import { writeVerdictAfterPull } from "../loop/_judge-delivery-fixture.mjs";
-import { initGitFixture, withTempDir } from "../_helpers.mjs";
+import { ensureOriginHead, initGitFixture, resolverTestEnv, runNode, withTempDir, writeGhStub } from "../_helpers.mjs";
 
 const REPO = "o/r";
 const ENV = { DEV_LOOPS_GH_STUB: "1" };
@@ -19,7 +20,8 @@ function fakeGitHub({ labels = [], failLabel = false } = {}) {
   const state = { title: "T", body: "B", labels: labels.map((name) => ({ name })), comments: [], writes: [] };
   const run = async (_gh, args) => {
     const ok = (stdout) => ({ code: 0, stdout, stderr: "" });
-    if (args[0] === "issue" && args[1] === "view") return ok(JSON.stringify({ title: state.title, body: state.body, labels: state.labels, comments: state.comments, assignees: [] }));
+    if (args[0] === "issue" && args[1] === "view") return ok(JSON.stringify({ title: state.title, body: state.body, labels: state.labels, assignees: [] }));
+    if (args[1] === "graphql") return ok(JSON.stringify([{ data: { repository: { issue: { comments: { pageInfo: { hasNextPage: false }, nodes: state.comments } } } } }]));
     if (args[0] === "issue" && args[1] === "comment") {
       state.writes.push("comment");
       state.comments.push({ body: args[args.indexOf("--body") + 1], createdAt: "2027-01-02T00:00:00Z", viewerDidAuthor: true, author: { login: "me" } });
@@ -128,6 +130,8 @@ for (const [name, argv, code] of [
   ["record without a plan", ["--record"], 2],
   ["a plan without record", ["--plan", "p.json"], 2],
   ["an unreadable plan", ["--record", "--plan", "p.json", "--silent"], 1],
+  ["an unknown flag", ["--record", "--plan", "p.json", "--bogus"], 2],
+  ["a stray positional", ["--record", "--plan", "p.json", "extra"], 2],
 ]) {
   test(`the CLI answers ${name} with exit ${code}`, async () => {
     await withTempDir(async (dir) => {
@@ -153,6 +157,27 @@ test("the emitter refuses --triage-issue with a gate input or a bad number", asy
   } finally {
     process.stderr.write = write;
   }
+});
+
+test("the emitter CLI reads the live issue and prints the dispatch prompt and the plan path", async () => {
+  await withTempDir(async (dir) => {
+    const root = await realpath(dir);
+    await initGitFixture(root, { remote: "git@github.com:o/r.git" });
+    ensureOriginHead(root);
+    const stubDir = path.join(root, "tmp", "gh");
+    await mkdir(stubDir, { recursive: true });
+    const stub = await writeGhStub(stubDir, [
+      { assertArgs: ["issue", "view", "7", "title,body"], stdout: JSON.stringify({ title: "Stub title", body: "Stub body" }) },
+      // Without this entry the stub answers the comment read with an accepted verdict.
+      { assertArgContains: ["query TriageComments"], stdout: JSON.stringify([{ data: { repository: { issue: { comments: { pageInfo: { hasNextPage: false }, nodes: [] } } } } }]) },
+    ]);
+    const script = fileURLToPath(new URL("../../scripts/loop/emit-judge-work-order.mjs", import.meta.url));
+    const result = await runNode(script, ["--repo", REPO, "--triage-issue", "7"], { cwd: root, env: { ...stub.env, ...resolverTestEnv() } });
+    assert.equal(result.code, 0, result.stderr + result.stdout);
+    const { dispatchPrompt, planPath } = JSON.parse(result.stdout);
+    assert.ok(dispatchPrompt);
+    assert.deepEqual(JSON.parse(await readFile(planPath, "utf8")).workOrder.issue, { title: "Stub title", body: "Stub body" });
+  }, { prefix: "dev-loops-triage-emit-" });
 });
 
 test("refuses without a pull receipt", async () => {

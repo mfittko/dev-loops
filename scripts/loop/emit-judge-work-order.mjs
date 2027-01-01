@@ -35,7 +35,7 @@ import { ANY_SCOPE } from "@dev-loops/core/loop/gate-round-retirement";
 import { OUT_OF_BAND_WRITE, readSealed } from "../github/_gate-artifact-seal.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { extractSection } from "@dev-loops/core/loop/markdown-sections";
-import { findTriageVerdict } from "@dev-loops/core/loop/issue-triage";
+import { findTriageVerdict, readTriageComments } from "@dev-loops/core/loop/issue-triage";
 import { SLICE_LINKAGE_SENTENCE, sliceLinkageIssues } from "./_slice-linkage.mjs";
 import { isThreadsCapture } from "./_fixer-admission.mjs";
 import { OperatorFocusRefusal, deferredFingerprints, operatorFocusDigestEntry, readOperatorFocusFile, rejectedFingerprints, renderOperatorFocusSection } from "./_operator-focus.mjs";
@@ -457,7 +457,7 @@ export async function emitThreadJudgeWorkOrder({ repo, pr, headSha, threadsFile,
   return publishJudgePlan({ workOrder, dir, tmpRoot, checkoutRoot, repo, pr, gate: THREAD_JUDGE_GATE, headSha, roundId });
 }
 
-const liveIssue = async ({ repo, issue }) => (await viewIssue({ repo, issue, fields: "title,body,comments" })).issue;
+const liveIssue = async ({ repo, issue }) => ({ ...(await viewIssue({ repo, issue, fields: "title,body" })).issue, comments: await readTriageComments({ repo, issue }) });
 
 /** The four level bullets of ARTIFACT-PRIORITY-LEVELS; the label mapping text stays out of the order. */
 async function priorityLevelDefinitions() {
