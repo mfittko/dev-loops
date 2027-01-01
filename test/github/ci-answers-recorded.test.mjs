@@ -207,11 +207,11 @@ const ROWS = [
   ["status pending", status("pending"),
     ["0 pending/pending", "0 pending/pending", "2 pending/pending", "1 ci-blocked", "1 ci-blocked", "1 no-run"]],
   // The run list names workflows, not these jobs: it holds the ci run and the Gate evidence run that owns them.
-  // `probe --commit` and `rerun` do not leave that run out, so they differ from the other commands here.
+  // `probe --commit` and `rerun` leave that run out by its workflow name.
   ["gate-evidence failed, ci passed", { checks: [["ci", "SUCCESS"], ["gate-evidence-runner", "CANCELLED"], ["head-declared-keys", "FAILURE"]], statuses: [["gate-evidence", "failure"]], runs: [PASSED, { ...PASSED, databaseId: 2, conclusion: "cancelled", workflowName: "Gate evidence", workflowDatabaseId: 2, name: "Gate evidence" }] },
-    ["0 success/success", "0 failure/failure", "0 success/success", "0 marked_ready w:ready", "1 draft-write w:draft", "1 not-smoke"]],
+    ["0 success/success", "0 success/success", "0 success/success", "0 marked_ready w:ready", "1 draft-write w:draft", "1 green-run"]],
   ["gate-evidence run failed, ci passed", { checks: [["ci", "SUCCESS"], ["gate-evidence-runner", "FAILURE"]], statuses: [["gate-evidence", "failure"]], runs: [PASSED, { ...PASSED, databaseId: 2, conclusion: "failure", workflowName: "Gate evidence", workflowDatabaseId: 2, name: "Gate evidence" }] },
-    ["0 success/success", "0 failure/failure", "0 success/success", "0 marked_ready w:ready", "1 draft-write w:draft", "1 not-smoke"]],
+    ["0 success/success", "0 success/success", "0 success/success", "0 marked_ready w:ready", "1 draft-write w:draft", "1 green-run"]],
   ["gate-evidence failed, ci failed", { checks: [["ci", "FAILURE"]], statuses: [["gate-evidence", "failure"]] },
     ["0 failure/failure", "0 failure/failure", "1 failure/failure", "1 ci-blocked", "1 ci-blocked", "1 not-smoke"]],
   ["only gate-evidence, failed", { statuses: [["gate-evidence", "failure"]] },

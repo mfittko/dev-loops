@@ -4,3 +4,4 @@
 - A CI or Copilot review wait stops when the caller's own runner claim expired and names the claim command; a `--no-claim` wait goes on (#4661)
 - `watch-ci --commit` reads a run list at the limit of 100 and a completed run without a known conclusion as pending (#4661)
 - `ready-for-review`, `gh pr ready` and `reconcile-draft-gate` ignore the loop's own Gate evidence checks; a head without other checks is not green (#4661)
+- `watch-ci --commit` and `rerun-failed-ci` without `--run-id` leave out the loop's own Gate evidence workflow runs (#4661)

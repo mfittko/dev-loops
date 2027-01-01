@@ -51,7 +51,14 @@ export const GATE_EVIDENCE_JOB_CHECK_NAMES = Object.freeze([
   "gate-evidence-reporter",
 ]);
 
-type CiStatus = "success" | "failure" | "pending" | "none";
+/** `name:` of that workflow. A list of workflow runs names the workflow, not its jobs. */
+export const LOOP_DERIVED_CI_WORKFLOW_NAME = "Gate evidence";
+
+/** The workflow runs (`gh run list` fields) without the loop's own Gate evidence runs. */
+export const withoutLoopDerivedRuns = <Run extends { name?: unknown; workflowName?: unknown }>(runs: readonly Run[]) =>
+  runs.filter((run) => (run?.workflowName ?? run?.name) !== LOOP_DERIVED_CI_WORKFLOW_NAME);
+
+type CiStatus ="success" | "failure" | "pending" | "none";
 
 function checkEntryName(entry: any): string {
   if (typeof entry?.name === "string" && entry.name.length > 0) return entry.name;
@@ -444,17 +451,19 @@ const FAILURE_RUN_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "a
 /**
  * Classify the workflow runs of one commit (`gh run list` fields). `noChecks` is the caller's rule for a
  * commit without runs, and `limit` is the most runs its read returns. A list at the limit can be cut, and a
- * completed run without a known conclusion has no result: neither is green.
+ * completed run without a known conclusion has no result: neither is green. The loop's own Gate evidence
+ * runs do not count; `runCount` is every run read.
  */
-export function classifyWorkflowRuns(runs: readonly { name?: unknown; status?: unknown; conclusion?: unknown }[], { noChecks, limit }: { noChecks: "pending"; limit: number }) {
+export function classifyWorkflowRuns(read: readonly { name?: unknown; status?: unknown; conclusion?: unknown }[], { noChecks, limit }: { noChecks: "pending"; limit: number }) {
+  const runs = withoutLoopDerivedRuns(read);
   const failedRuns = runs
     .filter((run) => FAILURE_RUN_CONCLUSIONS.has(run?.conclusion as string))
     .map((run) => ({ name: typeof run?.name === "string" ? run.name : "unknown", conclusion: run.conclusion as string }));
   let ciStatus: "success" | "failure" | "pending" = "success";
   if (failedRuns.length > 0) ciStatus = "failure";
   else if (runs.length === 0) ciStatus = noChecks;
-  else if (runs.length >= limit || runs.some((run) => !isGreenRun(run))) ciStatus = "pending";
-  return { ciStatus, failedRuns, runCount: runs.length };
+  else if (read.length >= limit || runs.some((run) => !isGreenRun(run))) ciStatus = "pending";
+  return { ciStatus, failedRuns, runCount: read.length };
 }
 
 /** A completed run that needs no fix. */

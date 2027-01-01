@@ -58,7 +58,8 @@ Output (stdout, JSON):
   conclusion, no run, or a run list at the read limit (100) is "pending"; otherwise
   "success". A full list stays full: when runCount is 100, read each required
   workflow with gh-read.mjs runs --repo <owner/name> --workflow <file>
-  --commit <full sha>.
+  --commit <full sha>. The loop's own "Gate evidence" run is left out of the
+  state and of failedRuns; runCount counts every run read.
   { "ok": true, "status": "success"|"failure"|"pending"|"timeout",
     "settled": bool, "ciStatus": "success"|"failure"|"pending",
     "failedRuns": [{ "name": "...", "conclusion": "..." }], "commit": "...",
