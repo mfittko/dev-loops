@@ -4,7 +4,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { loadDevLoopConfig, resolveHumanMergeOnly } from "@dev-loops/core/config";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { buildLoopBoard } from "@dev-loops/core/loop/loop-board";
+import { buildLoopBoard, emittedAt } from "@dev-loops/core/loop/loop-board";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { assertGhSuccess, runChild } from "../_cli-primitives.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
@@ -109,6 +109,8 @@ async function readStates(repo, cwd) {
 const readJson = (file) => readFile(file, "utf8").then(JSON.parse).catch(() => null);
 const isTime = (value) => typeof value === "string" && Number.isFinite(Date.parse(value));
 
+const orderTime = (order) => emittedAt(order.executionIdentity) ?? order.fileAt;
+
 /** The work order and hand-back records under `<tmp>/coordinator-work-orders/`, keyed by issue or PR number. */
 async function readWorkRecords(tmpRoot, repo) {
   const root = path.join(tmpRoot, "coordinator-work-orders");
@@ -123,9 +125,12 @@ async function readWorkRecords(tmpRoot, repo) {
       if (fileAt === null) continue;
       // A damaged record, or one without an execution identity, keeps only its file time.
       const identity = (await readJson(currentFile))?.executionIdentity;
-      workOrders[n] = { executionIdentity: /^c\d+-/.test(identity ?? "") ? identity : null, fileAt };
+      const order = { executionIdentity: emittedAt(identity) === null ? null : identity, fileAt };
+      // Two slug directories can hold one number: the newest record wins, not the last one read.
+      if (!workOrders[n] || orderTime(order) > orderTime(workOrders[n])) workOrders[n] = order;
       const record = await readJson(path.join(root, name, n, "board-handback.json"));
-      if (/^c\d+-/.test(record?.executionIdentity ?? "") && isTime(record.at)) {
+      const handbackTime = emittedAt(record?.executionIdentity);
+      if (handbackTime !== null && isTime(record.at) && !(emittedAt(handbacks[n]?.executionIdentity) > handbackTime)) {
         const questions = Array.isArray(record.openQuestions) ? record.openQuestions.filter((q) => typeof q?.question === "string") : [];
         handbacks[n] = { ...record, pr: Number.isInteger(record.pr) ? record.pr : null, openQuestions: questions };
       }

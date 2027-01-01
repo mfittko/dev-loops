@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { ACTION_TEXT, buildLoopBoard, writeRecord } from "../src/loop/loop-board.mjs";
+import { ACTION_TEXT, buildLoopBoard, emittedAt, writeRecord } from "../src/loop/loop-board.mjs";
 import { PR_CHECKPOINT_ACTION } from "../src/loop/pr-gate-coordination.mjs";
 
 const NOW = Date.parse("2026-12-23T12:00:00.000Z");
@@ -209,6 +209,19 @@ test("a gate state of an older head gives no decision, no ready_to_merge and no 
   const [unit] = result.units;
   assert.deepEqual([unit.stateOfOldHead, unit.decision, unit.state, unit.step, unit.lifecycleState, unit.stateText], [true, null, "running", "final_review", "life", "Work runs"]);
   assert.deepEqual(result.operatorActions, []);
+});
+
+test("a present-head decision stays after 24 hours without local activity", async () => {
+  const day = 25 * 60;
+  const result = await board({ prs: [openPr(1)], claims: { 1: claim(day) }, workOrders: { 1: order(day) }, gates: { 1: gate(1, "resolve_adr_tripwire", 2) } });
+  assert.deepEqual([result.units[0].where, result.units[0].state], ["elsewhere", "decision"]);
+  assert.deepEqual(result.operatorActions, [{ pr: 1, action: "ADR tripwire decision", detail: "why", source: "gate-coordination" }]);
+});
+
+test("emittedAt accepts a time in the date range only", () => {
+  assert.equal(emittedAt("c1798842596925-616d18f8"), 1798842596925);
+  assert.equal(emittedAt("c8640000000000000-aaaaaaaa"), 8640000000000000);
+  for (const identity of ["c8640000000000001-aaaaaaaa", "c99999999999999999-aaaaaaaa", null]) assert.equal(emittedAt(identity), null, String(identity));
 });
 
 test("keeps the operator actions of the present head and of a stale claim", async () => {

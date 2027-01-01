@@ -162,6 +162,40 @@ test("a failed repo auto-detection names --repo", async () => {
   });
 });
 
+test("with two slug directories that differ in case, the newest work order and hand-back win", async () => {
+  await withTempDir(async (dir) => {
+    const now = Date.now();
+    const old = now - 25 * 3_600_000;
+    const write = async (slug, n, ms, question) => {
+      const base = path.join(dir, "tmp", "coordinator-work-orders", slug, String(n));
+      const executionIdentity = `c${ms}-aaaaaaaa`;
+      await put(path.join(base, "current.json"), { workOrderRef: "r", executionIdentity });
+      await put(path.join(base, "board-handback.json"), { executionIdentity, at: new Date(ms).toISOString(), pr: null, openQuestions: [{ question, scope: "denial" }] });
+    };
+    // The newer records are written last, so a case-insensitive file system keeps them too.
+    await write("o-r", 3, old, "Old 3?");
+    await write("O-r", 4, old, "Old 4?");
+    await write("O-r", 3, now, "New 3?");
+    await write("o-r", 4, now, "New 4?");
+    const out = await board(dir);
+    const at = new Date(now).toISOString();
+    assert.deepEqual(out.units.map((u) => [u.issue, u.decision?.text, u.lastEventAt]), [[3, "New 3?", at], [4, "New 4?", at]]);
+  });
+});
+
+test("an execution identity outside the date range keeps every change, with no decision", async () => {
+  await withTempDir(async (dir) => {
+    const now = Date.now();
+    const damaged = "c99999999999999999-aaaaaaaa";
+    await put(path.join(orderDir(dir, 3), "current.json"), { workOrderRef: "r", executionIdentity: damaged });
+    await put(path.join(orderDir(dir, 4), "current.json"), { workOrderRef: "r", executionIdentity: `c${now}-aaaaaaaa` });
+    await put(path.join(orderDir(dir, 4), "board-handback.json"), { executionIdentity: damaged, at: new Date(now).toISOString(), pr: null, openQuestions: [{ question: "Which?", scope: "denial" }] });
+    const out = await board(dir);
+    // Issue 3 has only its file time, which is no event.
+    assert.deepEqual(out.units.map((u) => [u.issue, u.decision, u.lastEventAt]), [[3, null, null], [4, null, new Date(now).toISOString()]]);
+  });
+});
+
 for (const args of [["--nope"],["extra"], ["--repo"], ["--repo", "../x"]]) {
   test(`${args.join(" ")} prints a JSON error on stderr and exits 2`, async () => {
     const result = await runNode(scriptPath, args);

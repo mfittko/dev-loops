@@ -47,8 +47,8 @@ const time = (value) => {
 const newest = (values) => values.reduce((max, ms) => (ms != null && (max === null || ms > max) ? ms : max), null);
 /** The emission time of a work order execution identity `c<ms>-<hex>`, or null. */
 export const emittedAt = (identity) => {
-  const match = /^c(\d+)-/.exec(identity ?? "");
-  return match ? Number(match[1]) : null;
+  const ms = Number(/^c(\d+)-/.exec(identity ?? "")?.[1] ?? NaN);
+  return ms <= 8_640_000_000_000_000 ? ms : null; // above the Date range, toISOString() throws
 };
 const iso = (ms) => (ms === null ? null : new Date(ms).toISOString());
 
@@ -182,7 +182,7 @@ export async function buildLoopBoard({ now = Date.now(), repo, humanMergeOnly, r
     const gate = prNumber === null ? null : await readGateState(prNumber);
     const present = gate !== null && gate.headSha === headSha ? gate : null;
     // A gate decision counts only when it was read after the latest work order.
-    const decides = here && present && time(present.readAt) > (records.workAt ?? 0) ? present : null;
+    const decides = present && time(present.readAt) > (records.workAt ?? 0) ? present : null;
     const change = prNumber === null ? `issue-${number}` : `pr-${number}`;
 
     let decision = null;
