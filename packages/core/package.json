@@ -99,6 +99,7 @@
     "./loop/review-dispatch-plan": "./src/loop/review-dispatch-plan.mts",
     "./loop/review-operation": "./src/loop/review-operation.mts",
     "./loop/review-round-cap": "./src/loop/review-round-cap.mts",
+    "./loop/sha256": "./src/loop/sha256.mts",
     "./loop/reviewer-loop-state": "./src/loop/reviewer-loop-state.mts",
     "./loop/harness-detect": "./src/loop/harness-detect.mjs",
     "./loop/run-context": "./src/loop/run-context.mjs",

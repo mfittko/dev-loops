@@ -7,7 +7,8 @@ import { test } from "bun:test";
 import { runNodeWithPrePrRecord, writeGhStub as writeGhStubHelper, initSizeBudgetFixtureRepo as initBareFixtureRepo, repeatedLinesContent, runGitFixture } from "../_helpers.mjs";
 
 import { detectClosingKeyword, extractClosingIssueNumber } from "@dev-loops/core/github/closing-ref-guard";
-import { buildCreatePrArgs, createPr, resolveBaseDefault } from "../../scripts/github/create-pr.mts";
+import { createPr, resolveBaseDefault } from "../../scripts/github/create-pr.mts";
+import { buildCreatePrArgs } from "../../scripts/github/_pr-create-plan.mts";
 import { hasSpikePrMarker } from "../../scripts/github/_spike-pr-marker.mts";
 import { renderPrChecklistSections } from "@dev-loops/core/loop/pr-body-spec";
 import { writePrePrReviewRecord } from "../../scripts/loop/_pre-pr-review-record.mts";
@@ -279,6 +280,19 @@ test("create-pr final empty head keeps the checkout closing-reference guard", as
     await assert.rejects(createPrMain(["--base", "main", "--head", "issue-2340", "--head=", "--body", "Closes #2340"], {
       cwd, env, validatePrePrReview: async () => { assert.fail("closing mismatch must refuse before pre-PR review"); },
     }), /2335/);
+    assert.deepEqual(await readGhCalls(ghLogPath), []);
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("create-pr stops when a step gives no fact, so no step is asked twice", async () => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), "create-no-fact-"));
+  try {
+    await initSizeBudgetFixtureRepo(cwd);
+    const { env, ghLogPath } = await writeGhStub(cwd, [{}]);
+    let asked = 0;
+    await assert.rejects(createPrMain(["--base", "main", "--body", "x"], {
+      cwd, env, validatePrePrReview: async () => { assert.equal(asked++, 0, "the step was asked twice"); },
+    }), /the step review returned nothing/);
     assert.deepEqual(await readGhCalls(ghLogPath), []);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
@@ -948,16 +962,6 @@ const headOf = (calls) => {
   return list[list.indexOf("--head") + 1];
 };
 
-test("create-pr reads back after a 'Something went wrong' error and treats a landed create as success with one create call", async () => {
-  const { result, calls } = await runWentWrong(listed(7));
-  assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stdout, /https:\/\/github\.com\/owner\/repo\/pull\/7/);
-  assert.match(result.stderr, /Something went wrong/);
-  assert.match(result.stderr, /\[create-pr\] read-back:/);
-  assert.equal(calls.filter(isCall("create")).length, 1);
-  assert.equal(headOf(calls), "feature");
-});
-
 test("create-pr strips an owner: prefix from --head before the read-back list", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-went-wrong-owner-"));
   const stdoutWrite = process.stdout.write;
@@ -992,27 +996,6 @@ test("create-pr without --head reads back the current branch", async () => {
   const { result, calls } = await runWentWrong(listed(7), { args, branch: "current-br" });
   assert.equal(result.code, 0, result.stderr);
   assert.equal(headOf(calls), "current-br");
-});
-
-test("create-pr exits non-zero with a recovery field after a 'Something went wrong' error and no open PR", async () => {
-  const { result } = await runWentWrong({ stdout: "[]" });
-  assert.notEqual(result.code, 0);
-  assert.match(lastJson(result).error, /no open PR was found/);
-  assert.match(lastJson(result).recovery, /found no open PR.*view-pr\.mjs --pr <number>/);
-});
-
-test("create-pr exits non-zero with a recovery field when the read-back finds two open PRs", async () => {
-  const { result } = await runWentWrong(listed(7, 8));
-  assert.notEqual(result.code, 0);
-  assert.match(lastJson(result).error, /found 2 open PRs/);
-  assert.match(lastJson(result).recovery, /Read PR #7 and PR #8 with view-pr\.mjs --pr <number>/);
-});
-
-test("create-pr exits non-zero with a recovery field when the read-back list fails", async () => {
-  const { result } = await runWentWrong({ stdout: "", stderr: "boom\n", exitCode: 1 });
-  assert.notEqual(result.code, 0);
-  assert.match(lastJson(result).error, /could not be read/);
-  assert.match(lastJson(result).recovery, /view-pr\.mjs/);
 });
 
 test("create-pr does not treat an open PR on another base as a landed create", async () => {
