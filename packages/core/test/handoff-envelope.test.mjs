@@ -6,21 +6,22 @@ import {
   validateHandoffEnvelope,
   ACCEPTANCE_TEMPLATES,
   ENVELOPE_HANDOFF_VERSION,
-  STRATEGY_DEFAULT_STOP_RULES,
   acceptanceKey,
   deriveCwd,
   normalizeGateState,
   lookupAcceptanceTemplate,
   buildWorktreeSlug,
   flattenSlugSegment,
-  resolveWorktreePath,
   UNIT_BOUNDARY,
 } from "../src/loop/handoff-envelope.mts";
+import { resolveWorktreePath } from "../src/loop/worktree-path.mts";
+import { buildCoordinatorWorkOrder } from "../src/loop/coordinator-work-order.mts";
 
 import {
   DEV_LOOP_TARGET_KIND,
   INTERNAL_DEV_LOOP_STRATEGY,
   DEV_LOOP_EXECUTION_MODE,
+  DEV_LOOP_STRATEGY_TRAITS,
 } from "../src/loop/public-dev-loop-routing-contract.mts";
 import { resolveAuthoritativeStartupResumeBundle } from "../src/loop/public-dev-loop-routing.mts";
 
@@ -490,6 +491,34 @@ test("validate: serialized terminal routing fields require the reconciliation ro
   }
 });
 
+test("validate: the nextAction code decides, not the wording; an unknown code is refused with a new startup as recovery", () => {
+  // No linkage resolution, so the router reconciles.
+  const bundle = resolveAuthoritativeStartupResumeBundle({
+    currentState: { target: { kind: "issue", issue: 93 }, ownership: "copilot", nextActor: "user", status: "active", authorization: "needs_confirmation" },
+    artifactState: "not_applicable",
+    loopState: "active",
+  });
+  const envelope = buildDevLoopHandoffEnvelope(bundle, defaultSettings, {}, defaultOptions);
+  assert.equal(envelope.nextActionCode, "reconcile");
+  const reworded = { ...envelope, nextAction: "Fix the state first." };
+  assert.equal(validateHandoffEnvelope(reworded).ok, true);
+
+  const unknown = validateHandoffEnvelope({ ...envelope, nextActionCode: "resume" });
+  assert.deepEqual(unknown.errors.map((e) => e.field), ["nextActionCode"]);
+  assert.match(unknown.errors[0].reason, /run `loop startup` again/);
+  assert.throws(() => buildCoordinatorWorkOrder({ envelope: { ...envelope, nextActionCode: "resume" } }),
+    (error) => /run `loop startup` again/.test(error.recovery));
+  // A known startup stop names its own clearing step.
+  assert.throws(() => buildCoordinatorWorkOrder({ envelope: { ...envelope, nextActionCode: "startup_refused", nextAction: "Remove the symlink." } }),
+    (error) => error.recovery === "Remove the symlink.");
+
+  // An envelope of an earlier build has no code: its wording is checked as before.
+  const earlier = { ...envelope };
+  delete earlier.nextActionCode;
+  assert.equal(validateHandoffEnvelope(earlier).ok, true);
+  assert.equal(validateHandoffEnvelope({ ...earlier, nextAction: reworded.nextAction }).ok, false);
+});
+
 test("fail-closed: missing executionMode throws", () => {
   assert.throws(() => {
     buildDevLoopHandoffEnvelope(
@@ -604,7 +633,7 @@ test("stop-rules: strategy defaults when settings has no autonomy", () => {
     defaultOptions
   );
 
-  assert.deepEqual(env.stopRules, STRATEGY_DEFAULT_STOP_RULES[INTERNAL_DEV_LOOP_STRATEGY.COPILOT_PR_FOLLOWUP]);
+  assert.deepEqual(env.stopRules, DEV_LOOP_STRATEGY_TRAITS[INTERNAL_DEV_LOOP_STRATEGY.COPILOT_PR_FOLLOWUP].stopRules);
 });
 
 test("stop-rules: local_implementation defaults to empty array", () => {
@@ -1730,7 +1759,7 @@ test("validate: accepts valid envelope from all strategies", () => {
 // ===========================================================================
 
 test("invariant: every strategy with default stop rules has an acceptance template", () => {
-  const strategies = Object.keys(STRATEGY_DEFAULT_STOP_RULES);
+  const strategies = Object.keys(DEV_LOOP_STRATEGY_TRAITS);
   for (const s of strategies) {
     const key = acceptanceKey(s, "default");
     assert.ok(
@@ -1741,7 +1770,7 @@ test("invariant: every strategy with default stop rules has an acceptance templa
 });
 
 test("invariant: review is read-only and cannot produce lifecycle gate evidence", () => {
-  const stopRules = STRATEGY_DEFAULT_STOP_RULES[INTERNAL_DEV_LOOP_STRATEGY.REVIEW];
+  const { stopRules } = DEV_LOOP_STRATEGY_TRAITS[INTERNAL_DEV_LOOP_STRATEGY.REVIEW];
   assert.deepEqual(stopRules, ["read-only", "one-review-round", "no-lifecycle-gate-evidence"]);
 
   const template = ACCEPTANCE_TEMPLATES.get(
@@ -1753,7 +1782,7 @@ test("invariant: review is read-only and cannot produce lifecycle gate evidence"
 });
 
 test("invariant: ui_review locks its review-boundary stopRules and acceptance criteria ids", () => {
-  const stopRules = STRATEGY_DEFAULT_STOP_RULES[INTERNAL_DEV_LOOP_STRATEGY.UI_REVIEW];
+  const { stopRules } = DEV_LOOP_STRATEGY_TRAITS[INTERNAL_DEV_LOOP_STRATEGY.UI_REVIEW];
   for (const boundary of [
     "no-product-code-writes",
     "worktree-only",

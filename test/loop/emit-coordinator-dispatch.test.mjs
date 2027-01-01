@@ -13,7 +13,7 @@ import { buildCoordinatorDispatchPayload } from "../../scripts/loop/emit-coordin
 import { renderCoordinatorWorkOrder } from "../../scripts/github/_coordinator-work-order.mts";
 import { workOrderDigest } from "../../packages/core/src/loop/work-order-digest.mjs";
 import { resolveAuthoritativeStartupResumeBundle } from "../../packages/core/src/loop/public-dev-loop-routing.mts";
-import { resolveWorktreePath } from "../../packages/core/src/loop/handoff-envelope.mts";
+import { resolveWorktreePath } from "../../packages/core/src/loop/worktree-path.mts";
 
 const script = path.resolve("scripts/loop/emit-coordinator-work-order.mts");
 const resolverOutput = { ok: true, bundle: {

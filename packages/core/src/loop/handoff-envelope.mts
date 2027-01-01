@@ -18,11 +18,13 @@ import {
   DEV_LOOP_TARGET_KIND,
   DEV_LOOP_EXECUTION_MODE,
   DEV_LOOP_ISSUE_LINKAGE_RESOLUTION,
+  DEV_LOOP_STRATEGY_TRAITS,
   INTERNAL_DEV_LOOP_STRATEGY,
+  RECONCILE_NEXT_ACTION_CODE,
 } from "./public-dev-loop-routing-contract.mts";
 import { normalizeRepoSlug } from "../github/repo-slug.mts";
 import { COPILOT_REVIEW_WAIT_TIMEOUT_MS } from "./policy-constants.mts";
-import { posix as posixPath, win32 as win32Path } from "node:path";
+import { canonicalRepoRoot, joinUnderRoot, resolveWorktreePath, WORKTREE_NAMESPACE } from "./worktree-path.mts";
 import { deepFreeze, trimmedOrNull } from "./normalize.mts";
 import { ASYNC_START_MODE, resolveEffectiveAsyncStartMode } from "./async-start-contract.mts";
 import { ASYNC_START_MODE_DEFAULT, MAX_COPILOT_ROUNDS_DEFAULT, resolveGateConfig, resolveHumanMergeOnly } from "../config/config.mts";
@@ -74,30 +76,6 @@ const WATCH_NEEDS_ATTENTION_MS = COPILOT_REVIEW_WAIT_TIMEOUT_MS; // matches exte
 const WATCH_ACTIVE_NOTICE_MS = COPILOT_REVIEW_WAIT_TIMEOUT_MS; // matches external healthy wait budget (policy-constants)
 const DEFAULT_NEEDS_ATTENTION_MS = 300_000; // 5 minutes
 const DEFAULT_ACTIVE_NOTICE_MS = 300_000;
-
-/** Maps normalized strategy name to its default stop rules */
-const STRATEGY_DEFAULT_STOP_RULES = Object.freeze({
-  [INTERNAL_DEV_LOOP_STRATEGY.COPILOT_PR_FOLLOWUP]: ["draft-pr", "merge"],
-  [INTERNAL_DEV_LOOP_STRATEGY.ISSUE_INTAKE]: ["merge"],
-  [INTERNAL_DEV_LOOP_STRATEGY.EXTERNAL_PR_FOLLOWUP]: ["merge"],
-  [INTERNAL_DEV_LOOP_STRATEGY.REVIEWER_FIXER]: ["merge"],
-  [INTERNAL_DEV_LOOP_STRATEGY.WAIT_WATCH]: ["merge"],
-  [INTERNAL_DEV_LOOP_STRATEGY.FINAL_APPROVAL]: ["merge"],
-  [INTERNAL_DEV_LOOP_STRATEGY.LOCAL_IMPLEMENTATION]: [],
-  [INTERNAL_DEV_LOOP_STRATEGY.UI_REVIEW]: [
-    "no-product-code-writes",
-    "worktree-only",
-    "outward-review-pending",
-    "ack-destructive-migrations",
-    "merge",
-  ],
-  [INTERNAL_DEV_LOOP_STRATEGY.UX_REFINE]: ["read-only"],
-  [INTERNAL_DEV_LOOP_STRATEGY.REVIEW]: [
-    "read-only",
-    "one-review-round",
-    "no-lifecycle-gate-evidence",
-  ],
-});
 
 const RECONCILIATION_ACCEPTANCE_TEMPLATE = deepFreeze({
   criteria: [
@@ -365,7 +343,7 @@ function deriveStopRules(settings: Json | null | undefined, strategy: string | n
   // `!`: the truthiness check proved `settings`. An unknown strategy reads undefined and takes [].
   const base: string[] = (settings?.autonomy?.stopAt && Array.isArray(settings.autonomy.stopAt))
     ? [...settings!.autonomy.stopAt]
-    : [...(STRATEGY_DEFAULT_STOP_RULES[strategy as keyof typeof STRATEGY_DEFAULT_STOP_RULES] ?? [])];
+    : [...(DEV_LOOP_STRATEGY_TRAITS[strategy ?? ""]?.stopRules ?? [])];
   // Fail closed: humanMergeOnly forces "merge" into the dispatched agent's
   // stopRules regardless of configured stopAt, mirroring the authoritative
   // resolveAutonomyStopAt(config) invariant. Without this, a custom
@@ -494,53 +472,6 @@ function lookupAcceptanceTemplate(strategy: string | null, gate: string) {
 // ---------------------------------------------------------------------------
 
 /**
- * The one canonical spelling of a repo root: separators unified to `/` and
- * redundant segments folded away (a trailing `/`, a trailing `/.`, a doubled
- * separator inside the path) EXCEPT where the fold would destroy the root's own
- * shape — a network share's significant leading `//` and a drive-rooted prefix
- * survive, because the path they name cannot be re-derived from a root-relative
- * one. One logical repo state must yield one `cwd` byte sequence, because a
- * consumer exact-matches this path against the real worktree (issue 2532).
- */
-const WINDOWS_ROOT = /^(?:[A-Za-z]:[\\/]|\\\\)/u;
-
-function canonicalRepoRoot(root: string) {
-  // Decide the root's SHAPE from the raw input BEFORE touching separators: `\` is a legal
-  // POSIX filename character, so unifying it on a POSIX root names a DIFFERENT directory.
-  const windowsShaped = WINDOWS_ROOT.test(root) || root.startsWith("//");
-  const unified = windowsShaped ? root.replace(/\\/g, "/") : root;
-  // Pick the normalizer from that shape. A drive-rooted or UNC root keeps Windows semantics:
-  // `posix.normalize` folds a network share's significant leading `//` into a root-relative
-  // POSIX path, and the suffix logic below cannot repair it afterwards. Every other root
-  // normalizes as POSIX.
-  const normalized = windowsShaped
-    ? win32Path.normalize(unified).replace(/\\/g, "/")
-    : posixPath.normalize(unified);
-  // Both normalizers PRESERVE a trailing separator, which would defeat the suffix
-  // comparison below, so strip it here while keeping the root separator itself.
-  const stripped = normalized.replace(/\/+$/u, "");
-  if (stripped.length === 0) return normalized;
-  // A bare drive (`C:`) is drive-RELATIVE: it names the current directory on that drive,
-  // not the drive root. Keep the separator that makes it absolute, or the join below emits
-  // a path no consumer can exact-match against the real worktree.
-  return /^[A-Za-z]:$/u.test(stripped) ? `${stripped}/` : stripped;
-}
-
-/**
- * Join segments under an already-canonical root through the path library for the root's
- * SHAPE, never string interpolation. A root that IS a separator (`/`) cannot double it, a
- * drive root (`C:/`) cannot degrade to the drive-relative `C:`, and a network share's
- * significant leading `//` survives. The unified `/` spelling this module emits is restored
- * afterwards, because `win32.join` reintroduces backslashes (issue 2532) — but ONLY for a
- * Windows-shaped root, since a POSIX root's literal `\` is part of the directory name.
- */
-function joinUnderRoot(root: string, ...segments: string[]) {
-  const windowsShaped = WINDOWS_ROOT.test(root) || root.startsWith("//");
-  const joined = (windowsShaped ? win32Path : posixPath).join(root, ...segments);
-  return windowsShaped ? joined.replace(/\\/g, "/") : joined;
-}
-
-/**
  * The canonical root when `root` IS already the loop-owned worktree for `relative`
  * (`<kind>-<number>` under the namespace, or the non-namespaced `<slug>` layout), else null.
  * A startup run from inside the target's own worktree reports that worktree as its repo root,
@@ -608,41 +539,6 @@ function deriveCwd(bundle: Json | null | undefined, options: { worktreeCwd?: str
   return null;
 }
 
-/** Repo-relative root for loop-owned worktrees. The `dev-loops/` namespace */
-/** marks them so cleanup can only ever remove its own. */
-export const WORKTREE_NAMESPACE = "tmp/worktrees/dev-loops";
-
-/**
- * Resolve the canonical, namespaced worktree path for an issue/PR or a slug.
- * Sole source of truth shared by create, provision, and cleanup. No branch
- * suffix, so the path is recomputable from the issue/PR number or slug alone.
- *
- * @param {{ repoRoot: string, kind?: "issue"|"pr", number?: number, slug?: string }} args
- * @returns {string} Absolute path `<repoRoot>/tmp/worktrees/dev-loops/<slug or kind-number>`
- */
-export function resolveWorktreePath({ repoRoot, kind, number, slug }: { repoRoot?: string | null; kind?: string; number?: number; slug?: string } = {}) {
-  const root = trimmedOrNull(repoRoot);
-  if (!root) throw new Error("resolveWorktreePath: repoRoot is required and must be a non-empty string");
-  if (slug !== undefined) {
-    // No "/" and no leading ".", so a slug cannot leave the namespace.
-    if (typeof slug !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(slug)) {
-      const error: Error & { recovery?: string } = new Error(`resolveWorktreePath: invalid slug "${slug}"`);
-      error.recovery = "Rerun with a slug that matches ^[A-Za-z0-9][A-Za-z0-9._-]*$";
-      throw error;
-    }
-    return joinUnderRoot(canonicalRepoRoot(root), WORKTREE_NAMESPACE, slug);
-  }
-  const k = typeof kind === "string" ? kind.trim().toLowerCase() : "";
-  if (k !== DEV_LOOP_TARGET_KIND.ISSUE && k !== DEV_LOOP_TARGET_KIND.PR) {
-    throw new Error(`resolveWorktreePath: kind must be "issue" or "pr", got "${kind}"`);
-  }
-  // `!`: Number.isInteger rejects an absent number first.
-  if (!Number.isInteger(number) || number! < 1) {
-    throw new Error(`resolveWorktreePath: number must be a positive integer, got ${number}`);
-  }
-  return joinUnderRoot(canonicalRepoRoot(root), WORKTREE_NAMESPACE, `${k}-${number}`);
-}
-
 function flattenSlugSegment(s: unknown) {
   if (typeof s !== "string") return "";
   return s.replace(/[/\\]/g, "-").replace(/[^a-zA-Z0-9._-]/g, "");
@@ -691,9 +587,9 @@ export const UNIT_BOUNDARY = Object.freeze({
 // Routes that own no phase to report from: `review`, `ui_review` and `ux_refine` run one
 // read-only round and produce no lifecycle gate evidence, and `wait_watch`
 // produces no unit at all. This is an explicit, named list — the same
-// read/observe strategies the routing contract's ownership map exempts
-// (`STRATEGY_OWNERSHIP_GATE` in `scripts/loop/resolve-dev-loop-startup.mjs`) — not a
-// derivation from that map, so adding a read-only route means adding it here too.
+// read/observe strategies that `ownershipGate: false` marks in
+// `DEV_LOOP_STRATEGY_TRAITS` — not a derivation from that column, so adding a
+// read-only route means adding it here too.
 // A boundary for one of these routes would contradict its own stop rules.
 // Exported so the contract test can assert this list stays in step with that classification
 // (issue 2532): the hand-maintenance ADR 0181 accepts is only safe while drift is detectable.
@@ -901,9 +797,9 @@ export function buildDevLoopHandoffEnvelope(resolverOutput: Json | null | undefi
     ? ["reconcile", ...(resolveHumanMergeOnly(settings) ? ["merge"] : [])]
     : deriveStopRules(settings, strategy);
   const gateConfig = deriveGateConfig(settings, subGate);
-  // ux_refine is read-only and runs in no worktree, so it names no implementation cwd.
-  const isUxRefine = strategy === INTERNAL_DEV_LOOP_STRATEGY.UX_REFINE;
-  const derivedCwd = isUxRefine ? null : deriveCwd(bundle, { repoRoot: options.repoRoot, worktreeCwd: options.worktreeCwd });
+  // A strategy without a worktree (read-only) names no implementation cwd.
+  const noWorktree = DEV_LOOP_STRATEGY_TRAITS[strategy ?? ""]?.worktree === "none";
+  const derivedCwd = noWorktree ? null : deriveCwd(bundle, { repoRoot: options.repoRoot, worktreeCwd: options.worktreeCwd });
   const template = isReconciliation
     ? RECONCILIATION_ACCEPTANCE_TEMPLATE
     : lookupAcceptanceTemplate(strategy, subGate);
@@ -947,6 +843,8 @@ export function buildDevLoopHandoffEnvelope(resolverOutput: Json | null | undefi
     ...(isReconciliation ? { routeKind, selectedStrategy: null } : {}),
 
     nextAction,
+    // Copied, never derived: a resolver output without a code keeps the wording check.
+    ...(isReconciliation && bundle.nextActionCode !== undefined ? { nextActionCode: bundle.nextActionCode } : {}),
     requiredReads,
 
     stopRules,
@@ -956,7 +854,7 @@ export function buildDevLoopHandoffEnvelope(resolverOutput: Json | null | undefi
     requireDraftFirst: settings?.workflow?.requireDraftFirst ?? false,
 
     cwd: derivedCwd,
-    worktreeRequired: !isReconciliation && !isUxRefine,
+    worktreeRequired: !isReconciliation && !noWorktree,
 
     acceptance: {
       criteria: acceptanceCriteria,
@@ -1142,6 +1040,16 @@ export function validateHandoffEnvelope(envelope: Json | null | undefined) {
     });
   }
 
+  // ----- nextActionCode (optional; an envelope of an earlier build has none) -----
+  const hasNextActionCode = Object.hasOwn(envelope, "nextActionCode");
+  if (hasNextActionCode && envelope.nextActionCode !== RECONCILE_NEXT_ACTION_CODE) {
+    errors.push({
+      field: "nextActionCode",
+      reason: "only the reconcile code is accepted; run `loop startup` again and build a new envelope from its output",
+      got: envelope.nextActionCode,
+    });
+  }
+
   // ----- terminal reconciliation tuple -----
   // routeKind/selectedStrategy are omitted for ordinary routed envelopes to
   // preserve the v1 shape. If either is present, both must identify the one
@@ -1155,13 +1063,14 @@ export function validateHandoffEnvelope(envelope: Json | null | undefined) {
       && (envelope.stopRules.length === 1
         || (envelope.stopRules.length === 2 && envelope.stopRules[1] === "merge"));
     // Routing invariants only: acceptance prose remains the resolver's
-    // business, while nextAction must begin with one of the known fail-closed
-    // directives rather than arbitrary non-empty text.
+    // business. The nextAction code decides; an envelope without one must begin
+    // with one of the fail-closed directives that earlier builds wrote.
     const reconciliationCriterion = envelope.acceptance?.criteria;
     const reconciliationAcceptanceIsCanonical = Array.isArray(reconciliationCriterion)
       && reconciliationCriterion.some((criterion) => criterion?.id === "reconcile" && criterion?.severity === "required");
     const normalizedNextAction = typeof envelope.nextAction === "string" ? envelope.nextAction.trim() : "";
-    const reconciliationNextActionIsActionable = [
+    // An unknown code has its own error above.
+    const reconciliationNextActionIsActionable = hasNextActionCode || [
       "Reconcile ",
       "Stop and reconcile ",
       "Complete or explicitly skip ",
@@ -1426,7 +1335,6 @@ export function validateHandoffEnvelope(envelope: Json | null | undefined) {
 export {
   ACCEPTANCE_TEMPLATES,
   ENVELOPE_HANDOFF_VERSION,
-  STRATEGY_DEFAULT_STOP_RULES,
   acceptanceKey,
   deriveTarget,
   deriveStopRules,
