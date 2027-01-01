@@ -48,6 +48,7 @@ if (args[0] === "pr" && args[1] === "create") {
 } else if (args[0] === "api" && args[1].endsWith("/requested_reviewers")) {
   log(["review request"]);
   if (s.review === "fail") fail("no review");
+  if (s.review === "lost") fail("GraphQL: Something went wrong while executing your query");
   out({});
 } else if (args[0] === "issue" && args[1] === "view") {
   const fields = args[args.indexOf("--json") + 1];

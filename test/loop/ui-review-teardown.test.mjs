@@ -449,7 +449,7 @@ test("a throwing deleteGist seam still yields a fully-emitted ledger (DELETE_FAI
   assert.equal(res.ok, false);
 });
 
-test("runCli: prunes the report-result gist via gh gist delete (confirmed), no live API", async () => {
+test("runCli: prunes the report-result gist (confirmed), no live API", async () => {
   const dir = tempDir("teardown-gist-");
   const provisionPath = join(dir, "provision.json");
   const reportPath = join(dir, "report.json");
@@ -464,7 +464,7 @@ test("runCli: prunes the report-result gist via gh gist delete (confirmed), no l
   const argv = ["--repo-root", "/r", "--provision-result", provisionPath, "--report-result", reportPath, "--confirm", "--no-stop-app", "--silent"];
   await runCli(argv, { stdout: sink, stderr: sink, run });
 
-  // The gist id from the report result is deleted via gh gist delete (mock, no live API).
+  // The gist id from the report result is deleted; the bridge shows the client call as `gh gist delete`.
   assert.deepEqual(ghCalls[0], ["gh", "gist", "delete", "abc123def456"]);
 });
 

@@ -35,11 +35,11 @@ Error output (stderr, JSON):
   ${JQ_OUTPUT_ERROR_ENVELOPE}
   A refusal also carries a "reason": pr_not_found, not_closed, closed_by_other, head_branch_missing,
   pr_merged, pr_already_closed, comment_file_unreadable, comment_file_empty, comment_refused or
-  branch_delete_failed. A gh failure carries no reason.
+  branch_delete_failed. A GitHub failure carries no reason.
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
-  1  Argument error, refusal or gh failure
+  1  Argument error, refusal or GitHub failure
   2  Wrong --jq or --fields selector`.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);
 

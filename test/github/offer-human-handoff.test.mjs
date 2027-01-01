@@ -73,15 +73,20 @@ test("applyHandoff: surfaces a failed write and names the landed assignees", asy
   );
 });
 
-test("applyHandoff: a team of another organization is refused before the assignee write", async () => {
+test("applyHandoff: a reviewer that cannot be requested is refused before the assignee write", async () => {
   const calls = [];
-  await assert.rejects(
-    applyHandoff(
-      { repo: "o/n", pr: 9, assign: ["alice"], requestReview: ["other/team"] },
-      { run: useGhBridge(async (cmd, args) => { calls.push(args); return { code: 0, stdout: "", stderr: "" }; }) },
-    ),
-    /reviewer 'other\/team' cannot be requested/,
-  );
+  for (const [name, error] of [
+    ["other/team", /reviewer 'other\/team' cannot be requested/],
+    ...["copilot", "@copilot", "Copilot"].map((form) => [form, /cannot be requested here; run request-copilot-review\.mjs --repo o\/n --pr 9/]),
+  ]) {
+    await assert.rejects(
+      applyHandoff(
+        { repo: "o/n", pr: 9, assign: ["alice"], requestReview: [name] },
+        { run: useGhBridge(async (cmd, args) => { calls.push(args); return { code: 0, stdout: "", stderr: "" }; }) },
+      ),
+      error,
+    );
+  }
   assert.deepEqual(calls, []);
 });
 

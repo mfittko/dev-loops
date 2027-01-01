@@ -75,7 +75,7 @@ drive your app.
    self-contained HTML artifact.
 5. **Teardown** — stops the booted app and, only with explicit confirmation,
    drops the drive-tagged dev-DB rows (see `uiReview.run.rowTeardown`), removes
-   the worktree, and prunes the Stage-4 hosting gist (`gh gist delete`, when a
+   the worktree, and prunes the Stage-4 hosting gist (through the GitHub API, when a
    gist id is recorded in the report result). Row-drop deletes exactly the rows
    the drive's manifest tags with that run's drive-session id. An absent
    manifest, an untagged one, or a missing `rowTeardown` recipe **fails closed**
@@ -319,9 +319,9 @@ are 0 findings; no external resources).
   review body links the hosted result. The module never calls an Artifacts tool
   itself, and the core report flow does not depend on this path.
 - On **any other harness** the portable **GitHub-native default** publishes the
-  self-contained HTML as a **secret GitHub Gist** (`gh gist create`). The review
+  self-contained HTML as a **secret GitHub Gist** (created through the GitHub API). The review
   body links the gist and points at its **raw** file, because a gist renders HTML
-  as source. **Stage 5 teardown prunes the gist** (`gh gist delete`) when the run
+  as source. **Stage 5 teardown deletes the gist** through the GitHub API when the run
   records the gist id in the report result and teardown is confirmed. If gist
   creation does not yield a URL, the stage **fails closed with a stated reason**:
   the review body states the artifact is unhosted and why, and never links a

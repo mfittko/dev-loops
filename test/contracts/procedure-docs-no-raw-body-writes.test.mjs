@@ -94,14 +94,11 @@ export function rawWriteHits(markdown) {
 // prescribes nothing. Keyed on the file plus the prose tail right before the span and the span
 // itself (`ctx` is a suffix of `${before}${span}`), so an entry pins one site, not a line number.
 const ALLOWLIST = [
-  { file: "skills/docs/merge-preconditions.md", ctx: "which runs gh pr edit --add-assignee" },
   { file: "skills/docs/retrospective-checkpoint-contract.md", ctx: "issue #1939), gh issue create" },
   { file: "skills/docs/retrospective-checkpoint-contract.md", ctx: "create-issue.mjs`), gh issue edit" },
-  { file: "skills/docs/copilot-loop-operations.md", ctx: "The wrapper preserves gh pr create" },
   // Prohibitions phrased outside the narrow "never/MUST NOT [use|call] [raw]" form.
   { file: "skills/local-implementation/SKILL.md", ctx: "MUST NOT open them via raw gh pr create" },
   { file: "skills/docs/merge-preconditions.md", ctx: "prefer it over a raw gh pr edit --remove-reviewer" },
-  { file: "skills/docs/decision-record-contract.md", ctx: "JSON line after the gh pr create" },
   { file: "commands/loop-enqueue.command.md", ctx: "do not call raw gh issue create" },
 ];
 

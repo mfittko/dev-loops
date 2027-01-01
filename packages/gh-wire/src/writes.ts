@@ -358,9 +358,9 @@ export async function resolvePullRequestNames(client: GitHubClient, target: Repo
     const names: string[] = [];
     for (const name of reviewers) {
       if (/^@?copilot$/iu.test(name)) { names.push("copilot-pull-request-reviewer[bot]"); continue; }
-      const [org, slug] = name.split("/");
-      const unsafe = [org!, slug].some((part) => part !== undefined && changesPath(part));
-      const found = !unsafe && (slug === undefined
+      const [org, slug, ...rest] = name.split("/");
+      const unsafe = rest.length > 0 || [org!, slug].some((part) => part !== undefined && changesPath(part));
+      const found = !unsafe &&(slug === undefined
         ? await exists(client, "GET /repos/{owner}/{repo}/collaborators/{username}", { owner, repo, username: name })
         : org!.toLowerCase() === owner.toLowerCase() && await exists(client, "GET /orgs/{org}/teams/{team_slug}", { org, team_slug: slug }));
       if (!found) return rejected("not requestable", `reviewer '${name}' cannot be requested`);
@@ -470,7 +470,7 @@ const NOT_REQUESTABLE = /not a collaborator|not requestable|copilot review|revie
 export async function requestReviewers(client: GitHubClient, { owner, repo, number, reviewers }: Reviewers): Promise<WriteOutcome<object>> {
   const teams = reviewers.filter((name) => name.includes("/")).map((name) => name.split("/"));
   // The route takes a bare slug, so a team of another organization would name one of the owner.
-  const foreign = teams.find(([org]) => org.toLowerCase() !== owner.toLowerCase());
+  const foreign = teams.find((parts) => parts.length > 2 || parts[0]!.toLowerCase() !== owner.toLowerCase());
   if (foreign) return rejected("not requestable", `'${foreign.join("/")}' is not a team of ${owner}`);
   const outcome = await post(client, `POST ${REVIEWERS_ROUTE}`, {
     owner, repo, pull_number: number, reviewers: reviewers.filter((name) => !name.includes("/")),

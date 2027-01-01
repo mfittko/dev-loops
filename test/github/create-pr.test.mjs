@@ -9,6 +9,7 @@ import { runNodeWithPrePrRecord, writeGhStub as writeGhStubHelper, initSizeBudge
 import { detectClosingKeyword, extractClosingIssueNumber } from "@dev-loops/core/github/closing-ref-guard";
 import { createPr, resolveBaseDefault } from "../../scripts/github/create-pr.mts";
 import { buildCreatePrArgs, createFields } from "../../scripts/github/_pr-create-plan.mts";
+import { writePullRequest } from "../../scripts/github/_pr-create-write.mts";
 import { hasSpikePrMarker } from "../../scripts/github/_spike-pr-marker.mts";
 import { renderPrChecklistSections } from "@dev-loops/core/loop/pr-body-spec";
 import { writePrePrReviewRecord } from "../../scripts/loop/_pre-pr-review-record.mts";
@@ -437,6 +438,14 @@ async function writeGhStub(tempDir, entries, options = {}) {
   // GH_REPO names the repository: the origin of a fixture is a local directory.
   return { ...stub, fetchLog, env: { ...stub.env, GH_REPO: "owner/repo", PATH: `${gitBin}${path.delimiter}${stub.env.PATH}` } };
 }
+
+test("pr create names GH_REPO when that variable holds a malformed repository", async () => {
+  const sink = { write: () => true };
+  await assert.rejects(
+    writePullRequest(["pr", "create", "--title", "t", "--base", "main"], { cwd: process.cwd(), env: { GH_REPO: "github.com/o/r" }, stdout: sink, stderr: sink }),
+    { message: "GH_REPO must match <owner/name>" },
+  );
+});
 
 // The writes after the create (assignee, label) are left out unless `all` is set.
 async function readGhCalls(logPath, { all = false } = {}) {

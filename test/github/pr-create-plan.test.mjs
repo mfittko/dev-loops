@@ -106,7 +106,8 @@ function run(row, step, argv, state, want) {
       for (const line of (want.stderr ?? []).slice(streams.stderr.split("\n").filter(Boolean).length)) {
         if (!line.includes("Board note")) streams.stderr += `${line}\n`;
       }
-      return { code: want.exit, stdout };
+      // As `writePullRequest`: a dry run prints its text and returns none.
+      return { code: want.exit, stdout: ghArgs.includes("--dry-run") ? "" : stdout };
     },
     earlySurface: () => ({ adrTripwire: {} }),
     board: ({ prNumber }) => {
@@ -144,14 +145,18 @@ function run(row, step, argv, state, want) {
 
 for (const row of ROWS) {
   for (const dryRun of [false, true]) {
+    const steps = [row, ...(row.again ? [row.again] : [])];
+    const wantOf = (step) => (dryRun ? step.dry ?? step.expect : step.expect);
+    // A lost answer and a failed later write end in the write itself, which the command table covers.
+    const endsInWrite = (step) => /^(pull request create failed|PR #1 was created)/u.test(wantOf(step).refusal?.error ?? "");
+    if (steps.every(endsInWrite)) continue;
     test(`planPrCreate table, ${dryRun ? "dry run" : "write"}: ${row.name}`, () => {
       const argv = [...(dryRun ? ["--dry-run"] : []), ...row.argv];
       const state = {};
-      for (const step of [row, ...(row.again ? [row.again] : [])]) {
-        const want = dryRun ? step.dry ?? step.expect : step.expect;
+      for (const step of steps) {
+        const want = wantOf(step);
         const reader = READER_REFUSALS[row.name];
-        // A lost answer and a failed later write end in the write itself, which the command table covers.
-        if (/^(pull request create failed|PR #1 was created)/u.test(want.refusal?.error ?? "")) {
+        if (endsInWrite(step)) {
           state.linked = !dryRun && /(Closes|Fixes) #5/.test(argv.join(" "));
           continue;
         }

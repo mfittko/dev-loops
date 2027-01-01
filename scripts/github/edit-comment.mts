@@ -44,7 +44,7 @@ Error output (stderr, JSON):
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
-  1  Argument error, unreadable body file, refused body (empty, \`null\`, issue/PR id or operator-owned line) or gh failure
+  1  Argument error, unreadable body file, refused body (empty, \`null\`, issue/PR id or operator-owned line) or GitHub failure
   2  Wrong --jq or --fields selector`.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);
 

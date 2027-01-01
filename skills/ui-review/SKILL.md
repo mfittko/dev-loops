@@ -187,7 +187,7 @@ After a submit with `--confirmed-preview`, route the findings to a fixer:
 
 GitHub calls on the Comment path, for the permissions of an approval step:
 
-- Report: the `loop info` read, a secret gist (`gh gist create`, off Claude Code only, without `--hosted-url`) and the pending-review POST with no `event`.
+- Report: the `loop info` read, a secret gist (created through the GitHub API, off Claude Code only, without `--hosted-url`) and the pending-review POST with no `event`.
 - Report with `--dry-run`: the `loop info` read only.
 - Submit without `--confirmed-preview`: reads only.
 - Submit with `--confirmed-preview`: the same reads, the `COMMENT` event and the read-back.

@@ -363,6 +363,22 @@ describe("promote-plan CLI", () => {
     }
   });
 
+  test("partial state: a failed assignment after the create keeps the recovery of pr create and names the link step", async () => {
+    const { tempDir, repoDir, planPath, ghStub } = await setup(READY_PLAN, [
+      PR_CREATE_ENTRY,
+      { assertArgs: ["issue", "edit", "321", "--add-assignee", "@me"], exitCode: 1, stderr: "no assign\n" },
+    ]);
+    try {
+      const result = await runNode(cliPath, ["--plan-file", planPath], { cwd: repoDir, env: ghStub.env });
+      assert.equal(result.code, 1);
+      assert.match(result.stdout, /recovery: Do not rerun pr create\..*Then add "prNumber: 321" to the front-matter of .*git push origin promote-plan\/phase-x\./u);
+      assert.match(result.stdout, /pr: #321 \(open/u);
+      assert.doesNotMatch(result.stdout, /no PR (was )?opened/u);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
   test("partial state: link write-back commit failure reports the open PR for recovery, exits 1", async () => {
     const { tempDir, repoDir, planPath, ghStub } = await setup();
     try {

@@ -10,7 +10,7 @@
  *
  * Thin adapter: it wires the real IO seams — process kill (SIGTERM then a
  * logged SIGKILL fallback), row drop, worktree removal (the shared
- * cleanup-worktree path), and gist deletion (`gh gist delete`) — into the pure
+ * cleanup-worktree path), and gist deletion (through the GitHub client) — into the pure
  * core orchestrator
  * (packages/core/src/loop/ui-review-teardown.mts), reading the prior-stage
  * result JSON from disk.

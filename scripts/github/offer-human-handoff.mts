@@ -96,6 +96,9 @@ export function parseOfferCliArgs(argv: string[]): OfferOptions {
  */
 export async function applyHandoff({ repo, pr, assign, requestReview }: Handoff, { env = process.env, run }: { env?: NodeJS.ProcessEnv; run?: Run } = {}) {
   const runtime = { env, ...(run && { runChild: run }) };
+  // `checkReviewers` accepts Copilot for `pr create`, but this command cannot request it.
+  const copilot = requestReview.find((name) => /^@?copilot$/iu.test(name));
+  if (copilot) throw new Error(`reviewer '${copilot}' cannot be requested here; run request-copilot-review.mjs --repo ${repo} --pr ${pr}`);
   // A reviewer that cannot be requested is refused before the assignee write.
   if (requestReview.length > 0) await checkReviewers({ repo, reviewers: requestReview }, runtime);
   if (assign.length > 0) await editPullRequest({ repo, pr, addAssignees: assign }, runtime);

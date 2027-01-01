@@ -3,7 +3,8 @@
  * guards first and then calls the write. This module imports only the GitHub transport.
  *
  * A failed write throws an error with `result` and `writeReason`;`unconfirmed` marks a write that may have
- * landed. It and a partial write have `recovery`, the step before a retry. `runtime.client` replaces the client.
+ * landed. It and a partial write have `recovery`, the step before a retry, except a partial `createPullRequest`,
+ * whose caller composes it from the parts. `runtime.client` replaces the client.
  */
 
 import { createGitHubClient } from "./ci-issue-transport.mts";
@@ -68,36 +69,13 @@ export interface NewPullRequest {
 }
 
 /** One thing that `pr create` sets after the create; `id` is the id of a project. */
-interface Part { kind: "assignee" | "label" | "milestone" | "reviewer" | "project"; value: string; id?: string }
-
-// A transport module imports no `cli` module, so the quoting of `cli/primitives` is repeated here.
-const shellQuote = (value: unknown) => {
-  const text = String(value);
-  return /^[\w./:=@-]+$/u.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
-};
-
-// The commands that set the parts a failed create left out.
-function repairs(repo: string, number: number, missing: Part[]): string {
-  const copilot = (part: Part) => part.kind === "reviewer" && /^@?copilot$/iu.test(part.value);
-  const flags = (kind: Part["kind"], flag: string) => missing.filter((part) => part.kind === kind && !copilot(part)).map((part) => ` ${flag} ${shellQuote(part.value)}`).join("");
-  const labels = flags("label", "--add-label");
-  const edit = flags("assignee", "--add-assignee") + flags("milestone", "--milestone");
-  const people = flags("reviewer", "--request-review");
-  const at = `--repo ${shellQuote(repo)}`;
-  return [
-    labels && `\`edit-issue.mjs ${at} --issue ${number}${labels}\``,
-    edit && `\`edit-pr.mjs ${at} --pr ${number}${edit}\``,
-    people && `\`offer-human-handoff.mjs ${at} --pr ${number}${people}\``,
-    // The human handoff cannot request Copilot.
-    missing.some(copilot) && `\`request-copilot-review.mjs ${at} --pr ${number}\``,
-    ...missing.filter((part) => part.kind === "project").map((part) => `\`add-queue-item.mjs ${at} --project ${shellQuote(part.id)} --item ${number}\` (needs a Backlog column; else add the PR in the GitHub UI)`),
-  ].filter(Boolean).join("; ");
-}
+export interface CreatePart { kind: "assignee" | "label" | "milestone" | "reviewer" | "project"; value: string; id?: string }
 
 /**
  * Create a pull request. Every name is resolved before the create, so a wrong one writes nothing. Labels,
- * assignees, milestone, reviewers and projects are separate writes after it; a failed one names the pull
- * request that exists. `dryRun` resolves the names and writes nothing.
+ * assignees, milestone, reviewers and projects are separate writes after it. A failed one names the pull
+ * request that exists and holds its parts as `landed`, `unconfirmed` (may have landed) and `missing`.
+ * `dryRun` resolves the names and writes nothing.
  */
 export async function createPullRequest(
   { repo, title, body, head, base, draft, maintainerCanModify, assignees = [], labels = [], milestone, reviewers = [], projects = [] }: NewPullRequest,
@@ -119,32 +97,35 @@ export async function createPullRequest(
   }
   const created = unwrapWrite(outcome, "pull request create failed", `Read the open pull requests of branch ${head} of ${repo} before a retry: the pull request may exist.`);
   const number = created.number;
-  const steps: { what: string; parts: Part[]; write: () => Promise<unknown> }[] = [];
-  const edits: Part[] = [
-    ...assignees.map((value): Part => ({ kind: "assignee", value })),
-    ...labels.map((value): Part => ({ kind: "label", value })),
-    ...(milestone ? [{ kind: "milestone", value: milestone } as Part] : []),
+  const steps: { what: string; parts: CreatePart[]; write: () => Promise<unknown> }[] = [];
+  const edits: CreatePart[] = [
+    ...assignees.map((value): CreatePart => ({ kind: "assignee", value })),
+    ...labels.map((value): CreatePart => ({ kind: "label", value })),
+    ...(milestone ? [{ kind: "milestone", value: milestone } as CreatePart] : []),
   ];
   if (edits.length) steps.push({ what: "labels, assignees and milestone", parts: edits, write: async () => unwrapWrite(await sendEdit(github.client, { ...github.target, number, ...fields }), "edit failed", "Read it before a retry.") });
-  if (reviewers.length) steps.push({ what: "reviewers", parts: reviewers.map((value): Part => ({ kind: "reviewer", value })), write: async () => unwrapWrite(await sendRequest(github.client, { ...github.target, number, reviewers: names.reviewers }), "review request failed", "Read it before a retry.") });
+  if (reviewers.length) steps.push({ what: "reviewers", parts: reviewers.map((value): CreatePart =>({ kind: "reviewer", value })), write: async () => unwrapWrite(await sendRequest(github.client, { ...github.target, number, reviewers: names.reviewers }), "review request failed", "Read it before a retry.") });
   for (const [index, projectId] of names.projectIds.entries()) steps.push({ what: "project", parts: [{ kind: "project", value: projects[index]!, id: projectId }], write: async () => unwrapWrite(await sendBoardMutation(github.client, addItemMutation(projectId, created.nodeId!)), "project add failed", "Read it before a retry.") });
-  const landed: Part[] = [];
+  const landed: CreatePart[] = [];
   for (const [index, { what, parts, write }] of steps.entries()) {
     try {
       await write();
     } catch (error) {
       // The edit names what it applied as `add-assignee` or `add-label`, and a partly dropped one also by value.
-      const applied = (error as { applied?: string[] }).applied ?? [];
-      const isApplied = ({ kind, value }: Part) => {
+      const { applied = [], unconfirmed, writeReason } = error as { applied?: string[]; unconfirmed?: boolean; writeReason?: string };
+      const isApplied = ({ kind, value }: CreatePart) => {
         const step = kind === "milestone" ? kind : `add-${kind}`;
         return applied.includes(step) || applied.includes(`${step} ${value}`);
       };
-      const missing = [...parts.filter((part) => !isApplied(part)), ...steps.slice(index + 1).flatMap((step) => step.parts)];
-      const listed = (rows: Part[]) => rows.map(({ kind, value }) => `${kind} ${value}`);
+      const open = parts.filter((part) => !isApplied(part));
+      const unsent = steps.slice(index + 1).flatMap((step) => step.parts);
       throw Object.assign(new Error(`PR #${number} was created (${created.url}), but the write of its ${what} failed: ${(error as Error).message}`, { cause: error }), {
         result: "partial",
+        writeReason,
         number,
-        recovery: `Do not rerun pr create. Landed: ${["the pull request", ...listed([...landed, ...parts.filter(isApplied)])].join(", ")}. Not landed: ${listed(missing).join(", ")}. Read PR #${number} with view-pr.mjs, then run: ${repairs(repo, number, missing)}.`,
+        landed: [...landed, ...parts.filter(isApplied)],
+        unconfirmed: unconfirmed ? open : [],
+        missing: unconfirmed ? unsent : [...open, ...unsent],
       });
     }
     landed.push(...parts);

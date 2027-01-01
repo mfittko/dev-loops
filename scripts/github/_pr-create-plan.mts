@@ -52,7 +52,11 @@ function parseOptions(args: readonly string[]) {
   // `!`: `tokens: true` returns them.
   return parseArgs({ args: [...args], options: OPTIONS, strict: false, allowPositionals: true, tokens: true }).tokens!;
 }
-const flagTokens = (args: readonly string[]) => parseOptions(args).filter((token) => token.kind === "option");
+// pflag strips one leading "=" from an inline short value (`-b=x`); parseArgs keeps it.
+const flagTokens = (args: readonly string[]) => parseOptions(args).filter((token) => token.kind === "option").map((token) =>
+  OPTIONS[token.name]?.type === "string" && token.inlineValue && /^-[^-]/u.test(token.rawName) && token.value?.startsWith("=")
+    ? { ...token, value: token.value.slice(1) }
+    : token);
 // A bare --help or -h; `--help=true` and a bundled -h are refused as unsupported.
 export const asksForHelp = (args: readonly string[]) => flagTokens(args).some((token) => token.name === "help" && ["--help", "-h"].includes(args[token.index]));
 
@@ -76,9 +80,7 @@ function scanPrFlags(args: string[]) {
   for (const token of flagTokens(args)) {
     if (["fill", "fill-verbose", "fill-first", "template", "recover", "editor", "web"].includes(token.name)) found.sourced = true;
     if (token.name === "editor" || token.name === "web" || token.name === "template") found.alwaysRefused = true;
-    let value = typeof token.value === "string" ? token.value : null;
-    // pflag strips one leading "=" from an inline short value (`-b=x`); parseArgs keeps it.
-    if (value !== null && token.inlineValue && /^-[^-]/u.test(token.rawName) && value.startsWith("=")) value = value.slice(1);
+    const value = typeof token.value === "string" ? token.value : null;
     if (token.name === "body") found.body = value;
     else if (token.name === "body-file") found.bodyFile = value;
     else if (token.name === "title") found.title = value;
@@ -167,10 +169,7 @@ export function createFields(ghArgs: readonly string[]) {
   const on: Record<string, boolean> = {};
   for (const token of flagTokens(ghArgs.slice(2))) {
     if (OPTIONS[token.name]?.type !== "string") { on[token.name] = booleanFlagValue(token.value); continue; }
-    let value = token.value ?? "";
-    // pflag strips one leading "=" from an inline short value (`-a=x`); parseArgs keeps it.
-    if (token.inlineValue && /^-[^-]/u.test(token.rawName) && value.startsWith("=")) value = value.slice(1);
-    (values[token.name] ??= []).push(value);
+    (values[token.name] ??= []).push(token.value ?? "");
   }
   const last = (name: string) => values[name]?.at(-1);
   const list = (name: string) => [...new Set((values[name] ?? []).flatMap((value) => value.split(",")).map((value) => value.trim()).filter(Boolean))];

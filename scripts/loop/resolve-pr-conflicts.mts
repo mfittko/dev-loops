@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
 import { isConfigRefusal } from "@dev-loops/core/github/gh";
-import { createGitHubClient, githubHost, listPullRequests } from "@dev-loops/core/github/rest-reads";
+import { apiRoot, assertProxyUsable, createGitHubClient, githubHost, listPullRequests } from "@dev-loops/core/github/rest-reads";
 import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { rmSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
@@ -355,10 +355,11 @@ async function abortMerge({ cwd, env }: { cwd: string; env: Env }) {
 // `recovery`, which a used-up limit has).
 async function openPrBase({ cwd, env }: { cwd: string; env: Env }): Promise<string | null> {
   // Before the origin match, which a malformed GH_HOST never passes.
-  githubHost(env as NodeJS.ProcessEnv);
+  const host = githubHost(env as NodeJS.ProcessEnv);
   const branch = (await run("git", ["symbolic-ref", "--short", "-q", "HEAD"], { cwd, env })).stdout.trim();
   const repo = detectRepoSlug(cwd, originHostTest(env));
   if (!branch || !repo) return null;
+  assertProxyUsable(new URL(apiRoot(host)));
   try {
     const { owner, name } = parseRepoSlug(repo);
     const rows = await listPullRequests(await createGitHubClient({ env: env as NodeJS.ProcessEnv, cwd }), {

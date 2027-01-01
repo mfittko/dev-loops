@@ -326,8 +326,9 @@ test("an unknown write names the read as its recovery", async () => {
 });
 
 test("a reviewer or team that cannot be requested is refused while the names are resolved", async () => {
-  for (const name of ["stranger", "other/core", "o/absent", "o/.."]) {
-    const { client, sent } = await github({});
+  // The team `o/core` exists, so only the shape refuses its longer forms.
+  for (const name of ["stranger", "other/core", "o/absent", "o/..", "o/core/typo", "o/core/"]) {
+    const { client, sent } = await github({ "GET /orgs/o/teams/core": {} });
     const outcome = await wire.resolvePullRequestNames(client, at, { reviewers: [name] });
     assert.deepEqual([outcome.result, outcome.reason, sent], ["rejected", "not requestable", []], name);
   }
@@ -346,6 +347,8 @@ test("a team of the owner is requested by its bare slug, and a team of another o
   const route = "POST /repos/o/r/pulls/7/requested_reviewers";
   const { client, sent } = await github({ [route]: {} });
   assert.equal((await wire.requestReviewers(client, { ...one, reviewers: ["me", "o/core"] })).result, "confirmed");
-  assert.equal((await wire.requestReviewers(client, { ...one, reviewers: ["other/core"] })).reason, "not requestable");
+  for (const name of ["other/core", "o/core/typo", "o/core/"]) {
+    assert.equal((await wire.requestReviewers(client, { ...one, reviewers: [name] })).reason, "not requestable", name);
+  }
   assert.deepEqual(sent, [`${route} {"reviewers":["me"],"team_reviewers":["core"]}`]);
 });

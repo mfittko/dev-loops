@@ -9,6 +9,7 @@ const headed = (head) => BASE.map((arg) => (arg === "feature" ? head : arg));
 const based = (base) => BASE.map((arg) => (arg === "main" ? base : arg));
 const BOARD = "version: 1\ntracker:\n  board:\n    number: 7\n";
 const LINKED = { prs: [{ number: 7, linked: true }] };
+const OTHER_PR = "Follow-up to https://github.com/owner/repo/pull/12";
 const SPIKE = { "spike.md": "## Question\nq\n\n## Approach\na\n\n## Findings\nf\n" };
 
 // --- refusals ---
@@ -182,9 +183,10 @@ export const ROWS = [
   row("success of a tracker-backed spike PR", text("Closes #5", ["--spike-file", "spike.md"]),
     printed([ISSUE_BODY, LINKED_READ, created(`${RENDERED}\n\n${SPIKE_PR_MARKER}\n`)], { stderr: [SKIP, SPEC_WARNING] }),
     { files: SPIKE, dry: dryRun([ISSUE_BODY, LINKED_READ, ...created(`${RENDERED}\n\n${SPIKE_PR_MARKER}\n`)], { stderr: [SKIP, SPEC_WARNING] }) }),
-  row("success that enqueues a lightweight PR", text("x", ["--lightweight"]),
-    printed([created("x"), ["board add"], ["board status"]], { stdout: [URL, '{"board":{"enqueued":true,"itemId":"PVTI_1","prNumber":1,"status":"In Progress","alreadyPresent":false}}'] }),
-    { files: { ".devloops": BOARD }, dry: dryRun(created("x"), { stderr: [SKIP, "[create-pr] Board note: PR not enqueued (pr-number-not-parsed)."], stdout: [...dryText(created("x")), '{"board":{"enqueued":false,"reason":"pr-number-not-parsed"}}'] }) }),
+  // The body links another PR: a dry run must not take its number for the board step.
+  row("success that enqueues a lightweight PR", text(OTHER_PR, ["--lightweight"]),
+    printed([created(OTHER_PR), ["board add"], ["board status"]], { stdout: [URL, '{"board":{"enqueued":true,"itemId":"PVTI_1","prNumber":1,"status":"In Progress","alreadyPresent":false}}'] }),
+    { files: { ".devloops": BOARD }, dry: dryRun(created(OTHER_PR), { stderr: [SKIP, "[create-pr] Board note: PR not enqueued (pr-number-not-parsed)."], stdout: [...dryText(created(OTHER_PR)), '{"board":{"enqueued":false,"reason":"pr-number-not-parsed"}}'] }) }),
   row("success of a lightweight PR without a body", ["--lightweight"],
     printed([createdWithoutBody], { stderr: [SKIP, "[create-pr] Board note: PR not enqueued (body-not-provided)."], stdout: [URL, '{"board":{"enqueued":false,"reason":"body-not-provided"}}'] }),
     { files: { ".devloops": BOARD }, dry: dryRun(createdWithoutBody, { stderr: [SKIP, "[create-pr] Board note: PR not enqueued (body-not-provided)."], stdout: [...dryText(createdWithoutBody), '{"board":{"enqueued":false,"reason":"body-not-provided"}}'] }) }),
@@ -229,11 +231,15 @@ export const ROWS = [
     ["label", { edit: "fail-label" }, [],
       "the write of its labels, assignees and milestone failed: edit failed after edits were applied: add-assignee: no edit. Not applied: add-label. Read it before a retry.",
       "assignee @me. Not landed: label good first, reviewer u, reviewer @copilot, project Queue",
-      "`edit-issue.mjs --repo owner/repo --issue 1 --add-label 'good first'`; `offer-human-handoff.mjs --repo owner/repo --pr 1 --request-review u`; `request-copilot-review.mjs --repo owner/repo --pr 1`; `add-queue-item.mjs --repo owner/repo --project PVT_1 --item 1` (needs a Backlog column; else add the PR in the GitHub UI)"],
+      "`edit-issue.mjs --repo owner/repo --issue 1 --add-label 'good first'`; `offer-human-handoff.mjs --repo owner/repo --pr 1 --request-review u`; `request-copilot-review.mjs --repo owner/repo --pr 1` (works only after the PR is marked ready for review); `add-queue-item.mjs --repo owner/repo --project PVT_1 --item 1` (needs a Backlog column; else add the PR in the GitHub UI)"],
+    ["lost reviewer", { review: "lost" }, [["review request"]],
+      "the write of its reviewers failed: review request failed: GraphQL: Something went wrong while executing your query. Read it before a retry.",
+      "assignee @me, label good first. Unconfirmed: reviewer u, reviewer @copilot. Not landed: project Queue",
+      "`offer-human-handoff.mjs --repo owner/repo --pr 1 --request-review u`; `request-copilot-review.mjs --repo owner/repo --pr 1` (works only after the PR is marked ready for review); `add-queue-item.mjs --repo owner/repo --project PVT_1 --item 1` (needs a Backlog column; else add the PR in the GitHub UI)"],
     ["reviewer", { review: "fail" }, [["review request"]],
       "the write of its reviewers failed: review request failed: no review",
       "assignee @me, label good first. Not landed: reviewer u, reviewer @copilot, project Queue",
-      "`offer-human-handoff.mjs --repo owner/repo --pr 1 --request-review u`; `request-copilot-review.mjs --repo owner/repo --pr 1`; `add-queue-item.mjs --repo owner/repo --project PVT_1 --item 1` (needs a Backlog column; else add the PR in the GitHub UI)"],
+      "`offer-human-handoff.mjs --repo owner/repo --pr 1 --request-review u`; `request-copilot-review.mjs --repo owner/repo --pr 1` (works only after the PR is marked ready for review); `add-queue-item.mjs --repo owner/repo --project PVT_1 --item 1` (needs a Backlog column; else add the PR in the GitHub UI)"],
     ["project", { project: "fail" }, [["review request"], ["board add"]],
       "the write of its project failed: project add failed: no project",
       "assignee @me, label good first, reviewer u, reviewer @copilot. Not landed: project Queue",
