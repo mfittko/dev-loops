@@ -142,6 +142,10 @@ const DIFFERENCES = {
   ...Object.fromEntries(["--no-such-option", "--merge-authorized=false", "--parallel=false"].map((arg) => [`scripts/loop/run-queue.mjs ${arg}`, unknown(arg)])),
   ...Object.fromEntries(["repo", "max-parallel", "redispatch-max-retries"].map((name) =>
     [`scripts/loop/run-queue.mjs --${name}`, `${JSON.stringify({ ok: false, error: `Missing value for --${name}` })}\n`])),
+  // The PR body is read through the GitHub client.
+  "scripts/loop/validate-pr-body-spec.mjs --help": {
+    stdout: JSON.parse(text).commands["scripts/loop/validate-pr-body-spec.mjs"]["--help"].stdout.replace("Fetch the PR body via gh and validate it", "Read the PR body from GitHub and validate it"),
+  },
   // The help text changed on the base after the record: the PR files are read without the gh program.
   "scripts/loop/run-post-merge-actions.mjs --help": {
     stdout: JSON.parse(text).commands["scripts/loop/run-post-merge-actions.mjs"]["--help"].stdout.replace(

@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
 import { isConfigRefusal } from "@dev-loops/core/github/gh";
-import { apiRoot, assertProxyUsable, createGitHubClient, githubHost, listPullRequests } from "@dev-loops/core/github/rest-reads";
+import { createGitHubClient, githubHost, listPullRequests } from "@dev-loops/core/github/rest-reads";
 import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { rmSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
@@ -359,7 +359,6 @@ async function openPrBase({ cwd, env }: { cwd: string; env: Env }): Promise<stri
   const branch = (await run("git", ["symbolic-ref", "--short", "-q", "HEAD"], { cwd, env })).stdout.trim();
   const repo = detectRepoSlug(cwd, originHostTest(env));
   if (!branch || !repo) return null;
-  assertProxyUsable(new URL(apiRoot(host)));
   try {
     const { owner, name } = parseRepoSlug(repo);
     const rows = await listPullRequests(await createGitHubClient({ env: env as NodeJS.ProcessEnv, cwd }), {

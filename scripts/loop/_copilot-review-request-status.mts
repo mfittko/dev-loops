@@ -113,7 +113,7 @@ export async function fetchCopilotRequested({ repo, pr }: PrTarget, { env = proc
   const payload = await readRequestedReviewers({ repo, pr }, { env, runChild });
   const users = payload?.users;
   if (!Array.isArray(users)) {
-    throw Object.assign(new Error("gh requested reviewers payload has no users array"), {
+    throw Object.assign(new Error("requested reviewers payload has no users array"), {
       recovery: `re-run this command after \`gh api repos/${repo}/pulls/${pr}/requested_reviewers\` returns a \`users\` array`,
     });
   }
