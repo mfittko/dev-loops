@@ -150,11 +150,11 @@ const linkedPrEntries = (body) => [{ assertArgs: ["api", "graphql"], stdout: lin
 const parentEntry = (issue, parent = null) => ({ assertArgs: ["api", "graphql", `number=${issue}`, PARENT_QUERY_ARG],
   stdout: JSON.stringify({ data: { repository: { issue: { parent } } } }) });
 
-test("parseResolveDevLoopStartupCliArgs rejects missing --input", async () => {
+test("parseResolveDevLoopStartupCliArgs rejects missing --input", () => {
   assert.throws(() => parseResolveDevLoopStartupCliArgs([]), /--input .* is required/i);
 });
 
-test("parseResolveDevLoopStartupCliArgs parses --input and --no-reconcile", async () => {
+test("parseResolveDevLoopStartupCliArgs parses --input and --no-reconcile", () => {
   assert.deepEqual(parseResolveDevLoopStartupCliArgs(["--input", "state.json"]), {
     help: false,
     inputPath: "state.json",
@@ -179,7 +179,7 @@ test("parseResolveDevLoopStartupCliArgs parses --input and --no-reconcile", asyn
   assert.equal(shouldRunStartupReconcile(parseResolveDevLoopStartupCliArgs(["--issue", "7", "--ux-refine"])), false);
 });
 
-test("parseResolveDevLoopStartupCliArgs parses --issue", async () => {
+test("parseResolveDevLoopStartupCliArgs parses --issue", () => {
   const opts = parseResolveDevLoopStartupCliArgs(["--issue", "511"]);
   assert.equal(opts.help, false);
   assert.equal(opts.inputPath, undefined);
@@ -187,7 +187,7 @@ test("parseResolveDevLoopStartupCliArgs parses --issue", async () => {
   assert.equal(opts.pr, undefined);
 });
 
-test("parseResolveDevLoopStartupCliArgs parses --pr", async () => {
+test("parseResolveDevLoopStartupCliArgs parses --pr", () => {
   const opts = parseResolveDevLoopStartupCliArgs(["--pr", "507"]);
   assert.equal(opts.help, false);
   assert.equal(opts.inputPath, undefined);
@@ -195,21 +195,21 @@ test("parseResolveDevLoopStartupCliArgs parses --pr", async () => {
   assert.equal(opts.pr, 507);
 });
 
-test("parseResolveDevLoopStartupCliArgs parses --pr --ui-review", async () => {
+test("parseResolveDevLoopStartupCliArgs parses --pr --ui-review", () => {
   const opts = parseResolveDevLoopStartupCliArgs(["--pr", "507", "--ui-review"]);
   assert.equal(opts.help, false);
   assert.equal(opts.pr, 507);
   assert.equal(opts.uiReview, true);
 });
 
-test("parseResolveDevLoopStartupCliArgs rejects --ui-review without --pr", async () => {
+test("parseResolveDevLoopStartupCliArgs rejects --ui-review without --pr", () => {
   assert.throws(
     () => parseResolveDevLoopStartupCliArgs(["--ui-review"]),
     /--ui-review is only valid with --pr/i,
   );
 });
 
-test("parseResolveDevLoopStartupCliArgs rejects --ui-review combined with --issue/--input/--plan-file/--spike", async () => {
+test("parseResolveDevLoopStartupCliArgs rejects --ui-review combined with --issue/--input/--plan-file/--spike", () => {
   for (const args of [
     ["--issue", "511", "--ui-review"],
     ["--input", "state.json", "--ui-review"],
@@ -224,20 +224,20 @@ test("parseResolveDevLoopStartupCliArgs rejects --ui-review combined with --issu
   }
 });
 
-test("parseResolveDevLoopStartupCliArgs parses --pr --review", async () => {
+test("parseResolveDevLoopStartupCliArgs parses --pr --review", () => {
   const opts = parseResolveDevLoopStartupCliArgs(["--pr", "507", "--review"]);
   assert.equal(opts.pr, 507);
   assert.equal(opts.review, true);
 });
 
-test("parseResolveDevLoopStartupCliArgs rejects --review without --pr", async () => {
+test("parseResolveDevLoopStartupCliArgs rejects --review without --pr", () => {
   assert.throws(
     () => parseResolveDevLoopStartupCliArgs(["--review"]),
     /--review is only valid with --pr/i,
   );
 });
 
-test("parseResolveDevLoopStartupCliArgs rejects --review combined with --issue/--input/--plan-file/--spike", async () => {
+test("parseResolveDevLoopStartupCliArgs rejects --review combined with --issue/--input/--plan-file/--spike", () => {
   for (const args of [
     ["--issue", "511", "--review"],
     ["--input", "state.json", "--review"],
@@ -252,7 +252,7 @@ test("parseResolveDevLoopStartupCliArgs rejects --review combined with --issue/-
   }
 });
 
-test("parseResolveDevLoopStartupCliArgs accepts --claim with --issue or --pr and rejects it elsewhere", async () => {
+test("parseResolveDevLoopStartupCliArgs accepts --claim with --issue or --pr and rejects it elsewhere", () => {
   assert.equal(parseResolveDevLoopStartupCliArgs(["--pr", "7", "--claim"]).claim, true);
   assert.equal(parseResolveDevLoopStartupCliArgs(["--issue", "7", "--claim"]).claim, true);
   for (const args of [
@@ -267,7 +267,7 @@ test("parseResolveDevLoopStartupCliArgs accepts --claim with --issue or --pr and
   }
 });
 
-test("--claim writes the worktree run-context file once and reuses it (issue 3224)", async () => {
+test("--claim writes the worktree run-context file once and reuses it (issue 3224)", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "startup-claim-run-context-"));
   try {
     writeFileSync(path.join(root, ".git"), "gitdir: ./.git-common/worktrees/lane\n");
@@ -287,28 +287,28 @@ test("--claim writes the worktree run-context file once and reuses it (issue 322
   }
 });
 
-test("parseResolveDevLoopStartupCliArgs rejects --review combined with --ui-review", async () => {
+test("parseResolveDevLoopStartupCliArgs rejects --review combined with --ui-review", () => {
   assert.throws(
     () => parseResolveDevLoopStartupCliArgs(["--pr", "740", "--review", "--ui-review"]),
     /mutually exclusive/i,
   );
 });
 
-test("parseResolveDevLoopStartupCliArgs rejects --issue combined with --pr", async () => {
+test("parseResolveDevLoopStartupCliArgs rejects --issue combined with --pr", () => {
   assert.throws(
     () => parseResolveDevLoopStartupCliArgs(["--issue", "511", "--pr", "507"]),
     /mutually exclusive/i,
   );
 });
 
-test("parseResolveDevLoopStartupCliArgs rejects --issue combined with --input", async () => {
+test("parseResolveDevLoopStartupCliArgs rejects --issue combined with --input", () => {
   assert.throws(
     () => parseResolveDevLoopStartupCliArgs(["--issue", "511", "--input", "state.json"]),
     /mutually exclusive/i,
   );
 });
 
-test("parseResolveDevLoopStartupCliArgs parses --plan-file", async () => {
+test("parseResolveDevLoopStartupCliArgs parses --plan-file", () => {
   const opts = parseResolveDevLoopStartupCliArgs(["--plan-file", "docs/phases/foo.md"]);
   assert.equal(opts.help, false);
   assert.equal(opts.planFile, "docs/phases/foo.md");
@@ -317,14 +317,14 @@ test("parseResolveDevLoopStartupCliArgs parses --plan-file", async () => {
   assert.equal(opts.inputPath, undefined);
 });
 
-test("parseResolveDevLoopStartupCliArgs rejects --plan-file combined with --issue", async () => {
+test("parseResolveDevLoopStartupCliArgs rejects --plan-file combined with --issue", () => {
   assert.throws(
     () => parseResolveDevLoopStartupCliArgs(["--plan-file", "p.md", "--issue", "511"]),
     /mutually exclusive/i,
   );
 });
 
-test("parseResolveDevLoopStartupCliArgs rejects --plan-file combined with --pr and --input", async () => {
+test("parseResolveDevLoopStartupCliArgs rejects --plan-file combined with --pr and --input", () => {
   assert.throws(
     () => parseResolveDevLoopStartupCliArgs(["--plan-file", "p.md", "--pr", "7"]),
     /mutually exclusive/i,
@@ -335,7 +335,7 @@ test("parseResolveDevLoopStartupCliArgs rejects --plan-file combined with --pr a
   );
 });
 
-test("parseResolveDevLoopStartupCliArgs parses --spike", async () => {
+test("parseResolveDevLoopStartupCliArgs parses --spike", () => {
   const opts = parseResolveDevLoopStartupCliArgs(["--spike", "docs/spikes/foo.md"]);
   assert.equal(opts.help, false);
   assert.equal(opts.spike, "docs/spikes/foo.md");
@@ -345,7 +345,7 @@ test("parseResolveDevLoopStartupCliArgs parses --spike", async () => {
   assert.equal(opts.planFile, undefined);
 });
 
-test("parseResolveDevLoopStartupCliArgs rejects --spike combined with --issue or --plan-file", async () => {
+test("parseResolveDevLoopStartupCliArgs rejects --spike combined with --issue or --plan-file", () => {
   assert.throws(
     () => parseResolveDevLoopStartupCliArgs(["--spike", "s.md", "--issue", "511"]),
     /mutually exclusive/i,
@@ -356,14 +356,14 @@ test("parseResolveDevLoopStartupCliArgs rejects --spike combined with --issue or
   );
 });
 
-test("parseResolveDevLoopStartupCliArgs rejects --issue with non-integer value", async () => {
+test("parseResolveDevLoopStartupCliArgs rejects --issue with non-integer value", () => {
   assert.throws(
     () => parseResolveDevLoopStartupCliArgs(["--issue", "abc"]),
     /must be a positive integer/i,
   );
 });
 
-test("parseResolveDevLoopStartupCliArgs rejects no input mode", async () => {
+test("parseResolveDevLoopStartupCliArgs rejects no input mode", () => {
   assert.throws(
     () => parseResolveDevLoopStartupCliArgs([]),
     /--input.*--issue.*--pr|required/i,
@@ -471,7 +471,7 @@ test("buildResolveDevLoopStartupResult returns reconcile reads when authoritativ
   assert.equal(result.canonicalStateSummary.loopState, "active");
 });
 
-test("summarizeCanonicalState keeps the public status summary fields stable", async () => {
+test("summarizeCanonicalState keeps the public status summary fields stable", () => {
   const summary = summarizeCanonicalState({
     canonicalState: {
       target: { kind: "pr", issue: 12, pr: 34 },
@@ -1935,7 +1935,7 @@ test("3462: an ungrilled issue assigned to another human keeps the ownership ref
   }, { prefix: "resolve-dev-loop-grill-foreign-" });
 });
 
-test("4225: --issue <n> --ux-refine parses alone and every other selector refuses with the recovery", async () => {
+test("4225: --issue <n> --ux-refine parses alone and every other selector refuses with the recovery", () => {
   const opts = parseResolveDevLoopStartupCliArgs(["--issue", "7", "--ux-refine"]);
   assert.equal(opts.uxRefine, true);
   assert.equal(opts.issue, 7);
@@ -3525,7 +3525,7 @@ test("--pr continuation proceeds when the linked issue is merely unassigned (onl
 // strategy stays gated, and an unknown/unlisted strategy fails closed.
 // ---------------------------------------------------------------------------
 
-test("STRATEGY_OWNERSHIP_GATE exempts review, ui_review, and wait_watch; every write-capable listed strategy is gated", async () => {
+test("STRATEGY_OWNERSHIP_GATE exempts review, ui_review, and wait_watch; every write-capable listed strategy is gated", () => {
   assert.equal(STRATEGY_OWNERSHIP_GATE.review, false);
   assert.equal(STRATEGY_OWNERSHIP_GATE.ui_review, false);
   assert.equal(STRATEGY_OWNERSHIP_GATE.wait_watch, false);
@@ -3541,12 +3541,12 @@ test("STRATEGY_OWNERSHIP_GATE exempts review, ui_review, and wait_watch; every w
   }
 });
 
-test("ownershipGateAppliesToStrategy fails closed (gated) for an unknown/unlisted strategy", async () => {
+test("ownershipGateAppliesToStrategy fails closed (gated) for an unknown/unlisted strategy", () => {
   assert.equal(ownershipGateAppliesToStrategy("some_future_strategy_not_in_the_map"), true);
   assert.equal(ownershipGateAppliesToStrategy(undefined), true);
 });
 
-test("ownershipGateAppliesToStrategy is exempt for review, ui_review, and wait_watch, gated for the rest", async () => {
+test("ownershipGateAppliesToStrategy is exempt for review, ui_review, and wait_watch, gated for the rest", () => {
   assert.equal(ownershipGateAppliesToStrategy("review"), false);
   assert.equal(ownershipGateAppliesToStrategy("ui_review"), false);
   assert.equal(ownershipGateAppliesToStrategy("wait_watch"), false);
@@ -3637,31 +3637,31 @@ test("wait_watch narrows initial reading and fresh re-entry restores destination
 // Lightweight PR-body-as-spec modifier (issue #1025)
 // ---------------------------------------------------------------------------
 
-test("parseResolveDevLoopStartupCliArgs parses --lightweight as a modifier on --issue", async () => {
+test("parseResolveDevLoopStartupCliArgs parses --lightweight as a modifier on --issue", () => {
   const opts = parseResolveDevLoopStartupCliArgs(["--issue", "1025", "--lightweight"]);
   assert.equal(opts.lightweight, true);
   assert.equal(opts.issue, 1025);
 });
 
-test("parseResolveDevLoopStartupCliArgs defaults lightweight to false", async () => {
+test("parseResolveDevLoopStartupCliArgs defaults lightweight to false", () => {
   assert.equal(parseResolveDevLoopStartupCliArgs(["--issue", "1025"]).lightweight, false);
 });
 
-test("parseResolveDevLoopStartupCliArgs rejects --lightweight combined with --plan-file (opposites)", async () => {
+test("parseResolveDevLoopStartupCliArgs rejects --lightweight combined with --plan-file (opposites)", () => {
   assert.throws(
     () => parseResolveDevLoopStartupCliArgs(["--plan-file", "p.md", "--lightweight"]),
     /opposites/i,
   );
 });
 
-test("parseResolveDevLoopStartupCliArgs rejects --lightweight without --issue", async () => {
+test("parseResolveDevLoopStartupCliArgs rejects --lightweight without --issue", () => {
   assert.throws(
     () => parseResolveDevLoopStartupCliArgs(["--pr", "7", "--lightweight"]),
     /modifier for the --issue/i,
   );
 });
 
-test("parseResolveDevLoopStartupCliArgs accepts --lightweight ALONE (issue-less PR-first, #1210)", async () => {
+test("parseResolveDevLoopStartupCliArgs accepts --lightweight ALONE (issue-less PR-first, #1210)", () => {
   const opts = parseResolveDevLoopStartupCliArgs(["--lightweight"]);
   assert.equal(opts.lightweight, true);
   assert.equal(opts.issue, undefined);
@@ -4125,7 +4125,7 @@ test("buildLightweightIssuelessInput: an invalid --base is refused even when iss
   }, { prefix: "resolve-dev-loop-stacked-issueless-" });
 });
 
-test("parseResolveDevLoopStartupCliArgs: --base needs --lightweight alone and a non-dash value", async () => {
+test("parseResolveDevLoopStartupCliArgs: --base needs --lightweight alone and a non-dash value", () => {
   assert.equal(parseResolveDevLoopStartupCliArgs(["--lightweight", "--base", "feature-a"]).base, "feature-a");
   assert.throws(() => parseResolveDevLoopStartupCliArgs(["--lightweight", "--base", "--x"]), /--base/);
   assert.throws(() => parseResolveDevLoopStartupCliArgs(["--lightweight", "--base", "-x"]), /--base <branch> must not start with '-'/);
@@ -4216,7 +4216,7 @@ test("a malformed --lightweight-key exits non-zero and names the form and the re
   }
 });
 
-test("parseResolveDevLoopStartupCliArgs: --lightweight-key needs --lightweight alone", async () => {
+test("parseResolveDevLoopStartupCliArgs: --lightweight-key needs --lightweight alone", () => {
   assert.equal(parseResolveDevLoopStartupCliArgs(["--lightweight", "--base", "b", "--lightweight-key", KEY_A]).lightweightKey, KEY_A);
   assert.throws(() => parseResolveDevLoopStartupCliArgs(["--lightweight-key", KEY_A]), /--lightweight-key <key> is only valid/);
   for (const mode of [["--issue", "1"], ["--pr", "1"], ["--input", "f.json"], ["--plan-file", "p.md"], ["--spike", "s.md"]]) {
@@ -5401,7 +5401,7 @@ test("runCli --claim from the main checkout refuses with the ensure-worktree com
   }, { prefix: "resolve-dev-loop-claim-main-" });
 });
 
-test("withClaimRunContext refuses outside a linked worktree except on native Codex", async () => {
+test("withClaimRunContext refuses outside a linked worktree except on native Codex", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "startup-claim-main-"));
   try {
     mkdirSync(path.join(root, ".git"));
@@ -5432,7 +5432,7 @@ test("withClaimRunContext refuses outside a linked worktree except on native Cod
   }
 });
 
-test("--claim refuses with a remedy when the run-context file is a symlink (PR 3235)", async () => {
+test("--claim refuses with a remedy when the run-context file is a symlink (PR 3235)", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "startup-claim-symlink-"));
   try {
     writeFileSync(path.join(root, ".git"), "gitdir: ./.git-common/worktrees/lane\n");

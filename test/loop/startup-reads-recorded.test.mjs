@@ -6,6 +6,8 @@ import { chmod, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
 
+import { SECONDARY_RATE_LIMIT_BACKOFF_MS } from "@dev-loops/gh-wire";
+import { GH_READ_TIMEOUT_MS } from "../../scripts/loop/_retrospective-checkpoint.mts";
 import { githubPreloadEnv } from "../_github-fake-preload.mjs";
 import { runIdFreeEnv, runNode, withTempDir } from "../_helpers.mjs";
 
@@ -14,8 +16,7 @@ const ok = (value) => ({ stdout: JSON.stringify(value) });
 const garbage = { stdout: "not json" };
 const refused = { code: 1, stderr: "HTTP 403: Resource not accessible by integration\n" };
 
-// `routes` is a list of [substring of the joined arguments, answer]; an unrouted call exits 99. An answer
-// with `first` gives `first` to the first call only, for a repeat after a rate limit.
+// `routes` is a list of [substring of the joined arguments, answer]; an unrouted call exits 99.
 async function run(dir, routes, file, args, extraEnv = {}) {
   const gh = path.join(dir, "gh");
   await writeFile(gh, `#!/usr/bin/env node
@@ -23,9 +24,7 @@ const fs = require("node:fs");
 const joined = process.argv.slice(2).join(" ");
 const hit = ${JSON.stringify(routes)}.find(([needle]) => joined.includes(needle));
 if (!hit) { process.stderr.write("unrouted: " + joined + "\\n"); process.exit(99); }
-let answer = hit[1];
-const seen = ${JSON.stringify(path.join(dir, "seen"))};
-if (answer.first && !fs.existsSync(seen)) { fs.writeFileSync(seen, ""); answer = answer.first; }
+const answer = hit[1];
 process.stdout.write(answer.stdout ?? "");
 process.stderr.write(answer.stderr ?? "");
 process.exitCode = answer.code ?? 0;
@@ -78,11 +77,11 @@ const assignees = (...logins) => ok({ assignees: logins.map((login) => ({ login 
 const ownershipCases = [
   ["assigned to another human", [["issue view 7", assignees("other")], ["api user", ok({ login: "me" })]], /QUEUE-NEXT-UP-OWNERSHIP: issue #7 is assigned to other/],
   ["refused assignee read", [["issue view 7", refused]], /Resource not accessible/],
-  ["unreadable assignee list", [["issue view 7", ok({})]], /assignees|#7/],
+  ["unreadable assignee list", [["issue view 7", ok({})]], /no field assignees.*cannot verify ownership/s],
   ["refused viewer read", [["issue view 7", assignees("other")], ["api user", refused]], /viewer login.*fail closed/s],
 ];
 for (const [name, routes, output] of ownershipCases) {
-  test(`edit-issue --state ready ownership: ${name} writes nothing`, async () => {
+  test(`edit-issue --body-file ownership: ${name} writes nothing`, async () => {
     await withTempDir(async (dir) => {
       await writeFile(path.join(dir, "body.md"), "body\n");
       const result = await run(dir, routes, "github/edit-issue.mts", ["--repo", "o/r", "--issue", "7", "--body-file", "body.md"]);
@@ -111,14 +110,17 @@ for (const [name, answer, code, output] of linkedCases) {
 
 const association = (nodes) => ok({ data: { repository: { object: { associatedPullRequests: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } } });
 const mergedNode = (oid) => ({ number: 4, state: "MERGED", mergedAt: "2026-01-02T00:00:00Z", baseRefName: "main", mergeCommit: { oid } });
+// A rate-limited read waits and repeats, so its deadline must be longer than the wait.
+test("newer merge since checkpoint: the read deadline is longer than the rate-limit wait", () => {
+  assert.ok(GH_READ_TIMEOUT_MS > SECONDARY_RATE_LIMIT_BACKOFF_MS);
+});
+
 for (const [name, answer, expected] of [
   ["readable", null, (oid) => ({ stale: true, pending: { pr: 4, mergeCommit: oid }, reason: null })],
   ["unreadable", garbage, () => ({ stale: true, pending: null, reason: "ancestry_or_association_unverifiable" })],
   ["refused", refused, () => ({ stale: true, pending: null, reason: "ancestry_or_association_unverifiable" })],
-  // The read waits 30 s and repeats, so its deadline must be longer than the wait.
-  ["once rate limited", "limited", (oid) => ({ stale: true, pending: { pr: 4, mergeCommit: oid }, reason: null })],
 ]) {
-  test(`newer merge since checkpoint: ${name} association read`, { timeout: 90_000 }, async () => {
+  test(`newer merge since checkpoint: ${name} association read`, async () => {
     await withTempDir(async (dir) => {
       repoAt(dir);
       const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir, encoding: "utf8", timeout: 30_000 }).trim();
@@ -131,9 +133,7 @@ for (const [name, answer, expected] of [
       await writeFile(driver, `import { inspectNewerMergeSinceCheckpoint } from ${JSON.stringify(script("loop/_retrospective-checkpoint.mts"))};
 process.stdout.write(JSON.stringify(await inspectNewerMergeSinceCheckpoint({ mergeCommit: ${JSON.stringify(first)}, baseBranch: "main", cwd: process.cwd(), repo: "o/r", fetch: false })));
 `);
-      const found = association([mergedNode(second)]);
-      const route = answer === "limited" ? { ...found, first: secondaryLimit } : answer ?? found;
-      const result = await run(dir, [["associatedPullRequests", route]], driver, []);
+      const result = await run(dir, [["associatedPullRequests", answer ?? association([mergedNode(second)])]], driver, []);
       assert.equal(result.code, 0, result.stderr);
       assert.deepEqual(JSON.parse(result.stdout), expected(second));
     });

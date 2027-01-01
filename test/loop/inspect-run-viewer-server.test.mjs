@@ -158,7 +158,6 @@ test("createInspectRunViewerServer answers /healthz without touching the adapter
 });
 
 test("createInspectRunViewerServer surfaces a failed inbox lookup with a rate-limit retry time", async () => {
-  let rateLimitProbes = 0;
   const adapter = {
     async loadSnapshot() {
       return makeSnapshot({});
