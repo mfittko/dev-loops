@@ -336,7 +336,12 @@ function ghCommandOf(url, { query = "", variables = {} }) {
     };
   }
   if (path === "rate_limit") return { args: ["api", "rate_limit"], answer: (stdout) => parsed(stdout) ?? {} };
-  if (/^repos\/.+\/actions\/workflows$/u.test(path)) return { body: { total_count: workflowRows.length, workflows: workflowRows } };
+  if (/^repos\/.+\/actions\/workflows$/u.test(path)) {
+    // Paged, as GitHub answers: a client that reads until a short page ends.
+    const size = Number(url.searchParams.get("per_page"));
+    const start = (Number(url.searchParams.get("page")) - 1) * size;
+    return { body: { total_count: workflowRows.length, workflows: workflowRows.slice(start, start + size) } };
+  }
   if (/^repos\/.+\/check-runs\/\d+\/annotations$/u.test(path)) return { args: ["api", `${path}?per_page=100`], answer: (stdout) => parsed(stdout) ?? [] };
   if (/^repos\/.+\/actions\/jobs\/\d+\/logs$/u.test(path)) {
     return { args: ["api", path], answer: (stdout) => new Response("", { status: 302, headers: { location: `${SIGNED_LOG}?text=${encodeURIComponent(stdout)}` } }) };

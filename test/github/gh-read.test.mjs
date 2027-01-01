@@ -32,7 +32,7 @@ const RUN = {
 };
 const RUN_ROW = {
   attempt: 2, conclusion: "", createdAt: AT, databaseId: 5, displayTitle: "t", event: "push", headBranch: "b",
-  headSha: "abc", name: "CI", status: "queued", updatedAt: LATER, url: "u", workflowName: "CI flow",
+  headSha: "abc", name: "CI", status: "queued", updatedAt: LATER, url: "u", workflowName: "CI flow", workflowDatabaseId: 9,
 };
 const WORKFLOWS = { total_count: 1, workflows: [{ id: 9, name: "CI flow", path: ".github/workflows/ci.yml", state: "active" }] };
 const JOB = {

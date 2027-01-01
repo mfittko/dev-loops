@@ -5,3 +5,4 @@
 - `validate-pr-body-spec`, `usability-judge` and the board move of `validate-coordinator-handback` read the PR through the GitHub client, so a failed read reports the answer of GitHub without the `gh` text (#4628)
 - The ready checks use the GitHub client; a failed check read and a list of over 100 closing issues now refuse the ready flip (#4628)
 - The body check of `pr edit` and the read-back list of `pr create` use the GitHub client (#4628)
+- The run rows of `gh read runs` and `gh read run` also hold `workflowDatabaseId` (#4628)
