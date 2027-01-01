@@ -113,8 +113,8 @@ Optional:
                                  directory whose judge-emit-plan.json is missing, unreadable or names another round, repo, PR,
                                  gate or head, and a verdict outside a judge execution directory while the plan pins a
                                  copilot-body-feedback or second-model read, FAIL CLOSED. An acted blocking Copilot or
-                                 second-model finding raises a clean verdict to findings_present
-                                 (GATE-EXEC-COPILOT-BODY-TO-JUDGE).
+                                 second-model finding raises a clean verdict to findings_present;
+                                 an evidence_only act does not (GATE-EXEC-COPILOT-BODY-TO-JUDGE).
                                  With --spec-authority, a sibling spec-authority-verdict.json next to the judge
                                  verdict is validated against that identity, and each finding_conflicts finding is
                                  written as judgeDisposition reject (ADR 0089). An invalid or mismatched sibling
@@ -1271,7 +1271,7 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
   }
   persistedVerdict = callerVerdict ?? normalizedOverallVerdict;
   if (!persistedVerdict) throw parseError("the fan-in ledger carries no overallVerdict; pass --verdict");
-  // An acted blocking Copilot body cluster raises a clean verdict, as judge-pass does for its --ledger-out (GATE-EXEC-COPILOT-BODY-TO-JUDGE).
+  // An acted blocking Copilot body cluster (evidence_only excepted) raises a clean verdict, as judge-pass does for its --ledger-out (GATE-EXEC-COPILOT-BODY-TO-JUDGE).
   if (copilotActedSeverities.length > 0) {
     const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
     const blocking = resolveGateConfig(config, gatePolicyKey(options.gate)).blockCleanOnFindingSeverities;

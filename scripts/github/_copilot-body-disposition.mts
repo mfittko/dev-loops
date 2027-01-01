@@ -486,6 +486,7 @@ export function severityBeforePromotion(input: any, judgeVerdict: any, fallback:
 /**
  * GATE-EXEC-COPILOT-BODY-TO-JUDGE: the verdict the ledger persists once the judge acted on the Copilot body cluster.
  * A `clean` fan-in verdict rises to `findings_present` when an acted Copilot finding has a blocking severity.
+ * An act with `remedyKind: "evidence_only"` is no open act item and raises nothing; the callers leave it out.
  * Shared by judge-pass and the findings-log writer so the two ledgers of one round carry one verdict.
  */
 export function raiseVerdictForActedCopilotBlock(verdict: string, actedCopilotSeverities: string[], blockingSeverities: readonly string[]) {
