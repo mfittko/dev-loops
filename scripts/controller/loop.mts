@@ -21,7 +21,8 @@ export type LoopOptions = Pick<Options, "commands" | "claudeBin" | "env"> & {
   readState: (target: PrTarget, worktree: string) => Promise<{ nextAction?: string; reason?: string; recovery?: string | null }>;
   /** The GitHub read of a pull request, with `closingIssuesReferences`, `body` and `headRefOid`. */
   readPr: (target: PrTarget) => Promise<unknown>;
-  worktreeOf: (target: Target) => string | Promise<string>;
+  /** `read` asks for a state read only. A run starts only in the answer without it, which is never the main checkout. */
+  worktreeOf: (target: Target, read?: boolean) => string | Promise<string>;
 };
 
 /** A start without a state read: the resume of the operator, which can confirm a run, or a run for the merge order. */
@@ -74,7 +75,7 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
     if (claim.pr === null || claim.active) return wait;
     const target = { repo: claim.repo, pr: claim.pr };
     try {
-      const { nextAction } = await options.readState(target, await options.worktreeOf(target));
+      const { nextAction } = await options.readState(target, await options.worktreeOf(target, true));
       return nextAction === PR_CHECKPOINT_ACTION.REPORT_DONE ? drop(claim, target) : wait;
     } catch {
       return wait;
@@ -93,13 +94,12 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
     let linkedIssue: number | null = null;
     let at: string | null = null;
     try {
-      worktree = await options.worktreeOf(target);
       // An issue without a pull request has no gate state: its action is a coordinator.
       if (claim.pr !== null) {
         const prTarget = { repo: claim.repo, pr: claim.pr };
         let next: string | undefined;
         if (!direct) {
-          const { nextAction, reason, recovery } = await options.readState(prTarget, worktree);
+          const { nextAction, reason, recovery } = await options.readState(prTarget, await options.worktreeOf(target, true));
           if (!nextAction) return waitOf(claim, "read_failed", "The state read named no next action.");
           if (nextAction === PR_CHECKPOINT_ACTION.REPORT_DONE) return drop(claim, prTarget);
           if (nextAction === PR_CHECKPOINT_ACTION.WAIT_FOR_CI || !(ROUTINE_NEXT_ACTIONS as readonly string[]).includes(nextAction)) {
@@ -125,6 +125,7 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
           }
         }
       }
+      worktree = await options.worktreeOf(target);
     } catch (error) {
       return waitOf(claim, "read_failed", (error as Error).message);
     }
@@ -192,13 +193,15 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
     /**
      * The operator confirms. It releases the open writes, the repeat count and each held wait of the target, except
      * the wait for an end that could not be recorded. `runId` is the run that the operator confirms: when it still
-     * waits for its confirmation, one new run starts. A run that came to wait later is not confirmed.
+     * waits for its confirmation, one new run starts. A run that came to wait later is not confirmed, and a write
+     * above `writeId` is not released. The writes of a pull request can outlive its claim.
      */
-    resume: async (target: Target, runId: string | null = null): Promise<Wait | null> => {
+    resume: async (target: Target, runId: string | null = null, writeId?: number): Promise<Wait | null> => {
       const claim = claimOf(target);
-      if (!claim) return notManaged(target);
+      const pr = target.pr ?? claim?.pr;
+      const released = pr != null && store.releaseWrites({ repo: target.repo, pr }, writeId) > 0;
+      if (!claim) return released ? null : notManaged(target);
       const key = keyOf(claim);
-      if (claim.pr !== null) store.releaseWrites({ repo: claim.repo, pr: claim.pr });
       repeats.delete(key);
       if (held.get(key)?.name !== "run_failed") held.delete(key);
       const pending = pendingOf(claim, store.pendingRuns().filter((run) => run.runId === runId));

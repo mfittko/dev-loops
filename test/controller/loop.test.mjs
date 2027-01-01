@@ -505,6 +505,21 @@ test("`resume` without the run that it confirms starts nothing over a run that w
   await loop.settled();
 }, 60_000);
 
+test("only a state read gets the main checkout: each run starts in the lane worktree", async () => {
+  const lane = checkout().root;
+  const worktreeOf = (_target, read) => (read ? site.root : lane);
+  const site = checkout();
+  manage(site.store, PR);
+  const { loop } = loopOn(site, { mode: "silent", options: { worktreeOf } });
+  const worktrees = [];
+  for (const start of [() => loop.pass(), () => loop.resume(PR, site.store.pendingRuns()[0].runId)]) {
+    await start();
+    await loop.settled();
+    worktrees.push(site.store.pendingRuns()[0].worktree);
+  }
+  assert.deepEqual(worktrees, [lane, lane]);
+}, 60_000);
+
 test("a run for the merge order does not count toward the repeat limit", async () => {
   const site = checkout();
   manage(site.store, PR);

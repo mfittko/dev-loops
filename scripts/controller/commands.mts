@@ -10,7 +10,7 @@ import { gitEnvNoDirOverrides } from "@dev-loops/core/loop/git-env";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/harness-detect";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { main as listQueueItems } from "@dev-loops/core/projects/list-queue-items";
-import { applyDevloopsBoard, readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
+import { applyDevloopsBoard, readDevloopsSettings, requireDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
 import { resolveOperatorPathRefusal } from "../github/_operator-path-commits.mts";
 import { shellQuote } from "../lib/checkout-delegation-refusal.mts";
@@ -149,14 +149,14 @@ export function liveDeps(root: string, env: NodeJS.ProcessEnv): Deps {
     (await viewPr({ repo, pr, fields: "state,baseRefName,headRefOid,headRefName,closingIssuesReferences,body" }, { env })).pr as Awaited<ReturnType<MergeOrderOptions["readPr"]>>;
   const readState: LoopOptions["readState"] = (target, worktree) =>
     withLimit(detectPrGateCoordinationState(target, { env: gitEnvNoDirOverrides(env), ghCommand: "gh", repoRoot: worktree }) as ReturnType<LoopOptions["readState"]>, "The state read");
-  const worktreeOf = async (target: Target): Promise<string> => {
+  const worktreeOf = async (target: Target, read?: boolean): Promise<string> => {
     const view = target.pr === undefined ? undefined : await readPr({ repo: target.repo, pr: target.pr });
     const branch = view?.headRefName;
     // The first entry is the main checkout, which no run works in.
     const present = branch && listWorktreeEntries(root).slice(1).find((entry) => entry.branch === `refs/heads/${branch}`);
     if (present) return present.path as string;
     // A merged or closed pull request gets no new worktree. The main checkout serves the read that drops its claim.
-    if (view && view.state !== "OPEN") return root;
+    if (read && view && view.state !== "OPEN") return root;
     const { config } = await loadDevLoopConfigStrict({ repoRoot: root });
     const base = `origin/${resolveBaseBranch(config as Parameters<typeof resolveBaseBranch>[0], { cwd: root })}`;
     return (await ensureWorktree({ repoRoot: root, issue: target.issue, pr: target.pr, branch, base })).path as string;
@@ -166,9 +166,9 @@ export function liveDeps(root: string, env: NodeJS.ProcessEnv): Deps {
     merge: {
       env, readState, readPr, worktreeOf,
       boardOrder: async (repo) => {
-        const config = readDevloopsSettings(root);
         // Without the settings the board order is unknown, and no order must not replace it.
-        if (config.error) throw operatorRefusal(`The .devloops settings cannot be read (${config.error}).`, "Fix the settings file; the next pass reads it again.");
+        await requireDevloopsSettings(root).catch((error: Error) => { throw operatorRefusal(`The .devloops settings cannot be read (${error.message}).`, "Fix the settings file; the next pass reads it again."); });
+        const config = readDevloopsSettings(root);
         if (config.tracker?.board === undefined) return [];
         const request: { repo: string; project?: string; projectTitle?: string } = { repo };
         await applyDevloopsBoard(request, root, config);
@@ -220,8 +220,8 @@ async function runController(root: string, { env, stderr, signals = process, dep
     signals.on("SIGTERM", onSignal);
     say(notice ?? "The controller runs.");
 
-    const carryOut = async ({ action, target, runId }: ControllerRequest): Promise<Wait | null> =>
-      action === "start" ? live.manage(target) : action === "stop" ? live.stop(target) : live.resume(target, runId);
+    const carryOut = async ({ action, target, runId, writeId }: ControllerRequest): Promise<Wait | null> =>
+      action === "start" ? live.manage(target) : action === "stop" ? live.stop(target) : live.resume(target, runId, writeId);
     const waitFor = ({ target }: ControllerRequest, name: string, detail: string, recovery: string): Wait =>
       ({ repo: target.repo, issue: target.issue ?? null, pr: target.pr ?? null, name, detail, recovery });
     const whileStopping = async (request: ControllerRequest): Promise<Wait | null> => (request.action === "stop" ? carryOut(request)
@@ -251,7 +251,7 @@ async function runController(root: string, { env, stderr, signals = process, dep
     };
     const save = (): void => {
       // A later wait of the same target and name is the present one.
-      store.saveWaits([...new Map([...answers, ...passed].map((wait) => [`${wait.pr}:${wait.issue}:${wait.name}`, textOf(wait)])).values()]);
+      store.saveWaits([...new Map([...answers, ...passed].map((wait) => [`${wait.repo}:${wait.pr}:${wait.issue}:${wait.name}`, textOf(wait)])).values()]);
       answers = [];
     };
     while (!mode) {
@@ -339,19 +339,19 @@ function status(root: string, env: NodeJS.ProcessEnv) {
       // A run of the linked issue can block this target, and only its own target confirms it. The message names it.
       const confirm = (has("unconfirmed_run") && !pending.some((run) => same(target, run))
         && pending.find((run) => blocked.some((wait) => wait.message.includes(`Run ${run.runId} `)))) || target;
-      const next = !alive ? "run"
+      // A failed run has no recorded end, so it also reads as running: it goes first.
+      const next = !alive || has("run_failed") ? "run"
         : running ? `stop ${flag}`
           : has("unconfirmed_runs") ? "resume"
-            : has("run_failed") ? "run"
-              : has("base_changed", ...MERGE_READY) ? `permit ${flag} --base <branch> --approved-by <login>`
-                : has(...RESUMABLE) ? `resume ${flagOf(confirm)}`
-                  : has("not_managed") ? `start ${flag}`
-                    // Every other wait is read again at each pass, and its message carries the recovery.
-                    : blocked.length === 0 && permission ? `withdraw ${flag}` : "status";
+            : has("base_changed", ...MERGE_READY) ? `permit ${flag} --base <branch> --approved-by <login>`
+              : has(...RESUMABLE) ? `resume ${flagOf(confirm)}`
+                : has("not_managed") ? `start ${flag}`
+                  // Every other wait is read again at each pass, and its message carries the recovery.
+                  : blocked.length === 0 && permission ? `withdraw ${flag}` : "status";
       return {
         ...target,
         // While a run works, a text can be from the pass before it started.
-        mustAct: !alive ? "operator" : running ? "coordinator" : blocked.length > 0 ? "operator" : "controller",
+        mustAct: !alive || has("run_failed") ? "operator" : running ? "coordinator" : blocked.length > 0 ? "operator" : "controller",
         running: running?.runId ?? null,
         lastResult: last ? { runId: last.runId, result: last.result, endedAt: last.endedAt } : null,
         permission: permission ? { base: permission.base, approvedBy: permission.approvedBy } : null,

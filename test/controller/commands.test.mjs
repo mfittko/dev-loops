@@ -187,6 +187,11 @@ test("status names for each wait who must act and the next command", async () =>
     const permitted = await row(made);
     assert.deepEqual([permitted.permission, permitted.mustAct, permitted.next], [{ base: "main", approvedBy: "human" }, "controller", "dev-loops controller withdraw --pr 7"], name);
   }
+  // The failed run has no recorded end, so it still reads as running.
+  assert.equal(made.store.beginRun(PR, { runId: "open", worktree: made.root, linkedIssue: null, startCommit: "a", clean: true }).ok, true);
+  made.store.saveWaits([{ repo: "o/r", issue: null, pr: 7, name: "run_failed", message: "no end" }]);
+  const failed = await row(made);
+  assert.deepEqual([failed.running, failed.mustAct, failed.next], ["open", "operator", "dev-loops controller run"]);
 });
 
 test("a pull request that the run of its linked issue blocks names `resume` for that issue", async () => {
@@ -224,15 +229,36 @@ test("the recovery of a harness refusal repeats the flags, quoted for a shell", 
   assert.match(recovery, /`dev-loops controller permit --pr 7 --base 'x; rm y' --approved-by human`/);
 });
 
-test("a merged pull request gets no new worktree, and a broken settings file stops the board order", async () => {
+test("`resume` releases the writes that were open when the operator gave it, also without a claim", async () => {
+  const made = site();
+  controllerOn(made);
+  await until(async () => (await call(made.root, ["status"])).json.controller === "running");
+  const write = (head) => made.store.beginWrite({ ...PR, base: "main", kind: "after_merge", head });
+  write("a");
+  // The controller runs in this process, so it takes the request only after the second write began.
+  made.store.addRequest({ action: "resume", target: PR });
+  const later = write("b");
+  await until(() => made.store.openWrites().length === 1);
+  assert.deepEqual(made.store.openWrites().map((entry) => entry.id), [later]);
+  await call(made.root, ["resume", "--pr", "7"]);
+  await until(() => made.store.openWrites().length === 0);
+  assert.deepEqual(made.store.runs(), []);
+}, 60_000);
+
+test("a merged pull request gets no new worktree for a read, and a broken settings file stops the board order", async () => {
   const made = site();
   const view = { state: "MERGED", headRefName: "gone", baseRefName: "main", headRefOid: "a".repeat(40), closingIssuesReferences: [], body: "" };
   useGhBridge(async () => ({ code: 0, stdout: JSON.stringify(view), stderr: "" }));
   onCleanup(removeGhBridge);
   const env = { ...TERMINAL, GH_TOKEN: "test" };
-  assert.equal(await liveDeps(made.root, env).loop.worktreeOf(PR), made.root);
-  writeFileSync(path.join(made.root, ".devloops"), "queue: [");
-  await assert.rejects(liveDeps(made.root, env).merge.boardOrder("o/r"), (error) => /settings cannot be read/.test(error.message) && /^operator: /.test(error.recovery));
+  assert.equal(await liveDeps(made.root, env).loop.worktreeOf(PR, true), made.root);
+  // For a run it asks for a lane worktree. Without a reachable origin that fails, and never answers with the checkout.
+  made.git("remote", "set-url", "origin", path.join(made.root, "no-origin"));
+  assert.notEqual(await liveDeps(made.root, env).loop.worktreeOf(PR).catch(() => "refused"), made.root);
+  for (const broken of ["queue: [", "tracker: foo\n"]) {
+    writeFileSync(path.join(made.root, ".devloops"), broken);
+    await assert.rejects(liveDeps(made.root, env).merge.boardOrder("o/r"), (error) => /settings cannot be read/.test(error.message) && /^operator: /.test(error.recovery), broken);
+  }
 });
 
 test("while it stops, the controller carries out `stop` and refuses each other request", async () => {
@@ -262,7 +288,14 @@ test("a request that fails is a wait of its target, and the next one of its batc
   db.close();
   made.store.addRequest({ action: "start", target: { repo: "o/r", pr: 9 } });
   made.store.addRequest({ action: "start", target: PR });
+  // Two repositories with one number keep one wait each.
+  for (const repo of ["o/r", "o/s"]) made.store.addRequest({ action: "stop", target: { repo, pr: 8 } });
   await until(() => made.store.runs().length === 1);
+  const stops = await until(async () => {
+    const targets = (await call(made.root, ["status"])).json.targets.filter((target) => target.pr === 8);
+    return targets.length > 0 && targets;
+  });
+  assert.deepEqual(stops.map((target) => [target.repo, target.waits[0].name]), [["o/r", "no_run"], ["o/s", "no_run"]]);
   const failed = await until(async () => (await call(made.root, ["status"])).json.targets.find((target) => target.pr === 9));
   assert.deepEqual([failed.waits.map((wait) => wait.name), failed.next], [["request_failed"], "dev-loops controller status"]);
   assert.match(failed.waits[0].message, /corrupt/);
