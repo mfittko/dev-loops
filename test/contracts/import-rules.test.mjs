@@ -454,7 +454,6 @@ const LISTED = {
       "scripts/github/post-gate-findings.mts -> @dev-loops/core/github/gh",
       "scripts/github/post-gate-findings.mts -> @dev-loops/core/github/pr-reads",
       "scripts/github/view-pr.mts -> @dev-loops/core/github/pr-reads",
-      "scripts/loop/_inspect-run-viewer-adapter.mts -> @dev-loops/core/github/gh",
     ],
     "shell-end": [
       "scripts/_cli-primitives.mts -> @dev-loops/core/cli/primitives",

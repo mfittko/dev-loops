@@ -41,7 +41,7 @@ export async function promoteGrillClean({ cwd: callerCwd, run: rawRun, budgetMs,
   };
   let timer;
   const expired = new Promise<string>((resolve) => { timer = setTimeout(() => resolve(`no answer within ${budgetMs} ms`), budgetMs); });
-  // The same deadline for the board requests, which run without a child.
+  // The same deadline for the board requests and the issue reads, which run without a child.
   const signal = AbortSignal.timeout(budgetMs);
   try {
     return await Promise.race([promoteGrillCleanSteps({ ...promotion, cwd, run }, signal), expired]);
@@ -61,7 +61,7 @@ async function promoteGrillCleanSteps({ repo, issue, cwd, env, run, addItem, lin
     const labels: string[] = card.labels.map((label: { name: string }) => label.name);
     const priorities = resolvePriorities(readDevloopsSettings(cwd).priorities);
     if (!labels.some((label) => ["P0", "P1"].includes(labelToLevel(label, priorities) ?? ""))) return null;
-    const facts = await fetchSpecChangeFacts({ repo, number: issue, env, runChild: run });
+    const facts = await fetchSpecChangeFacts({ repo, number: issue, env, signal, client });
     const grill = interpretRefinementGrillState(buildGrillFactsSnapshot({
       body: facts.body,
       comments: facts.comments,

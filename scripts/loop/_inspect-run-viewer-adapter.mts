@@ -12,74 +12,29 @@ import {
 } from "./inspect-run-viewer/constants.mts";
 import { inboxSignalFromListFacts } from "./inspect-run-viewer/run-state.mts";
 import type { InboxSignal, ViewerTarget } from "./inspect-run-viewer/shared.mts";
-import { ghJson } from "@dev-loops/core/github/gh";
-import { runChild } from "@dev-loops/core/cli/primitives";
+import { createGitHubClient, searchPullRequests } from "@dev-loops/core/github/rest-reads";
 import { normalizeCliRepoOption } from "./inspect-run-viewer/listener.mts";
 const ASSIGNED_PR_LIST_CACHE_TTL_MS = 15_000;
 // Inbox dot signals (review state, check state) move far more slowly than the
 // list, so they outlive the list cache and keep a list refresh at one call.
 const SIGNAL_KEY_CACHE_TTL_MS = 5 * 60 * 1000;
-// One snapshot costs ~20 `gh` subprocesses (copilot evidence + reviewer evidence
+// One snapshot costs ~20 GitHub requests (copilot evidence + reviewer evidence
 // + the loop-iteration fan-out), and every page render, inbox click and
 // snapshot.json fetch asks for it again. Cache per target for the same window as
 // the inbox list; the shortest auto-reload period is 60s, so auto-reload never
 // serves a cached snapshot. `loadSnapshot(target, { refresh: true })` bypasses
 // it for the selected PR only.
 const SNAPSHOT_CACHE_TTL_MS = 15_000;
-// `gh` child processes register no timeout, so a hung handshake yields a promise
-// that never settles. Without a ceiling that entry owns its cache key for the
+// A snapshot has no deadline of its own, so a hung read or a long rate-limit wait yields a
+// promise that does not settle in time. Without a ceiling that entry owns its cache key for the
 // process lifetime and every later render for that PR joins the hung promise.
 // Far above the TTL so a merely slow fan-out is still shared, not re-run.
 const SNAPSHOT_INFLIGHT_CEILING_MS = 120_000;
-export { isRateLimitError } from "@dev-loops/core/github/gh";
+/** One inbox search: the search qualifiers and the row limit. */
+export interface InboxSearch { qualifiers: string[]; limit: number }
 
-// The failing `gh search` call surfaces no headers, and `gh api rate_limit`
-// reports a DIFFERENT budget than the one search spends (observed: 5000
-// remaining while a live response header said 0). So read the authoritative
-// `X-RateLimit-Reset` off a header-only probe of the same resource.
-// The failing inbox call is `gh search prs`, which spends the SEARCH budget, and
-// search resets on a per-minute cadence while graphql resets hourly. Probing the
-// wrong bucket produces a confidently wrong "retry in ~47 min" for a limit that
-// clears in seconds — worse guidance than the generic failure it replaced. So the
-// probe hits the search resource and REFUSES a reading whose own
-// `X-RateLimit-Resource` header does not say `search`.
-const RATE_LIMIT_PROBE_RESOURCE = "search";
-const RATE_LIMIT_PROBE_TIMEOUT_MS = 5_000;
-
-export async function readRateLimitResetMs({
-  env = process.env,
-  ghCommand = "gh",
-  runChildImpl = runChild,
-  timeoutMs = RATE_LIMIT_PROBE_TIMEOUT_MS,
-}: { env?: NodeJS.ProcessEnv; ghCommand?: string; runChildImpl?: typeof runChild; timeoutMs?: number } = {}) {
-  try {
-    // This is awaited on the `GET /` request path, and `runChild` settles only on
-    // close/error — it registers no timer. A stalled TLS handshake to the API
-    // would hang the dashboard render until Node's 300s request timeout, with the
-    // child still resident. Bound it here; a probe that misses only costs the hint.
-    const result = await Promise.race([
-      runChildImpl(ghCommand, ["api", "-i", "search/issues?q=repo:github/gitignore+is:issue&per_page=1"], env),
-      new Promise<null>((resolve) => { const timer = setTimeout(() => resolve(null), timeoutMs); timer.unref?.(); }),
-    ]);
-    if (result === null) {
-      return null;
-    }
-    // Newline between the two streams: without it an unterminated stdout merges
-    // its last line into stderr's first and the anchored match silently misses.
-    const headers = `${result?.stdout ?? ""}\n${result?.stderr ?? ""}`;
-    const resource = /^x-ratelimit-resource:\s*(\S+)\s*$/im.exec(headers)?.[1];
-    if (resource !== RATE_LIMIT_PROBE_RESOURCE) {
-      return null;
-    }
-    const match = /^x-ratelimit-reset:\s*(\d+)\s*$/im.exec(headers);
-    if (match === null) {
-      return null;
-    }
-    const resetSeconds = Number(match[1]);
-    return Number.isFinite(resetSeconds) && resetSeconds > 0 ? resetSeconds * 1000 : null;
-  } catch {
-    return null;
-  }
+async function searchInbox(search: InboxSearch, { env }: { env: NodeJS.ProcessEnv }): Promise<unknown> {
+  return searchPullRequests(await createGitHubClient({ env }), search);
 }
 
 // A rate-limit window longer than a day is not a rate limit, it is a bad header.
@@ -162,7 +117,6 @@ interface SearchQuery {
   state: string;
   updatedWithinDays: number | null;
   limit: number;
-  jsonFields: string[];
   review?: string;
   checks?: string;
   nowMs?: number;
@@ -180,60 +134,31 @@ interface ListOptions {
   state?: unknown;
   mode?: unknown;
   env?: NodeJS.ProcessEnv;
-  ghCommand?: string;
 }
 type SnapshotOptions = Omit<InspectRunOptions, "repo" | "pr"> & { refresh?: boolean };
 type SignalSets = { attention: Set<string>; pending: Set<string>; ready: Set<string> };
-function buildPrSearchArgs({
+const MODE_QUALIFIERS: Record<string, string> = { assignee: "assignee:@me", reviewer: "review-requested:@me" };
+function buildPrSearch({
   repoSlug,
   mode,
   state,
   updatedWithinDays,
   limit,
-  jsonFields,
   review,
   checks,
   nowMs = Date.now(),
-}: SearchQuery) {
-  const ghArgs = [
-    "search",
-    "prs",
-  ];
-  if (mode === "assignee") {
-    ghArgs.push("--assignee", "@me");
-  } else if (mode === "reviewer") {
-    ghArgs.push("--review-requested", "@me");
-  } else {
-    ghArgs.push("--involves", "@me");
-  }
-  if (typeof repoSlug === "string" && repoSlug.length > 0) {
-    ghArgs.push("--repo", repoSlug);
-  }
-  if (state !== "all") {
-    ghArgs.push("--state", state);
-  }
-  if (typeof review === "string" && review.length > 0) {
-    ghArgs.push("--review", review);
-  }
-  if (typeof checks === "string" && checks.length > 0) {
-    ghArgs.push("--checks", checks);
-  }
-  ghArgs.push(
-    "--sort",
-    "updated",
-    "--order",
-    "desc",
-  );
-  if (updatedWithinDays !== null) {
-    ghArgs.push("--updated", `>=${formatUtcDateDaysAgo(updatedWithinDays, nowMs)}`);
-  }
-  ghArgs.push(
-    "--limit",
-    String(limit),
-    "--json",
-    jsonFields.join(","),
-  );
-  return ghArgs;
+}: SearchQuery): InboxSearch {
+  return {
+    qualifiers: [
+      MODE_QUALIFIERS[mode] ?? "involves:@me",
+      repoSlug && `repo:${repoSlug}`,
+      state !== "all" && `state:${state}`,
+      review && `review:${review}`,
+      checks && `status:${checks}`,
+      updatedWithinDays !== null && `updated:>=${formatUtcDateDaysAgo(updatedWithinDays, nowMs)}`,
+    ].filter((part): part is string => Boolean(part)),
+    limit,
+  };
 }
 function renderSearchEntryKey(repo: string, pr: number) {
   return `${String(repo).toLowerCase()}#${String(pr)}`;
@@ -294,12 +219,11 @@ function snapshotCacheKey(target: ViewerTarget, options: SnapshotOptions) {
 export function createInspectionViewerAdapter({
   inspectRunImpl = inspectRun,
   inspectRunLoopIterationsImpl = inspectRunLoopIterations,
-  runGhJsonImpl = ghJson,
+  searchImpl = searchInbox,
   nowImpl = () => Date.now(),
   snapshotCacheTtlMs = SNAPSHOT_CACHE_TTL_MS,
   snapshotInflightCeilingMs = SNAPSHOT_INFLIGHT_CEILING_MS,
 } = {}) {
-  const runGhJson = (args: string[], { env = process.env, ghCommand = "gh" }: { env?: NodeJS.ProcessEnv; ghCommand?: string } = {}) => runGhJsonImpl(args, { env, ghCommand });
   const toRepoSlug = (repository: any): string | null => {
     if (repository === null || typeof repository !== "object") {
       return null;
@@ -318,12 +242,12 @@ export function createInspectionViewerAdapter({
   const signalKeyCache = new Map<string, { cachedAt: number; promise: Promise<SignalSets> }>();
   const snapshotCache = new Map<string, { cachedAt: number; promise: Promise<any>; settled: boolean }>();
   // The cached value is the PROMISE, so concurrent callers (page render plus its
-  // snapshot.json fetch) share one `gh` fan-out instead of racing. `cachedAt` is
+  // snapshot.json fetch) share one fan-out of reads instead of racing. `cachedAt` is
   // stamped when the fetch SETTLES, not when it starts: stamping it up front
   // sweeps a load slower than the TTL while it is still in flight, and a second
   // full fan-out then starts on exactly the loads the cache exists for. An
   // unsettled entry is still swept at the much higher in-flight ceiling, so a
-  // `gh` fan-out that never settles cannot own its key forever.
+  // fan-out that never settles cannot own its key forever.
   function memoizeFetch<T>(key: string, refresh: boolean, factory: () => Promise<T>): Promise<T> {
     const nowMs = nowImpl();
     for (const [cachedKey, entry] of snapshotCache.entries()) {
@@ -382,7 +306,6 @@ export function createInspectionViewerAdapter({
         state = DEFAULT_INBOX_PR_STATE,
         mode = DEFAULT_INBOX_MODE,
         env = process.env,
-        ghCommand = "gh",
       } = options;
       const repoSlug = typeof repo === "string" ? repo.trim() : "";
       if (repoSlug.length > 0) {
@@ -410,38 +333,36 @@ export function createInspectionViewerAdapter({
           signalKeyCache.delete(key);
         }
       }
-      const cacheKey = `${ghCommand}::${repoSlug.length > 0 ? repoSlug.toLowerCase() : "all-repos"}::${normalizedMode}::${normalizedState}::${normalizedLimit}::${normalizedUpdatedWithinDays ?? "all"}`;
+      const cacheKey = `${repoSlug.length > 0 ? repoSlug.toLowerCase() : "all-repos"}::${normalizedMode}::${normalizedState}::${normalizedLimit}::${normalizedUpdatedWithinDays ?? "all"}`;
       const cached = assignedPrListCache.get(cacheKey);
       if (cached && (nowMs - cached.cachedAt) <= ASSIGNED_PR_LIST_CACHE_TTL_MS) {
         return cached.payload.map((entry) => ({ ...entry, target: { ...entry.target } }));
       }
-      const queryArgsFor = (overrides: Partial<SearchQuery> = {}) => buildPrSearchArgs({
+      const search = (overrides: Partial<SearchQuery> = {}) => searchImpl(buildPrSearch({
         repoSlug,
         mode: normalizedMode,
         state: normalizedState,
         updatedWithinDays: normalizedUpdatedWithinDays === null ? null : normalizedUpdatedWithinDays,
         limit: normalizedLimit,
-        jsonFields: ["number", "repository"],
         nowMs,
         ...overrides,
-      });
-      const baseQueryArgs = queryArgsFor({ jsonFields: ["number", "title", "repository", "updatedAt", "state", "isDraft"] });
+      }), { env });
       // The 4 signal queries only tint the inbox dots and change far more slowly
       // than the list itself, so they get their own long TTL: a list refresh
-      // costs 1 search call, not 5. Every `gh search` spends GraphQL points.
+      // costs 1 search call, not 5. Every search spends the small search quota of GitHub.
       // The cached value is the in-flight PROMISE, so a page render overlapping
       // an auto-reload tick joins the same 4 searches instead of firing 8.
-      const listPromise = runGhJson(baseQueryArgs, { env, ghCommand });
+      const listPromise = search();
       const signalCached = signalKeyCache.get(cacheKey);
       let signalsPromise: Promise<SignalSets>;
       if (signalCached) {
         signalsPromise = signalCached.promise;
       } else {
         signalsPromise = Promise.all([
-          runGhJson(queryArgsFor({ review: "changes_requested" }), { env, ghCommand }),
-          runGhJson(queryArgsFor({ checks: "failure" }), { env, ghCommand }),
-          runGhJson(queryArgsFor({ checks: "pending" }), { env, ghCommand }),
-          runGhJson(queryArgsFor({ review: "approved" }), { env, ghCommand }),
+          search({ review: "changes_requested" }),
+          search({ checks: "failure" }),
+          search({ checks: "pending" }),
+          search({ review: "approved" }),
         ]).then(([changesRequested, failingChecks, pendingChecks, approved]) => ({
           attention: new Set([
             ...createEntryKeySet(changesRequested, toRepoSlug),

@@ -1293,7 +1293,7 @@ describe("add-queue-item", () => {
           env: {},
           runChild: mockRunChild([...GRAPHQL_PREFIX(), { payload: refinedIssueBodyResponse() }], { assignees: new Error("boom"), calls }),
         }),
-        /gh issue view 10 failed: boom/u,
+        /assignees of issue #10 failed: boom/u,
       );
       assert.equal(calls.some(isEdit) || calls.some(isMutation), false);
     });

@@ -26,7 +26,7 @@ import { readPrFilePaths } from "@dev-loops/core/github/ci-reads";
 import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
-import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
+import { gitEnvNoDirOverrides, originHostTest } from "./_repo-root-resolver.mts";
 import { loadDevLoopConfigStrict, resolvePostMergeActions } from "@dev-loops/core/config";
 import { runPostMergeActions } from "@dev-loops/core/loop/run-post-merge-actions";
 import { parseMainWorktreePath } from "@dev-loops/core/loop/worktree-guard";
@@ -93,7 +93,7 @@ const PR_FILES_TIMEOUT_MS = 90_000;
 function targetRepo(cwd: string) {
   const ghHost = process.env.GH_HOST?.trim().toLowerCase() || "github.com";
   const named = process.env.GH_REPO?.trim();
-  let slug = detectRepoSlug(cwd, (host) => host === ghHost || !host.includes(".") || host.startsWith("github.com-") || (ghHost === "github.com" && host === "ssh.github.com"));
+  let slug = detectRepoSlug(cwd, originHostTest());
   if (named) {
     const parts = named.split("/");
     // The client asks `ghHost` only, so a repository of another host stays unresolved.

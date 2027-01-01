@@ -445,6 +445,9 @@ function rateLimitRunChild(reset, calls) {
   };
 }
 
+// The reset read is a request of the client, so a direct extract needs the bridge too.
+const bridgedRateLimit = (reset, calls) => useGhBridge(rateLimitRunChild(reset, calls));
+
 test("specContextExtract rethrows a non-rate-limit HTTP 404 unchanged without a rate_limit read or sleep", async () => {
   const message = "gh command failed: HTTP 404: Not Found";
   const sleeps = [];
@@ -455,7 +458,7 @@ test("specContextExtract rethrows a non-rate-limit HTTP 404 unchanged without a 
       {
         repoRoot: os.tmpdir(), env: {},
         tracker: { getIssue: async () => { throw new Error(message); } },
-        runChild: rateLimitRunChild(1, reads),
+        runChild: bridgedRateLimit(1, reads),
         sleep: async (ms) => { sleeps.push(ms); },
         now: () => 1_000_000_000_000,
       },
@@ -477,7 +480,7 @@ test("specContextExtract waits for the GraphQL reset inside GRAPHQL_RATE_LIMIT_M
       { repo: "mfittko/dev-loops", issue: 7, contentFile: "./content.txt" },
       {
         repoRoot: tmpDir, tracker: rateLimitedTracker(), env: {},
-        runChild: rateLimitRunChild(nowMs / 1000 + 300, reads),
+        runChild: bridgedRateLimit(nowMs / 1000 + 300, reads),
         sleep: async (ms) => { sleeps.push(ms); },
         now: () => nowMs,
       },
@@ -501,7 +504,7 @@ test("specContextExtract returns RATE_LIMITED with resetAt, without sleeping, wh
       { repo: "mfittko/dev-loops", issue: 7, contentFile: "./content.txt" },
       {
         repoRoot: tmpDir, tracker: rateLimitedTracker(), env: {},
-        runChild: rateLimitRunChild(reset, []),
+        runChild: bridgedRateLimit(reset, []),
         sleep: async (ms) => { sleeps.push(ms); },
         now: () => nowMs,
       },
@@ -530,7 +533,7 @@ test("spec-context --jq '.contentDigest' still writes RATE_LIMITED with resetAt 
         stderr: { write: (chunk) => { err += chunk; return true; } },
         extractDeps: {
           repoRoot: tmpDir, tracker: rateLimitedTracker(), env: {},
-          runChild: rateLimitRunChild(reset, []),
+          runChild: bridgedRateLimit(reset, []),
           sleep: async () => {},
           now: () => nowMs,
         },

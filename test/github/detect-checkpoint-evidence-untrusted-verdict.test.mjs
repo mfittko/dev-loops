@@ -52,7 +52,7 @@ async function runFull(comments, { viewer = "gate-bot-user", reviews = [], trust
     }
     // The child resolves the approval directory from the account home and ignores the directory override, so a host hook key would make it drop a plain approve-merge line (MERGE-ASK-APPROVAL). The preload points the account home at the empty temp dir.
     const result = await runNodeHelper(scriptPath, ["--repo", "owner/repo", "--pr", "17", "--skip-fanout-ledger-check"], {
-      env: runIdFreeEnv({ ...env, DEVLOOPS_RUN_ID: "", NODE_OPTIONS: `--import ${preloadPath}`, DEVLOOPS_TEST_HOME: tempDir }),
+      env: runIdFreeEnv({ ...env, DEVLOOPS_RUN_ID: "", NODE_OPTIONS: `${env.NODE_OPTIONS} --import ${preloadPath}`, DEVLOOPS_TEST_HOME: tempDir }),
       execPath: "node",
       cwd: tempDir,
     });

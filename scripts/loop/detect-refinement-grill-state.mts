@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
-import { parseCommandArgs, parsePositiveInteger, runChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
 import { formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
 import {
   fetchSpecChangeFacts,
@@ -65,7 +65,6 @@ interface Options extends OutputOptions {
 
 interface Seams {
   env?: NodeJS.ProcessEnv;
-  runChild?: typeof runChild;
   cwd?: string;
 }
 
@@ -112,7 +111,7 @@ export function parseDetectGrillCliArgs(argv: string[]): Options {
   return options;
 }
 
-async function operate(options: Options, { env, runChild: run = runChild, cwd = process.cwd() }: Seams) {
+async function operate(options: Options, { env, cwd = process.cwd() }: Seams) {
   let snapshot;
   if (options.inputPath) {
     const text = await readFile(options.inputPath, "utf8");
@@ -136,7 +135,7 @@ async function operate(options: Options, { env, runChild: run = runChild, cwd = 
     }
     // --repo/--number read through the same facts reader as startup, so both see the same comment window.
     const facts = options.repo !== undefined
-      ? await fetchSpecChangeFacts({ repo: options.repo, number: options.number as number, env, runChild: run })
+      ? await fetchSpecChangeFacts({ repo: options.repo, number: options.number as number, env })
       : null;
     if (facts) comments = facts.comments;
     const bodyLastEditedAt = facts?.lastEditedAt ?? null;

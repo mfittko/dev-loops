@@ -6,4 +6,5 @@ export {
   getCommitComparison, getPullRequest, getRequestedReviewers, listTimelineEvents,
   downloadArtifactZip, getPullRequestChecks, listRepositoryArtifacts, listPullRequestFiles, listWorkflowFileRuns, getViewer, queryPullRequest,
   getRateLimit, getWorkflowRun, listRunJobsPage, listWorkflowRuns,
+  getIssueParent, getSpecChangeFacts, listIssuePullLinks, listIssuePullLinksBatch,
 } from "@dev-loops/gh-wire";

@@ -420,9 +420,10 @@ test("editIssue: --enforce-grill with empty stdin fails closed (blank --body-fil
   writeFileSync(
     driver,
     `import { editIssue } from ${JSON.stringify(modUrl)};\n` +
+      BRIDGE_IMPORT +
       "try {\n" +
       "  await editIssue({ repo: \"o/n\", issue: 17, bodyFile: \"-\", enforceGrill: true },\n" +
-      "    { run: async () => ({ code: 0, stdout: '{\"assignees\":[]}', stderr: \"\" }) });\n" +
+      "    { run: useGhBridge(async () => ({ code: 0, stdout: '{\"assignees\":[]}', stderr: \"\" })) });\n" +
       "  process.stdout.write(\"NO_THROW\");\n" +
       "} catch (e) { process.stdout.write(\"THREW:\" + e.message); }\n",
   );

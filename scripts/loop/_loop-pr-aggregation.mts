@@ -1,33 +1,17 @@
-// Shared loop PR-aggregation helpers used by conductor-monitor.mjs. Spawns
-// `gh`, so this lives at the scripts level rather than in @dev-loops/core.
-import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mts";
-import { parseJsonText } from "../_core-helpers.mts";
+// Shared loop PR-aggregation helpers used by conductor-monitor.mjs. Reads
+// GitHub, so this lives at the scripts level rather than in @dev-loops/core.
+import "@dev-loops/core/config/gh-settings"; // request pacing for this read
+import { createGitHubClient, listPullRequests } from "@dev-loops/core/github/rest-reads";
+import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 
 export const OPEN_PR_LIST_LIMIT = 1000;
 
-export async function listOpenPrs({ repo }: { repo: string }, { env, ghCommand, runChild = defaultRunChild }: { env?: NodeJS.ProcessEnv; ghCommand: string; runChild?: typeof defaultRunChild }) {
-  const result = await runChild(
-    ghCommand,
-    [
-      "pr",
-      "list",
-      "--repo",
-      repo,
-      "--state",
-      "open",
-      "--limit",
-      String(OPEN_PR_LIST_LIMIT),
-      "--json",
-      "number,title,url,isDraft,headRefName,author",
-    ],
-    env,
-  );
-  assertGhSuccess(result);
-  const payload = parseJsonText(result.stdout);
-  if (!Array.isArray(payload)) {
-    throw new Error("Invalid gh pr list payload: expected an array");
-  }
-  return payload
+export async function listOpenPrs({ repo }: { repo: string }, { env }: { env?: NodeJS.ProcessEnv } = {}) {
+  const { owner, name } = parseRepoSlug(repo);
+  const rows = await listPullRequests(await createGitHubClient({ env }), {
+    owner, repo: name, state: "open", limit: OPEN_PR_LIST_LIMIT, fields: ["number", "title", "url", "isDraft", "headRefName", "author"],
+  });
+  return (rows as any[])
     .map((pr) => ({
       number: Number.isInteger(pr?.number) ? pr.number : null,
       title: typeof pr?.title === "string" ? pr.title : "",

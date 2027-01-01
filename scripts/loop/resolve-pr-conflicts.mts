@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
-import { takeGhSlot } from "@dev-loops/core/github/gh-throttle";
-import { withSecondaryLimitBackoff } from "@dev-loops/core/github/gh";
+import { isConfigRefusal } from "@dev-loops/core/github/gh";
+import { apiRoot, assertProxyUsable, createGitHubClient, githubHost, listPullRequests } from "@dev-loops/core/github/rest-reads";
+import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { rmSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -10,7 +11,7 @@ import path from "node:path";
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { resolveTargetedValidation } from "@dev-loops/core/loop/validation-classify";
 import { readBaseValidation } from "./resolve-validation.mts";
-import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
+import { gitEnvNoDirOverrides, originHostTest } from "./_repo-root-resolver.mts";
 import { booleanFlagValue, parseCommandArgs } from "../_cli-primitives.mts";
 import { DEPS_STAMP, INSTALL_ENV_HINT, commandEnv, defaultInstallDeps, installEnv, refreshDepsIfChanged, type InstallResult } from "./_worktree-deps.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
@@ -39,8 +40,8 @@ file with syntax that type stripping cannot remove (\`enum\`, a runtime \`namesp
 parameter properties) is not checked. A clean merge runs no other command. --no-verify skips the parse check.
 
 Options:
-  --base <branch>     Base branch to merge from (default: derived from \`gh pr view\`
-                      base, falling back to "main").
+  --base <branch>     Base branch to merge from (default: the base of the one open pull
+                      request of the current branch, falling back to "main").
   --repo-root <dir>   Repo working tree to operate in (default: cwd).
   --no-verify         Skip the post-merge parse check and the post-resolve verification commands.
   --push              Push the resolved branch to origin after verify.
@@ -166,11 +167,7 @@ export function parseResolvePrConflictsCliArgs(argv: string[]): Options {
 }
 
 function run(command: string, args: string[], { cwd, env = process.env, timeoutMs }: RunOptions = {}): Promise<RunResult> {
-  const attempt = async () => {
-    if (command === "gh") await takeGhSlot({ env, cwd });
-    return spawnChild(command, args, { cwd, env: command === "git" ? gitEnvNoDirOverrides(env) : env, timeoutMs });
-  };
-  return command === "gh" ? withSecondaryLimitBackoff(attempt) : attempt();
+  return spawnChild(command, args, { cwd, env: command === "git" ? gitEnvNoDirOverrides(env) : env, timeoutMs });
 }
 function spawnChild(command: string, args: string[], { cwd, env, timeoutMs }: RunOptions): Promise<RunResult> {
   return new Promise((resolve, reject) => {
@@ -353,6 +350,30 @@ async function abortMerge({ cwd, env }: { cwd: string; env: Env }) {
   await run("git", ["merge", "--abort"], { cwd, env });
 }
 
+// The base of the one open pull request of the current branch in the repository of `origin`, else null. Thrown
+// are a configuration refusal (no request can be sent) and a repeated secondary rate limit (it has no
+// `recovery`, which a used-up limit has).
+async function openPrBase({ cwd, env }: { cwd: string; env: Env }): Promise<string | null> {
+  // Before the origin match, which a malformed GH_HOST never passes.
+  const host = githubHost(env as NodeJS.ProcessEnv);
+  const branch = (await run("git", ["symbolic-ref", "--short", "-q", "HEAD"], { cwd, env })).stdout.trim();
+  const repo = detectRepoSlug(cwd, originHostTest(env));
+  if (!branch || !repo) return null;
+  assertProxyUsable(new URL(apiRoot(host)));
+  try {
+    const { owner, name } = parseRepoSlug(repo);
+    const rows = await listPullRequests(await createGitHubClient({ env: env as NodeJS.ProcessEnv, cwd }), {
+      owner, repo: name, state: "open", head: branch, fields: ["baseRefName", "isCrossRepository"], limit: 100,
+    });
+    const own = rows.filter((row) => row.isCrossRepository === false);
+    const base = own.length === 1 ? own[0].baseRefName : null;
+    return typeof base === "string" && base.trim() ? base.trim() : null;
+  } catch (error: any) {
+    if (isConfigRefusal(error) || (error?.code === "RATE_LIMITED" && !error.recovery)) throw error;
+    return null;
+  }
+}
+
 export async function resolvePrConflicts(options: { base?: string | null; repoRoot: string; verify?: boolean; push?: boolean }, { env: callerEnv = process.env, runVerification = run, installDeps = defaultInstallDeps, readBase = readBaseValidation, regenerateLockfile = defaultRegenerateLockfile }: Seams & { env?: Env } = {}): Promise<Resolution> {
   // Every child of this merge acts on options.repoRoot, never on an inherited repository.
   const env = gitEnvNoDirOverrides(callerEnv);
@@ -369,23 +390,10 @@ export async function resolvePrConflicts(options: { base?: string | null; repoRo
     throw new Error(`git rev-parse HEAD failed: ${headResult.stderr.trim() || `exit ${headResult.code}`}`);
   }
 
-  // Resolve base branch: explicit flag, else `gh pr view`, else "main".
+  // Resolve base branch: explicit flag, else the open PR of the current branch, else "main".
   let base = options.base;
   if (!base) {
-    const view = await run("gh", ["pr", "view", "--json", "baseRefName"], { cwd, env });
-    if (view.code === 0) {
-      try {
-        const parsed = JSON.parse(view.stdout);
-        if (typeof parsed?.baseRefName === "string" && parsed.baseRefName.trim().length > 0) {
-          base = parsed.baseRefName.trim();
-        }
-      } catch {
-        // fall through to default
-      }
-    }
-    if (!base) {
-      base = "main";
-    }
+    base = await openPrBase({ cwd, env }) ?? "main";
   }
 
   const fetch = await run("git", ["fetch", "origin", base], { cwd, env });

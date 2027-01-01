@@ -4,7 +4,7 @@ import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveAuthoritativeStartupResumeBundle } from "@dev-loops/core/loop/public-dev-loop-routing";
-import { GH_CALL_TIMEOUT_MS, ghJson, inspectNewerMergeSinceCheckpoint, resolvePendingRetrospectives } from "./_retrospective-checkpoint.mts";
+import { GH_CALL_TIMEOUT_MS, GH_READ_TIMEOUT_MS, inspectNewerMergeSinceCheckpoint, resolvePendingRetrospectives } from "./_retrospective-checkpoint.mts";
 import { WORKTREE_LIST_FAILED, WORKTREE_REFUSALS } from "./_worktree-refusals.mts";
 import { ensureLaneRunContext, refreshRunContextHeartbeat, resolveNativeCodexContext, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
@@ -34,7 +34,10 @@ import {
   classifyOwnership,
   ownershipNeedsViewerLogin,
 } from "@dev-loops/core/github/ownership-helpers";
-import { buildIssueParentGhArgs, editIssue, keepSameRepoClosingRefs, parseIssueParent, selectPrClosingIssue, viewIssue } from "@dev-loops/core/github/issue-ops";
+import { editIssue, keepSameRepoClosingRefs, parseIssueParent, readIssueParent, selectPrClosingIssue, viewIssue } from "@dev-loops/core/github/issue-ops";
+import { readViewer } from "@dev-loops/core/github/ci-reads";
+import "@dev-loops/core/config/gh-settings"; // request pacing for the startup reads
+import { isConfigRefusal } from "@dev-loops/core/github/gh";
 import { claimRunnerOwnership, releaseRunnerOwnership, RUNNER_OWNERSHIP_ERROR } from "./_pr-runner-coordination.mts";
 import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.mts";
 import { closingRefs } from "./_slice-linkage.mts";
@@ -52,9 +55,8 @@ import {
   GRILL_STATE,
   buildGrillFactsSnapshot,
   SPEC_CHANGED_SINCE_GRILL_REASON,
-  buildSpecChangeFactsGhArgs,
+  fetchSpecChangeFacts,
   interpretRefinementGrillState,
-  parseSpecChangeFacts,
 } from "@dev-loops/core/loop/refinement-grill-state";
 import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 import { enqueueBoardItem } from "../lib/enqueue-board-item.mts";
@@ -260,7 +262,7 @@ Exit codes:
   1  Argument error, runtime failure, or async-start contract rejection
   2  Invalid --jq filter`.trim();
 // Upper bound on each awaited best-effort startup step (the board claim before the bundle and
-// the reconcile after it) so a slow or hung gh can never delay startup completion. The claim
+// the reconcile after it) so a slow or hung GitHub call can never delay startup completion. The claim
 // also uses it as its one deadline and kills its gh children at the time left; the reconcile does not.
 const STARTUP_RECONCILE_BUDGET_MS = 20000;
 const STARTUP_BUDGET_EXPIRED = Object.freeze({ startupBudget: "expired" });
@@ -271,7 +273,7 @@ const raceStartupBudget = <T,>(work: Promise<T>) => Promise.race([
   new Promise((resolve) => { const t = setTimeout(() => resolve(STARTUP_BUDGET_EXPIRED), STARTUP_RECONCILE_BUDGET_MS); t.unref?.(); }),
 ]);
 
-// The post-emit board self-heal is a WRITE path with its own `gh` fan-out. It
+// The post-emit board self-heal is a WRITE path with its own fan-out of GitHub calls. It
 // runs only for a target-resolving invocation, and never for the read-only
 // review and ux_refine routes or a caller that passed --no-reconcile (the inspect viewer's
 // handoff-envelope preview).
@@ -394,8 +396,8 @@ const OPTIONS: Record<string, OptionSpec> = {
   claim: flag,
   repo: { type: "string" },
   // Read-only callers (the inspect viewer's envelope preview) must not trigger
-  // the board self-heal: it is a WRITE path, and its in-flight `gh` fan-out
-  // keeps the process alive long after the bundle is on stdout.
+  // the board self-heal: it is a WRITE path, and its in-flight GitHub calls
+  // keep the process alive long after the bundle is on stdout.
   "no-reconcile": flag,
 };
 export function parseResolveDevLoopStartupCliArgs(argv: string[]): Args {
@@ -513,7 +515,6 @@ async function readIssueBody({ repo, issue, env }: IssueRead) {
   return (await readIssue(repo, issue!, "body", env)).body;
 }
 // Each signal also covers the pacing wait and the backoff, and a claim sends several requests.
-const GH_READ_TIMEOUT_MS = 60_000;
 const GH_CLAIM_TIMEOUT_MS = 120_000;
 const ghRuntime = (env: Env, timeoutMs = GH_READ_TIMEOUT_MS) => ({ env, signal: AbortSignal.timeout(timeoutMs) });
 async function readIssue(repo: string, issue: number | string, fields: string, env: Env) {
@@ -524,8 +525,11 @@ function cliLauncher(root: string, env: Env) {
   return resolveRuntimeHarness(env) === "claude" ? `dev-loops-run --repo-root ${root} cli/index.mjs` : "dev-loops";
 }
 // Adds the same-repository sub-issue parent to a target that binds an issue. Informational only: no authority.
-function attachParentIssue(target: TargetLike, repo: string, repoRoot: string, env: Env) {
-  const parentIssue = parseIssueParent(ghJson(buildIssueParentGhArgs({ repo, number: target.issue! }), repoRoot, env), repo);
+async function attachParentIssue(target: TargetLike, repo: string, env: Env) {
+  const answer = await readIssueParent({ repo, number: target.issue! }, ghRuntime(env)).catch((error) => {
+    throw new Error(`Reading the parent of issue #${target.issue} failed: ${error?.message ?? error}`, { cause: error });
+  });
+  const parentIssue = parseIssueParent(answer, repo);
   if (parentIssue !== null) target.parentIssue = parentIssue;
 }
 function mapGhState(ghState: unknown) {
@@ -558,23 +562,23 @@ function buildNeedsReconcileStartupResult(bundle: BundleLike, nextAction: string
 }
 // Single-contributor ownership gate: resolved once per CLI run and memoized,
 // since both the --issue and --pr paths (and, within the --pr path, the
-// linked-issue check) may need it. `gh api user` failing means we cannot
+// linked-issue check) may need it. A failed viewer read means we cannot
 // verify OR claim ownership at all, so it fails closed with its own distinct
 // reason rather than falling back to a default.
 type ViewerLoginMemo = { login: string | null };
-function resolveViewerLogin(memo: ViewerLoginMemo, cwd: string, env: Env): string {
+async function resolveViewerLogin(memo: ViewerLoginMemo, env: Env): Promise<string> {
   if (memo.login !== null) return memo.login;
   let login;
   try {
-    login = ghJson(["api", "user"], cwd, env)?.login;
+    login = (await readViewer(ghRuntime(env)))?.login;
   } catch (err) {
     throw new Error(
-      `Unable to resolve the current GitHub viewer login (gh api user failed: ${err instanceof Error ? err.message : String(err)}); cannot verify or claim single-contributor ownership — fail closed, do not start. Check \`gh auth status\` and retry.`,
+      `Unable to resolve the current GitHub viewer login (the viewer read failed: ${err instanceof Error ? err.message : String(err)}); cannot verify or claim single-contributor ownership — fail closed, do not start. Check \`gh auth status\` and retry.`,
     );
   }
   if (typeof login !== "string" || login.length === 0) {
     throw new Error(
-      "gh api user returned no login; cannot verify or claim single-contributor ownership — fail closed, do not start.",
+      "The viewer read returned no login; cannot verify or claim single-contributor ownership — fail closed, do not start.",
     );
   }
   memo.login = login;
@@ -584,8 +588,8 @@ function resolveViewerLogin(memo: ViewerLoginMemo, cwd: string, env: Env): strin
 // a non-copilot assignee is present (keeps the copilot flow and the genuinely
 // empty-assignees case immune to viewer-login resolution failures).
 type Assignees = Parameters<typeof classifyOwnership>[0];
-function resolveOwnershipState(assignees: Assignees, memo: ViewerLoginMemo, cwd: string, env: Env) {
-  const viewerLogin = ownershipNeedsViewerLogin(assignees) ? resolveViewerLogin(memo, cwd, env) : null;
+async function resolveOwnershipState(assignees: Assignees, memo: ViewerLoginMemo, env: Env) {
+  const viewerLogin = ownershipNeedsViewerLogin(assignees) ? await resolveViewerLogin(memo, env) : null;
   return classifyOwnership(assignees, viewerLogin);
 }
 /** The start facts that routing never reads. */
@@ -694,7 +698,7 @@ interface AutoInput {
 export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targetPreference, inputSource, uiReview = false, uxRefine = false, review = false, claim = false, expectedIssue, env = process.env, startFacts = {} }: AutoInput): Promise<StartupInput> {
   // `!`: the PR path runs only without an issue, and then the call selects a PR.
   const pr = selectedPr!;
-  // The viewer-login memo dedupes gh calls WITHIN one resolution (PR +
+  // The viewer-login memo dedupes viewer reads WITHIN one resolution (PR +
   // linked-issue checks); it is local so overlapping resolutions never share a login.
   const viewerLoginMemo: ViewerLoginMemo = { login: null };
   let repoRoot = cwd;
@@ -721,6 +725,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
       try {
         body = await readIssueBody({ repo, issue, repoRoot, env });
       } catch (error) {
+        if (isConfigRefusal(error)) throw error;
         spikeWarnings.push(`designSpike: issue #${issue} could not be read, so no open design spike was checked: ${(error as Failure | null)?.message ?? error}`);
       }
       refuseOpenDesignSpike(body, { repo, issue, repoRoot, env });
@@ -751,7 +756,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
       ], { cwd: repoRoot, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
       linkagePayload = JSON.parse(linkageJson);
     } catch (err) {
-      // Fail closed: a transient gh failure must NOT fabricate
+      // Fail closed: a transient GitHub failure must NOT fabricate
       // `resolved_no_open_pr` — that self-consistent default would route an
       // issue that HAS an open linked PR to `issue_intake`, which the router
       // cannot catch. Refuse rather than guess.
@@ -778,7 +783,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
     // The UX refinement is part of the grill, so it runs on an issue whose grill is not clean and reads no grill state.
     if (!uxRefine) {
       try {
-        const facts = parseSpecChangeFacts(ghJson(buildSpecChangeFactsGhArgs({ repo, number: issue }), repoRoot, env));
+        const facts = await fetchSpecChangeFacts({ repo, number: issue, env, signal: AbortSignal.timeout(GH_READ_TIMEOUT_MS) });
         issueBody = facts.body;
         const snapshot = buildGrillFactsSnapshot({
           body: facts.body,
@@ -823,7 +828,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
       assignees = assigneesJson.assignees || [];
       assigneesRead = true;
     } catch {
-      warnings.push("assignees: using default [] — gh issue view failed");
+      warnings.push("assignees: using default [] — the assignee read failed");
     }
     const routingOwnership = classifyOwnership(assignees, null);
     const loopState = uxRefine ? "issue_ux_refine_start" : "issue_intake_start";
@@ -856,13 +861,13 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
     // mechanism, shared with the --pr path below. Bypassed
     // (read-only inspection, e.g. info.mjs) skips enforcement entirely,
     // regardless of strategy — resolveAuthoritativeStartupResumeBundle itself
-    // never shells out, so this peek costs no extra gh calls.
+    // never shells out, so this peek costs no extra GitHub read.
     // The parent read runs before any claim write, so a failed read leaves no assignment. A grill stop starts no unit and reads no parent.
-    if (!issueReadinessReason) attachParentIssue(result.currentState.target, repo, repoRoot, env);
+    if (!issueReadinessReason) await attachParentIssue(result.currentState.target, repo, env);
     if (!ownershipGateBypassed(env)) {
       const peekedStrategy = resolveAuthoritativeStartupResumeBundle(result).selectedStrategy ?? "none";
       if (ownershipGateAppliesToStrategy(peekedStrategy)) {
-        const ownership = resolveOwnershipState(assignees, viewerLoginMemo, repoRoot, env);
+        const ownership = await resolveOwnershipState(assignees, viewerLoginMemo, env);
         // A grill stop keeps the foreign-owner refusal and skips the claim write and the unassigned refusal.
         if (issueReadinessReason && ownership.state !== OWNERSHIP_STATE.ASSIGNED_TO_OTHER) return result;
         // --claim only claims an OPEN issue; the extra state read runs only
@@ -912,7 +917,8 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
     prAssignees = prJson.assignees || [];
     prDraft = prJson.isDraft === true;
     prRead = true;
-  } catch {
+  } catch (error) {
+    if (isConfigRefusal(error)) throw error;
     // A plain review is ownership-exempt, so unlike the gated strategies the
     // ownership gate cannot backstop an unreadable PR: fail closed rather than
     // fabricate artifactState for a PR we could not read
@@ -965,7 +971,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
     },
   };
   // The parent read runs before any claim write, so a failed read leaves no assignment.
-  if (closingIssue !== null) attachParentIssue(result.currentState.target, repo, repoRoot, env);
+  if (closingIssue !== null) await attachParentIssue(result.currentState.target, repo, env);
   // Scoped single-contributor ownership gate (ADR 0042): peek the strategy
   // the pure routing evaluator would select for this canonical state
   // (review/ui_review for their explicit selectors, one of the
@@ -978,7 +984,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
   if (!ownershipGateBypassed(env)) {
     const peekedStrategy = resolveAuthoritativeStartupResumeBundle(result).selectedStrategy ?? "none";
     if (ownershipGateAppliesToStrategy(peekedStrategy)) {
-      const prOwnership = resolveOwnershipState(prAssignees, viewerLoginMemo, repoRoot, env);
+      const prOwnership = await resolveOwnershipState(prAssignees, viewerLoginMemo, env);
       const reviewRouteHint = ` For a read-only review that needs no ownership, use: dev-loops loop startup --pr ${pr} --review`;
       // A PR whose linked issue is foreign-owned is foreign too — the issue
       // owner owns the whole loop. This only checks for a FOREIGN linked
@@ -1003,7 +1009,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
             }
             continue;
           }
-          const linkedIssueOwnership = resolveOwnershipState(linkedIssueAssignees, viewerLoginMemo, repoRoot, env);
+          const linkedIssueOwnership = await resolveOwnershipState(linkedIssueAssignees, viewerLoginMemo, env);
           if (linkedIssueOwnership.state === OWNERSHIP_STATE.ASSIGNED_TO_OTHER) {
             throw new Error(
               `PR #${pr}'s linked issue #${linkedIssueNumber} is assigned to ${linkedIssueOwnership.foreignLogins.join(", ")}, not the current viewer; the issue owner owns the whole loop — fail closed, do not continue. Have the owner unassign it, or pick a different item.${reviewRouteHint}`,
@@ -1341,7 +1347,7 @@ interface BuildOptions {
   /** false for a read-only start: the retrospective check reads the present remote refs. */
   fetch?: boolean;
 }
-export function buildResolveDevLoopStartupResult(input: StartupInput | null | undefined, {
+export async function buildResolveDevLoopStartupResult(input: StartupInput | null | undefined, {
   adapter = createPiAdapter(),
   env,
   cwd,
@@ -1350,7 +1356,7 @@ export function buildResolveDevLoopStartupResult(input: StartupInput | null | un
   claim = false,
   resolveHasNewerMerge = inspectNewerMergeSinceCheckpoint,
   fetch = true,
-}: BuildOptions = {}): StartupResult {
+}: BuildOptions = {}): Promise<StartupResult> {
   const effectiveEnv = env ?? adapter.getEnv();
   const effectiveCwd = cwd ?? adapter.getCwd();
   // A configured workflow.baseBranch is surfaced in the worktree nextAction
@@ -1394,7 +1400,7 @@ export function buildResolveDevLoopStartupResult(input: StartupInput | null | un
   // A missing checkpoint no longer blocks routing: it is reported as a typed
   // obligation the orchestrator dispatches in parallel, and merge-pr enforces
   // it fail-closed at merge time (ADR 0125).
-  const { checkpointState, pendingRetrospectives } = resolvePendingRetrospectives({
+  const { checkpointState, pendingRetrospectives } = await resolvePendingRetrospectives({
     config,
     cwd: effectiveCwd,
     env: effectiveEnv,
@@ -1718,7 +1724,7 @@ async function operate(options: Args, context: CommandContext & Seams): Promise<
   // The read-only form is --no-reconcile or the inspection bypass: no lane heartbeat, no board write and no git fetch. With --claim it is a start.
   const readOnly = !options.claim && (options.reconcile === false || ownershipGateBypassed(adapter.getEnv()));
   if (!readOnly) try { refreshRunContextHeartbeat({ env: adapter.getEnv(), cwd: sessionCwd }); } catch { /* best-effort lane heartbeat (#1963) */ }
-  let result = withClaimRunContext(buildResolveDevLoopStartupResult(input, {
+  let result = withClaimRunContext(await buildResolveDevLoopStartupResult(input, {
     asyncStartMode: asyncStartMode as string,
     adapter,
     config: devLoopConfig,
@@ -1755,8 +1761,8 @@ async function operate(options: Args, context: CommandContext & Seams): Promise<
 }
 // Best-effort startup self-heal — converge the board from live GitHub
 // state: it moves merged or closed items to Done and moves nothing to In
-// Progress or Next Up. Gated on a configured board so it never shells out to
-// gh in the no-.devloops unit tests; never writes stdout, never changes exit
+// Progress or Next Up. Gated on a configured board so it never reads GitHub
+// in the no-.devloops unit tests; never writes stdout, never changes exit
 // code, never throws. Skips --input/--plan-file/--spike modes.
 async function selfHealBoard({ selfHeal }: CommandContext & Seams) {
   if (!selfHeal) return;
@@ -1774,7 +1780,7 @@ const SHELL: CommandShell<Args, StartupResult, Seams> = {
   operate,
   outputToStderr: (result) => result.ok === false,
   // The runner emits the bundle after the bounded board claim and before this self-heal,
-  // so a slow or hung gh reconcile can never delay the startup result.
+  // so a slow or hung reconcile can never delay the startup result.
   afterOutput: selfHealBoard,
   // A typed startup refusal also carries its reason and detail.
   formatError(error) {
@@ -1784,7 +1790,7 @@ const SHELL: CommandShell<Args, StartupResult, Seams> = {
   },
 };
 // The process ends on its own: the board claim kills its gh children at the claim deadline,
-// so none outlives the claim. The reconcile after the bundle leaves its gh children unbounded.
+// so none outlives the claim. The reconcile after the bundle has no deadline for its GitHub reads.
 export async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }

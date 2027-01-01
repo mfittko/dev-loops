@@ -190,7 +190,7 @@ async function postAndPromote(options: CommentIssueOptions, { env, ghCommand, ru
     // The board step after the post reads the settings, so a broken file refuses first. A comment
     // with no grill results reads none: it is how a lane reports the broken file.
     await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(cwd) });
-    await assertIssuePromotable({ issueNumber: issue, repo, env, runChild: (_gh: string, args: string[]) => run(ghCommand, args, env) });
+    await assertIssuePromotable({ issueNumber: issue, repo, env });
   }
   const result = await commentIssue({ ...options, body, bodyFile: undefined }, { env, ghCommand, run });
   if (firstLine(body) === GRILL_RESULTS_HEADING) {
