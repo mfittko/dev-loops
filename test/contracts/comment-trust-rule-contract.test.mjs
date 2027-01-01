@@ -107,7 +107,8 @@ const REST_READ_NAMES = new Map([
   ["scripts/loop/_loop-pr-aggregation.mjs", ["createGitHubClient", "listPullRequests"]],
   ["scripts/loop/_retrospective-checkpoint.mjs", ["createGitHubClient", "listCommitPullRequests"]],
   ["scripts/loop/detect-tracker-first-loop-state.mjs", ["createGitHubClient", "listPullRequests"]],
-  ["scripts/loop/resolve-pr-conflicts.mjs", ["createGitHubClient", "listPullRequests"]],
+  // apiRoot, assertProxyUsable and githubHost read no GitHub data.
+  ["scripts/loop/resolve-pr-conflicts.mjs", ["apiRoot", "assertProxyUsable", "createGitHubClient", "githubHost", "listPullRequests"]],
 ].map(([file, names]) => [commandName(file), names]));
 const isExemptReadImport = (file, node) => REST_READ_NAMES.has(commandName(file))
   && ts.isImportDeclaration(node) && !node.importClause?.name
