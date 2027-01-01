@@ -13,7 +13,7 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { resolveFindingsInput } from "./_findings-input.mts";
 import { EXECUTION_MODES, gatePolicyKey } from "@dev-loops/core/loop/gates";
-import { DEFECT_KEY_RE, SEVERITY_ORDER, VALID_SEVERITIES, applyJudgeDispositions, assertNoProjectedForbiddenDefer, neverDeferredSeverity, UNJUDGED_DISPOSITION, checkFanoutAngleCoverage, fanoutReviewerPairingError, isFixerActItem, listOpenActItems, ledgerAngleNames, isValidDefectKey, normalizeSeverity, provenanceConsistencyError, resolveFindingFile, resolveGateAngleCatalogKey, QUESTION_DEFER_REASON } from "@dev-loops/core/loop/gate-fanin";
+import { DEFECT_KEY_RE, SEVERITY_ORDER, VALID_SEVERITIES, neverDeferredSeverity, UNJUDGED_DISPOSITION, checkFanoutAngleCoverage, fanoutReviewerPairingError, isFixerActItem, listOpenActItems, ledgerAngleNames, isValidDefectKey, normalizeSeverity, provenanceConsistencyError, resolveFindingFile, resolveGateAngleCatalogKey, QUESTION_DEFER_REASON } from "@dev-loops/core/loop/gate-fanin";
 // JUDGE_DISPOSITIONS is a frozen array in the core export; wrap as a Set for
 // the validator's membership check so validateFindingsArray stays self-contained.
 import { JUDGE_DISPOSITIONS as _JUDGE_DISPOSITIONS_ARRAY } from "@dev-loops/core/loop/gate-fanin";
@@ -29,13 +29,11 @@ import { resolveDraftRoundCap } from "./_gate-round-cap.mts";
 import { findUnknownVerifiedItems } from "@dev-loops/core/loop/pr-body-spec";
 import { verifiedItemsMismatchError } from "./_verified-items-refusal.mts";
 import { buildFullEmissionRecovery } from "./_stale-round-retirement.mts";
-import { COPILOT_BODY_ANGLE, raiseVerdictForActedCopilotBlock, severityBeforePromotion, withPinnedJudgeClusters, withoutCopilotBodyDecision } from "./_copilot-body-disposition.mts";
-import { SECOND_MODEL_ANGLE } from "./_second-model-review.mts";
-import { clusterFindings, clustersFromStampedIds, projectClusterDisposition } from "@dev-loops/core/loop/finding-cluster";
+import { pinsAppendedJudgeSource, raiseVerdictForActedCopilotBlock, reviewerPrefixLength, withPinnedJudgeClusters } from "./_copilot-body-disposition.mts";
+import { FINDINGS_LOG_RULES, disposeJudgedRound, actsAtInputSeverity, readSiblingSpecOutcomes, settleJudgedRound } from "../loop/_judged-round.mts";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mts";
-import { HUMAN_DECISION_RECOVERY, SPEC_AUTHORITY_OUTCOMES, markPendingHumanDecisions, rejectFindingConflicts, validateSpecAuthorityVerdict } from "@dev-loops/core/loop/spec-authority";
+import { HUMAN_DECISION_RECOVERY } from "@dev-loops/core/loop/spec-authority";
 import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
-import { rejectClosingRefRemoval } from "../loop/_slice-linkage.mts";
 import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildHumanDecisionPath, buildLogPath } from "./_gate-artifact-paths.mts";
 import { GATE_NAMES, normalizeGate, normalizeVerdict } from "./_gate-names.mts";
 import { normalizePriorItems } from "./_round-ledger.mts";
@@ -115,8 +113,8 @@ Optional:
                                  directory whose judge-emit-plan.json is missing, unreadable or names another round, repo, PR,
                                  gate or head, and a verdict outside a judge execution directory while the plan pins a
                                  copilot-body-feedback or second-model read, FAIL CLOSED. An acted blocking Copilot or
-                                 second-model finding raises a clean verdict to findings_present
-                                 (GATE-EXEC-COPILOT-BODY-TO-JUDGE).
+                                 second-model finding raises a clean verdict to findings_present;
+                                 an evidence_only act does not (GATE-EXEC-COPILOT-BODY-TO-JUDGE).
                                  With --spec-authority, a sibling spec-authority-verdict.json next to the judge
                                  verdict is validated against that identity, and each finding_conflicts finding is
                                  written as judgeDisposition reject (ADR 0089). An invalid or mismatched sibling
@@ -790,44 +788,6 @@ export function parseWriteGateFindingsLogCliArgs(argv: string[]): LogOptions {
 // consumers keep resolving buildLogPath from this writer.
 export { buildLogPath };
 /**
- * ADR 0089: carry the judge pass's spec-authority `finding_conflicts` reject
- * and `spec_cannot_decide` pending marker into the durable ledger. The spec-authority verdict is the fixed sibling
- * `spec-authority-verdict.json` of the judge verdict. An absent sibling is a
- * no-op. An unreadable, invalid, or identity-mismatched one fails closed.
- */
-async function applySiblingSpecAuthorityVerdict(findings: Json[], judgePath: string, identity: Json, order: Json) {
-  const verdictPath = path.join(path.dirname(judgePath), "spec-authority-verdict.json");
-  let raw;
-  try {
-    raw = await readFile(verdictPath, "utf8");
-  } catch (error: any) {
-    if (error?.code === "ENOENT") return findings;
-    throw parseError(`spec-authority verdict ${verdictPath} could not be read: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  let validated;
-  try {
-    validated = validateSpecAuthorityVerdict(withoutCopilotBodyDecision(JSON.parse(raw), order), {
-      findingsCount: findings.length,
-      clusterIds: findings.map((f: Json) => f?.clusterId),
-      criterionIds: identity?.checkedCriteria,
-    });
-  } catch (error: any) {
-    throw parseError(`spec-authority verdict ${verdictPath} failed validation${error?.code ? ` [${error.code}]` : ""}: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  for (const key of ["specDigest", "headSha", "contentDigest"] as const) {
-    if (validated[key] !== identity[key]) {
-      throw parseError(`spec-authority verdict ${verdictPath} ${key} ${JSON.stringify(validated[key])} does not match --spec-authority ${JSON.stringify(identity[key])} (fail closed)`);
-    }
-  }
-  const conflicts = validated.decisions
-    .filter((d) => d.outcome === SPEC_AUTHORITY_OUTCOMES.FINDING_CONFLICTS)
-    .map((d) => d.index);
-  for (const d of validated.decisions as Json[]) { // cast: the decision type omits `remedyKind`, which the verdict JSON carries.
-    if (d.outcome === SPEC_AUTHORITY_OUTCOMES.VALID_COMPLIANT && (d.remedyKind === "evidence_only" || d.remedyKind === "pr_body")) findings[d.index].remedyKind = d.remedyKind;
-  }
-  return markPendingHumanDecisions(rejectFindingConflicts(findings, conflicts), validated.humanDecisionIndices);
-}
-/**
  * Read this round's dispatch membership from the keyed, worktree-local
  * gate-context artifact (the same `tmp/gate-context/...` path
  * write-gate-context.mjs writes by default). The findings writer's
@@ -1213,7 +1173,7 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
         throw parseError(`GATE-EXEC-COPILOT-BODY-TO-JUDGE: ${candidate} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    const pinningPlan = readablePlans.find(({ plan }) => plan?.workOrder?.secondModelClusterIds || plan?.workOrder?.requiredReads?.some((read: Json) => read?.kind === "copilot-body-feedback"));
+    const pinningPlan = readablePlans.find(({ plan }) => pinsAppendedJudgeSource(plan?.workOrder));
     const { path: judgePlanPath = judgePlanPaths[0], plan: judgePlan = null } = pinningPlan ?? readablePlans[0] ?? {};
     if (inJudgeDir && judgePlan?.roundId !== judgeRoundDir) {
       throw parseError(`GATE-EXEC-COPILOT-BODY-TO-JUDGE: ${judgePlanPath} is missing, unreadable or names another round than ${judgeRoundDir}; re-emit the judge work order`);
@@ -1228,44 +1188,18 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
       throw parseError(`GATE-EXEC-COPILOT-BODY-TO-JUDGE: ${judgePlanPath} pins a copilot-body-feedback or second-model read, so the judge verdict must sit in its judge execution directory (<gate>-<head>/j<id>/judge-verdict.json), not ${options.judgeVerdict}`);
     }
     // A judge-pass --ledger-out file already carries the appended clusters (Copilot body, second model) as its tail: re-pin from the prefix so none is appended twice.
-    const appendedStart = judgePlan?.workOrder?.copilotBodyClusterId ?? judgePlan?.workOrder?.secondModelClusterIds?.[0];
-    const alreadyPinned = Number.isInteger(appendedStart) && rawFindings.length > appendedStart && rawFindings.slice(appendedStart).every((f) => f?.clusterId >= appendedStart && (f.angle === COPILOT_BODY_ANGLE || f.angle === SECOND_MODEL_ANGLE));
-    const prefixLength = alreadyPinned ? appendedStart : rawFindings.length;
+    const prefixLength = reviewerPrefixLength(rawFindings, judgePlan?.workOrder);
     // Only the reviewer prefix is provenance-checked; each appended cluster is verified separately against its pinned file.
     reviewerFindings = rawFindings.slice(0, prefixLength);
     const pinnedFindings = await withPinnedJudgeClusters(reviewerFindings, judgePlan?.workOrder);
-    const enriched = applyJudgeDispositions(pinnedFindings, judgeVerdict, { pastCap: lowFixCapped, round, operatorDeferred: planOrder?.operatorDeferred, operatorRejected: planOrder?.operatorRejected });
-    // Same cluster projection judge-pass applies: one judge decision per root cause, so the durable ledger
-    // matches judge-pass's --ledger-out instead of dropping the cluster-normalized dispositions.
-    const stamped = enriched.findings.every((f) => Number.isInteger(f?.clusterId));
-    const clusters = stamped
-      ? clustersFromStampedIds(enriched.findings)
-      : clusterFindings(enriched.findings, { headSha: options.headSha }).clusters;
-    findings = projectClusterDisposition(enriched.findings, clusters);
-    assertNoProjectedForbiddenDefer(findings, clusters);
-    // A pending mark from an earlier judgment never survives a new one; the sibling spec-authority verdict re-marks.
-    for (const f of findings) delete f.pendingHumanDecision;
-    scopeDrift = enriched.scopeDrift;
-    if (specAuthorityIdentity !== undefined) {
-      // judge-pass validates the spec-authority verdict over the findings read only, so validate the same prefix and re-attach the appended Copilot cluster.
-      findings = [...(await applySiblingSpecAuthorityVerdict(findings.slice(0, prefixLength), judgePath, specAuthorityIdentity, judgePlan?.workOrder)), ...findings.slice(prefixLength)];
-    }
-    // A judge-pass --ledger-out input carries the bridge's coercions, bound by its seal and judgeExecution stamp; an unsealed or unstamped input has neither, so take from it only a rejection the writer can re-derive (an act the pinned slice-linkage rule rejects), and a validated follow-up target. Every other field keeps the re-derived value, and a tail-length mismatch keeps the re-derived findings.
-    if (rawFindings.length === findings.length && rawFindings.every((f) => typeof f?.judgeDisposition === "string")) {
-      const linkageRejected = findings.map((f) => ({ ...f }));
-      rejectClosingRefRemoval(linkageRejected, judgePlan?.workOrder?.sliceLinkageIssues);
-      findings = findings.map((f, i) => {
-        const raw = rawFindings[i];
-        const derivable = f.judgeDisposition === "act" && linkageRejected[i].judgeDisposition === "reject";
-        if (raw.judgeDisposition === "reject" && derivable) {
-          const { followUpDraft: _draft, followUpIssueNumber: _target, ...rest } = f;
-          return { ...rest, judgeDisposition: "reject", ...(raw.judgeReason !== undefined ? { judgeReason: raw.judgeReason } : {}) };
-        }
-        return raw.judgeDisposition === f.judgeDisposition && f.followUpIssueNumber == null && Number.isInteger(raw.followUpIssueNumber) && raw.followUpIssueNumber > 0 ? { ...f, followUpIssueNumber: raw.followUpIssueNumber } : f;
-      });
-    }
-    // Read after the ledger-out coercions, as judge-pass does: a Copilot act coerced to reject raises no verdict. The raise reads the INPUT severity: a failOpen act promotes a low to medium after the consolidator weighed it.
-    copilotActedSeverities = findings.slice(prefixLength).flatMap((f, i) => (f?.judgeDisposition === "act" ? [severityBeforePromotion(pinnedFindings[prefixLength + i], judgeVerdict, f.severity)] : []));
+    const disposed = disposeJudgedRound(pinnedFindings, judgeVerdict, { headSha: options.headSha, pastCap: lowFixCapped, round, operatorDeferred: planOrder?.operatorDeferred, operatorRejected: planOrder?.operatorRejected }, FINDINGS_LOG_RULES);
+    scopeDrift = disposed.scopeDrift;
+    const spec = specAuthorityIdentity === undefined
+      ? null
+      : await readSiblingSpecOutcomes(disposed.enriched.slice(0, prefixLength), judgePath, specAuthorityIdentity, judgePlan?.workOrder, parseError);
+    findings = settleJudgedRound(disposed.enriched, { spec, specCount: prefixLength, closingRefIssues: judgePlan?.workOrder?.sliceLinkageIssues, judgedInput: rawFindings }, FINDINGS_LOG_RULES).findings;
+    // Read after the settle, as judge-pass does: a Copilot act coerced to reject raises no verdict.
+    copilotActedSeverities = actsAtInputSeverity(findings, pinnedFindings, judgeVerdict).filter((a) => a.i >= prefixLength).map((a) => a.f.severity);
   }
   // An open record lets through only a judged round that still holds work for the fixer (SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT).
   if (specAuthorityIdentity !== undefined && options.gate !== "review" && !(options.judgeVerdict && findings.some(isFixerActItem))) await refuseOpenHumanDecision(options, repoRoot, specAuthorityIdentity.specDigest);
@@ -1337,7 +1271,7 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
   }
   persistedVerdict = callerVerdict ?? normalizedOverallVerdict;
   if (!persistedVerdict) throw parseError("the fan-in ledger carries no overallVerdict; pass --verdict");
-  // An acted blocking Copilot body cluster raises a clean verdict, as judge-pass does for its --ledger-out (GATE-EXEC-COPILOT-BODY-TO-JUDGE).
+  // An acted blocking Copilot body cluster (evidence_only excepted) raises a clean verdict, as judge-pass does for its --ledger-out (GATE-EXEC-COPILOT-BODY-TO-JUDGE).
   if (copilotActedSeverities.length > 0) {
     const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
     const blocking = resolveGateConfig(config, gatePolicyKey(options.gate)).blockCleanOnFindingSeverities;
