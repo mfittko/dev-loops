@@ -1,4 +1,4 @@
-import { test } from "bun:test";
+import { test, afterAll } from "bun:test";
 import assert from "node:assert/strict";
 import os from "node:os";
 import path from "node:path";
@@ -6,18 +6,23 @@ import { fileURLToPath } from "node:url";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 
 import registerExtension from "../extension/index.ts";
+import { POST_MERGE_UPDATE_COMMAND, createPostMergeUpdateHook } from "../extension/post-merge-update.ts";
+import { useGhBridge } from "./_helpers.mjs";
 import {
-  POST_MERGE_UPDATE_COMMAND,
   TARGET_REPO_SLUG,
-  createPostMergeUpdateHook,
   isMergeCapableCommand,
   isGhPrReadyCommand,
   extractPrNumberFromGhPrReady,
   extractRepoFlagFromGhPrReady,
   normalizeGitHubRepoSlug,
-} from "../extension/post-merge-update.ts";
+} from "@dev-loops/core/loop/bash-command-classify";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { buildWorktreeCleanupCommand, buildPostMergeActionsCommand } from "../packages/core/src/loop/main-checkout-ff.mts";
+
+// The hook reads GH_REPO, so the shell that starts the tests must not set it.
+const shellRepo = process.env.GH_REPO;
+delete process.env.GH_REPO;
+afterAll(() => { if (shellRepo !== undefined) process.env.GH_REPO = shellRepo; });
 
 // Mirrors the private `shellQuotePath` in packages/core/src/loop/main-checkout-ff.mts so
 // these tests can assert the exact step commands `syncMainCheckout` submits, without
@@ -390,6 +395,27 @@ test("multiple merge signals in one turn still run only one update", async () =>
     { command: "git worktree list", cwd: "/repo" },
     { command: buildPostMergeActionsCommand("/repo", 373), cwd: "/repo" },
   ]);
+});
+
+test("a typed merge after a cd into another checkout removes no worktree here; the merge of this repository keeps its cleanup", async () => {
+  const commands = [];
+  const hook = createPostMergeUpdateHook({
+    resolveRepoContext: async (cwd) => ({ repoRoot: cwd, repoSlug: TARGET_REPO_SLUG, inManagedContext: true }),
+    runCommand: async ({ command }) => {
+      commands.push(command);
+      return { code: 0, stdout: command === "git worktree list" ? "/repo  deadbeef [main]\n" : "", stderr: "", killed: false };
+    },
+  });
+  const { ctx, notifications } = createUiCalls();
+
+  await hook.onToolResult({ toolName: "bash", input: { command: "gh pr merge 6" }, isError: false }, ctx);
+  await hook.onUserBash({ command: "cd /other/repo && gh pr merge 5", cwd: "/repo" }, ctx);
+  assert.match(notifications.at(-1).message, /worktree cleanup.*--repo/);
+  await hook.onAgentEnd({}, ctx);
+
+  assert.deepEqual(commands.filter((command) => command.includes("cleanup-worktree")), [buildWorktreeCleanupCommand("/repo", 6)]);
+  // The actions keep the typed number, so `onlyIfChanged` still filters them.
+  assert.ok(commands.includes(buildPostMergeActionsCommand("/repo", 5)), commands.join("\n"));
 });
 
 test("update failure is warning-only and leaves the session healthy", async () => {
@@ -1139,8 +1165,10 @@ test("gh pr ready intercept does not affect gh pr merge or other commands", asyn
       truncated: false,
     },
   });
-  assert.equal(calls.length, 1);
+  // The second call reads the remotes of the checkout.
+  assert.equal(calls.length, 2);
   assert.equal(calls[0].command, "gh pr merge 373 --squash --delete-branch");
+  assert.match(calls[1].command, /^git config --get-regexp /);
 });
 
 // --- managed-repo identity resolved dynamically (fail closed, #2194) ---
@@ -1159,6 +1187,9 @@ test("AC1: gh pr ready is gated and gh pr merge is intercepted in a managed cons
       }
       if (command === "gh pr merge 42 --squash --delete-branch") {
         return { code: 0, stdout: "Merged", stderr: "", killed: false };
+      }
+      if (command.startsWith("git config --get-regexp ")) {
+        return { code: 0, stdout: "remote.origin.url git@github.com:acme/widgets.git\n", stderr: "", killed: false };
       }
       return { code: 0, stdout: "ok", stderr: "", killed: false };
     },
@@ -1181,9 +1212,13 @@ test("AC1: gh pr ready is gated and gh pr merge is intercepted in a managed cons
   assert.deepEqual(mergeResult, {
     result: { output: "Merged", exitCode: 0, cancelled: false, truncated: false },
   });
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
   assert.equal(calls[0].command, "gh pr merge 42 --squash --delete-branch");
-  assert.equal(hook.getState().pendingPostMergeActionsRoot, "/repo", "merge was intercepted and queued");
+  // The queued later steps read the merged PR at agent_end.
+  useGhBridge(async () => ({ code: 0, stdout: JSON.stringify({ state: "OPEN", headRefName: "f", headRefOid: "a".repeat(40), closingIssuesReferences: [] }), stderr: "" }));
+  const { ctx: endCtx, notifications } = createUiCalls();
+  await hook.onAgentEnd({}, endCtx);
+  assert.match(notifications.at(-1).message, /PR #42 not run: the PR is not merged/, "merge was intercepted and queued");
 });
 
 test("AC2 (fail-closed): gh pr ready stays gated in a managed repo whose identity is unresolvable", async () => {
@@ -1284,8 +1319,8 @@ function createFakeGitExec(repoRoot, { remoteUrl = "git@github.com:acme/widgets.
     if (command === "git rev-parse --show-toplevel") {
       return { code: 0, stdout: `${repoRoot}\n`, stderr: "", killed: false };
     }
-    if (command === "git config --get remote.origin.url") {
-      return { code: 0, stdout: `${remoteUrl}\n`, stderr: "", killed: false };
+    if (command.startsWith("git config --get-regexp ")) {
+      return { code: 0, stdout: `remote.origin.url ${remoteUrl}\n`, stderr: "", killed: false };
     }
     if (command.includes("scripts/loop/pre-pr-ready-gate.mts")) {
       return { code: 1, stdout: "", stderr: JSON.stringify({ ok: false, error: "no clean draft_gate evidence" }), killed: false };
@@ -1344,7 +1379,7 @@ test("real .devloops-presence bridge stays off (gh pr ready passes through) when
 
 test("defaultResolveRepoContext fails closed when the remote-url lookup rejects in a managed context", async () => {
   // Regression (#2194 Copilot round-2): a rejected/thrown `exec` (timeout, spawn failure) on
-  // `git config --get remote.origin.url` must not bubble past `defaultResolveRepoContext` — that
+  // the remote lookup must not bubble past `defaultResolveRepoContext` — that
   // would make `resolveRepoContextSafe` return `null` for the WHOLE context (repoRoot included),
   // which fails OPEN (onUserBash passes the command through) even though repoRoot and
   // inManagedContext were already resolved. It must instead return
@@ -1357,7 +1392,7 @@ test("defaultResolveRepoContext fails closed when the remote-url lookup rejects 
       if (command === "git rev-parse --show-toplevel") {
         return { code: 0, stdout: `${tempDir}\n`, stderr: "", killed: false };
       }
-      if (command === "git config --get remote.origin.url") {
+      if (command.startsWith("git config --get-regexp ")) {
         throw new Error("spawn ETIMEDOUT");
       }
       if (command.includes("scripts/loop/pre-pr-ready-gate.mts")) {

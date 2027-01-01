@@ -1,9 +1,9 @@
 /**
  * Pure classification of shell command strings for the dev-loop gate boundary.
  *
- * Shared by the Pi extension (`extension/post-merge-update.ts`, which re-exports these so its
- * behavior is unchanged) and the Claude Code PreToolUse Bash hook. Keeping one source of truth
- * means the `gh pr ready` / merge detection is identical across harnesses.
+ * Shared by the Pi extension (`extension/`, which imports them) and the Claude Code PreToolUse
+ * Bash hook. Keeping one source of truth means the `gh pr ready` / merge detection is identical
+ * across harnesses.
  *
  * Pure and side-effect free.
  */
@@ -667,7 +667,8 @@ export function commandContainsGhPrReady(command) {
 
 /**
  * Whether `command` contains a `gh pr merge` invocation in ANY shell segment.
- * For use in the Claude Code PreToolUse gate only — blocks the whole command pre-emptively.
+ * For the Claude Code PreToolUse gate (blocks the whole command pre-emptively) and the Pi
+ * extension (raw merge check, and the warning after a typed merge ran).
  * @param {string} command @returns {boolean}
  */
 export function commandContainsGhPrMerge(command) {
@@ -679,7 +680,7 @@ export function extractPrNumberFromGhPrReadyAnywhere(command) {
   return extractPrNumberFromSegment(findGhPrVerbSegment(command, "ready"), "ready");
 }
 
-/** Extract PR number from `gh pr merge` in any shell segment — PreToolUse gate use only. */
+/** Extract PR number from `gh pr merge` in any shell segment — PreToolUse gate and Pi post-merge hook. */
 export function extractPrNumberFromGhPrMergeAnywhere(command) {
   return extractPrNumberFromSegment(findGhPrVerbSegment(command, "merge"), "merge");
 }
@@ -716,8 +717,9 @@ export function extractRepoFlagsFromGhPrCreateSegments(command) {
 
 /**
  * Return `{ segment, explicitRepo }` for every `gh pr merge` segment (ignoring --help/-h) —
- * PreToolUse gate scope check use only, so a proven-foreign leading segment can't shield a later
- * managed one. Mirrors `extractRepoFlagsFromGhPrCreateSegments`.
+ * For the PreToolUse gate scope check, so a proven-foreign leading segment can't shield a later
+ * managed one, and for the Pi post-merge hook, which names each further merge of a typed command.
+ * Mirrors `extractRepoFlagsFromGhPrCreateSegments`.
  * @param {string} command @returns {{ segment: string, explicitRepo: string|null }[]}
  */
 export function extractRepoFlagsFromGhPrMergeSegments(command) {

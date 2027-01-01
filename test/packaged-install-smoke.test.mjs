@@ -237,7 +237,7 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     writeFileSync(path.join(jitiDir, "package.json"), "{}");
     execFileSync("npm", ["install", "--loglevel=error", "--no-audit", "--no-fund", "--prefer-offline", `jiti@${JITI_VERSION}`], { cwd: jitiDir, env: npmEnv });
     writeFileSync(path.join(jitiDir, "load.mjs"), `
-      import { realpathSync } from "node:fs";
+      import { readdirSync, realpathSync } from "node:fs";
       import { registerHooks } from "node:module";
       import { fileURLToPath } from "node:url";
       import { createJiti } from "jiti";
@@ -250,23 +250,34 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
       const jiti = createJiti(import.meta.url, { tryNative: false });
       const tree = process.argv[2];
       const names = { commands: [], events: [] };
+      const handlers = {};
+      const approvals = process.argv[4];
       const extension = await jiti.import(tree + "/extension/index.ts", { default: true });
-      await extension(new Proxy({}, { get: (_, key) => (name) => {
+      await extension(new Proxy({}, { get: (_, key) => (name, handler) => {
         if (key === "registerCommand") names.commands.push(name);
-        if (key === "on") names.events.push(name);
-      } }));
+        if (key === "on") { names.events.push(name); handlers[name] = handler; }
+      } }), { approvalEnv: { DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: approvals } });
+      // The packed entry answers the merge calls like the Claude Code hook: the wrapper call gets one grant, a raw merge none.
+      const call = async (command) => (await handlers.tool_call({ toolName: "bash", input: { command } }, { cwd: process.argv[3] })).block;
+      const answers = [await call("dev-loops-run scripts/github/merge-pr.mjs --repo o/n --pr 5 --human-approved-by u"), await call("gh pr merge 5")];
+      const grants = readdirSync(approvals + "/merge-owner").length;
       const { PRE_PR_READY_GATE_SCRIPT } = await jiti.import(tree + "/extension/post-merge-update.ts");
       const root = realpathSync(tree);
       const modules = [...new Set([...native, ...Object.keys(jiti.cache)])].filter((file) => file.startsWith(root + "/"))
         .map((file) => file.slice(root.length + 1)).filter((file) => !file.startsWith("node_modules/")).sort();
-      console.log(JSON.stringify({ ...names, events: names.events.sort(), gate: PRE_PR_READY_GATE_SCRIPT, modules }));
+      console.log(JSON.stringify({ ...names, events: names.events.sort(), answers, grants, gate: PRE_PR_READY_GATE_SCRIPT, modules }));
     `);
+    const piManaged = path.join(tmpRoot, "pi-managed");
+    mkdirSync(path.join(piManaged, ".git"), { recursive: true });
+    writeFileSync(path.join(piManaged, ".devloops"), "version: 1\n");
     const gitTree = path.join(tmpRoot, "git-tree");
     for (const file of trackedFiles(REPO_ROOT)) cpSync(path.join(REPO_ROOT, file), path.join(gitTree, file), { recursive: true, verbatimSymlinks: true });
     execFileSync("npm", ["install", "--omit=dev", "--loglevel=error", "--no-audit", "--no-fund", "--prefer-offline"], { cwd: gitTree, env: npmEnv });
     for (const tree of [path.join(installDir, "node_modules/dev-loops"), gitTree]) {
       const env = { ...process.env, HOME: jitiDir };
-      const loaded = JSON.parse(execFileSync("node", [path.join(jitiDir, "load.mjs"), tree], { cwd: jitiDir, env, timeout: 60_000 }).toString());
+      const approvals = mkdtempSync(path.join(tmpRoot, "approvals-"));
+      const loaded = JSON.parse(execFileSync("node", [path.join(jitiDir, "load.mjs"), tree, piManaged, approvals], { cwd: jitiDir, env, timeout: 60_000 }).toString());
+      assert.deepEqual([loaded.answers, loaded.grants], [[false, true], 1], tree);
       assert.deepEqual(loaded.commands, ["dev-loops"], tree);
       assert.deepEqual(loaded.events, ["agent_end", "session_shutdown", "session_start", "tool_call", "tool_result", "user_bash"], tree);
       // Of the run viewer, the extension loads the lifecycle manager and its leaves, never the server.
