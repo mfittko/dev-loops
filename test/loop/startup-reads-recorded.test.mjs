@@ -99,6 +99,7 @@ const linkedCases = [
   ["readable", timeline([]), 0, /"hasOpenLinkedPr":false/],
   ["unreadable", garbage, 1, /JSON/i],
   ["refused", refused, 1, /Resource not accessible/],
+  ["missing list", timeline(null), 1, /Invalid linked-PR GraphQL payload/],
 ];
 for (const [name, answer, code, output] of linkedCases) {
   test(`detect-linked-issue-pr: ${name}`, async () => {

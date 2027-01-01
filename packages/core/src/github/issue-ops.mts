@@ -136,10 +136,12 @@ function readLinkedPrTimelineConnection(connection: any) {
   if (!connection || typeof connection !== "object") {
     throw new Error("Invalid linked-PR GraphQL payload: missing data.repository.issue.timelineItems");
   }
-  const nodes = Array.isArray(connection.nodes) ? connection.nodes : [];
+  if (!Array.isArray(connection.nodes)) {
+    throw new Error("Invalid linked-PR GraphQL payload: timelineItems has no nodes list");
+  }
   const pageInfo = connection.pageInfo ?? {};
   return {
-    nodes,
+    nodes: connection.nodes,
     hasNextPage: Boolean(pageInfo.hasNextPage),
     endCursor: typeof pageInfo.endCursor === "string" ? pageInfo.endCursor : null,
   };
