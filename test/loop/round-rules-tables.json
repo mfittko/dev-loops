@@ -84,7 +84,7 @@
     "cap brakes": { "open": "items 1", "deferred": "items 1, operatorCleared", "rejected": "items 1, operatorCleared", "declined": "items 1" },
     "ignores closures: carried angles": { "open": "added 1, skipped 0", "deferred": "added 1, skipped 0", "rejected": "added 1, skipped 0", "declined": "added 1, skipped 0" },
     "ignores closures: findings-log verdict": { "open": "findings_present", "deferred": "findings_present", "rejected": "findings_present", "declined": "findings_present" },
-    "ignores closures: poster next action": { "open": "stay draft and fix", "deferred": "stay draft and fix", "rejected": "stay draft and fix", "declined": "stay draft and fix" }
+    "poster next action": { "open": "stay draft and fix", "deferred": "mark ready for review", "rejected": "mark ready for review", "declined": "mark ready for review" }
   },
   "mergeCheckRefusals": {
     "accepted": [],

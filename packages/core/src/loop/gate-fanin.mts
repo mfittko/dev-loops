@@ -43,12 +43,11 @@ import {
   resolveFindingFile,
 } from "./finding.mts";
 import type { Finding } from "./finding.mts";
+import type { DispatchGroup } from "./fanout-provenance.mts";
 import { GATES, GATE_VERDICTS, LIFECYCLE_GATES, gateRow, type LifecycleGate } from "./gates.mts";
 
 // Findings are parsed agent JSON, so every field is optional and checked where it is read.
 type FindingRecord = Partial<Finding> & { reportedSeverity?: string; angle?: string; line?: number };
-type DispatchGroup = { name: string; angles: string[]; group?: string | null };
-
 // The fields validateJudgeVerdict checks; `resurfaces` and `criterion` are read with a type check.
 interface JudgeDisposition {
   index: number;

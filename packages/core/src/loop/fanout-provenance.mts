@@ -7,7 +7,7 @@ import { trimmedOrNull } from "./normalize.mts";
 import { resolveReviewerUnitBound } from "./reviewer-unit-bound.mts";
 import { baseAngleName } from "./finding.mts";
 
-type DispatchGroup = { name: string; angles: string[]; group?: string | null };
+export type DispatchGroup = { name: string; angles: string[]; group?: string | null };
 
 /**
  * Count DISTINCT reviewer identities recorded in a `perAngle` array (identity

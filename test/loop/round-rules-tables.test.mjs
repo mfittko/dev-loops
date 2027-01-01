@@ -347,7 +347,7 @@ const capBrakes = (kind) => withRepo(async (dir) => {
   return facts === null ? "null" : `items ${facts.items.length}${facts.operatorCleared ? ", operatorCleared" : ""}`;
 });
 
-// These readers take no closure input.
+// These readers take no closure input, except `nextAction`: the poster composes the verdict there, so a closed item reaches the next action.
 const carriedAngles = () => withRepo(async (dir) => {
   await writeLog(dir, "draft_gate", "1".repeat(40), [ACT]);
   const plan = path.join(dir, buildCarryForwardPlanPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: HEAD }));
@@ -366,13 +366,14 @@ const logVerdict = () => withRepo(async (dir) => {
   const { log } = await writeGateFindingsLog({ repo: REPO, pr: PR, gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", judgeVerdict, findingsFile: path.join(dir, "ledger-in.json"), tmpRoot: path.join(dir, "log") }, { repoRoot: dir });
   return log.verdict;
 });
-const nextAction = () => withRepo(async (dir) => {
+const nextAction = (kind) => withRepo(async (dir) => {
   await writeFile(path.join(dir, ".devloops"), "version: 1\ngates:\n  requireFanoutEvidence: false\n");
   const head = runGitFixture(dir, ["rev-parse", "HEAD"]).trim();
   const ledgerPath = path.join(dir, "ledger.json");
   await writeFile(ledgerPath, ledger("draft_gate", head, [ACT]));
+  await writeLog(dir, "draft_gate", head, [ACT]); // the decline lookup reads it
   let posted = "";
-  const threads = threadGh([]);
+  const threads = threadGh(kind.declined ? [gateThread(kind)] : []);
   const runChild = useGhBridge(async (cmd, args = [], env, stdin) => {
     const a = args.join(" ");
     if (a.includes("-X POST") && a.includes("pulls/17/reviews")) {
@@ -386,7 +387,7 @@ const nextAction = () => withRepo(async (dir) => {
     if (a.startsWith("pr view")) return json({ number: PR, state: "OPEN", isDraft: true, headRefOid: head, baseRefName: "main", body: "Closes #900", closingIssuesReferences: [{ number: 900 }], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] });
     return threads(cmd, args, env, stdin);
   });
-  await upsertCheckpointVerdict({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, verdict: "findings_present", findingsSummary: "one act item", nextAction: "stay draft and fix", findingsLedger: ledgerPath, executionMode: "inline_single_agent", inlineReason: "table" }, { ...ghRuntime(runChild), repoRoot: dir });
+  await upsertCheckpointVerdict({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, findingsSummary: "one act item", findingsLedger: ledgerPath, executionMode: "inline_single_agent", inlineReason: "table", operatorFocusFile: await writeFocus(dir, kind) }, { ...ghRuntime(runChild), repoRoot: dir });
   return /Next action:(?:\*\*)? ([a-z ]+)/.exec(posted)?.[1] ?? "not posted";
 });
 const priorActItems = () => withRepo(async (dir) => {
@@ -427,7 +428,7 @@ const READERS = {
   "cap brakes": capBrakes,
   "ignores closures: carried angles": carriedAngles,
   "ignores closures: findings-log verdict": logVerdict,
-  "ignores closures: poster next action": nextAction,
+  "poster next action": nextAction,
   "ignores closures: prior act items": priorActItems,
   "ignores closures: cap round residue": capRoundResidue,
   "ignores closures: review verdict": () => composeReviewVerdict("clean", [ACT]),
@@ -440,7 +441,6 @@ test("table: kind of closed act item by reader", async () => {
     table[reader] = {};
     for (const [kind, closure] of Object.entries(KINDS)) table[reader][kind] = await read(closure);
   }
-  if (process.env.DUMP_TABLES) console.log(JSON.stringify(table, null, 2));
   assert.deepStrictEqual(table, await expected("closureByReader"));
 }, 600_000);
 
@@ -531,6 +531,5 @@ test("table: refusals of the merge check with their recovery text", async () => 
     table["size budget, CHANGES_REQUESTED, Codex session"] = refusalsOf(escalated({ reviews: [review("CHANGES_REQUESTED")] }), 0, null, null, env);
   });
   table["head config does not load"] = await headConfigRefusal();
-  if (process.env.DUMP_TABLES) console.log(JSON.stringify(table, null, 2));
   assert.deepStrictEqual(table, await expected("mergeCheckRefusals"));
 });
