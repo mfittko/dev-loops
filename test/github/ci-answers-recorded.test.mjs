@@ -206,9 +206,10 @@ const ROWS = [
     ["0 failure/failure", "0 pending/pending", "1 failure/failure", "1 ci-blocked", "1 ci-blocked", "1 no-run"]],
   ["status pending", status("pending"),
     ["0 pending/pending", "0 pending/pending", "2 pending/pending", "1 ci-blocked", "1 ci-blocked", "1 no-run"]],
-  // The run list names workflows, not these jobs, so it holds the ci run alone.
-  ["gate-evidence failed, ci passed", { checks: [["ci", "SUCCESS"], ["gate-evidence-runner", "CANCELLED"], ["head-declared-keys", "FAILURE"]], statuses: [["gate-evidence", "failure"]], runs: [PASSED] },
-    ["0 success/success", "0 success/success", "0 success/success", "0 marked_ready w:ready", "1 draft-write w:draft", "1 green-run"]],
+  // The run list names workflows, not these jobs: it holds the ci run and the Gate evidence run that owns them.
+  // `probe --commit` and `rerun` do not leave that run out, so they differ from the other commands here.
+  ["gate-evidence failed, ci passed", { checks: [["ci", "SUCCESS"], ["gate-evidence-runner", "CANCELLED"], ["head-declared-keys", "FAILURE"]], statuses: [["gate-evidence", "failure"]], runs: [PASSED, { ...PASSED, databaseId: 2, conclusion: "cancelled", workflowName: "Gate evidence", workflowDatabaseId: 2, name: "Gate evidence" }] },
+    ["0 success/success", "0 failure/failure", "0 success/success", "0 marked_ready w:ready", "1 draft-write w:draft", "1 not-smoke"]],
   ["gate-evidence failed, ci failed", { checks: [["ci", "FAILURE"]], statuses: [["gate-evidence", "failure"]] },
     ["0 failure/failure", "0 failure/failure", "1 failure/failure", "1 ci-blocked", "1 ci-blocked", "1 not-smoke"]],
   ["only gate-evidence, failed", { statuses: [["gate-evidence", "failure"]] },
@@ -226,6 +227,8 @@ const ROWS = [
   ["check suites refused, head without checks", { fail: { suites: "refused" } },
     ["0 pending/pending", "0 pending/pending", "2 pending/pending", "1 ci-not-green", "1 ci-none", "1 no-run"]],
   ["completed check without a conclusion", one(""),
+    ["0 pending/none", "0 pending/pending", "2 pending/none", "1 ci-blocked", "1 ci-blocked", "1 not-smoke"]],
+  ["completed check with an unknown conclusion", one("NEW_VALUE"),
     ["0 pending/none", "0 pending/pending", "2 pending/none", "1 ci-blocked", "1 ci-blocked", "1 not-smoke"]],
   ["cut run list: 100 passed runs", { checks: [["ci", "SUCCESS"]], runs: Array.from({ length: 100 }, (_, i) => ({ ...PASSED, databaseId: i + 1 })) },
     ["0 success/success", "0 pending/pending", "0 success/success", "0 marked_ready w:ready", "1 draft-write w:draft", "1 green-run"]],

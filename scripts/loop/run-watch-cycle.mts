@@ -38,6 +38,8 @@ Output (stdout, JSON):
     "watchTimeoutPolicy"?: { "classification": "...", "minimumTimeoutMs": N, "defaultTimeoutMs": N },
     "contractTrace"?: { ... },
     "watchStatus"?: "changed"|"timeout"|"idle"|"no_review_pending", "watch"?: { ... },
+    "ciWatchArgs"?: { ... }, "ciWatch"?: { ... },  (a CI rate limit that the wait
+    cannot sit out gives "ok": false with the refusal in "ciWatch")
     "loopDisposition": "pending"|"unresolved_feedback"|"clean_converged"|"blocked"|"action_required"|"done",
     "cycleDisposition": "pending"|"needs_followup"|"terminal",
     "roundCapCleanEligible": true|false,
@@ -51,6 +53,8 @@ Error output (stderr, JSON):
     { "ok": false, "error": "...", "usage": "..." }
   runtime failures:
     { "ok": false, "error": "..." }
+  An expired own runner claim stops the cycle (exit 1); "recovery" is the claim command:
+    { "ok": false, "error": "...", "recovery": "..." }
   An unusable compare answer prints one plain-text line on stderr, before any JSON error, and does not change the exit code.
 Concise mode:
   --concise, --summary      Human-readable summary: loop state, copilot rounds,

@@ -29,7 +29,7 @@ With independent checks green, exclusion yields ordinary `"success"`, never `"cr
 
 `watchCiStatus` is the one wait for the CI of a PR head. It goes on after a rate limit inside its budget. A `changed` result of `probe-ci-status.mjs` or `wait-pr-checks.mjs` carries `recovery`, the command that waits for the new head. A wait renews a runner claim only when the command passes the renewal. The wait of an owner whose claim expired by age stops, and its `recovery` is the `pr-runner-coordination.mjs claim` command. A `--no-claim` wait does not stop.
 
-`ready-for-review`, `pre-pr-ready-gate` and `reconcile-draft-gate` leave the loop-derived entries out of the CI checks they read; an empty remainder is not green. The commit-scoped probe reads a completed run without a conclusion, and a run list at its read limit, as `pending`.
+`ready-for-review`, `pre-pr-ready-gate` and `reconcile-draft-gate` leave the loop-derived entries out of the CI checks they read; an empty remainder is not green. The commit-scoped probe reads a completed run without a known conclusion, and a run list at its read limit, as `pending`. A full list stays full: when `runCount` is 100, read each required workflow with `gh-read.mjs runs --repo <owner/name> --workflow <file> --commit <full sha>`.
 
 ### PR wait check-state mismatch diagnostic
 

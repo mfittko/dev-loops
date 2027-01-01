@@ -437,14 +437,14 @@ export function deriveLoopCiStatusFromRollup(rollup: unknown): { status: CiStatu
   return { status, excludedFailureDetails };
 }
 
-// Terminal run conclusions that count as a failure in a list of workflow runs. Any other conclusion reads as
-// success: an explicit success list would need to grow with every conclusion GitHub adds.
+// Terminal run conclusions that count as a failure in a list of workflow runs. A conclusion that is neither
+// here nor green by `isGreenRun` cannot be read and stays pending.
 const FAILURE_RUN_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"]);
 
 /**
  * Classify the workflow runs of one commit (`gh run list` fields). `noChecks` is the caller's rule for a
  * commit without runs, and `limit` is the most runs its read returns. A list at the limit can be cut, and a
- * completed run without a conclusion has no result: neither is green.
+ * completed run without a known conclusion has no result: neither is green.
  */
 export function classifyWorkflowRuns(runs: readonly { name?: unknown; status?: unknown; conclusion?: unknown }[], { noChecks, limit }: { noChecks: "pending"; limit: number }) {
   const failedRuns = runs
@@ -453,12 +453,12 @@ export function classifyWorkflowRuns(runs: readonly { name?: unknown; status?: u
   let ciStatus: "success" | "failure" | "pending" = "success";
   if (failedRuns.length > 0) ciStatus = "failure";
   else if (runs.length === 0) ciStatus = noChecks;
-  else if (runs.length >= limit || runs.some((run) => run?.status !== "completed" || !run.conclusion)) ciStatus = "pending";
+  else if (runs.length >= limit || runs.some((run) => !isGreenRun(run))) ciStatus = "pending";
   return { ciStatus, failedRuns, runCount: runs.length };
 }
 
 /** A completed run that needs no fix. */
-export const isGreenRun = (run: { status: string; conclusion: string }) => run.status === "completed" && ["success", "skipped", "neutral"].includes(run.conclusion);
+export const isGreenRun = (run: { status?: unknown; conclusion?: unknown }) => run?.status === "completed" && ["success", "skipped", "neutral"].includes(run.conclusion as string);
 
 /**
  * Classify the rows of `gh pr checks` by their bucket, without the loop's own Gate-evidence rows. `noChecks`

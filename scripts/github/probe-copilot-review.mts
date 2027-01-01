@@ -65,6 +65,8 @@ Diagnostic output (stderr):
     { "ok": false, "error": "...", "usage": "..." }
   gh/runtime failures:
     { "ok": false, "error": "..." }
+  An expired own runner claim stops a watch (--timeout > 0, exit 1); "recovery" is the claim command:
+    { "ok": false, "error": "...", "recovery": "..." }
 Exit codes:
   0  Success
   1  Argument error or GitHub failure

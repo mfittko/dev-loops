@@ -22,7 +22,7 @@ import { assertWaitClaimLive, ensureAsyncRunnerOwnership } from "../loop/_pr-run
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { hasUnfinishedActionsSuite, observeHeadCiSignals, type CountedRunChild } from "./observe-head-ci.mts";
 import { rerunCommand } from "./rerun-failed-ci.mts";
-import { waitWithHeartbeat } from "./_watch-heartbeat.mts";
+import { WATCH_HEARTBEAT_MS, waitWithHeartbeat } from "./_watch-heartbeat.mts";
 const USAGE = `Usage: probe-ci-status.mjs --repo <owner/name> (--pr <number> | --commit <oid>) [--timeout <seconds>] [--poll-interval-ms <n>]
 Block-wait on a PR's combined CI check/status state (GitHub Actions + CircleCI +
 any external commit-status / check-run) for the current head SHA, until terminal
@@ -54,9 +54,11 @@ Output (stdout, JSON):
   --check-state-mismatch command for that run; run it once per head, then wait again.
   Commit-scoped (--commit): the COMBINED GitHub Actions workflow-run state for
   that commit (e.g. the post-merge "main jobs green" check) — any run failure
-  is "failure"; a run still queued/in_progress, a completed run without a
+  is "failure"; a run still queued/in_progress, a completed run without a known
   conclusion, no run, or a run list at the read limit (100) is "pending"; otherwise
-  "success".
+  "success". A full list stays full: when runCount is 100, read each required
+  workflow with gh-read.mjs runs --repo <owner/name> --workflow <file>
+  --commit <full sha>.
   { "ok": true, "status": "success"|"failure"|"pending"|"timeout",
     "settled": bool, "ciStatus": "success"|"failure"|"pending",
     "failedRuns": [{ "name": "...", "conclusion": "..." }], "commit": "...",
@@ -466,6 +468,18 @@ async function pollCiStatus(
         attempt,
         now(),
       );
+      // The blocking CI wait can span the full watch budget, which equals the
+      // runner-coordination stale window; an owner passes the renewal of its claim
+      // so that the claim stays fresh.
+      const renewClaim = ensureOwnershipImpl && (() =>
+        ensureOwnershipImpl({
+          repo: options.repo,
+          pr: options.pr,
+          env,
+          cwd: leaseCwd,
+          claimIfMissing: true,
+          requireExisting: false,
+        }));
       await waitWithHeartbeat(pollDelayMs, {
         attempt,
         attemptBudget,
@@ -473,20 +487,13 @@ async function pollCiStatus(
         timeoutMs: options.timeoutMs,
         now,
         delayImpl,
-        // The blocking CI wait can span the full watch budget, which equals the
-        // runner-coordination stale window; an owner passes the renewal of its claim
-        // so that the claim stays fresh. waitWithHeartbeat swallows any throw,
-        // so a lease-refresh failure here never affects the watch.
-        onHeartbeat: ensureOwnershipImpl && (() =>
-          ensureOwnershipImpl({
-            repo: options.repo,
-            pr: options.pr,
-            env,
-            cwd: leaseCwd,
-            claimIfMissing: true,
-            requireExisting: false,
-          })),
+        // waitWithHeartbeat swallows any throw, so a lease-refresh failure here never affects the watch.
+        onHeartbeat: renewClaim,
       });
+      // A delay of one chunk has no heartbeat: renew once per call, failures ignored as above.
+      if (attempt === 2 && pollDelayMs <= WATCH_HEARTBEAT_MS) {
+        try { await renewClaim?.(); } catch { /* intentionally ignored */ }
+      }
     }
     // Re-resolve the head SHA every poll: a new push must short-circuit to
     // "changed" so the caller re-baselines instead of waiting on a stale head.
