@@ -192,7 +192,35 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 - P2: a normal defect or feature.
 - P3: nice to have. It is a candidate for closing at triage.
 
-Both P0 and P1 outrank feature work. A level does not decide milestone membership; the milestone rules `RELEASE-MILESTONE-SAVINGS-FIRST` and, for the 1.x line, `RELEASE-PATCH-LINE-SCOPE` in the [release runbook](release-runbook.md) own it. The top-level `.devloops` `priorities` key maps each level to a GitHub label name (default `prio:0` to `prio:3`). Readers resolve a label to a level only through `labelToLevel` with `resolvePriorities` in `packages/core/src/config/config.mjs`; the model never infers a level. The filer sets the level, and the grill checks that the issue text supports it.
+Both P0 and P1 outrank feature work. A level does not decide milestone membership; the milestone rules `RELEASE-MILESTONE-SAVINGS-FIRST` and, for the 1.x line, `RELEASE-PATCH-LINE-SCOPE` in the [release runbook](release-runbook.md) own it. The top-level `.devloops` `priorities` key maps each level to a GitHub label name (default `prio:0` to `prio:3`). Readers resolve a label to a level only through `labelToLevel` with `resolvePriorities` in `packages/core/src/config/config.mjs`; the model never infers a level. An independent judge sets the level in the triage verdict of `ARTIFACT-TRIAGE-START-ORDER`. A label that already exists stays, and the grill checks that the issue text supports its level.
+
+## Triage and start order
+
+<!-- rule: ARTIFACT-TRIAGE-START-ORDER -->
+`ARTIFACT-TRIAGE-START-ORDER`: Work follows one order, from the filing of an issue to its start (operator, 2027-01-01). This section owns the order, and other contracts link it.
+
+1. Check whether an issue exists.
+2. When none exists, a judge decides whether the finding is severe enough to file.
+3. A filed issue has a priority level, and an independent judge sets it. An issue that the operator asks for is filed at once, and the judge sets its level before the first automatic start.
+4. No P3 issue starts automatically.
+5. P0 is first. It stops the merges of all other lanes and gets an additional lane when no lane is free (`MAIN-AGENT-LANE-LIMIT`).
+6. P1 is second. It starts as soon as a lane is free, weighted against the other P1 issues.
+7. All other issues follow the order on the board.
+
+**The start check.** `loop startup --issue <n>` refuses an issue without an open closing PR before it writes anything, unless the issue may start. A `Refs` slice PR is no closing PR. A start by `--pr` and `--ux-refine` are not checked, and neither is a start from a plan file, a spike or an issue-less lightweight text. The first matching row counts:
+
+| Facts | Answer | Recovery |
+|---|---|---|
+| A priority label or the verdict says P3 | `priority_p3` | The issue waits in `Backlog`. No operator confirmation exists yet. |
+| No verdict | `triage_needed` | Triage the issue. No operator step is needed. |
+| The verdict says `refuse` or `duplicate` | `triage_refused` | The issue waits in `Backlog`. No operator confirmation exists yet. |
+| Every other case | eligible | none |
+
+A failed read refuses with `triage_read_failed`, and a retry is the recovery. The offline `phase-docs` start warns instead. The conductor moves a refused `Next Up` card to `Backlog`.
+
+**The verdict.** `emit-judge-work-order.mjs --triage-issue <n>` emits the judge order. It pins the title, the body and the level definitions, and leaves out the labels and the milestone. `dev-loops issue triage --record --plan <planPath>` posts the verdict as one comment whose first line is its marker, and adds the label of the level to an issue without a priority label. An issue gets one verdict, and the oldest verdict of a trusted author (`GATE-REVIEW-COMMENT-TRUST`) counts. A later body edit does not void it. The checks prevent mistakes. They are no authentication.
+
+The filing steps 1 to 3 and the P0 merge stop of step 5 are agent duties: no command checks them yet. Steps 5 to 7 order the eligible issues, and no command checks that order.
 
 ## Local-first plan-file flow
 

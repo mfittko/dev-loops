@@ -1,0 +1,176 @@
+// `issue triage --record` (ARTIFACT-TRIAGE-START-ORDER). Every GitHub call goes to the injected fake `run`.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { test } from "bun:test";
+import { findTriageVerdict } from "@dev-loops/core/loop/issue-triage";
+import { recordTriageVerdict } from "../../scripts/github/triage-issue.mjs";
+import { emitTriageJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
+import { pullWorkOrder } from "../../scripts/github/_work-order-protocol.mjs";
+import { writeVerdictAfterPull } from "../loop/_judge-delivery-fixture.mjs";
+import { initGitFixture, withTempDir } from "../_helpers.mjs";
+
+const REPO = "o/r";
+const ENV = { DEV_LOOPS_GH_STUB: "1" };
+const VERDICT = { decision: "accept", level: "P2", reason: "The read has no check.", evidence: ["src/a.mjs:3"] };
+
+function fakeGitHub({ labels = [], failLabel = false } = {}) {
+  const state = { title: "T", body: "B", labels: labels.map((name) => ({ name })), comments: [], writes: [] };
+  const run = async (_gh, args) => {
+    const ok = (stdout) => ({ code: 0, stdout, stderr: "" });
+    if (args[0] === "issue" && args[1] === "view") return ok(JSON.stringify({ title: state.title, body: state.body, labels: state.labels, comments: state.comments, assignees: [] }));
+    if (args[0] === "issue" && args[1] === "comment") {
+      state.writes.push("comment");
+      state.comments.push({ body: args[args.indexOf("--body") + 1], createdAt: "2027-01-02T00:00:00Z", viewerDidAuthor: true, author: { login: "me" } });
+      return ok("https://github.com/o/r/issues/7#issuecomment-1\n");
+    }
+    if (args[0] === "issue" && args[1] === "edit") {
+      if (failLabel) return { code: 1, stdout: "", stderr: "'prio:2' not found" };
+      state.writes.push("label");
+      return ok("");
+    }
+    throw new Error(`unexpected gh call: ${args.join(" ")}`);
+  };
+  return { state, run };
+}
+
+async function withOrder(fn, { verdict = VERDICT, pulled = true, github = fakeGitHub() } = {}) {
+  await withTempDir(async (dir) => {
+    const root = await realpath(dir);
+    await initGitFixture(root);
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-qm", "x"], { cwd: root });
+    const plan = await emitTriageJudgeWorkOrder({ repo: REPO, issue: "7", harness: "claude", cwd: root, fetchIssue: async () => ({ title: "T", body: "B", comments: [] }) });
+    const tmp = path.join(root, "tmp");
+    if (pulled) {
+      const args = { ref: plan.workOrderRef, digest: plan.workOrderDigest, execution: plan.executionIdentity, cwd: root, tmpRoots: [tmp], receiptTmpRoot: tmp };
+      await pullWorkOrder(args);
+      await pullWorkOrder({ ...args, templateRole: "judge" });
+    }
+    await mkdir(path.dirname(plan.workOrder.outputRefs[0]), { recursive: true });
+    await writeVerdictAfterPull(plan.workOrder.outputRefs[0], JSON.stringify(verdict));
+    const record = (over = {}) => recordTriageVerdict({ planPath: plan.planPath, cwd: root, env: ENV, run: github.run, receiptTmpRoot: tmp, ...over });
+    await fn({ root, plan, record, github: github.state });
+  }, { prefix: "dev-loops-triage-" });
+}
+
+async function assertRefused(context, refusal) {
+  await assert.rejects(context.record(), (error) => {
+    assert.equal(error.refusal, refusal, error.message);
+    assert.ok(error.recovery);
+    return true;
+  });
+  assert.deepEqual(context.github.writes, []);
+}
+
+test("records one comment and the label of the level", async () => {
+  await withOrder(async ({ record, github }) => {
+    const result = await record();
+    assert.deepEqual([result.posted, result.level, result.label], [true, "P2", { ok: true, added: "prio:2" }]);
+    assert.deepEqual(github.writes, ["comment", "label"]);
+    assert.equal(findTriageVerdict(github.comments, 7).decision, "accept");
+  });
+});
+
+test("a rerun after the post finds the comment, posts no second one, also after a body edit", async () => {
+  await withOrder(async ({ record, github }) => {
+    await record();
+    github.body = "rewritten by the grill";
+    assert.equal((await record()).posted, false);
+    assert.equal(github.writes.filter((write) => write === "comment").length, 1);
+  });
+});
+
+test("an issue with a priority label gets no second label", async () => {
+  await withOrder(async ({ record, github }) => {
+    assert.equal((await record()).label.skipped, "has_priority_label");
+    assert.deepEqual(github.writes, ["comment"]);
+  }, { github: fakeGitHub({ labels: ["prio:1"] }) });
+});
+
+test("a failed label write keeps the verdict and names the label command", async () => {
+  await withOrder(async ({ record, github }) => {
+    const result = await record();
+    assert.equal(result.ok, true);
+    assert.equal(result.label.ok, false);
+    assert.match(result.label.recovery, /create-label\.mjs --repo o\/r --name '?prio:2'?/);
+    assert.equal(findTriageVerdict(github.comments, 7).level, "P2");
+  }, { github: fakeGitHub({ failLabel: true }) });
+});
+
+test("refuses without a pull receipt", async () => {
+  await withOrder((context) => assertRefused(context, "receipt_missing"), { pulled: false });
+});
+
+for (const [name, field] of [["title", "title"], ["body", "body"]]) {
+  test(`refuses a changed issue ${name}`, async () => {
+    await withOrder(async (context) => {
+      context.github[field] = "changed";
+      await assertRefused(context, "issue_text_changed");
+    });
+  });
+}
+
+test("refuses an issue that already has a verdict of another execution", async () => {
+  await withOrder(async (context) => {
+    context.github.comments.push({ body: "<!-- dev-loops:triage-verdict issue=7 decision=refuse level=none execution=j1-old -->", createdAt: "2027-01-01T00:00:00Z", authorAssociation: "OWNER", author: { login: "o" } });
+    await assertRefused(context, "verdict_exists");
+  });
+});
+
+test("refuses a superseded order", async () => {
+  await withOrder(async (context) => {
+    // A later emission at another checkout head keeps the old plan file.
+    execFileSync("git", ["commit", "--allow-empty", "-qm", "next"], { cwd: context.root });
+    await emitTriageJudgeWorkOrder({ repo: REPO, issue: "7", harness: "claude", cwd: context.root, fetchIssue: async () => ({ title: "T", body: "B", comments: [] }) });
+    await assertRefused(context, "plan_superseded");
+  });
+});
+
+for (const [name, verdict] of [
+  ["an accept without a level", { ...VERDICT, level: "none" }],
+  ["an unknown decision", { ...VERDICT, decision: "maybe" }],
+  ["no evidence", { ...VERDICT, evidence: [] }],
+  ["no reason", { ...VERDICT, reason: " " }],
+]) {
+  test(`refuses a verdict with ${name}`, async () => {
+    await withOrder((context) => assertRefused(context, "invalid_verdict"), { verdict });
+  });
+}
+
+test("refuses a plan that is no triage order", async () => {
+  await withOrder(async (context) => {
+    const other = path.join(context.root, "other.json");
+    await writeFile(other, JSON.stringify({ workOrder: { role: "judge" } }));
+    await assert.rejects(context.record({ planPath: other }), { refusal: "invalid_plan" });
+    assert.deepEqual(context.github.writes, []);
+  });
+});
+
+test("the order holds no label and no milestone of the issue", async () => {
+  await withTempDir(async (dir) => {
+    const root = await realpath(dir);
+    await initGitFixture(root);
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-qm", "x"], { cwd: root });
+    const plan = await emitTriageJudgeWorkOrder({
+      repo: REPO, issue: "7", harness: "claude", cwd: root,
+      fetchIssue: async () => ({ title: "T", body: "B", comments: [], labels: [{ name: "prio:3" }], milestone: { title: "v9.9.9" } }),
+    });
+    const order = await readFile(plan.promptPath, "utf8");
+    assert.doesNotMatch(order, /prio:|v9\.9\.9/);
+    assert.equal(plan.workOrder.levelDefinitions.length, 4);
+    assert.deepEqual(plan.workOrder.issue, { title: "T", body: "B" });
+  }, { prefix: "dev-loops-triage-" });
+});
+
+test("no order for an issue that has a verdict, or that cannot be read", async () => {
+  await withTempDir(async (dir) => {
+    const root = await realpath(dir);
+    await initGitFixture(root);
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-qm", "x"], { cwd: root });
+    const emit = (fetchIssue) => emitTriageJudgeWorkOrder({ repo: REPO, issue: "7", harness: "claude", cwd: root, fetchIssue });
+    const body = "<!-- dev-loops:triage-verdict issue=7 decision=accept level=P1 execution=j1-a -->";
+    await assert.rejects(emit(async () => ({ title: "T", body: "B", comments: [{ body, viewerDidAuthor: true }] })), { refusal: "verdict_exists" });
+    await assert.rejects(emit(async () => { throw new Error("offline"); }), { refusal: "issue_unreadable" });
+  }, { prefix: "dev-loops-triage-" });
+});
