@@ -22,7 +22,7 @@ import { viewPr } from '@dev-loops/core/github/pr-reads';
 import { parseMainWorktreePath } from '@dev-loops/core/loop/worktree-guard';
 import { runPostMergeSteps, type PostMergeSteps } from '../scripts/github/_merge-post-steps.mts';
 import { cleanupWorktree } from '../scripts/loop/cleanup-worktree.mts';
-import { commandTextHoldsGhPrMerge, passesThrough,readActionsResult, readyGateRefusal, readyTargetRefusal, typedMergePrNumber, typedMergeTargetsRepo, unfinishedSteps, unqueuedMergeWarning } from './tool-call-policy.ts';
+import { commandTextHoldsGhPrMerge, passesThrough, readActionsResult, readyGateRefusal, readyTargetRefusal, typedMergePrNumber, typedMergeTargetsRepo, unfinishedSteps, unqueuedMergeWarning } from './tool-call-policy.ts';
 import {
   buildWorktreeCleanupCommand,
   buildPostMergeActionsCommand,
