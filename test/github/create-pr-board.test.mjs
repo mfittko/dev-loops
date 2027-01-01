@@ -3,9 +3,13 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { createPr, enqueueBoardItem, enqueueIssuelessLightweightPr } from "../../scripts/github/create-pr.mts";
+import { createPr } from "../../scripts/github/create-pr.mts";
+import { enqueueBoardItem as enqueueWith, enqueueIssuelessLightweightPr as enqueueIssuelessWith } from "../../scripts/lib/enqueue-board-item.mts";
+import { main as addItem } from "../../scripts/projects/add-queue-item.mts";
 import { initGitFixture, runGitFixture, runNodeWithPrePrRecord, useGhBridge, writeGhStub } from "../_helpers.mjs";
 
+const enqueueBoardItem = (target) => enqueueWith({ addItem, ...target });
+const enqueueIssuelessLightweightPr = (target) => enqueueIssuelessWith({ addItem, ...target });
 const main = (argv, runtime) => createPr(argv, { stdout: process.stdout, stderr: process.stderr, ...runtime });
 
 // ADR-TRIPWIRE-EARLY-SURFACE appends one `{adrTripwire,sizeBudget}` JSON line after gh stdout.
