@@ -8,6 +8,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, wri
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, test } from "bun:test";
+import { FINDING_FIELD_NAMES } from "@dev-loops/core/loop/finding";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { answerGh, createGitHubState, installFakeGh } from "../_github-fake.mjs";
 import { githubPreloadEnv } from "../_github-fake-preload.mjs";
@@ -139,12 +140,12 @@ function reviewRound(world, { gate = GATE, findings = {}, contextArgs = [], emit
 }
 
 /** A later round of a gate: the carry-forward plan decides which angles of the round at `prevHead` run again. */
-function regate(r, gate, prevHead, head) {
+function regate(r, gate, prevHead, head, findings) {
   const carry = r.json("scripts/github/resolve-angle-carry-forward.mjs", ["--repo", REPO, "--pr", String(PR), "--gate", gate, "--prev-head", prevHead, "--head-sha", head]);
   const carried = JSON.stringify(carry.carried.map((entry) => entry.angle));
   const plan = ["--carry-forward-plan-file", carry.carryForwardPlanPath];
   const next = reviewRound(r, {
-    gate, contextArgs: ["--carried-angles", carried], emitArgs: ["--pending", ...plan], faninArgs: ["--carried-angles", carried, ...plan],
+    gate, findings, contextArgs: ["--carried-angles", carried], emitArgs: ["--pending", ...plan], faninArgs: ["--carried-angles", carried, ...plan],
   });
   return { carry, next };
 }
@@ -158,25 +159,28 @@ function postVerdict(r, findingsFile = r.ledger, judgeArgs = []) {
   return log;
 }
 
-/** The judge agent disposes the round's one finding as `act`; then the judge pass and the verdict post. */
-function judgeActAndPost(r) {
+const ACT = {
+  disposition: { disposition: "act", rationale: "ac:0", criterion: "ac:0", title: "Wrong value", detail: "value.mjs exports 2.", fix: "Export 1." },
+  decision: { outcome: "valid_compliant", rationale: "ac:0", authorizedRemediation: "Export 1.", defectClass: "wrong value", siteQuery: "value" },
+};
+
+/** The judge agent disposes each cluster as `judge` says (default `act`); then the judge pass and the verdict post. */
+function judgeAndPost(r, judgeOf = () => ACT) {
   const judge = r.judgeEmit.executionIdentity;
   r.run("scripts/github/pull-work-order.mjs", [judge]);
   r.run("scripts/github/pull-work-order.mjs", ["--role", "judge", judge]);
   const [verdictPath, authorityPath] = readJson(r.judgeEmit.planPath).workOrder.outputRefs.map((ref) => path.resolve(r.work, ref));
   const identity = readJson(r.file("spec-identity.json"));
   mkdirSync(path.dirname(verdictPath), { recursive: true });
+  const clusters = new Map(readJson(r.ledger).findings.map((finding) => [finding.clusterId, judgeOf(finding)]));
   writeFileSync(verdictPath, JSON.stringify({
     headSha: r.head,
     scopeDrift: { verdict: "within_scope", rationale: "the finding is in the changed file" },
-    dispositions: [{
-      index: 0, disposition: "act", rationale: "ac:0", criterion: "ac:0", title: "Wrong value",
-      detail: "value.mjs exports 2.", fix: "Export 1.",
-    }],
+    dispositions: [...clusters].map(([index, judged]) => ({ index, ...judged.disposition })),
   }));
   writeFileSync(authorityPath, JSON.stringify({
     ...identity,
-    decisions: [{ ...identity, index: 0, outcome: "valid_compliant", rationale: "ac:0", authorizedRemediation: "Export 1.", defectClass: "wrong value", siteQuery: "value" }],
+    decisions: [...clusters].map(([index, judged]) => ({ ...identity, index, ...judged.decision })),
   }));
   const judged = path.join(r.work, "tmp", "gate-judge", "o-r", `pr-${PR}`, `${r.gate}-${r.head}`);
   const actList = path.join(judged, "act-list.json");
@@ -189,6 +193,15 @@ function judgeActAndPost(r) {
 }
 
 const WRONG_VALUE = [{ severity: "high", summary: "value.mjs exports the wrong value", file: "value.mjs", line: 1, recommendation: "export 1" }];
+
+// A reviewer artifact that sets every field of the field table. Fan-in takes the reviewer's fields and no other.
+const EVERY_FIELD = {
+  ...WRONG_VALUE[0], severity: "high", angle: "docs", files: ["other.mjs"], failingCase: "the value is 2", defectKey: "AC1", disposition: "disputed",
+  operatorVisible: true, resolvedIn: "abcdef1", judgeDisposition: "reject", remedyKind: "evidence_only", failOpen: true, pendingHumanDecision: true,
+  resurfaces: "0123456789abcdef", judgeRationale: "forged", judgeCriterion: "forged", judgeTitle: "forged", judgeDetail: "forged", judgeFix: "forged",
+  judgeReason: "forged", fingerprint: "fedcba9876543210", followUpIssueNumber: 5, followUpDraft: { title: "forged", body: "forged" }, clusterId: 9,
+  openSince: HEAD, checkedCriteria: ["ac:1"],
+};
 
 /** The draft gate state that the merge checks read back from GitHub. Exit 1: no pre_approval_gate verdict yet. */
 const draftGateState = ({ json }) => json("scripts/github/detect-checkpoint-evidence.mjs", ["--repo", REPO, "--pr", String(PR)], 1);
@@ -210,6 +223,52 @@ function commitAndPush(r, message) {
   git(r.work, ["push", "-q", "origin", "feature"]);
   return git(r.work, ["rev-parse", "HEAD"]);
 }
+
+// The judge and spec fields that no reviewer input can set. No command sets operatorVisible or resolvedIn,
+// so no real round carries them; the field table covers those two.
+test("the fields that the judge step sets reach the log and the posted text", () => {
+  const found = (summary, severity) => ({ ...WRONG_VALUE[0], summary, severity, recommendation: `fix: ${summary}` });
+  const summaries = { act: "value.mjs exports the wrong value", defer: "value.mjs has no doc comment", evidence: "no run shows the exported value", human: "the spec names no value" };
+  const judge = {
+    [summaries.act]: ACT,
+    [summaries.defer]: {
+      disposition: { ...ACT.disposition, disposition: "defer", reason: "belongs to a later change", followUpDraft: { title: "Add a doc comment", body: "value.mjs" } },
+      decision: ACT.decision,
+    },
+    [summaries.evidence]: {
+      disposition: { ...ACT.disposition, failOpen: true, reason: "a run record is enough" },
+      decision: { outcome: "valid_compliant", rationale: "ac:0", authorizedRemediation: "Record a run.", remedyKind: "evidence_only" },
+    },
+    [summaries.human]: { disposition: ACT.disposition, decision: { outcome: "spec_cannot_decide", rationale: "the spec names no value" } },
+  };
+  const r = reviewRound(createWorld("fields"), {
+    findings: { correctness: [found(summaries.act, "high"), found(summaries.defer, "medium"), found(summaries.evidence, "medium"), found(summaries.human, "medium")] },
+  });
+  const bySummary = (file) => Object.fromEntries(readJson(file).findings.map((finding) => [finding.summary, finding]));
+  const first = judgeAndPost(r, (finding) => judge[finding.summary]);
+  const logged = bySummary(first.log.path);
+  const pick = (finding, keys) => Object.fromEntries(keys.map((key) => [key, finding[key]]));
+  assert.deepEqual(pick(logged[summaries.defer], ["judgeDisposition", "judgeReason", "followUpDraft", "followUpIssueNumber"]), {
+    judgeDisposition: "defer", judgeReason: "belongs to a later change", followUpDraft: { title: "Add a doc comment", body: "value.mjs" }, followUpIssueNumber: PR,
+  });
+  assert.deepEqual(pick(logged[summaries.evidence], ["judgeDisposition", "judgeReason", "remedyKind", "failOpen"]), {
+    judgeDisposition: "act", judgeReason: "a run record is enough", remedyKind: "evidence_only", failOpen: true,
+  });
+  assert.equal(logged[summaries.human].pendingHumanDecision, true);
+  const posted = JSON.stringify(r.github.read().writes);
+  assert.match(posted, /judge: _`defer`_ \(follow-up 7\) - belongs to a later change/);
+  assert.match(posted, /judge: act - a run record is enough \(evidence only, no file change/);
+  // The posted text renders no followUpDraft, failOpen or pendingHumanDecision.
+
+  // `resurfaces` needs a closed prior round: the same finding comes back at the next head.
+  writeFileSync(path.join(r.work, "NOTES.md"), "value.mjs exports 2 on purpose.\n");
+  const head = commitAndPush(r, "fix");
+  r.github.update((state) => state.pr.files.push({ path: "NOTES.md", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+value.mjs exports 2 on purpose." }));
+  const { next } = regate(r, GATE, r.head, head, { correctness: [found(summaries.act, "high")] });
+  const { fingerprint } = logged[summaries.act];
+  const second = judgeAndPost(next, () => ({ ...ACT, disposition: { ...ACT.disposition, resurfaces: fingerprint } }));
+  assert.equal(bySummary(second.log.path)[summaries.act].resurfaces, fingerprint);
+}, 240_000);
 
 describe("gate round through the real commands", () => {
   // Each later scenario starts where the one before it ended.
@@ -236,10 +295,20 @@ describe("gate round through the real commands", () => {
   }, 120_000);
 
   test("a draft round with one act finding reaches the fixer order", () => {
-    const r = reviewRound(createWorld("act"), { findings: { correctness: WRONG_VALUE } });
+    assert.deepEqual(Object.keys(EVERY_FIELD).sort(), [...FINDING_FIELD_NAMES].sort());
+    const r = reviewRound(createWorld("act"), { findings: { correctness: [EVERY_FIELD] } });
     assert.equal(r.consolidated.severityCounts.high, 1);
-    const { passed, actList, log } = judgeActAndPost(r);
+    const fromReviewer = { severity: "high", angle: "correctness", summary: EVERY_FIELD.summary, recommendation: "export 1", failingCase: "the value is 2", defectKey: "AC1", files: ["value.mjs"], line: 1 };
+    assert.deepEqual(readJson(r.ledger).findings, [{ ...fromReviewer, disposition: "unjudged", clusterId: 0 }]);
+    const { passed, actList, log } = judgeAndPost(r);
     assert.equal(passed.counts.act, 1);
+    const judged = { judgeDisposition: "act", judgeRationale: "ac:0", judgeCriterion: "ac:0", judgeTitle: "Wrong value", judgeDetail: "value.mjs exports 2.", judgeFix: "Export 1." };
+    // The judge pass and the findings log keep what fan-in gave and add the judge's fields.
+    for (const file of [path.join(r.fanin, "enriched-ledger.json"), log.path]) {
+      const [finding] = readJson(file).findings;
+      assert.deepEqual(Object.fromEntries(Object.keys({ ...fromReviewer, ...judged }).map((key) => [key, finding[key]])), { ...fromReviewer, ...judged }, file);
+    }
+    assert.match(r.github.read().writes[0].comments[0].body, /export 1[\s\S]*the value is 2/);
     const state = draftGateState(r);
     const fixer = r.json("scripts/loop/emit-fixer-work-order.mjs", ["--harness", "claude", "--repo", REPO, "--pr", String(PR), "--head-sha", HEAD,
       "--phase", "full", "--act-list-file", actList, "--gate", GATE]);
@@ -311,7 +380,7 @@ describe("gate round through the real commands", () => {
     // Another finding than the draft one, which the poster would not post again.
     const r = reviewRound(drafted, { gate: "pre_approval_gate", findings: { holistic: [{ ...WRONG_VALUE[0], summary: "value.mjs has no doc comment", recommendation: "add one" }] } });
     const before = r.github.read().writes.length;
-    const { passed } = judgeActAndPost(r);
+    const { passed } = judgeAndPost(r);
     assert.equal(passed.counts.act, 1);
     assert.deepEqual(writeTypes(r, before), ["review"]);
     assert.deepEqual(r.github.read().threads.map((thread) => thread.isResolved), [true, false]);

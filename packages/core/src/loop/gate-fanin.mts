@@ -32,6 +32,8 @@ import { clusterFindings } from "./finding-cluster.mts";
 import { FANOUT_DEFAULTS, resolveReviewerUnitBound } from "./reviewer-unit-bound.mts";
 import {
   FANIN_SYNTHETIC_ANGLES,
+  FINDING_FIELDS,
+  FINDING_FIELD_NAMES,
   JUDGE_DISPOSITIONS,
   SEVERITY_ORDER,
   UNJUDGED_DISPOSITION,
@@ -216,13 +218,6 @@ export function reviewerBudgetPreflight(dispatchGroups: DispatchGroup[] | null |
 
 /** The next step each blocked-by cause without findings names in the derived next action and in the fixer refusal (GATE-COMMENT-BLOCKED-BY). */
 export const BLOCKED_BY_OPERATOR_STEPS = Object.freeze({ unticked_checkboxes: "rerun the pre_approval_gate at the current head so the acceptance-criteria and pr-checklist reviewers assess each unticked row", size_budget: "approve the merge at this head for a size escalate, or fix the size evidence for a size block", ci: "wait_for_ci while CI is pending, or take the ci_red fixer route (fix_ci_failure) while CI fails" });
-
-// A reviewer's optional `defectKey`: the rule ID or AC row label the finding
-// violates. Fan-in drops a non-matching value; the ledger writer rejects one.
-export const DEFECT_KEY_RE = /^[A-Za-z0-9._:-]{1,64}$/;
-export function isValidDefectKey(value: unknown): value is string {
-  return typeof value === "string" && DEFECT_KEY_RE.test(value);
-}
 
 // Marker gate name → gates.<key> config key. Owned here so every caller of
 // resolveFanoutGroups maps the same way; passing the marker name verbatim
@@ -609,16 +604,11 @@ export function consolidateFanin({ angleResults, blockCleanOnFindingSeverities }
           // the judge sets a disposition.
           disposition: UNJUDGED_DISPOSITION,
         };
-        if (typeof f.file === "string" && f.file.trim().length > 0) entry.file = f.file.trim();
-        if (Array.isArray(f.files)) entry.files = f.files.filter((file: unknown) => typeof file === "string" && file.trim().length > 0).map((file: string) => file.trim());
-        if (Number.isInteger(f.line) && f.line > 0) entry.line = f.line;
-        if (typeof f.recommendation === "string" && f.recommendation.trim().length > 0) {
-          entry.recommendation = f.recommendation.trim();
+        for (const field of FINDING_FIELD_NAMES) {
+          const row = FINDING_FIELDS[field];
+          const kept = row.by === "reviewer" ? row.keep(f[field]) : undefined;
+          if (kept !== undefined) Object.assign(entry, { [field]: kept });
         }
-        if (typeof f.failingCase === "string" && f.failingCase.trim().length > 0) {
-          entry.failingCase = f.failingCase.trim();
-        }
-        if (isValidDefectKey(f.defectKey)) entry.defectKey = f.defectKey;
         findings.push(entry);
       }
     }
@@ -1086,50 +1076,18 @@ export function composeReviewVerdict(overallVerdict: (typeof GATE_VERDICTS)[numb
 export function toFindingsLogShape(findings: unknown) {
   const list: Finding[] = Array.isArray(findings) ? findings : [];
   return list.map((f) => {
-    const entry: Finding = {
-      severity: f.severity,
-      angle: f.angle,
-      summary: f.summary,
-    };
-    if (typeof f.disposition === "string" && f.disposition.trim().length > 0) {
-      entry.disposition = f.disposition.trim();
+    const entry: Record<string, unknown> = { severity: f.severity, angle: f.angle, summary: f.summary };
+    // The judge rows travel too, so the ledger and the posted findings show what was consciously not acted on.
+    for (const field of FINDING_FIELD_NAMES) {
+      const row = FINDING_FIELDS[field];
+      const kept = row.log === false ? undefined : row.keep(f[field]);
+      if (kept !== undefined) entry[field] = kept;
     }
-    if (typeof f.recommendation === "string" && f.recommendation.trim().length > 0) {
-      entry.recommendation = f.recommendation.trim();
-    }
-    if (typeof f.failingCase === "string" && f.failingCase.trim().length > 0) {
-      entry.failingCase = f.failingCase.trim();
-    }
-    if (isValidDefectKey(f.defectKey)) entry.defectKey = f.defectKey;
-    if (typeof f.file === "string" && f.file.trim().length > 0) {
-      entry.files = [f.file.trim()];
-    } else if (Array.isArray(f.files)) {
-      const files = f.files.filter((x) => typeof x === "string" && x.trim().length > 0).map((x) => x.trim());
-      if (files.length > 0) entry.files = files;
-    }
-    // `!`: Number.isInteger proved the line.
-    if (Number.isInteger(f.line) && f.line! > 0) {
-      entry.line = f.line;
-    }
-    // Carry the judge's relevance-based dispositions through so the ledger and
-    // posted findings comment show what was consciously not acted on.
-    if (typeof f.judgeDisposition === "string" && f.judgeDisposition.trim().length > 0) {
-      entry.judgeDisposition = f.judgeDisposition.trim();
-    }
-    if (typeof f.judgeRationale === "string" && f.judgeRationale.trim().length > 0) {
-      entry.judgeRationale = f.judgeRationale.trim();
-    }
-    if (typeof f.judgeCriterion === "string" && f.judgeCriterion.trim().length > 0) {
-      entry.judgeCriterion = f.judgeCriterion.trim();
-    }
-    if (f.followUpDraft && typeof f.followUpDraft === "object" && !Array.isArray(f.followUpDraft)) {
-      entry.followUpDraft = f.followUpDraft;
-    }
-    for (const field of ["judgeTitle", "judgeDetail", "judgeFix", "judgeReason"] as const) {
-      if (typeof f[field] === "string" && f[field].trim().length > 0) entry[field] = f[field].trim();
-    }
-    if (f.failOpen === true) entry.failOpen = true;
-    return entry;
+    // The ledger has one location shape: `file` wins over `files`, and an empty list is left out.
+    const file = FINDING_FIELDS.file.keep(f.file);
+    if (file !== undefined) entry.files = [file];
+    else if (Array.isArray(entry.files) && entry.files.length === 0) delete entry.files;
+    return entry as Finding;
   });
 }
 

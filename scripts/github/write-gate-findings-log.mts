@@ -13,7 +13,8 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { resolveFindingsInput } from "./_findings-input.mts";
 import { EXECUTION_MODES, gatePolicyKey } from "@dev-loops/core/loop/gates";
-import { DEFECT_KEY_RE, SEVERITY_ORDER, VALID_SEVERITIES, neverDeferredSeverity, UNJUDGED_DISPOSITION, angleCoverageFailures, isFixerActItem, listOpenActItems, ledgerAngleNames, isValidDefectKey, normalizeSeverity, resolveFindingFile, resolveGateAngleCatalogKey, QUESTION_DEFER_REASON } from "@dev-loops/core/loop/gate-fanin";
+import { SEVERITY_ORDER, VALID_SEVERITIES, neverDeferredSeverity, UNJUDGED_DISPOSITION, angleCoverageFailures, isFixerActItem, listOpenActItems, ledgerAngleNames, normalizeSeverity, resolveFindingFile, resolveGateAngleCatalogKey, QUESTION_DEFER_REASON } from "@dev-loops/core/loop/gate-fanin";
+import { DEFECT_KEY_RE, FINDING_FIELDS, FINDING_FIELD_NAMES, REMEDY_KINDS, isRemedyKind, isValidDefectKey, type Finding } from "@dev-loops/core/loop/finding";
 import { fanoutReviewerPairingError, provenanceConsistencyError } from "@dev-loops/core/loop/fanout-provenance";
 // JUDGE_DISPOSITIONS is a frozen array in the core export; wrap as a Set for
 // the validator's membership check so validateFindingsArray stays self-contained.
@@ -191,7 +192,87 @@ export const VALID_DISPOSITIONS = new Set(["unjudged", "accepted-for-fix", "defe
 // Validate + normalize a parsed --findings / --findings-file JSON array. Shared
 // by both flags so they carry identical validation — flagLabel only changes the
 // error-message prefix (--findings vs --findings-file).
-const REMEDY_KINDS = ["evidence_only", "pr_body"];
+/** The log's own answer for a field; a field without one is copied as its row keeps it. `undefined` writes nothing. */
+type FieldCheck = (f: Json, field: string, at: string, entry: Json) => unknown;
+const notWritten: FieldCheck = () => undefined;
+const textWhenPresent: FieldCheck = (f, field, at) => {
+  if (!(field in f)) return undefined;
+  if (typeof f[field] !== "string" || f[field].trim().length === 0) throw parseError(`${at}.${field} must be a non-empty string`);
+  return f[field].trim();
+};
+const FIELD_CHECKS: Partial<Record<keyof Finding, FieldCheck>> = {
+  // Validated and trimmed before the field loop.
+  severity: notWritten, angle: notWritten, summary: notWritten,
+  recommendation: textWhenPresent,
+  failingCase: textWhenPresent,
+  defectKey: (f, _field, at) => {
+    if ("defectKey" in f && !isValidDefectKey(f.defectKey)) throw parseError(`${at}.defectKey must match ${DEFECT_KEY_RE}`);
+    return f.defectKey;
+  },
+  // The log holds `files`; fan-in turns `file` into it. Trimmed `files`, because every reader compares the trimmed path.
+  file: notWritten,
+  line: (f, _field, at) => {
+    if ("line" in f && (!Number.isInteger(f.line) || f.line < 1)) throw parseError(`${at}.line must be a positive integer`);
+    return f.line;
+  },
+  // A finding with no explicit disposition is unjudged; severity never implies one.
+  disposition: (f, field, at, entry) => {
+    const disp = textWhenPresent(f, field, at, entry) as string | undefined;
+    if (disp === undefined) return UNJUDGED_DISPOSITION;
+    if (!VALID_DISPOSITIONS.has(disp)) throw parseError(`${at}.disposition must be one of: ${[...VALID_DISPOSITIONS].join(", ")}`);
+    return disp;
+  },
+  // The explicit operator-visibility signal of a "low" finding (see buildFindingMarker). It fails closed on every other severity.
+  operatorVisible: (f, _field, at) => {
+    if (!("operatorVisible" in f)) return undefined;
+    if (typeof f.operatorVisible !== "boolean") throw parseError(`${at}.operatorVisible must be a boolean`);
+    if (f.severity !== "low") throw parseError(`${at}.operatorVisible is only meaningful for a "low" finding (got severity ${JSON.stringify(f.severity)})`);
+    return f.operatorVisible;
+  },
+  resolvedIn: (f, field, at, entry) => {
+    const sha = textWhenPresent(f, field, at, entry) as string | undefined;
+    if (sha !== undefined && !/^[0-9a-f]{7,64}$/i.test(sha)) throw parseError(`${at}.resolvedIn must be a 7-64 char hex SHA`);
+    return sha;
+  },
+  judgeDisposition: (f, _field, at) => {
+    const jd = FINDING_FIELDS.judgeDisposition.keep(f.judgeDisposition) as string | undefined;
+    if (jd !== undefined && !JUDGE_DISPOSITIONS.has(jd)) throw parseError(`${at}.judgeDisposition must be one of: ${[...JUDGE_DISPOSITIONS].join(", ")}`);
+    return jd;
+  },
+  remedyKind: (f, _field, at) => {
+    if (f.remedyKind !== undefined && !isRemedyKind(f.remedyKind)) throw parseError(`${at}.remedyKind must be one of: ${REMEDY_KINDS.join(", ")}`);
+    return f.remedyKind;
+  },
+  // GATE-EXEC-DEFERRAL-RECORD: the finding-marker fingerprint of a judge-pass-enriched finding; a malformed one fails closed.
+  fingerprint: (f, _field, at) => {
+    const fp = FINDING_FIELDS.fingerprint.keep(f.fingerprint) as string | undefined;
+    if (fp !== undefined && !/^[0-9a-f]{16}$/.test(fp)) throw parseError(`${at}.fingerprint must be a 16-char lowercase hex string`);
+    return fp;
+  },
+  // Mirrors validateJudgeVerdict (gate-fanin.mts): only undefined/null counts as absent, and a `defer` needs a draft.
+  // A hand-authored --findings array bypasses that check, so this validator enforces it again. The draft is stored raw.
+  followUpDraft: (f, _field, at, entry) => {
+    const draft = f.followUpDraft;
+    const present = draft !== undefined && draft !== null;
+    if (present) {
+      if (typeof draft !== "object" || Array.isArray(draft)) throw parseError(`${at}.followUpDraft must be an object`);
+      if (typeof draft.title !== "string" || draft.title.trim().length === 0 || typeof draft.body !== "string") {
+        throw parseError(`${at}.followUpDraft must have a non-empty title and a body string`);
+      }
+    } else if (entry.judgeDisposition === "defer") {
+      throw parseError(`${at}.followUpDraft is required when judgeDisposition is "defer"`);
+    }
+    return present ? draft : undefined;
+  },
+  // The fan-in cluster stamp: --judge-verdict dispositions key on it, so it must reach the judge pass.
+  clusterId: (f, _field, at) => {
+    if ("clusterId" in f && (!Number.isInteger(f.clusterId) || f.clusterId < 0)) throw parseError(`${at}.clusterId must be a non-negative integer`);
+    return f.clusterId;
+  },
+  openSince: notWritten,
+  checkedCriteria: notWritten,
+};
+
 function validateFindingsArray(parsed: Json, flagLabel: string) {
   if (!Array.isArray(parsed)) {
     throw parseError(`${flagLabel} must be a JSON array`);
@@ -216,150 +297,10 @@ function validateFindingsArray(parsed: Json, flagLabel: string) {
       angle: f.angle.trim(),
       summary: f.summary.trim(),
     };
-    if ("recommendation" in f) {
-      if (typeof f.recommendation !== "string" || f.recommendation.trim().length === 0) {
-        throw parseError(`${flagLabel}[${i}].recommendation must be a non-empty string`);
-      }
-      entry.recommendation = f.recommendation.trim();
-    }
-    if ("failingCase" in f) {
-      if (typeof f.failingCase !== "string" || f.failingCase.trim().length === 0) {
-        throw parseError(`${flagLabel}[${i}].failingCase must be a non-empty string`);
-      }
-      entry.failingCase = f.failingCase.trim();
-    }
-    if ("defectKey" in f) {
-      if (!isValidDefectKey(f.defectKey)) {
-        throw parseError(`${flagLabel}[${i}].defectKey must match ${DEFECT_KEY_RE}`);
-      }
-      entry.defectKey = f.defectKey;
-    }
-    if (Array.isArray(f.files)) {
-      // Trimmed, not just filtered: hasLocatableShape only checks non-empty,
-      // but every downstream consumer (diff commentable-line lookup, posted
-      // review `path`, the Location line) compares
-      // against the TRIMMED form — an untrimmed entry would derive
-      // "needs-answer"/locatable here yet never match a real in-diff position
-      // later, silently downgrading it at a different layer.
-      entry.files = f.files.filter((x: Json) => typeof x === "string" && x.trim().length > 0).map((x: Json) => x.trim());
-    }
-    if ("line" in f) {
-      if (!Number.isInteger(f.line) || f.line < 1) {
-        throw parseError(`${flagLabel}[${i}].line must be a positive integer`);
-      }
-      entry.line = f.line;
-    }
-    if ("disposition" in f) {
-      if (typeof f.disposition !== "string" || f.disposition.trim().length === 0) {
-        throw parseError(`${flagLabel}[${i}].disposition must be a non-empty string`);
-      }
-      const disp = f.disposition.trim();
-      if (!VALID_DISPOSITIONS.has(disp)) {
-        throw parseError(`${flagLabel}[${i}].disposition must be one of: ${[...VALID_DISPOSITIONS].join(", ")}`);
-      }
-      entry.disposition = disp;
-    } else {
-      // A finding with no explicit disposition is unjudged; severity never
-      // implies one.
-      entry.disposition = UNJUDGED_DISPOSITION;
-    }
-    // net-reduction disposition policy: the explicit operator-visibility signal for a "low" finding —
-    // see buildFindingMarker's doc (_gate-finding-text.mjs) for the full
-    // contract. Boolean-only; absent/false is the conservative default.
-    if ("operatorVisible" in f) {
-      if (typeof f.operatorVisible !== "boolean") {
-        throw parseError(`${flagLabel}[${i}].operatorVisible must be a boolean`);
-      }
-      // Fail closed: operatorVisible only means something for a "low" finding
-      // (the net-reduction disposition policy's filing signal) — any other
-      // severity is a caller error the ledger must not silently swallow.
-      if (f.severity !== "low") {
-        throw parseError(`${flagLabel}[${i}].operatorVisible is only meaningful for a "low" finding (got severity ${JSON.stringify(f.severity)})`);
-      }
-      entry.operatorVisible = f.operatorVisible;
-    }
-    if ("resolvedIn" in f) {
-      if (typeof f.resolvedIn !== "string" || f.resolvedIn.trim().length === 0) {
-        throw parseError(`${flagLabel}[${i}].resolvedIn must be a non-empty string`);
-      }
-      const sha = f.resolvedIn.trim();
-      if (!/^[0-9a-f]{7,64}$/i.test(sha)) {
-        throw parseError(`${flagLabel}[${i}].resolvedIn must be a 7-64 char hex SHA`);
-      }
-      entry.resolvedIn = sha;
-    }
-    // Judge relevance-based dispositions (GATE-EXEC-JUDGE-PHASE): optional and additive —
-    // absent when no judge verdict ran, the finding writes exactly as before.
-    if (typeof f.judgeDisposition === "string" && f.judgeDisposition.trim().length > 0) {
-      const jd = f.judgeDisposition.trim();
-      if (!JUDGE_DISPOSITIONS.has(jd)) {
-        throw parseError(`${flagLabel}[${i}].judgeDisposition must be one of: ${[...JUDGE_DISPOSITIONS].join(", ")}`);
-      }
-      entry.judgeDisposition = jd;
-    }
-    if (f.remedyKind !== undefined) {
-      if (!REMEDY_KINDS.includes(f.remedyKind)) throw parseError(`${flagLabel}[${i}].remedyKind must be one of: ${REMEDY_KINDS.join(", ")}`);
-      entry.remedyKind = f.remedyKind;
-    }
-    if (f.failOpen === true) entry.failOpen = true;
-    // Kept so a --rejudge-same-round input still matches the live ledger; a --judge-verdict write clears it and re-marks.
-    if (f.pendingHumanDecision === true) entry.pendingHumanDecision = true;
-    // Kept in the ledger only when it names a closed prior round's act fingerprint (writeGateFindingsLog checks).
-    if (typeof f.resurfaces === "string" && /^[0-9a-f]{16}$/.test(f.resurfaces.trim())) entry.resurfaces = f.resurfaces.trim();
-    if (typeof f.judgeRationale === "string" && f.judgeRationale.trim().length > 0) {
-      entry.judgeRationale = f.judgeRationale.trim();
-    }
-    if (typeof f.judgeCriterion === "string" && f.judgeCriterion.trim().length > 0) {
-      entry.judgeCriterion = f.judgeCriterion.trim();
-    }
-    // The judge's per-cluster prose, carried for the renderers.
-    for (const field of ["judgeTitle", "judgeDetail", "judgeFix", "judgeReason"]) {
-      if (typeof f[field] === "string" && f[field].trim().length > 0) entry[field] = f[field].trim();
-    }
-    // GATE-EXEC-DEFERRAL-RECORD: a judge-pass-enriched finding may carry a stable `fingerprint`
-    // ([0-9a-f]{16}, matching the finding-marker regex) and a `defer` finding
-    // additionally carries `followUpIssueNumber` (the deferral comment
-    // target number: the linked spec issue, or the PR, which gets no comment). Both optional; a malformed fingerprint fails closed.
-    if (typeof f.fingerprint === "string" && f.fingerprint.trim().length > 0) {
-      const fp = f.fingerprint.trim();
-      if (!/^[0-9a-f]{16}$/.test(fp)) {
-        throw parseError(`${flagLabel}[${i}].fingerprint must be a 16-char lowercase hex string`);
-      }
-      entry.fingerprint = fp;
-    }
-    if (Number.isInteger(f.followUpIssueNumber) && f.followUpIssueNumber > 0) {
-      entry.followUpIssueNumber = f.followUpIssueNumber;
-    }
-    if (f.followUpDraft !== undefined && f.followUpDraft !== null) {
-      // Mirrors validateJudgeVerdict's followUpDraft shape rule
-      // (packages/core/src/loop/gate-fanin.mts): only undefined/null counts
-      // as absent, so a present-but-falsy draft ("", 0, false) is rejected
-      // rather than silently dropped, and a present draft must have a
-      // non-empty title plus a body string.
-      if (typeof f.followUpDraft !== "object" || Array.isArray(f.followUpDraft)) {
-        throw parseError(`${flagLabel}[${i}].followUpDraft must be an object`);
-      }
-      const draft = f.followUpDraft;
-      if (typeof draft.title !== "string" || draft.title.trim().length === 0 || typeof draft.body !== "string") {
-        throw parseError(`${flagLabel}[${i}].followUpDraft must have a non-empty title and a body string`);
-      }
-      // Validated against the trimmed title but stored raw, mirroring
-      // validateJudgeVerdict's own untrimmed pass-through.
-      entry.followUpDraft = f.followUpDraft;
-    }
-    // Mirrors validateJudgeVerdict's defer rule (packages/core/src/loop/
-    // gate-fanin.mts): followUpDraft is mandatory when judgeDisposition is
-    // "defer" (soft-cap contract). A hand-authored --findings array bypasses
-    // that upstream check, so this validator re-enforces it independently.
-    if (entry.judgeDisposition === "defer" && entry.followUpDraft === undefined) {
-      throw parseError(`${flagLabel}[${i}].followUpDraft is required when judgeDisposition is "defer"`);
-    }
-    // The fan-in cluster stamp: --judge-verdict dispositions key on it, so it must reach the judge pass.
-    if ("clusterId" in f) {
-      if (!Number.isInteger(f.clusterId) || f.clusterId < 0) {
-        throw parseError(`${flagLabel}[${i}].clusterId must be a non-negative integer`);
-      }
-      entry.clusterId = f.clusterId;
+    for (const field of FINDING_FIELD_NAMES) {
+      const check = FIELD_CHECKS[field];
+      const kept = check ? check(f, field, `${flagLabel}[${i}]`, entry) : FINDING_FIELDS[field].keep(f[field]);
+      if (kept !== undefined) entry[field] = kept;
     }
     return entry;
   });
