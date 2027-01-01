@@ -71,6 +71,7 @@ function makeRunChild({ puts, existingReview = true, currentHead = FIX, body = e
   return async (cmd, args = [], _env, stdin = "") => {
     if (cmd === "git") return { code: 0, stdout: ownShas, stderr: "" };
     const a = args.join(" ");
+    if (a.includes("/actions/runs?head_sha=")) return { code: 0, stdout: '[{"workflow_runs":[]}]', stderr: "" };
     if (a.includes("/compare/")) return { code: 0, stdout: '{"status":"ahead"}\n', stderr: "" };
     // The closing reference of a release fixture: a refined linked issue.
     if (a.startsWith("issue view")) return { code: 0, stdout: JSON.stringify({ number: 9, body: "## AC / DoD matrix\n\n| Criterion | Evidence |\n|---|---|\n| it works | tests pass |\n\n## Non-goals\n\n- n/a\n" }) + "\n", stderr: "" };

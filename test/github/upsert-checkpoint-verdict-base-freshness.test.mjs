@@ -40,6 +40,7 @@ function makeRunChild(posted, { isDraft: initialDraft = true, mutations = [], re
   return async (cmd, args = [], _env, stdin = "") => {
     if (cmd === "git") return { code: 0, stdout: "", stderr: "" };
     const a = args.join(" ");
+    if (a.includes("/actions/runs?head_sha=")) return { code: 0, stdout: '[{"workflow_runs":[]}]', stderr: "" };
     if (a.includes("convertPullRequestToDraft") || a.includes("pr ready")) { mutations.push(a); isDraft = a.includes("convertPullRequestToDraft"); }
     if (a.includes("pulls/17/reviews") && a.includes("-X POST")) {
       posted.push(String(stdin ?? ""));
