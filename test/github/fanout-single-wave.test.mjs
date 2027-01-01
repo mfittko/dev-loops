@@ -28,7 +28,8 @@ import {
   resolveGateAngleContract,
 } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
-import { fanoutReviewerPairingError, scheduleFanoutWaves } from "@dev-loops/core/loop/gate-fanin";
+import { fanoutReviewerPairingError } from "@dev-loops/core/loop/fanout-provenance";
+import { scheduleFanoutWaves } from "@dev-loops/core/loop/gate-fanin";
 import { REVIEWER_UNIT_MAX_ANGLES } from "@dev-loops/core/loop/reviewer-unit-bound";
 import { NEUTRAL_RUN_ID_VAR, RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";
 

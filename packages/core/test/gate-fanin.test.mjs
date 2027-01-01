@@ -12,13 +12,8 @@ import {
   DEFAULT_MAX_FANOUT_REVIEWERS,
   FANOUT_UNAVAILABLE_MESSAGE,
   fanoutUnavailableError,
-  countDistinctReviewers,
-  provenanceConsistencyError,
   checkFanoutAngleCoverage,
   checkResolvedAngleEvidence,
-  countFreshDispatchUnits,
-  fanoutReviewerPairingError,
-  freshAngleNames,
   ledgerAngleNames,
   scheduleFanoutWaves,
   backoffMaxConcurrent,
@@ -36,6 +31,13 @@ import {
   resolveFindingFile,
   hasLocatableShape,
 } from "../src/loop/gate-fanin.mts";
+import {
+  countDistinctReviewers,
+  countFreshDispatchUnits,
+  fanoutReviewerPairingError,
+  freshAngleNames,
+  provenanceConsistencyError,
+} from "../src/loop/fanout-provenance.mts";
 import {
   assertCleanImpliesNoBlockingAct,
   clusterFindings,

@@ -107,7 +107,7 @@ export function normalizeUnitAngles(unit: { angles?: unknown } | null | undefine
  * grouped-dispatch-default) — shares ONE reviewer, capped at
  * the round's recorded unit bound (`resolveReviewerUnitBound`, 5 when absent) via an ordered cap-split. Only a genuine
  * single-angle unit dispatches as a singleton. The merge guard
- * (`fanoutReviewerPairingError` in `@dev-loops/core/loop/gate-fanin`) is the
+ * (`fanoutReviewerPairingError` in `@dev-loops/core/loop/fanout-provenance`) is the
  * fail-closed authority: it re-derives this round's base units independently
  * and honors a shared identity only within one recorded dispatch unit. Angle
  * order is preserved, nothing dropped/duplicated/merged. Every emitted unit
