@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir,mkdtemp, readdir, readFile, realpath, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
 import { initGitFixture, runForCode, runInProcess, seedFaninProvenance, spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
 import os from "node:os";
@@ -3354,7 +3354,8 @@ test("issue 3416: an exit-2 failure after the retirement still reports retiredRo
   });
 });
 
-test("issue 3604: a posted round of PR-body act items retires its body-reading unit and the unit of the body item's angle, keeps the other units and the ledger as a retained round, and emits only the retired units", async () => {
+// `stopped`: tmp/ without write permission stops the first emission's retirement at the sentinel rename, and the next emission completes it.
+for (const stopped of [false, true]) test(`issue 3604: a posted round of PR-body act items retires its body-reading unit and the unit of the body item's angle, keeps the other units and the ledger as a retained round, and emits only the retired units${stopped ? ", also after a retirement stopped between two files" : ""}`, { skip: stopped && process.getuid?.() === 0 }, async () => {
   await withTmpDir(async (tmpDir) => {
     const oldBody = "a".repeat(64);
     const newBody = "b".repeat(64);
@@ -3374,6 +3375,17 @@ test("issue 3604: a posted round of PR-body act items retires its body-reading u
     const record = path.join(tmpDir, "tmp", `checkpoint-dispatch-prompt-pre-approval-gate-dry-${HEAD_SHA}.json`);
     const addedFiles = [sentinels[1], path.join(reviews, "dry.json"), record];
     const before = await Promise.all(addedFiles.map((file) => readFile(file, "utf8")));
+    if (stopped) {
+      await mkdir(path.join(tmpDir, "tmp", "retired-gate-rounds", HEAD_SHA), { recursive: true });
+      await chmod(path.join(tmpDir, "tmp"), 0o555);
+      try {
+        const partial = await runEmitInProcess(args, { cwd: tmpDir });
+        assert.equal(partial.status, 2, partial.stderr || partial.stdout);
+        assert.match(partial.stderr, /partial retirement/);
+      } finally {
+        await chmod(path.join(tmpDir, "tmp"), 0o755);
+      }
+    }
     const second = await runEmitInProcess(args, { cwd: tmpDir });
     assert.equal(second.status, 0, second.stderr || second.stdout);
     const payload = JSON.parse(second.stdout);

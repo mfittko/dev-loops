@@ -2470,7 +2470,7 @@ async function writeGateContextBody(options: GateContextOptions, { repoRoot = pr
   const staleRoundArgs = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: scanRoot, findingsTmpRoot: findingsRoot, verdictRoots: [findingsRoot, scanRoot, resolveGateArtifactTmpRoot(repoRoot)], liveOnly: true, operatorClosed: await readOperatorClosed(options, repoRoot) };
   let rebuildWarning = null as string | null;
   // A retirement an earlier call stopped is completed before any guard reads the sentinels.
-  const resumed = await resumeStoppedRetirement({ gate: options.gate, headSha: options.headSha, roots: [scanRoot, findingsRoot] });
+  const resumed = await resumeStoppedRetirement({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, roots: [scanRoot, findingsRoot] });
   let retiredRound = null as unknown;
   if (resumed && !resumed.scopes) {
     const { scopes: _unscoped, ...resumedRound } = resumed;
@@ -2552,7 +2552,7 @@ async function writeGateContextBody(options: GateContextOptions, { repoRoot = pr
   }
   const prefixHash = createHash("sha256").update(prefixBytes).digest("hex");
   // The caller computed the fan-out plan from the findings the retirement just moved away, so it plans again over what remains.
-  if (retiredRound && typeof options.replanFanout === "function") {
+  if ((retiredRound || resumed) && typeof options.replanFanout === "function") {
     const fanoutDispatch = await options.replanFanout();
     options = { ...options, fanoutDispatch };
   }

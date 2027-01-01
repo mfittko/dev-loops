@@ -12042,6 +12042,25 @@ test("body-only record, rebuild: a scan failure names the tmp/ recovery", { skip
   assert.deepEqual(await bodyScanFailureRow(), BODY_ROW_EXPECTED["scan failure"]);
 });
 
+test("a rebuild that completes a stopped scoped retirement plans again without the moved artifact", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-resume-"));
+  try {
+    await runMain(bodyRerunInput("Original"), { repoRoot });
+    const from = path.join(await seedCompleteBodyRound(repoRoot), "scope.json");
+    const retirementDir = path.join(repoRoot, "tmp","retired-gate-rounds", BODY_RERUN_SHA, "round-1");
+    await mkdir(path.join(retirementDir, "findings-artifacts"), { recursive: true });
+    const planned = [{ kind: "findingsFile", source: from, from, to: path.join(retirementDir, "findings-artifacts", "scope.json"), mtimeMs: (await stat(from)).mtimeMs }];
+    await writeFile(path.join(retirementDir, "retirement.json"), JSON.stringify({ gate: "draft_gate", headSha: BODY_RERUN_SHA, reason: "test", retiredAt: new Date().toISOString(), findingsDir: null, scopes: [bodyRerunUnits.process], partial: true, planned }));
+    await runMain(bodyRerunInput("Original"), { repoRoot });
+    const context = JSON.parse(await readFile(path.join(repoRoot, buildGateContextPath({ repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA })), "utf8"));
+    assert.equal(existsSync(from), false);
+    assert.equal(context.fanout.preflight.completedAngles.includes("scope"), false);
+    assert.equal(context.fanout.preflight.completedAngles.includes("holistic"), true);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 // tmp/ without write permission stops the move after the findings files: the first sentinel rename fails.
 test("body-only record, rebuild: a retirement stopped between two files is completed by the next call", { skip: SKIP_UNDER_ROOT }, async () => {
   const stopped = async ({ repoRoot }) => {

@@ -1024,8 +1024,10 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       // The enclosing `if` checked the value; the callback loses that narrowing.
       dispatchUnits = dispatchUnits.filter((unit) => stale.bodyOnlyScopes!.includes(dispatchUnitScope(gate, unit)));
       // The kept units' entries of the removed plan stay in the persisted plan as resumed, so fan-in keeps their provenance.
+      // A call that stopped mid-retirement already removed the plan, so a resumed one reads the sidecar copy.
+      const keptPlanText = removedPlanText ?? await readPrior(priorPlanSidecar);
       try {
-        priorPlan = removedPlanText === null ? null : JSON.parse(removedPlanText);
+        priorPlan = keptPlanText === null ? null : JSON.parse(keptPlanText);
       } catch {
         priorPlan = null;
       }
