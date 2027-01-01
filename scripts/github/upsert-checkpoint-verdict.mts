@@ -1895,7 +1895,7 @@ async function tickReviewerVerifiedItems({ repo, pr, verifiedItems: allVerified,
         const live = await fetchIssueBody({ repo, issue: liveIssue }, { env, ghCommand, runChild });
         if (preview) {
           // editIssue() refuses a foreign linked issue; check here too, so the refusal precedes the PR body write (ADR 0230 item 4).
-          if (liveIssue !== pr) await assertIssuePromotable({ issueNumber: liveIssue, repo, env, runChild: (_gh, args) => runChild(ghCommand, args, env) });
+          if (liveIssue !== pr) await assertIssuePromotable({ issueNumber: liveIssue, repo, env });
           const liveRows = checkboxRows((await applyTick(live, labels, true, write, inSections(live, options))).body);
           if (liveRows.length !== dryRows.length || liveRows.some((row, i) => row !== dryRows[i])) {
             throw new Error(`The checklist of ${liveIssue === pr ? `PR ${pr}` : `issue ${liveIssue}`} changed after the gate read it; no verdict is posted and nothing was ticked. Re-run the gate against the current body.`);

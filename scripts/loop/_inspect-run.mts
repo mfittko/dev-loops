@@ -3,7 +3,10 @@ import { readFile } from "node:fs/promises";
 import { parseJsonText } from "../_core-helpers.mts";
 import { readParsedReviewThreads } from "../github/_review-threads-read.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
+import "@dev-loops/core/config/gh-settings"; // request pacing for these reads
+import { isConfigRefusal } from "@dev-loops/core/github/gh";
+// The round metrics read the authors and times of these rows, never their text.
+import { createGitHubClient, getPullRequestHeadSha, listPullRequestCommits, listPullRequestReviewsPage, listReviewCommentsPage, listTimelinePage } from "@dev-loops/core/github/rest-reads";
 import { readExistingCheckpoint } from "./_checkpoint-io.mts";
 import { loadCopilotEvidence, loadReviewerEvidence } from "./_loop-evidence.mts";
 import { interpretOuterLoopState } from "@dev-loops/core/loop/conductor-routing";
@@ -38,7 +41,7 @@ interface GhOptions {
 type CopilotEvidence = Awaited<ReturnType<typeof loadCopilotEvidence>>;
 type ReviewerEvidence = Awaited<ReturnType<typeof loadReviewerEvidence>>;
 
-// The `gh` payloads are parsed JSON.
+// The payloads are the parsed answers of GitHub.
 function normalizeTimelineReviewRequestEvents(payload: unknown) {
   const events: any[] = Array.isArray(payload) ? payload : [];
   return events
@@ -73,15 +76,16 @@ function normalizeCommitsPayload(payload: unknown) {
   }));
 }
 async function fetchCopilotLoopIterations({ repo, pr, snapshot }: { repo: string; pr: number; snapshot: any }, { env, ghCommand }: GhOptions) {
-  const [prViewPayload, timelinePayload, reviewsPayload, reviewCommentsPayload, commitsPayload, reviewThreads] = await Promise.all([
-    runGhJson(["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid"], { env, ghCommand }),
-    runGhJson(
-      ["api", "-H", "Accept: application/vnd.github+json", `repos/${repo}/issues/${pr}/timeline?per_page=100`],
-      { env, ghCommand },
-    ),
-    runGhJson(["api", `repos/${repo}/pulls/${pr}/reviews?per_page=100`], { env, ghCommand }),
-    runGhJson(["api", `repos/${repo}/pulls/${pr}/comments?per_page=100`], { env, ghCommand }),
-    runGhJson(["api", `repos/${repo}/pulls/${pr}/commits?per_page=100`], { env, ghCommand }),
+  const client = await createGitHubClient({ env });
+  const { owner, name } = parseRepoSlug(repo);
+  // The first page only: a full page marks the metrics as degraded below.
+  const first = { owner, repo: name, page: 1, perPage: 100 };
+  const [headSha, timelinePayload, reviewsPayload, reviewCommentsPayload, commitsPayload, reviewThreads] = await Promise.all([
+    getPullRequestHeadSha(client, { owner, repo: name, pr }),
+    listTimelinePage(client, { ...first, issue: pr }),
+    listPullRequestReviewsPage(client, { ...first, pr }),
+    listReviewCommentsPage(client, { ...first, pr }),
+    listPullRequestCommits(client, { ...first, pr }),
     readParsedReviewThreads({ repo, pr }, { env, ghCommand }),
   ]);
   const degradedReasons: string[] = [];
@@ -97,7 +101,7 @@ async function fetchCopilotLoopIterations({ repo, pr, snapshot }: { repo: string
     reviewComments: normalizeReviewCommentsPayload(reviewCommentsPayload),
     commits: normalizeCommitsPayload(commitsPayload),
     reviewThreadSummary: reviewThreads.summary,
-    currentHeadSha: typeof (prViewPayload as any)?.headRefOid === "string" ? (prViewPayload as any).headRefOid : null,
+    currentHeadSha: typeof headSha === "string" ? headSha : null,
     currentReviewRequestStatus: snapshot?.copilotReviewRequestStatus ?? "none",
     degraded: degradedReasons.length > 0,
     degradedReasons,
@@ -136,6 +140,7 @@ export async function inspectRunLoopIterations(options: InspectRunOptions, { env
   } catch (error: any) {
     // Name a config error; never fall back to a default (matches inspectRun).
     if (error?.code === "config_load_failed") return CONFIG_LOAD_FAILED_LOOP_ITERATIONS;
+    if (isConfigRefusal(error)) throw error;
   }
   return resolveLoopIterationMetrics({ repo, pr, copilotInputPath, copilotEvidence }, { env, ghCommand });
 }
@@ -170,6 +175,8 @@ export async function inspectRun(options: InspectRunOptions, { env = process.env
     copilotEvidence = await loadCopilotEvidence({ repo, pr, copilotInputPath }, { env, ghCommand });
     copilotLiveStatus = "ok";
   } catch (error: any) {
+    // No request can be sent, so there is no inspection to report.
+    if (isConfigRefusal(error)) throw error;
     // A config error is not a GitHub fetch failure: name it and keep the evidence dropped (no default refinement).
     // Report read: the inspection writes nothing and still answers; the strict commands name the file and the repair.
     if (error?.code === "config_load_failed") copilotFailureReason = "config_load_failed";
@@ -179,7 +186,8 @@ export async function inspectRun(options: InspectRunOptions, { env = process.env
   try {
     reviewerEvidence = await loadReviewerEvidence({ repo, pr, reviewerLogin: undefined, reviewerInputPath }, { env, ghCommand });
     reviewerLiveStatus = "ok";
-  } catch {
+  } catch (error) {
+    if (isConfigRefusal(error)) throw error;
   }
   const loopIterations = copilotFailureReason === "config_load_failed" && includeLoopIterations !== false
     ? CONFIG_LOAD_FAILED_LOOP_ITERATIONS

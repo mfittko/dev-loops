@@ -1255,7 +1255,7 @@ describe("move-queue-item", () => {
         const calls = [];
         await assert.rejects(
           () => main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses({ write: false }), { assignees: new Error("boom"), calls }) }),
-          /gh issue view 10 failed: boom/u,
+          /assignees of issue #10 failed: boom/u,
         );
         assert.equal(calls.some(isEdit) || calls.some(isMutation), false);
       });

@@ -13,13 +13,15 @@ const tokens = new Map<string, Promise<string>>();
 
 const refusal = (message: string, recovery: string) =>
   Object.assign(new Error(`${message} ${recovery}`), { code: "GH_API_ERROR", recovery });
+// A refusal of the configuration, which `isConfigRefusal` tells from a missing login.
+const configRefusal = (message: string, recovery: string) => Object.assign(refusal(message, recovery), { configRefusal: true });
 
 /** The host of `GH_HOST`, as `gh` reads it. The token is sent there, so only a bare host name is accepted. */
 export function githubHost(env: NodeJS.ProcessEnv): string {
   const host = env.GH_HOST?.trim().toLowerCase() || "github.com";
   // `URL.canParse` rejects a port above 65535.
   if (!/^[a-z0-9.-]+(:\d+)?$/u.test(host) || !URL.canParse(`https://${host}`)) {
-    throw refusal("GH_HOST is not a host name.", "Set GH_HOST to a name such as github.example.com, or unset it.");
+    throw configRefusal("GH_HOST is not a host name.","Set GH_HOST to a name such as github.example.com, or unset it.");
   }
   if (host.endsWith(".ghe.com")) return host.split(".").slice(-3).join(".");
   return host === "www.github.com" || host === "api.github.com" ? "github.com" : host;
@@ -30,7 +32,7 @@ export const apiRoot = (host: string) =>
 
 // An HTTP header rejects other characters with a message that quotes the value.
 function assertHeaderSafe(token: string, source: string, recovery = `Set ${source} to the token alone.`): string {
-  if (!/^[\x21-\x7e]+$/u.test(token)) throw refusal(`The token from ${source} has a space, a control character or a non-ASCII character.`, recovery);
+  if (!/^[\x21-\x7e]+$/u.test(token)) throw configRefusal(`The token from ${source} has a space, a control character or a non-ASCII character.`, recovery);
   return token;
 }
 
@@ -78,5 +80,5 @@ export function assertProxyUsable(url: URL): void {
     return (!only || only === port) && (host === "*" || url.hostname === host || url.hostname.endsWith(`.${host}`));
   };
   if (excluded.some(matches)) return;
-  throw refusal(`${name} is set, but this Node process does not use it.`, "Set NODE_USE_ENV_PROXY=1 and run the command again.");
+  throw configRefusal(`${name} is set, but this Node process does not use it.`, "Set NODE_USE_ENV_PROXY=1 and run the command again.");
 }
