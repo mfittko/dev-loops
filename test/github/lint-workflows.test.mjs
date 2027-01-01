@@ -5,13 +5,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { fileURLToPath } from "node:url";
-import { ACTIONLINT_LINUX_AMD64_SHA256, ACTIONLINT_VERSION, runActionlint } from "../../scripts/github/lint-workflows.mjs";
+import { ACTIONLINT_LINUX_AMD64_SHA256, ACTIONLINT_VERSION, runActionlint } from "../../scripts/github/lint-workflows.mts";
 
 const ACTIONLINT_AVAILABLE = runActionlint(["-version"]).error?.code !== "ENOENT";
 
 const FIXTURE_PATH = "test/fixtures/workflows/invalid-on-trigger.yml";
 const FIXTURE_ABS_PATH = fileURLToPath(new URL(`../../${FIXTURE_PATH}`, import.meta.url));
-const SCRIPT_PATH = fileURLToPath(new URL("../../scripts/github/lint-workflows.mjs", import.meta.url));
+const SCRIPT_PATH = fileURLToPath(new URL("../../scripts/github/lint-workflows.mts", import.meta.url));
 const CI_YML_PATH = fileURLToPath(new URL("../../.github/workflows/ci.yml", import.meta.url));
 
 // Negative test for #1409 (root cause #1385): proves the actionlint wiring
@@ -27,12 +27,12 @@ test.skipIf(!ACTIONLINT_AVAILABLE)("actionlint flags the deliberately-invalid on
   assert.match(result.stdout, /pull_request_review_thread/);
 });
 
-// Covers the actual enforcement seam: main()'s skip-vs-fail exit codes. Runs
-// the script as a real child process (main() calls process.exit(), so it
-// can't be asserted in-process) with a controlled PATH so the binary-absent
-// branch is exercised deterministically regardless of what's installed on the
-// machine running this test.
-test("main() exits 0 with an install-hint warning when actionlint is absent from PATH", () => {
+// Covers the actual enforcement seam: the script's skip-vs-fail exit codes. Runs
+// the script as a real child process (runCli sets process.exitCode of that
+// process) with a controlled PATH so the binary-absent branch is exercised
+// deterministically regardless of what's installed on the machine running this
+// test.
+test("lint-workflows exits 0 with an install-hint warning when actionlint is absent from PATH", () => {
   // Point PATH at a guaranteed-empty dir (not node's own bindir, which on some
   // installs — Homebrew, /usr/bin — also holds actionlint) so the binary-absent
   // branch is exercised deterministically regardless of the host. The child is
@@ -52,8 +52,8 @@ test("main() exits 0 with an install-hint warning when actionlint is absent from
   }
 });
 
-test.skipIf(!ACTIONLINT_AVAILABLE)("main() exits non-zero when actionlint runs against the invalid-on-trigger fixture", () => {
-  // main() lints whatever .github/workflows/ actionlint auto-detects from cwd
+test.skipIf(!ACTIONLINT_AVAILABLE)("lint-workflows exits non-zero when actionlint runs against the invalid-on-trigger fixture", () => {
+  // The script lints whatever .github/workflows/ actionlint auto-detects from cwd
   // (no file args), so give it a throwaway repo root whose only workflow is
   // the deliberately-broken fixture.
   const tmpRoot = mkdtempSync(path.join(tmpdir(), "lint-workflows-main-"));

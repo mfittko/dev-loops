@@ -7,7 +7,7 @@ import {
   writeJson as writeJsonHelper,
 } from "../_helpers.mjs";
 
-const scriptPath = path.resolve("scripts/loop/inspect-run.mjs");
+const scriptPath = path.resolve("scripts/loop/inspect-run.mts");
 
 export const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 export const writeJson = writeJsonHelper;
@@ -59,6 +59,8 @@ export async function writeGhStub(tempDir, {
     [
       ...entries(6, ["pr", "view", "55", "--repo", "owner/repo", "--json"], prView),
       ...entries(4, ["api", "repos/owner/repo/pulls/55/requested_reviewers"], requestedReviewers),
+      // The head read of the round metrics.
+      ...entries(4, ["api", "repos/owner/repo/pulls/55"], { head: { sha: prView.headRefOid } }),
       ...entries(6, ["api", "repos/owner/repo/pulls/55/reviews"], reviews),
       ...entries(6, ["api", "repos/owner/repo/pulls/55/reviews?per_page=100"], reviews),
       ...entries(4, ["api", "repos/owner/repo/issues/55/timeline"], timeline),

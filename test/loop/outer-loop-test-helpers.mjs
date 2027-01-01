@@ -7,7 +7,7 @@ import {
   writeJson as writeJsonHelper,
 } from "../_helpers.mjs";
 
-const scriptPath = path.resolve("scripts/loop/outer-loop.mjs");
+const scriptPath = path.resolve("scripts/loop/outer-loop.mts");
 
 export const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 export const writeJson = writeJsonHelper;
@@ -85,7 +85,7 @@ export async function writeGhStub(
     stdout: JSON.stringify({ users: [] }) + "\n",
   };
   const reviewsEntry = {
-    assertArgs: ["api", `repos/${repo}/pulls/${pr}/reviews`],
+    assertArgs: ["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/reviews?per_page=100`],
     stdout: "[]\n",
   };
   const graphqlEntry = {

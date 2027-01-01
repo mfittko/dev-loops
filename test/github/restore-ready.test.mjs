@@ -5,10 +5,10 @@ import path from "node:path";
 import { test } from "bun:test";
 import { initSizeBudgetFixtureRepo, makeGhMock, trustGhEntries, runIdFreeEnv, runNode as runNodeHelper } from "../_helpers.mjs";
 
-import { parseRestoreReadyCliArgs, restoreReady } from "../../scripts/github/restore-ready.mjs";
-import { buildFindingMarker } from "../../scripts/github/_gate-finding-surface.mjs";
+import { parseRestoreReadyCliArgs, restoreReady } from "../../scripts/github/restore-ready.mts";
+import { buildFindingMarker } from "../../scripts/github/_gate-finding-text.mts";
 
-const scriptPath = path.resolve("scripts/github/restore-ready.mjs");
+const scriptPath = path.resolve("scripts/github/restore-ready.mts");
 const GH_RUNNER = Symbol("restore-ready-gh-runner");
 const ghCallsByRoot = new Map();
 
@@ -110,17 +110,6 @@ test("parseRestoreReadyCliArgs rejects missing --repo and --pr", () => {
   assert.throws(() => parseRestoreReadyCliArgs([]), /requires --repo and --pr/);
   assert.throws(() => parseRestoreReadyCliArgs(["--pr", "17"]), /requires --repo and --pr/);
   assert.throws(() => parseRestoreReadyCliArgs(["--repo", "owner/repo"]), /requires --repo and --pr/);
-});
-
-test("parseRestoreReadyCliArgs rejects unknown arguments", () => {
-  assert.throws(() => parseRestoreReadyCliArgs(["--repo", "owner/repo", "--pr", "17", "--bogus"]), /Unknown argument/);
-});
-
-test("--help prints usage to stdout", async () => {
-  const result = await runNode(["--help"]);
-  assert.equal(result.code, 0);
-  assert.match(result.stdout, /restore-ready\.mjs/);
-  assert.match(result.stdout, /CI precondition/i);
 });
 
 // --- restoreReady() integration ---
@@ -242,7 +231,7 @@ test("refuses on legacy-only (abbreviated-head) evidence, and never calls gh pr 
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: tempDir });
 
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /draft_gate marker/i);
+    assert.match(result.stderr, /draft_gate evidence exists but does not match current head/i);
 
     const calls = await readGhCalls(tempDir);
     assert.ok(!calls.some((c) => c[0] === "pr" && c[1] === "ready"), "gh pr ready must not be called");

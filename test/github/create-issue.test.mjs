@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
-import { test } from "bun:test";
+import { onTestFinished, test } from "bun:test";
 
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { parseCreateIssueCliArgs, createIssue, runCli } from "../../scripts/github/create-issue.mjs";
-import { parseListIssuesCliArgs } from "../../scripts/github/list-issues.mjs";
-import { captureStream, makeGhStub } from "../_helpers.mjs";
+import { parseCreateIssueCliArgs, createIssue, runCli as command } from "../../scripts/github/create-issue.mts";
+import { parseListIssuesCliArgs } from "../../scripts/github/list-issues.mts";
+import { captureStream, exitCodeOf, makeGhStub, useGhBridge } from "../_helpers.mjs";
+import { fakeGitHubFetch } from "../_github-fake.mjs";
+
+const runCli = exitCodeOf(command);
 
 function stubGh({ code = 0, stdout, stderr = "", list = { stdout: "[]" } } = {}) {
   const create = { code, stdout: code === 0 ? (stdout ?? "https://github.com/o/n/issues/42\n") : "", stderr };
@@ -44,7 +47,8 @@ test("runCli: reports the overlapping open title, leaves out the unrelated one a
     candidates: [{ number: 7, title: "fix(hooks): the MERGE_PR_OWNER hook denies a read-only grep that names the merge script" }],
   });
   assert.deepEqual(calls.map((args) => args.slice(0, 2)), [["issue", "create"], ["issue", "list"]]);
-  assert.deepEqual(calls[1], ["issue", "list", "--repo", "o/n", "--state", "open", "--limit", "500", "--json", "number,title,state,labels"]);
+  // One page of the search holds 100 issues.
+  assert.deepEqual(calls[1], ["issue", "list", "--repo", "o/n", "--state", "open", "--limit", "100", "--json", "number,title,state,labels"]);
   const note = stderr.split("\n").filter((line) => line.includes("duplicate"));
   assert.equal(note.length, 1);
   assert.match(note[0], /#7 "fix\(hooks\): the MERGE_PR_OWNER/);
@@ -87,32 +91,37 @@ test("runCli: a failed list call still reports the created issue and skips the c
   assert.equal(code, 0);
   assert.equal(out.issueNumber, 42);
   assert.equal(out.duplicateCheck.ok, false);
-  assert.match(out.duplicateCheck.reason, /gh issue list failed: rate\s+limited/);
+  assert.match(out.duplicateCheck.reason, /^rate\s+limited/);
   const [, command] = out.duplicateCheck.recovery.match(/`dev-loops-run --repo-root \S+ scripts\/github\/list-issues\.mjs ([^`]+)`/);
   const listOptions = parseListIssuesCliArgs(command.split(" "));
   assert.deepEqual([listOptions.repo, listOptions.state, listOptions.limit], ["o/n", "open", 500]);
-  assert.match(stderr, /^\[create-issue\] Duplicate check skipped: gh issue list failed: rate limited\.?$/m);
+  assert.match(stderr, /^\[create-issue\] Duplicate check skipped: rate limited/m);
 });
 
-test("runCli: a list call killed at the deadline is reported as a timeout", async () => {
-  const { run: create } = stubGh();
-  // makeGhStub drops `timedOut`, so the list result is returned directly.
-  const run = async (command, args) => (args[1] === "list" ? { code: null, stdout: "", stderr: "", timedOut: true } : create(command, args));
+test("runCli: finds a duplicate on the second page of the open issues", async () => {
+  const { run } = stubGh();
+  const page = (number, title, endCursor) => ({ data: { repository: { issues: { pageInfo: { hasNextPage: endCursor !== null, endCursor }, nodes: [{ number, title, state: "OPEN", labels: { nodes: [] } }] } } } });
+  const github = fakeGitHubFetch({
+    "POST /repos/o/n/issues": { number: 42, html_url: "https://github.com/o/n/issues/42" },
+    "POST /graphql": (_url, { variables }) => (variables.after === null ? page(3, "unrelated thing", "next") : page(4, "alpha bravo", null)),
+  });
+  github.fetch[Symbol.for("dev-loops.fake-github")] = true;
+  globalThis.fetch = github.fetch;
+  const stdout = captureStream();
+  await runCli(["--repo", "o/n", "--title", "alpha bravo", "--body", "b"], { run, stdout, stderr: captureStream(), detectOriginSlug: () => "consumer/app" });
+  assert.deepEqual(JSON.parse(stdout.get()).duplicateCheck.candidates.map((entry) => entry.number), [4]);
+});
+
+test("runCli: a list read past its 15 s deadline is reported as a timeout", async () => {
+  const { run } = stubGh();
+  // The list read never answers, and the 15 s deadline is shortened.
+  useGhBridge((command, args) => (args[1] === "create" ? run(command, args) : new Promise(() => {})));
+  const timeout = AbortSignal.timeout;
+  onTestFinished(() => { AbortSignal.timeout = timeout; });
+  AbortSignal.timeout = (ms) => timeout.call(AbortSignal, ms === 15_000 ? 20 : ms);
   const stdout = captureStream();
   await runCli(["--repo", "o/n", "--title", "T", "--body", "b"], { run, stdout, stderr: captureStream(), detectOriginSlug: () => "consumer/app" });
-  assert.equal(JSON.parse(stdout.get()).duplicateCheck.reason, "gh issue list failed: timed out after 15s");
-});
-
-test("runCli: only the list call runs under a deadline of at most 15 s", async () => {
-  const { run } = stubGh();
-  const budgets = [];
-  const spy = (command, args, env, stdinText, options) => {
-    budgets.push(options?.remainingMs?.());
-    return run(command, args, env);
-  };
-  await runCli(["--repo", "o/n", "--title", "T", "--body", "b"], { run: spy, stdout: captureStream(), stderr: captureStream(), detectOriginSlug: () => "consumer/app" });
-  assert.equal(budgets[0], undefined);
-  assert.ok(budgets[1] > 0 && budgets[1] <= 15_000);
+  assert.equal(JSON.parse(stdout.get()).duplicateCheck.reason, "issue list timed out after 15s");
 });
 
 test("runCli: --help documents duplicateCheck", async () => {
@@ -180,13 +189,13 @@ test("createIssue: builds gh issue create args and parses issueNumber + url", as
   ]);
 });
 
-test("createIssue: --body-file forwards the path to gh (after validating it reads non-empty)", async () => {
+test("createIssue: --body-file sends the text of the file", async () => {
   const dir = mkdtempSync(join(tmpdir(), "create-issue-"));
   const bodyPath = join(dir, "body.md");
   writeFileSync(bodyPath, "Body from file\nsecond line");
   const { run, calls } = stubGh();
   await createIssue({ repo: "o/n", title: "T", bodyFile: bodyPath, labels: [], assignees: [] }, { run });
-  assert.deepEqual(calls[0], ["issue", "create", "--repo", "o/n", "--title", "T", "--body-file", bodyPath]);
+  assert.deepEqual(calls[0], ["issue", "create", "--repo", "o/n", "--title", "T", "--body", "Body from file\nsecond line"]);
 });
 
 test("createIssue: fails closed on an empty/whitespace-only --body-file (the real guard behind the stdin trap)", async () => {
@@ -245,15 +254,16 @@ test("createIssue: accepts a --body-file that is a symlink to a real regular fil
   symlinkSync(realPath, linkPath);
   const { run, calls } = stubGh();
   await createIssue({ repo: "o/n", title: "T", bodyFile: linkPath, labels: [], assignees: [] }, { run });
-  assert.deepEqual(calls[0], ["issue", "create", "--repo", "o/n", "--title", "T", "--body-file", linkPath]);
+  assert.deepEqual(calls[0], ["issue", "create", "--repo", "o/n", "--title", "T", "--body", "Body from a symlinked file"]);
 });
 
 test("createIssue: throws when gh fails", async () => {
-  const { run } = stubGh({ code: 1, stderr: "forbidden" });
+  const { run, calls } = stubGh({ code: 1, stderr: "forbidden" });
   await assert.rejects(
     () => createIssue({ repo: "o/n", title: "T", body: "b", labels: [], assignees: [] }, { run }),
     /gh issue create failed: forbidden/,
   );
+  assert.equal(calls.length, 1);
 });
 
 test("createIssue: throws on unparseable URL output", async () => {
@@ -323,40 +333,6 @@ test("runCli: still attempts the board add when --repo matches the origin case-i
   }
 });
 
-test("runCli: --jq extracts issueNumber; --silent maps to exit code", async () => {
-  const { run } = stubGh();
-  const stdout = captureStream();
-  const code = await runCli(["--repo", "o/n", "--title", "T", "--body", "b", "--jq", ".issueNumber"], { run, stdout, detectOriginSlug: () => null });
-  assert.equal(code, 0);
-  assert.equal(stdout.get().trim(), "42");
-
-  const { run: run2 } = stubGh();
-  const silentStdout = captureStream();
-  const code2 = await runCli(["--repo", "o/n", "--title", "T", "--body", "b", "--silent"], { run: run2, stdout: silentStdout, detectOriginSlug: () => null });
-  assert.equal(code2, 0);
-  assert.equal(silentStdout.get(), "");
-});
-
-test("runCli: fails closed (exit 1) with {ok:false,error} JSON on gh failure", async () => {
-  const { run, calls } = stubGh({ code: 1, stderr: "forbidden" });
-  const stderr = captureStream();
-  const code = await runCli(
-    ["--repo", "o/n", "--title", "T", "--body", "b"],
-    { run, stdout: captureStream(), stderr, detectOriginSlug: () => null },
-  );
-  assert.equal(code, 1);
-  assert.equal(calls.length, 1);
-  const parsed = JSON.parse(stderr.get().trim());
-  assert.equal(parsed.ok, false);
-  assert.match(parsed.error, /gh issue create failed: forbidden/);
-});
-
-test("runCli: fails closed (exit 1) on missing required args", async () => {
-  const stderr = captureStream();
-  const code = await runCli(["--repo", "o/n"], { run: stubGh().run, stdout: captureStream(), stderr });
-  assert.equal(code, 1);
-});
-
 test("runCli (#3796): a --label outside the allowlist is refused before any gh call, with a recovery", async () => {
   const { run, calls } = stubGh();
   const stdout = captureStream();
@@ -376,6 +352,15 @@ test("createIssue (#3796): an allowlisted --label reaches gh issue create", asyn
   const { run, calls } = stubGh();
   await createIssue({ repo: "o/n", title: "T", body: "b", labels: ["bug"], assignees: [] }, { run, loadAllowlist: async () => ["bug"] });
   assert.equal(calls[0].includes("bug"), true);
+
+  // An answer that drops the label is a partial create, and its recovery names the skipped board step.
+  const github = fakeGitHubFetch({ "GET /repos/o/n/labels/bug": {}, "POST /repos/o/n/issues": { number: 42, html_url: "https://github.com/o/n/issues/42" } });
+  github.fetch[Symbol.for("dev-loops.fake-github")] = true;
+  globalThis.fetch = github.fetch;
+  await assert.rejects(createIssue({ repo: "o/n", title: "T", body: "b", labels: ["bug"], assignees: [] }, { run, loadAllowlist: async () => ["bug"] }), {
+    result: "partial",
+    recovery: /change it with edit-issue, and do not run the create command again\. When the repository uses a queue board, add the issue to it with scripts\/projects\/add-queue-item\.mts\./u,
+  });
 });
 
 test("createIssue (#3796): refuses a comma-joined --label even when the allowlist holds it", async () => {

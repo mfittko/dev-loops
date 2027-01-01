@@ -7,26 +7,27 @@ import os from "node:os";
 import path from "node:path";
 import { runInNewContext } from "node:vm";
 import { afterAll, test } from "bun:test";
-import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { sha256Hex } from "@dev-loops/core/loop/sha256";
 import { parseReviewThreads } from "@dev-loops/core/github/review-threads";
 
-import { initGitFixture, makeGhMock, runIdFreeEnv, runNode } from "../_helpers.mjs";
+import { initGitFixture, makeGhMock, runIdFreeEnv, runNode, useGhBridge } from "../_helpers.mjs";
 import {
   parseVerifyFixerDispositionCliArgs,
   verifyFixerDisposition,
   assertDescendantThreadSites,
   publishReport,
   checkLowOnlyDraftExit,
-} from "../../scripts/github/verify-fixer-disposition.mjs";
+} from "../../scripts/github/verify-fixer-disposition.mts";
 import { writeFixerDelivery } from "../_fixer-delivery.mjs";
-import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
-import { DELIVERY_WAIT_SECONDS, fixerReportPath, pullReceiptPath, pullWorkOrder, templateReceiptPath, verifyPulledResult, workOrderDigest } from "../../scripts/github/_work-order-protocol.mjs";
-import { emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
-import { gitEnvNoDirOverrides as gitEnvNoDirOverridesBase } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { operatorFocusDigestEntry } from "../../scripts/loop/_operator-focus.mjs";
-import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
-import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
-import { main as writeGateContextMain, readGateContext } from "../../scripts/github/write-gate-context.mjs";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
+import { DELIVERY_WAIT_SECONDS, fixerReportPath, pullReceiptPath, pullWorkOrder, templateReceiptPath, verifyPulledResult, workOrderDigest } from "../../scripts/github/_work-order-protocol.mts";
+import { emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mts";
+import { gitEnvNoDirOverrides as gitEnvNoDirOverridesBase } from "../../scripts/loop/_repo-root-resolver.mts";
+import { operatorFocusDigestEntry } from "../../scripts/loop/_operator-focus.mts";
+import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
+import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mts";
+import { readGateContext } from "../../scripts/github/_gate-context-reader.mts";
+import { main as writeGateContextMain } from "../../scripts/github/write-gate-context.mts";
 
 // Fixture git also ignores an ambient GIT_INDEX_FILE, which would redirect every add and commit.
 // The variable is removed for the whole file.
@@ -132,11 +133,11 @@ for (const change of ["miss", "metadata-text", "mode", "offset", "offset-touch",
     if (change === "missing") comment.original_line = null;
     if (change === "foreign") comment.node_id = "foreign";
     if (change === "unknown") comment.original_commit_id = "d".repeat(40);
-    const deps = { env: runIdFreeEnv(), ghCommand: "gh", runChild: async (cmd, args) => {
+    const deps = { env: runIdFreeEnv(), ghCommand: "gh", runChild: useGhBridge(async (cmd, args) => {
       if (cmd === "gh") return { code: 0, stdout: JSON.stringify(comment), stderr: "" };
       const result = spawnSync(cmd, args, { cwd: root, env: gitEnvNoDirOverrides(), encoding: "utf8" });
       return { code: result.status, stdout: result.stdout, stderr: result.stderr };
-    } };
+    }) };
     const proof = () => assertDescendantThreadSites({ repo: REPO, pr: PR, candidateHead: candidate, headSha: head,
       handoff: { dispositions: [{ threadId: "t", disposition: "tackled" }] },
       parsed: { comments: [{ threadId: "t", id: "root", databaseId: "1" }] }, repoRoot: root }, deps);
@@ -168,11 +169,11 @@ for (const scenario of ["carried", "rejected", "touch-revert", "site-differs", "
     const head = git("rev-parse", "HEAD");
     const comment = { id: 1, node_id: "root", pull_request_url: `https://api.github.com/repos/${REPO}/pulls/${PR}`, path: "site.txt", original_commit_id: origin,
       original_start_line: 2, original_line: 3, side: "RIGHT", start_side: "RIGHT" };
-    const deps = { env: runIdFreeEnv(), ghCommand: "gh", runChild: async (cmd, args) => {
+    const deps = { env: runIdFreeEnv(), ghCommand: "gh", runChild: useGhBridge(async (cmd, args) => {
       if (cmd === "gh") return { code: 0, stdout: JSON.stringify(comment), stderr: "" };
       const result = spawnSync(cmd, args, { cwd: root, env: gitEnvNoDirOverrides(), encoding: "utf8" });
       return { code: result.status, stdout: result.stdout, stderr: result.stderr };
-    } };
+    }) };
     const proof = () => assertDescendantThreadSites({ repo: REPO, pr: PR, candidateHead: candidate, headSha: head, baseRef: scenario === "unresolvable-base-ref" ? "refs/heads/missing" : "base-line",
       baseOnlyMergeCarries: async () => { if (scenario === "throws") throw new Error("predicate failed"); return scenario !== "rejected"; },
       handoff: { dispositions: [{ threadId: "t", disposition: "tackled" }] },
@@ -214,12 +215,16 @@ async function withRepoRoot(fn) {
 }
 
 function liveHeadEntry(headRefOid = HEAD_SHA, statusCheckRollup = []) {
-  return { assertArgs: ["pr", "view", String(PR), "--json", "headRefOid,statusCheckRollup,baseRefName"], stdout: `${JSON.stringify({ headRefOid, statusCheckRollup, baseRefName: "main" })}\n` };
+  // The checks are one read and the base branch another, which names the head again.
+  return [
+    { assertArgs: ["pr", "view", String(PR), "--json", "headRefOid,statusCheckRollup"], stdout: `${JSON.stringify({ headRefOid, statusCheckRollup })}\n` },
+    { assertArgs: ["pr", "view", String(PR), "--json", "baseRefName,headRefOid"], stdout: `${JSON.stringify({ headRefOid, baseRefName: "main" })}\n` },
+  ];
 }
 
 // Prepends the live-head read the verifier makes before any checkpoint write.
 function runtime(entries, repoRoot, { live = true } = {}) {
-  const { runChild, calls } = makeGhMock(live ? [liveHeadEntry(), ...entries] : entries);
+  const { runChild, calls } = makeGhMock((live ? [liveHeadEntry(), ...entries] : entries).flat());
   return { deps: { env: runIdFreeEnv(), ghCommand: "gh", runChild, repoRoot }, calls };
 }
 const ghCount = (calls) => calls.filter((call) => call.command !== "git").length;
@@ -313,9 +318,10 @@ const reviewsEntry = (reviews = [{ node_id: "PRR_R1", body: REVIEW_BODY }]) => c
 const markerLine = (association = "OWNER") => JSON.stringify({ id: 5, user: { login: "op", type: "User" }, author_association: association,
   body: `<!-- dev-loops:review-body-disposition review=PRR_R1 fix=${FIX_SHA} -->\nAddressed review PRR_R1 in commit ${FIX_SHA}.` });
 const commentsEntry = (stdout = "") => claim({ assertArgs: [`repos/${REPO}/issues/${PR}/comments`, "--paginate"], stdout });
-const markerPostEntry = claim({ assertArgs: [`repos/${REPO}/issues/${PR}/comments`, "-f"], assertArgContains: [`body=<!-- dev-loops:review-body-disposition review=PRR_R1 fix=${FIX_SHA} -->`], stdout: "{}" });
-const reviewBodyEntries = (...comments) => [reviewsEntry(), claim(liveHeadEntry()), claim(threadsCallEntry([])), ...ciEntries(HEAD_SHA).map(claim), claim(compareEntry(FIX_SHA, "ahead")), claim(compareEntry(HEAD_SHA, "ahead", FIX_SHA)), ...comments];
-const posts = (calls) => calls.filter((call) => call.args.includes("-f"));
+const markerPostEntry = claim({ assertArgs: ["issue", "comment", String(PR)], assertArgContains: [`<!-- dev-loops:review-body-disposition review=PRR_R1 fix=${FIX_SHA} -->`], stdout: JSON.stringify({ html_url: "https://example.com/c" }) });
+const reviewBodyEntries = (...comments) => [reviewsEntry(), ...liveHeadEntry().map(claim),claim(threadsCallEntry([])), ...ciEntries(HEAD_SHA).map(claim), claim(compareEntry(FIX_SHA, "ahead")), claim(compareEntry(HEAD_SHA, "ahead", FIX_SHA)), ...comments];
+const posts = (calls) => calls.filter((call) => call.args[0] === "issue" && call.args[1] === "comment");
+const posted = (comment) => claim({ ...markerPostEntry, stdout: JSON.stringify({ html_url: "https://example.com/c", ...comment }) });
 
 test("review-body: the verifier posts one marker comment citing the fixing commit, and re-entry posts nothing", async () => {
   for (const reentry of [false, true]) await withRepoRoot(async (repoRoot) => {
@@ -351,7 +357,7 @@ test("review-body: a marker by an untrusted author, and --check without a marker
 test("review-body: a foreign untrusted marker does not block the trusted verifier's own post", async () => {
   await withRepoRoot(async (repoRoot) => {
     const fixerPlan = await deliver(repoRoot, REVIEW_HANDOFF, { review: REVIEW });
-    const postedAs = claim({ ...markerPostEntry, stdout: JSON.stringify({ user: { login: "op" }, author_association: "OWNER" }) });
+    const postedAs = posted({ user: { login: "op" }, author_association: "OWNER" });
     const userAs = claim({ assertArgs: ["api", "user"], stdout: `${JSON.stringify({ login: "op" })}\n` });
     const foreign = JSON.stringify({ id: 4, user: { login: "mallory", type: "User" }, author_association: "CONTRIBUTOR", body: `<!-- dev-loops:review-body-disposition review=PRR_R1 fix=${FIX_SHA} -->` });
     const { deps, calls } = runtime(reviewBodyEntries(commentsEntry(foreign), commentsEntry(foreign), userAs, reviewsEntry(), postedAs, commentsEntry(foreign + "\n" + markerLine("OWNER"))), repoRoot, { live: false });
@@ -454,7 +460,7 @@ test("review-body: a body edited after the load check is not marked addressed", 
 test("review-body: a posted marker that the trusted-author filter ignores fails with the author and the remedy", async () => {
   await withRepoRoot(async (repoRoot) => {
     const fixerPlan = await deliver(repoRoot, REVIEW_HANDOFF, { review: REVIEW });
-    const postedAs = claim({ ...markerPostEntry, stdout: JSON.stringify({ user: { login: "some-bot" } }) });
+    const postedAs = posted({ user: { login: "some-bot" } });
     const { deps } = runtime(reviewBodyEntries(commentsEntry(), commentsEntry(), reviewsEntry(), postedAs, commentsEntry(markerLine("CONTRIBUTOR"))), repoRoot, { live: false });
     const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan }, deps);
     assert.equal(result.ok, false);
@@ -478,7 +484,7 @@ test("review-body: an untrusted marker that is already live is never posted agai
 test("review-body: a trusted post that the immediate re-read misses is a re-run residual, not an untrusted author", async () => {
   await withRepoRoot(async (repoRoot) => {
     const fixerPlan = await deliver(repoRoot, REVIEW_HANDOFF, { review: REVIEW });
-    const postedAs = claim({ ...markerPostEntry, stdout: JSON.stringify({ user: { login: "op", type: "User" }, author_association: "OWNER" }) });
+    const postedAs = posted({ user: { login: "op", type: "User" }, author_association: "OWNER" });
     const { deps } = runtime(reviewBodyEntries(commentsEntry(), commentsEntry(), reviewsEntry(), postedAs, commentsEntry()), repoRoot, { live: false });
     const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan }, deps);
     assert.equal(result.ok, false);
@@ -798,10 +804,11 @@ for (const scenario of ["miss", "miss-diff-opts", "miss-inter-hunk", "touch", "t
     const nodes = [{ id: ids[0], isResolved: false, comments: { nodes: [{ id: "root0", databaseId: 1, body: "open", authorAssociation: "OWNER", author: { login: "bot" } }] } }];
     if (scenario === "missing-report") await rm(output);
     if (scenario === "forged-source") await writeFile(f.plan.workOrder.requiredReads[0].path, "[]");
-    let resolved = false, reads = 0; const posts = [];
-    const deps = { env: runIdFreeEnv(scenario.endsWith("diff-opts") ? { GIT_DIFF_OPTS: "-u100" } : {}), ghCommand: "gh", repoRoot: root, runChild: async (cmd, args, env, stdin) => {
+    let resolved = false; const posts = [];
+    const deps = { env: runIdFreeEnv(scenario.endsWith("diff-opts") ? { GIT_DIFF_OPTS: "-u100" } : {}), ghCommand: "gh", repoRoot: root, runChild: useGhBridge(async (cmd, args, env, stdin) => {
       if (cmd === "git") { const r = spawnSync(cmd, args, { cwd: root, env, encoding: "utf8" }); return { code: r.status, stdout: r.stdout, stderr: r.stderr }; }
-      if (args[0] === "pr") return { code: 0, stdout: JSON.stringify({ headRefOid: scenario === "head-race" && reads++ ? candidate : head, statusCheckRollup: ["red", "pending"].includes(scenario) ? [{ name: "unit" }] : [], baseRefName: scenario === "base-merge" ? "base-line" : "main" }) };
+      // The head moves before the second head read, which names the head alone.
+      if (args[0] === "pr") return { code: 0, stdout: JSON.stringify({ headRefOid: scenario === "head-race" && args.at(-1) === "headRefOid" ? candidate : head, statusCheckRollup: ["red", "pending"].includes(scenario) ? [{ name: "unit" }] : [], baseRefName: scenario === "base-merge" ? "base-line" : "main" }) };
       if (args[1] === "user") return { code: 0, stdout: JSON.stringify({ login: "gate" }) };
       if (args[1]?.includes("/compare/")) return { code: 0, stdout: JSON.stringify({ status: ["behind", "diverged"].includes(scenario) && args[1].endsWith(`${candidate}...${head}`) ? scenario : "ahead" }) };
       if (args[1]?.includes("/pulls/comments/")) {
@@ -817,7 +824,7 @@ for (const scenario of ["miss", "miss-diff-opts", "miss-inter-hunk", "touch", "t
       if (args.at(-1)?.includes("/check-runs")) return { code: 0, stdout: JSON.stringify({ check_runs: ["red", "pending"].includes(scenario) ? [{ name: "unit", status: scenario === "red" ? "completed" : "in_progress", conclusion: scenario === "red" ? "failure" : null }] : [] }) };
       if (args.at(-1)?.includes("/status?")) return { code: 0, stdout: JSON.stringify({ state: "pending", statuses: [] }) };
       throw new Error(`unexpected call ${cmd} ${args.join(" ")}`);
-    } };
+    }) };
     const options = { repo: REPO, pr: PR, headSha: head, fixerPlan };
     if (scenario !== "miss" && scenario !== "base-merge" && !scenario.startsWith("miss-")) {
       const expected = repeated ? /thread_site_changed/ : { touch: /thread_site_changed/, "touch-diff-opts": /thread_site_changed/, "touch-inter-hunk": /thread_site_changed/, "touch-color-diff": /thread_site_changed/, "touch-color-ui": /thread_site_changed/, left: /thread_site_unverifiable/, behind: /not contained/, diverged: /not contained/, red: /ci_failed/, pending: /ci_pending/, "head-race": /live head changed/, "missing-report": /result_missing/, "forged-source": /the work order's threads .* differ from the sha256 the work order binds/ }[scenario];
@@ -829,7 +836,7 @@ for (const scenario of ["miss", "miss-diff-opts", "miss-inter-hunk", "touch", "t
       await writeFile(capture, JSON.stringify(parseReviewThreads(JSON.parse(threadsPayload(nodes)))));
       await writeGateContextMain(["--repo", REPO, "--pr", String(PR), "--gate", "pre_approval_gate", "--head-sha", head, "--base", candidate,
         "--angles", '["correctness"]', "--known-findings", capture, "--silent"], { repoRoot: root,
-        run: async () => ({ code: 0, stdout: JSON.stringify({ body: "review recovery", closingIssuesReferences: [], baseRefName: "main" }) }),
+        run: useGhBridge(async () => ({ code: 0, stdout: JSON.stringify({ body: "review recovery", closingIssuesReferences: [], baseRefName: "main", labels: [] }) })),
         checkBaseFreshness: async () => ({ ok: true, status: "base_current", base: "main" }),
         loadCoordination: async () => ({ prData: { isDraft: false }, gateEvidence: { draftGateSatisfied: true, draftGate: { visible: true, verdict: "clean", headSha: candidate } } }) });
       const context = await readGateContext({ repo: REPO, pr: PR, gate: "pre_approval_gate", headSha: head }, { repoRoot: root });
@@ -838,8 +845,12 @@ for (const scenario of ["miss", "miss-diff-opts", "miss-inter-hunk", "touch", "t
       assert.deepEqual(JSON.parse(bytes).map((thread) => thread.threadId), ids);
     }
     else {
+      // The watch cycle counts the GitHub reads through `countCalls`, the two PR reads and the comment read included.
+      let counted = 0;
+      deps.runChild.countCalls = (n) => { counted += n; };
       const result = await verifyFixerDisposition(options, deps);
       assert.equal(result.complete, true, JSON.stringify(result));
+      if (scenario === "miss") assert.equal(counted, 11);
       assert.ok(posts.length); assert.ok(posts.every((body) => body.includes(candidate)));
       const count = posts.length;
       assert.equal((await verifyFixerDisposition({ ...options, check: true }, deps)).complete, true);
@@ -907,15 +918,19 @@ test("a check-less head with ci.headsNeverCheckless true refuses ci_pending when
   });
 });
 
-test("a check-less head with a malformed .devloops rejects and settles nothing", async () => {
-  await withRepoRoot(async (root) => {
-    const f = await threadFixture(root);
-    await writeFile(path.join(root, ".devloops"), "version: 1\nci: [\n");
-    const resolved = [{ id: "PRRT_T1", isResolved: true, comments: { nodes: [{ id: "c1", databaseId: 1, body: `Fixed in commit ${f.head}.`, authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } }];
-    const mock = f.runtimeFor([threadsCallEntry(resolved), ...ciEntries(f.head, { runs: [] }), compareEntry(f.head, "identical", f.head)]);
-    await assert.rejects(verifyFixerDisposition(f.options, mock.deps));
+for (const [label, runs] of [["check-less", []], ["green", [{ name: "build", status: "completed", conclusion: "success" }]]]) {
+  test(`a ${label} head with a malformed .devloops rejects and settles nothing`, async () => {
+    await withRepoRoot(async (root) => {
+      const f = await threadFixture(root);
+      await writeFile(path.join(root, ".devloops"), "version: 1\nci: [\n");
+      const resolved = [{ id: "PRRT_T1", isResolved: true, comments: { nodes: [{ id: "c1", databaseId: 1, body: `Fixed in commit ${f.head}.`, authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } }];
+      const mock = f.runtimeFor([threadsCallEntry(resolved), ...ciEntries(f.head, { runs }), compareEntry(f.head, "identical", f.head)]);
+      await assert.rejects(verifyFixerDisposition(f.options, mock.deps), (error) => error.code === "config_load_failed");
+      assert.equal(hasPost(mock.calls), false);
+      assert.deepEqual(await checkpointFiles(root), []);
+    });
   });
-});
+}
 
 test("normal mode refuses while the head's checks are red and posts no reply", async () => {
   await withRepoRoot(async (root) => {
@@ -934,6 +949,7 @@ for (const [label, ci, expected] of [
   ["cancelled-only", { runs: [{ name: "build", status: "completed", conclusion: "cancelled" }], statuses: [] }, /ci_unknown/],
   ["stale-only", { runs: [{ name: "build", status: "completed", conclusion: "stale" }], statuses: [] }, /ci_unknown/],
   ["status-context failure", { statuses: [{ context: "circle", state: "failure" }] }, /ci_failed.*circle/],
+  ["rate-limited", { checkRunsExit: 1, checkRunsStderr: "gh: API rate limit exceeded (HTTP 403)" }, { code: "RATE_LIMITED", message: /^ci_unknown: GitHub rate limit exceeded.*reset.*hand back ci_unknown/ }],
 ]) {
   test(`normal mode refuses with a ${label} head and posts no reply`, async () => {
     await withRepoRoot(async (root) => {
@@ -1065,6 +1081,7 @@ test("checked incomplete binds false only after live checks and canonical byte r
         if (supersede && args[1].some((arg) => String(arg).includes("/compare/"))) await writeFile(f.planPath, `${JSON.stringify(f.plan)}\n`);
         return result;
       };
+      useGhBridge(deps.runChild);
       const result = await resolveFixerDispositionInput({ repo: REPO, pr: PR, currentHeadSha: HEAD_SHA }, deps);
       assert.equal(result.complete, false);
       assert.equal(result.incomplete[0].failedStep, "commit_not_contained");
@@ -1085,6 +1102,7 @@ test("missing binding preserves original A subject at observed B and refuses res
         if (supersede) await writeFile(f.planPath, `${JSON.stringify(f.plan)}\n`);
         return result;
       };
+      useGhBridge(deps.runChild);
       const result = await resolveFixerDispositionInput({ repo: REPO, pr: PR, currentHeadSha: FIX_SHA }, deps);
       assert.equal(result.complete, false);
       assert.equal(result.activeFixer?.subject.headSha, supersede ? undefined : HEAD_SHA);
@@ -1108,13 +1126,15 @@ for (const code of ["EACCES", "EIO", "ENOTDIR", "ELOOP"]) for (const target of [
   await withRepoRoot(async (root) => {
     const f = await boundFixture(root);
     let injected = 0;
-    const source = await readFile(new URL("../../scripts/github/verify-fixer-disposition.mjs", import.meta.url), "utf8");
+    const source = await readFile(new URL("../../scripts/github/verify-fixer-disposition.mts", import.meta.url), "utf8");
     const failingPath = target === "report" ? f.plan.workOrder.outputRefs[0] : await realpath(path.dirname(f.plan.workOrder.outputRefs[0]));
     const context = Object.assign({ Buffer, JSON, path, readFile, realpath,
       lstat: async (file) => { if (file === failingPath) { injected++; throw Object.assign(new Error(code), { code }); } return lstat(file); },
-    }, await import("../../scripts/github/_work-order-protocol.mjs"), await import("../../scripts/github/_fixer-emission-evidence.mjs"),
-    await import("../../scripts/github/_gate-artifact-paths.mjs"), await import("../../scripts/lib/head-sha.mjs"));
-    const load = runInNewContext(`${source.slice(source.indexOf("async function loadDeliveredHandoff"), source.indexOf("// Builds the { threadId"))}\nloadDeliveredHandoff`, context);
+    }, await import("../../scripts/github/_work-order-protocol.mts"), await import("../../scripts/github/_fixer-emission-evidence.mts"),
+    await import("../../scripts/github/_gate-artifact-paths.mts"), await import("../../scripts/lib/head-sha.mts"));
+    const typed = source.slice(source.indexOf("async function loadDeliveredHandoff"), source.indexOf("// Builds the { threadId"));
+    // The VM takes JavaScript, so the type annotations of the function are removed first.
+    const load = runInNewContext(`${new Bun.Transpiler({ loader: "ts" }).transformSync(typed)}\nloadDeliveredHandoff`, context);
     await assert.rejects(load({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan: f.planPath },
       { repoRoot: root, receiptTmpRoot: path.join(root, "tmp"), runtime: {} }), (error) => !error.code && !error.activeFixer && /result_missing/.test(error.message));
     assert.equal(injected, 1, "the authenticated missing branch must reach the lstat failure");
@@ -1326,7 +1346,7 @@ test("records a checkpoint, replies+resolves a tackled thread with missing evide
     assert.deepEqual(result.incomplete, []);
     assert.equal(result.actions.length, 1);
     assert.equal(result.actions[0].step, "replied_and_resolved");
-    assert.equal(calls.length, 6);
+    assert.equal(calls.length, 7);
 
     const checkpointRaw = await readFile(path.join(repoRoot, result.checkpointPath), "utf8");
     const checkpoint = JSON.parse(checkpointRaw);
@@ -1359,8 +1379,8 @@ test("a thread resolved before the reply gets the evidenced reply and no resolve
     const bodies = calls.filter((call) => call.args.includes("POST")).map((call) => JSON.parse(call.stdinText).body);
     assert.equal(bodies.length, 1);
     assert.match(bodies[0], new RegExp(FIX_SHA));
-    // Live head + threads + compare + reply POST + re-read: no resolve mutation.
-    assert.equal(calls.length, 5);
+    // Two live reads + threads + compare + reply POST + re-read: no resolve mutation.
+    assert.equal(calls.length, 6);
   });
 });
 
@@ -1386,8 +1406,8 @@ for (const check of [false, true]) for (const isResolved of [false, true]) test(
     assert.equal(result.incomplete.length, 1);
     assert.equal(result.incomplete[0].failedStep, "commit_not_contained");
     assert.equal(result.actions.length, 0);
-    // Exactly the 3 read-only calls (live head + threads capture + compare) — no reply/resolve/re-read.
-    assert.equal(calls.length, 3);
+    // Exactly the 4 read-only calls (two live reads + threads capture + compare) — no reply/resolve/re-read.
+    assert.equal(calls.length, 4);
     assert.ok(result.forbiddenActions.includes("request_copilot_review"));
     assert.ok(result.forbiddenActions.includes("rerequest_copilot_review"));
   });
@@ -1480,7 +1500,7 @@ test("resolve mutation reports isResolved:true but the live re-read still shows 
     assert.equal(result.actions[0].ok, true);
     // ... but the CLI re-fetched live rather than trusting that claim, so
     // overall completion still reflects the true unresolved state.
-    assert.equal(calls.length, 6);
+    assert.equal(calls.length, 7);
   });
 });
 
@@ -1505,8 +1525,8 @@ test("deferred/foreign/newly-arrived threads are never replied to or resolved", 
 
     const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp" }, deps);
     assert.equal(result.complete, true);
-    // Only the read-only calls (live head + threads capture + one compare) — T2/T3 never touched.
-    assert.equal(calls.length, 3);
+    // Only the read-only calls (two live reads + threads capture + one compare) — T2/T3 never touched.
+    assert.equal(calls.length, 4);
   });
 });
 
@@ -1617,7 +1637,7 @@ test("check mode refuses a tackled thread absent live and THREAD ignores unrelat
     mock = runtime([threadsCallEntry([actThread("PRRT_UNRELATED", [gateComment("c1", 101)])])], repoRoot);
     const narrow = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, check: true }, mock.deps);
     assert.equal(narrow.complete, true);
-    assert.equal(mock.calls.length, 2, "only live head and threads, no ACT/login/history reads");
+    assert.equal(mock.calls.length, 3, "only the live reads and threads, no ACT/login/history reads");
   });
 });
 
@@ -1797,8 +1817,8 @@ const ACT_MARKER = `<!-- dev-loops:finding ${ACT_FP} severity=medium angle=corre
 const ACT_LIST = [{ fingerprint: ACT_FP, severity: "medium", summary: "s", file: "src/a.mjs", judgeDisposition: "act" }];
 const userEntry = { assertArgs: ["api", "user"], stdout: `${JSON.stringify({ login: "gate" })}\n` };
 // Head CI reads (check-runs, then statuses) the verifier makes before it writes, replies or resolves.
-const ciEntries = (head, { failing, runs, statuses = [], checkRunsExit = 0 } = {}) => [
-  { assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/commits/${head}/check-runs?per_page=100`], exitCode: checkRunsExit, stdout: JSON.stringify({ check_runs: runs ?? [failing ? { name: failing, status: "completed", conclusion: "failure" } : { name: "build", status: "completed", conclusion: "success" }] }) },
+const ciEntries = (head, { failing, runs, statuses = [], checkRunsExit = 0, checkRunsStderr } = {}) => [
+  { assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/commits/${head}/check-runs?per_page=100`], exitCode: checkRunsExit, stderr: checkRunsStderr, stdout: JSON.stringify({ check_runs: runs ?? [failing ? { name: failing, status: "completed", conclusion: "failure" } : { name: "build", status: "completed", conclusion: "success" }] }) },
   { assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/commits/${head}/status?per_page=100`], stdout: JSON.stringify({ statuses }) },
 ];
 const gateComment = (id, databaseId, body = `${ACT_MARKER}\n**Problem:** s`, login = "gate") => ({ id, databaseId, body, authorAssociation: "OWNER", author: { login, __typename: "User" } });
@@ -1811,7 +1831,7 @@ for (const failure of [null, "query"]) test(`empty ACT membership still authenti
     const verify = () => verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, check: true }, deps);
     if (failure) await assert.rejects(verify(), /query refused/);
     else assert.equal((await verify()).complete, true);
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 3);
     assert.deepEqual(await checkpointFiles(repoRoot), []);
     assert.equal(hasPost(calls), false);
   });
@@ -1978,7 +1998,7 @@ test("the CLI prints a thrown refusal's recovery on stderr and in the refused re
     const dispositions = [{ threadId: "PRRT_T1", fixingCommitSha: FIX_SHA, disposition: "tackled", fingerprint: "fp1", returnedSites: ["skills/docs/x.md:132"], sites: [{ site: "skills/docs/x.md:132", status: "fixed" }] }];
     const fixerPlan = await deliver(repoRoot, dispositions, { actList, gate: "draft_gate" });
     const reportPath = fixerReportPath(JSON.parse(await readFile(path.resolve(repoRoot, fixerPlan), "utf8")).workOrder.outputRefs[0]);
-    const script = path.resolve(import.meta.dirname, "../../scripts/github/verify-fixer-disposition.mjs");
+    const script = path.resolve(import.meta.dirname, "../../scripts/github/verify-fixer-disposition.mts");
     const run = await runNode(script, ["--repo", REPO, "--pr", String(PR), "--head-sha", HEAD_SHA, "--fixer-plan", fixerPlan, "--tmp-root", "tmp", "--check", "--report-path", reportPath], { cwd: repoRoot, env: runIdFreeEnv(gitEnvNoDirOverrides()) });
     assert.equal(run.code, 1, run.stderr);
     const { recovery } = JSON.parse(run.stderr);
@@ -1994,7 +2014,7 @@ test("the CLI prints a thrown refusal's recovery on stderr and in the refused re
 const lowAct = (extra = {}) => ({ severity: "low", summary: "s", judgeDisposition: "act", ...extra });
 async function lowOnly(repoRoot, { findings = [lowAct()], actItems = findings, actList = actItems, fixed = FIX_SHA, order = {}, compare = "ahead", deliverPlan = true, fixedHead = FIX_SHA, ciState } = {}) {
   if (deliverPlan) await writeFixerDelivery(repoRoot, { repo: REPO, pr: PR, reviewed: HEAD_SHA, fixed, order, actList, ciState });
-  const runChild = async () => ({ code: 0, stdout: JSON.stringify({ status: compare }), stderr: "" });
+  const runChild = useGhBridge(async () => ({ code: 0, stdout: JSON.stringify({ status: compare }), stderr: "" }));
   return checkLowOnlyDraftExit({ repo: REPO, pr: PR, reviewedHeadSha: HEAD_SHA, fixedHeadSha: fixedHead, findings, actItems }, { repoRoot, runtime: { env: {}, ghCommand: "gh", runChild } });
 }
 

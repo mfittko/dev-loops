@@ -40,7 +40,7 @@ flowchart LR
   end
   subgraph DC["pure deciders"]
     D9["approvalNameHit / isApprovalPath"]
-    D10["hasApprovalQuestion"]
+    D10["hasAskQuestion over ASK_KINDS"]
     D1["decideBashGate"]
     D2["decideBashGateDeny"]
     D3["decideFixerWriteGuard / decideJudgeWriteGuard"]
@@ -50,7 +50,7 @@ flowchart LR
     D7["decideSubagentStopGuard"]
   end
   subgraph HP["non-blocking helpers"]
-    D11["extractYesApproval, signed record and approve line"]
+    D11["extractYesAnswer, signed record and approve line"]
   end
   PR --> RG --> D9
   PQ --> QG --> D10
@@ -177,7 +177,7 @@ sequenceDiagram
 
 Type: `flowchart`
 
-Shows the decision inside `segmentWriteKind`, the token rule behind the raw comment write guard (`OPERATOR-OWNED-LINE`) and the raw PR and issue body write guard (`ADR-TRIPWIRE-STANDING-WAIVER`). The comment check reads the whole command and runs first, so a comment clause wins over a body clause. The body check then judges each command segment on its own, after it drops quoted data. A command with a shell runner, a substitution, a heredoc or incomplete input is judged as a whole. An ANSI-C `$'...'` word in a comment-shaped command fails closed, because the decoded flag is not judged. It runs only in a managed checkout and denies for every actor, the operator and the main agent included. The command is normalized into one token set: quotes and backslashes are removed, substitutions and backticks are decoded, comma brace groups are expanded (at most 64 words), and `${VAR:-x}` defaults count as tokens. Tokens are lower-cased. The insight: each check reads tokens in any order, so a wrapper such as `timeout` or `sudo` cannot hide the write. The accepted false positive is a command that holds these tokens as data, such as a title that says gh. A `gh api` body write is denied only when its endpoint is a pull request, an issue or GraphQL, or when the hook cannot resolve the endpoint. Both limits decide only the body check. In that check, nested shell strings past depth 3 fail closed, and a brace expansion over the cap fails closed when the segment also holds a `gh` token. Derived from `segmentWriteKind` in `.claude/hooks/pre-tool-use-bash-gate.mjs`.
+Shows the decision inside `segmentWriteKind`, the token rule behind the raw comment write guard (`OPERATOR-OWNED-LINE`) and the raw PR and issue body write guard (`ADR-TRIPWIRE-STANDING-WAIVER`). The comment check reads the whole command and runs first, so a comment clause wins over a body clause. The body check then judges each command segment on its own, after it drops quoted data. A command with a shell runner, a substitution, a heredoc or incomplete input is judged as a whole. An ANSI-C `$'...'` word in a comment-shaped command fails closed, because the decoded flag is not judged. It runs only in a managed checkout and denies for every actor, the operator and the main agent included. The command is normalized into one token set: quotes and backslashes are removed, substitutions and backticks are decoded, comma brace groups are expanded (at most 64 words), and `${VAR:-x}` defaults count as tokens. Tokens are lower-cased. The insight: each check reads tokens in any order, so a wrapper such as `timeout` or `sudo` cannot hide the write. The accepted false positive is a command that holds these tokens as data, such as a title that says gh. A `gh api` body write is denied only when its endpoint is a pull request, an issue or GraphQL, or when the hook cannot resolve the endpoint. Both limits decide only the body check. In that check, nested shell strings past depth 3 fail closed, and a brace expansion over the cap fails closed when the segment also holds a `gh` token. Derived from `segmentWriteKind` in `.claude/hooks/_bash-command-classify.mjs`.
 
 ```mermaid
 flowchart TD
@@ -214,7 +214,7 @@ flowchart TD
 
 Type: `sequenceDiagram`
 
-Shows the one Bash rule whose verdict depends on GitHub state. For `gh pr ready <n>`, the hook runs `scripts/loop/pre-pr-ready-gate.mjs` through the `.claude/bin/dev-loops-run` launcher. Only a clean draft\_gate verdict lets the call through. The insight: a launcher startup failure, or exit 3 (trust config refused), becomes `gateError`. That error is surfaced in the deny reason, so a missing toolchain cannot pass as "no evidence" and the call still fails closed. A raw `gh pr merge` is denied even when its evidence passes. Derived from `.claude/hooks/pre-tool-use-bash-gate.mjs`, `.claude/hooks/_bash-gate-decisions.mjs` and `.claude/bin/dev-loops-run`.
+Shows the one Bash rule whose verdict depends on GitHub state. For `gh pr ready <n>`, the hook runs `scripts/loop/pre-pr-ready-gate.mjs` through the `.claude/bin/dev-loops-run` launcher. That command runs the same readiness checks as `ready-for-review.mjs` (`scripts/github/_ready-checks.mts`), and only a PR that passes all of them gets through. The insight: a launcher startup failure, or exit 3 (trust config refused), becomes `gateError`. That error is surfaced in the deny reason, so a missing toolchain cannot pass as "no evidence" and the call still fails closed. A raw `gh pr merge` is denied even when its evidence passes. Derived from `.claude/hooks/pre-tool-use-bash-gate.mjs`, `.claude/hooks/_bash-gate-decisions.mjs` and `.claude/bin/dev-loops-run`.
 
 ```mermaid
 sequenceDiagram
@@ -226,16 +226,16 @@ sequenceDiagram
   A->>H: gh pr ready 42
   H->>L: pre-pr-ready-gate --repo slug --pr 42
   L->>P: spawn in resolved toolchain
-  alt clean draft_gate verdict
+  alt every readiness check passes
     P-->>H: exit 0
     H->>D: readyGate passed true
     D-->>H: null
     H-->>A: allow
-  else no clean verdict
+  else a check refuses
     P-->>H: nonzero exit, no startup error
     H->>D: readyGate passed false
     D-->>H: GATE-COMMENT-DRAFT-REQUIREMENTS
-    H-->>A: deny, no clean draft_gate
+    H-->>A: deny, readiness checks did not pass
   else startup failure or exit 3
     P-->>H: stderr diagnostic
     H->>D: readyGate error text

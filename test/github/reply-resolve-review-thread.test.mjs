@@ -5,10 +5,10 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { afterAll, test } from "bun:test";
 import { initGitFixture, runNode as runNodeHelper, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
-import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { hasCommitShaReference } from "../../scripts/github/reply-resolve-review-thread.mjs";
+import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mts";
+import { hasCommitShaReference } from "../../scripts/github/reply-resolve-review-thread.mts";
 
-const scriptPath = path.resolve("scripts/github/reply-resolve-review-thread.mjs");
+const scriptPath = path.resolve("scripts/github/reply-resolve-review-thread.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 
@@ -240,7 +240,8 @@ test("reply-resolve-review-thread reports reply and resolve failures determinist
   assert.equal(missingReplyFields.stdout, "");
   assert.deepEqual(JSON.parse(missingReplyFields.stderr), {
     ok: false,
-    error: "Reply payload from gh did not include both id and html_url",
+    error: "gh command failed: Reply payload did not include both id and html_url. Read the review threads of PR #17 of owner/repo before a retry: the reply may have landed.",
+    recovery: "Read the review threads of PR #17 of owner/repo before a retry: the reply may have landed.",
   });
 
   const { result: resolveFailure } = await runReply(body, [
@@ -252,7 +253,8 @@ test("reply-resolve-review-thread reports reply and resolve failures determinist
   assert.equal(resolveFailure.stdout, "");
   assert.deepEqual(JSON.parse(resolveFailure.stderr), {
     ok: false,
-    error: "Review thread did not resolve successfully: THREAD_123",
+    error: "gh command failed: Review thread did not resolve successfully: THREAD_123. Read review thread THREAD_123 before a retry: the write may have landed.",
+    recovery: "Read review thread THREAD_123 before a retry: the write may have landed.",
   });
 });
 
@@ -312,6 +314,7 @@ test("reply-resolve-review-thread fails closed before mutating when the validati
   assert.deepEqual(JSON.parse(result.stderr), {
     ok: false,
     error: "Could not find review threads in payload",
+    recovery: "Run the command again.",
   });
   assert.equal(ghLog.length, 1);
 });
@@ -340,32 +343,6 @@ test("#1731: reply-resolve-review-thread allows a DELIBERATE cross-ref via --all
     ok: true, repo: "owner/repo", pr: 17, commentId: 123, threadId: "THREAD_123",
     replyId: 456, replyUrl: "https://github.com/owner/repo/pull/17#discussion_r456", resolved: true,
   });
-});
-
-test("#1817: reply-resolve-review-thread rejects a syntactically invalid --jq BEFORE replying/resolving (no mutation)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-jq-invalid-"));
-  const bodyFile = path.join(tempDir, "reply.md");
-  await writeFile(bodyFile, "Fixed in 93cd7f8. Added coverage.\n", "utf8");
-  try {
-    // Zero stubbed gh responses AND no overflow repeat: if the code regresses
-    // to validating --jq only after mutating (the original #1817 footgun),
-    // the first gh call (the review-threads read) exits 97 from the stub and
-    // the script's own error handling reports exit 1 — distinct from the
-    // expected exit 2 below, so a regression here fails loudly.
-    const gh = await writeGhStubHelper(tempDir, [], { logCalls: true, repeatLastOnOverflow: false });
-    const result = await runNode(
-      ["--repo", "owner/repo", "--pr", "17", "--comment-id", "123", "--thread-id", "THREAD_123",
-       "--body-file", bodyFile, "--disposition", "deferred", "--jq", "not!valid"],
-      { env: gh.env },
-    );
-    assert.equal(result.code, 2);
-    assert.match(result.stderr, /--jq/);
-    assert.match(result.stderr, /BASE-JQ-OUTPUT-GUARANTEE/);
-    const ghLog = (await readFile(gh.ghLogPath, "utf8")).trim();
-    assert.equal(ghLog, "", "no gh call (review-threads read, reply POST, or resolve) should happen when --jq is syntactically invalid");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
 });
 
 test("#1731: reply-resolve-review-thread rejects a non-numeric --allowed-refs entry", async () => {

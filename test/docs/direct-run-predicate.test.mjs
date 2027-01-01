@@ -5,7 +5,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
-import { isDirectCliRun } from "../../scripts/lib/direct-run.mjs";
+import { isDirectCliRun } from "../../scripts/lib/direct-run.mts";
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
 import { withTempDir } from "../_helpers.mjs";
 
 // The release-workflow scripts (release.yml / npm-publish.yml, before `npm ci`)
@@ -33,8 +34,8 @@ for (const script of ENTRY_SCRIPTS) {
       symlinkSync(REPO_ROOT, link);
       // Node resolves the module path and leaves argv[1] unresolved, so the check runs under node.
       const run = (file) => spawnSync("node", [file, "--help"], { cwd: dir, encoding: "utf8", timeout: 30_000 });
-      const real = run(path.join(REPO_ROOT, script));
-      const linked = run(path.join(link, script));
+      const real = run(resolveScriptPath(script, REPO_ROOT));
+      const linked = run(resolveScriptPath(script, link));
       assert.notEqual(real.stdout + real.stderr, "");
       assert.deepEqual([linked.status, linked.stdout, linked.stderr], [real.status, real.stdout, real.stderr]);
     });

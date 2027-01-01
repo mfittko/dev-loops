@@ -8,7 +8,7 @@ import { addLocalOrigin, initGitFixture, runGitFixture, runIdFreeEnv, runNode as
 
 // ADR 0238/0248: a gate-formatted comment from a stranger must not become evidence text.
 
-const scriptPath = path.resolve("scripts/github/detect-checkpoint-evidence.mjs");
+const scriptPath = path.resolve("scripts/github/detect-checkpoint-evidence.mts");
 const preloadPath = path.resolve("test/github/ask-approval-userinfo-preload.mjs");
 const HEAD = "a".repeat(40);
 
@@ -31,7 +31,7 @@ const verdict = ({ id, login, association, type = "User" }) => ({
 // Claims mode: each entry matches by args, so the viewer lookups (one for the
 // evidence trust filter, one for the gate-thread login) cannot misalign. A null
 // `viewer` stubs no `api user` entry, so the lookup fails.
-async function runFull(comments, { viewer = "gate-bot-user", reviews = [], trustReviewers = [] } = {}) {
+async function runFull(comments, { viewer = "gate-bot-user", reviews = [], trustReviewers = [], onOut } = {}) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-untrusted-"));
   try {
     const user = { assertArgs: ["api", "user"], stdout: `${JSON.stringify({ login: viewer })}\n` };
@@ -52,11 +52,12 @@ async function runFull(comments, { viewer = "gate-bot-user", reviews = [], trust
     }
     // The child resolves the approval directory from the account home and ignores the directory override, so a host hook key would make it drop a plain approve-merge line (MERGE-ASK-APPROVAL). The preload points the account home at the empty temp dir.
     const result = await runNodeHelper(scriptPath, ["--repo", "owner/repo", "--pr", "17", "--skip-fanout-ledger-check"], {
-      env: runIdFreeEnv({ ...env, DEVLOOPS_RUN_ID: "", NODE_OPTIONS: `--import ${preloadPath}`, DEVLOOPS_TEST_HOME: tempDir }),
+      env: runIdFreeEnv({ ...env, DEVLOOPS_RUN_ID: "", NODE_OPTIONS: `${env.NODE_OPTIONS} --import ${preloadPath}`, DEVLOOPS_TEST_HOME: tempDir }),
       execPath: "node",
       cwd: tempDir,
     });
     const out = JSON.parse(result.code === 0 ? result.stdout : result.stderr.trim().split("\n").at(-1));
+    onOut?.(out);
     return out.preMergeGateCheck.failures;
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -103,7 +104,9 @@ test("a verdict comment authored by the authenticated viewer is counted despite 
 });
 
 test("a NONE bot verdict is dropped when the viewer lookup fails", async () => {
-  assert.equal(await run([verdict({ id: 4, login: "gate-bot-user", association: "NONE", type: "Bot" })], { viewer: null }), true);
+  let unread;
+  assert.equal(await run([verdict({ id: 4, login: "gate-bot-user", association: "NONE", type: "Bot" })], { viewer: null, onOut: (out) => { unread = out.unreadVerdicts; } }), true);
+  assert.deepEqual(unread, ["draftGate", "preApprovalGate", "draftGateMarker", "preApprovalGateMarker"]);
 });
 
 test("a forged verdict posted as a PR review by a stranger is ignored; a MEMBER review is counted", async () => {

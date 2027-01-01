@@ -5,11 +5,11 @@ import { readFile, realpath, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
-import { validateResolutionMessage } from "../../scripts/github/_review-thread-mutations.mjs";
-import { pullWorkOrder } from "../../scripts/github/_work-order-protocol.mjs";
-import { emitThreadJudgeWorkOrder, main as emitMain } from "../../scripts/loop/emit-judge-work-order.mjs";
-import { applyThreadJudge, main as applyMain } from "../../scripts/loop/apply-thread-judge.mjs";
-import { withTempDir } from "../_helpers.mjs";
+import { validateResolutionMessage } from "../../scripts/github/_review-thread-mutations.mts";
+import { pullWorkOrder } from "../../scripts/github/_work-order-protocol.mts";
+import { emitThreadJudgeWorkOrder, main as emitMain } from "../../scripts/loop/emit-judge-work-order.mts";
+import { applyThreadJudge, runCli as applyCli } from "../../scripts/loop/apply-thread-judge.mts";
+import { runForCode, withTempDir } from "../_helpers.mjs";
 import { seedJudgeSources, writeVerdictAfterPull } from "./_judge-delivery-fixture.mjs";
 
 const HEAD = "d".repeat(40);
@@ -19,6 +19,7 @@ const thread = (threadId, body, line = 3) => ({ threadId, path: `src/${threadId}
 const EXTERNAL = [thread("T_human", "Please rename this."), thread("T_copilot", "Possible null deref.", 9), thread("T_bot", "Lint: unused variable.", null)];
 const capture = (threads = [...EXTERNAL, thread("T_gate", `${MARKER}\nA gate finding.`)]) => ({ ok: true, source: { type: "github", repo: REPO, pr: 7 }, summary: {}, skippedUntrusted: [], threads });
 
+const applyMain = (argv, io) => runForCode(applyCli, argv, io);
 const withDir = (fn) => withTempDir(async (dir) => fn(await realpath(dir)), { prefix: "dev-loops-thread-judge-" });
 
 async function seed(root, { threads, focus } = {}) {
@@ -91,11 +92,19 @@ test("thread mode pins every non-gate thread with its path and line, and no gate
 
 test("thread mode with only gate-authored threads writes no work order and prints judgeSkipped", async () => {
   await withDir(async (root) => {
-    await seed(root, { threads: [thread("T_gate", `${MARKER}\nA gate finding.`)] });
+    await seed(root, { threads: [thread("T_gate", `${MARKER}\nA gate finding.`), thread("T_unreadable", `${MARKER.replace(" round=1", "")}\nA gate finding.`)] });
     const { code, stdout } = await captured(() => emitMain(CLI_BASE, { cwd: root }));
     assert.equal(code, 0);
     assert.deepEqual(JSON.parse(stdout), { ok: true, judgeSkipped: true });
     assert.equal(existsSync(path.join(root, "tmp", "gate-judge")), false);
+  });
+});
+
+test("thread mode keeps an external thread that quotes a partial finding marker", async () => {
+  await withDir(async (root) => {
+    const quoted = "Use this form:\n```suggestion\n<!-- dev-loops:finding <fp16> severity=<s> angle=<a>\n```";
+    const plan = await emitThreadJudgeWorkOrder(await seed(root, { threads: [thread("T_quoted", quoted)] }));
+    assert.deepEqual(plan.workOrder.threads.map((t) => t.threadId), ["T_quoted"]);
   });
 });
 
@@ -124,7 +133,7 @@ test("the pull serves a thread-mode work order and refuses one without its reads
     const plan = await emitThreadJudgeWorkOrder(await seed(root));
     const context = await pull(root, plan);
     assert.equal(context.workOrderText, await readFile(plan.promptPath, "utf8"));
-    const { WORK_ORDER_ROLES } = await import("../../scripts/github/_work-order-protocol.mjs");
+    const { WORK_ORDER_ROLES } = await import("../../scripts/github/_work-order-protocol.mts");
     const { validate } = WORK_ORDER_ROLES.get("judge");
     assert.equal(validate(plan.workOrder), null);
     for (const kind of ["threads", "spec", "spec-identity"]) {

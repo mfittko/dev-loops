@@ -11,9 +11,8 @@ const SHA64 = "b".repeat(64);
 const PARSE_FAILURE = /Unknown argument|Missing value/;
 
 // base: valid arguments in `--flag value` form. valueless: a string flag that gets no value.
-// equals: the same required arguments in `--flag=value` form (AC5); null for create-label.
+// equals: the same required arguments in `--flag=value` form (AC5).
 const CASES = [
-  { script: "create-label.mjs", base: ["--repo", "o/n", "--name", "x"], valueless: "--color", equals: null },
   {
     script: "emit-fanout-dispatch.mjs",
     base: (tmp) => ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", SHA40, "--tmp-root", tmp],
@@ -59,7 +58,8 @@ for (const { script, base, valueless, equals } of CASES) {
     const tmp = await mkdtemp(path.join(os.tmpdir(), "dev-loops-strict-parser-"));
     try {
       const scriptPath = path.resolve("scripts/github", script);
-      const run = (args) => runNode(scriptPath, args, { cwd: tmp });
+      // A token keeps a command that reads GitHub from `gh auth token`; test mode refuses its request.
+      const run = (args) => runNode(scriptPath, args, { cwd: tmp, env: { ...process.env, GH_TOKEN: "fake-token" } });
 
       const bogus = await run([...resolve(base, tmp), "--bogus"]);
       assert.notEqual(bogus.code, 0, bogus.stdout);
@@ -74,10 +74,8 @@ for (const { script, base, valueless, equals } of CASES) {
       assert.notEqual(short.code, 0, short.stdout);
       assert.match(short.stderr, new RegExp(`Missing value for ${valueless}`));
 
-      if (equals !== null) {
-        const eq = await run(resolve(equals, tmp));
-        assert.doesNotMatch(eq.stderr, PARSE_FAILURE);
-      }
+      const eq = await run(resolve(equals, tmp));
+      assert.doesNotMatch(eq.stderr, PARSE_FAILURE);
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }
@@ -86,9 +84,7 @@ for (const { script, base, valueless, equals } of CASES) {
 
 // AC4 rows for the rewritten scripts that take no --help flag: a usage line or the --help hint names the recovery.
 const OTHER_CASES = [
-  { script: "scripts/pages/build-site.mjs", base: [], valueless: "--out", recovery: /Usage:/ },
-  { script: "packages/core/bin/log-bash-exit-1.mjs", base: ["--log", "x.log"], valueless: "--record", recovery: /Usage:/ },
-  { script: "scripts/loop/cleanup-worktree.mjs", base: [], valueless: "--path", recovery: /--help/ },
+  { script: "packages/core/bin/log-bash-exit-1.mts", base: ["--log", "x.log"], valueless: "--record", recovery: /Usage:/ },
   { script: "scripts/loop/resolve-verdict-ledger-source.mjs", base: [], valueless: "--jq", recovery: /--help/ },
 ];
 

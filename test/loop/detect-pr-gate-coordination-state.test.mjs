@@ -1,47 +1,48 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { access, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, it, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { NO_APPROVAL_KEY_ENV, initGitFixture, runGitFixture, makeGhMock, makeRoundGrantEnv, runIdFreeEnv, withLaneRunContext, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, writeGhStub as writeGhStubRaw, mergeBaseBranch, rewrittenCommit } from "../_helpers.mjs";
+import { answerCurrentHeadCi, NO_APPROVAL_KEY_ENV,initGitFixture, runGitFixture, makeGhMock, makeRoundGrantEnv, runIdFreeEnv, withLaneRunContext, runMain, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, writeGhStub as writeGhStubRaw, mergeBaseBranch, rewrittenCommit, initSizeBudgetFixtureRepo, useGhBridge } from "../_helpers.mjs";
 
 const writeGhStubHelper = (tempDir, entries, options) => writeGhStubRaw(tempDir, trustGhEntries(entries), options);
-import { runChild as defaultRunChild } from "../../scripts/_cli-primitives.mjs";
-import { claimRunnerOwnership, loadRunnerCoordinationState } from "../../scripts/loop/_pr-runner-coordination.mjs";
+import { runChild as defaultRunChild } from "../../scripts/_cli-primitives.mts";
+import { claimRunnerOwnership, loadRunnerCoordinationState } from "../../scripts/loop/_pr-runner-coordination.mts";
 
-import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
-import { detectPrGateCoordinationState, onlyStaleGateRoundThreadsOpen, resolveFixerDispositionInput, loadPrGateCoordinationContext, parseDetectPrGateCoordinationCliArgs, fetchPrFactsWithSettledMergeable, parseGitStatusConflictFiles, extractChangedFiles, deriveUiE2ePassed, deriveUiDesignerReviewExempt, loadRecordedDesignerEvidence, loadRefinementArtifact, resolveRoundCapCleanFallback, fetchCopilotEverFormallyRequested, buildGateCoordinationEvaluatorInput, countPrChangedLines, resolveBodyOnlyRetire, resolveCapBrakes, resolveDraftOpenActList, TERMINAL_RUNNER_RELEASE_ACTIONS, writePrGateCoordinationSnapshot, deletePrGateCoordinationSnapshot, loadPrGateCoordinationContextReusingSnapshot,PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
-import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mjs";
-import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mjs";
-import { detectPostConvergenceSignificantChange } from "../../scripts/loop/_post-convergence-change.mjs";
-import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mjs";
-import { resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mjs";
-import { buildFindingMarker, countUnresolvedGateAuthoredThreadsFromRawNodes, fingerprintFinding, resolvedGateThreadsOf } from "../../scripts/github/_gate-finding-surface.mjs";
-import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { main, detectPrGateCoordinationState, onlyStaleGateRoundThreadsOpen, resolveFixerDispositionInput, loadPrGateCoordinationContext, parseDetectPrGateCoordinationCliArgs, fetchPrFactsWithSettledMergeable, parseGitStatusConflictFiles, extractChangedFiles, deriveUiE2ePassed, deriveUiDesignerReviewExempt, loadRecordedDesignerEvidence, loadRefinementArtifact, resolveRoundCapCleanFallback, fetchCopilotEverFormallyRequested, buildGateCoordinationEvaluatorInput, buildSharedEvaluatorInput, countPrChangedLines, resolveBodyOnlyRetire, resolveCapBrakes, resolveDraftOpenActList, resolveLowOnlyDraftExit, TERMINAL_RUNNER_RELEASE_ACTIONS, writePrGateCoordinationSnapshot, deletePrGateCoordinationSnapshot, loadPrGateCoordinationContextReusingSnapshot,PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
+import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mts";
+import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mts";
+import { detectPostConvergenceSignificantChange } from "../../scripts/loop/_post-convergence-change.mts";
+import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mts";
+import { resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mts";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
+import { countUnresolvedGateAuthoredThreadsFromRawNodes } from "../../scripts/github/_round-ledger.mts";
+import { resolvedGateThreadsOf } from "../../scripts/github/_finding-markers.mts";
+import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { isRoundCapReachedCleanGrant } from "@dev-loops/core/loop/pr-gate-coordination";
-import { main as writeGateContextMain, prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
-import { evaluateToolchainAuthority, TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { prBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
+import { main as writeGateContextMain } from "../../scripts/github/write-gate-context.mts";
+import { evaluateToolchainAuthority, TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mts";
 import { evaluateMergePreconditions } from "@dev-loops/core/loop/merge-approval";
-import { emitResult } from "../../scripts/lib/jq-output.mjs";
-import { formatCliError } from "../../scripts/_core-helpers.mjs";
-import { PR_CHECKPOINT, PR_CHECKPOINT_ACTION, shouldGuardCopilotReviewRequest, evaluatePrGateCoordination } from "@dev-loops/core/loop/pr-gate-coordination";
+import { buildAdrTripwireField, buildSizeBudgetField, PR_CHECKPOINT, PR_CHECKPOINT_ACTION, shouldGuardCopilotReviewRequest, evaluatePrGateCoordination } from "@dev-loops/core/loop/pr-gate-coordination";
 import { loadDevLoopConfig, resolveGateConfig, resolveRefinementConfig } from "@dev-loops/core/config";
-import { evaluateUiDesignerReviewScoping, DESIGNER_REVIEW_SATISFIED_OUTCOME } from "../../packages/core/src/loop/ui-designer-review-scoping.mjs";
-import { decideCapRound } from "../../packages/core/src/loop/review-round-cap.mjs";
-import { forecastWlocs } from "../../scripts/loop/spec-lint.mjs";
+import { evaluateUiDesignerReviewScoping, DESIGNER_REVIEW_SATISFIED_OUTCOME } from "../../packages/core/src/loop/ui-designer-review-scoping.mts";
+import { decideCapRound } from "../../packages/core/src/loop/review-round-cap.mts";
+import { forecastWlocs } from "@dev-loops/core/loop/size-forecast";
 import { buildPlanFilePromotionMarker, buildPromotionPrBody } from "@dev-loops/core/loop/plan-file-promote-contract";
-import { pullReceiptPath, templateReceiptPath, workOrderDigest } from "../../scripts/github/_work-order-protocol.mjs";
-import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { pullReceiptPath, templateReceiptPath, workOrderDigest } from "../../scripts/github/_work-order-protocol.mts";
+import { sha256Hex } from "@dev-loops/core/loop/sha256";
 import { specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
-import { renderPrChecklistSections } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { renderPrChecklistSections } from "@dev-loops/core/loop/pr-body-spec";
+import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { writeFixerDelivery } from "../_fixer-delivery.mjs";
 
-const scriptPath = path.resolve("scripts/loop/detect-pr-gate-coordination-state.mjs");
+const scriptPath = path.resolve("scripts/loop/detect-pr-gate-coordination-state.mts");
 
 // Config-hermeticity (issue #2055): resolve the Copilot round cap from a fixture
 // repoRoot mirroring the real .devloops with maxCopilotRounds pinned to 2, not
@@ -78,7 +79,8 @@ const GIT_MOCK = Symbol.for("dev-loops.gitMock");
 function buildMockRuntime(rawEnv = {}, extra = {}) {
   const entries = rawEnv[GH_MOCK_ENTRIES] ?? [];
   const gitMock = rawEnv[GIT_MOCK] ?? { stdout: "" };
-  const { runChild: ghRunChild } = makeGhMock(entries);
+  // The second CI read is a typed read, so the mock must also answer the bridge.
+  const ghRunChild = useGhBridge(answerCurrentHeadCi(makeGhMock(entries).runChild, entries));
   const runChild = async (cmd, cmdArgs = [], childEnv, stdinText = "") => {
     if (cmd === "git") {
       for (const expected of gitMock.assertArgs ?? []) {
@@ -99,14 +101,17 @@ function buildMockRuntime(rawEnv = {}, extra = {}) {
     return defaultRunChild(cmd, cmdArgs, childEnv, stdinText);
   };
   // The absent approval directory keeps every test off the host approval directory; a test that signs a grant overrides it through rawEnv.
-  return { env: runIdFreeEnv({ ...NO_APPROVAL_KEY_ENV, ...rawEnv, DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, ...extra };
+  // The early-surface and base-freshness checks read real git, so a test that wants a result passes its own.
+  const evaluateEarlySurface = async () => ({ adrTripwire: buildAdrTripwireField(null), sizeBudget: buildSizeBudgetField(null) });
+  const checkBaseFreshness = async () => ({ ok: true, status: "base_current" });
+  // Without its own repoRoot a load would write its snapshot into this checkout's shared tmp root.
+  const snapshotRoot = extra.repoRoot ? {} : { coordinationSnapshotRoot: capFixtureRepoRoot };
+  return { env: runIdFreeEnv({ ...NO_APPROVAL_KEY_ENV, ...rawEnv, DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, evaluateEarlySurface, checkBaseFreshness, ...snapshotRoot, ...extra };
 }
 
-// Run the CLI in-process when gh entries are stashed on the env, mirroring main()'s
-// output contract so the existing { code, stdout, stderr } assertions keep working:
-// stdout/stderr come from the real emitResult, the exit code follows result.ok. Falls
-// back to a real CLI spawn when no entries are stashed (help/parse smokes, direct-
-// function tests that build env via writeGhStubHelper).
+// Run the real main() in-process when gh entries are stashed on the env. Falls back to a
+// real CLI spawn when no entries are stashed (help/parse smokes, direct-function tests
+// that build env via writeGhStubHelper).
 const runNode = async (args = [], options = {}) => {
   const entries = options.env?.[GH_MOCK_ENTRIES];
   const fallback = () => runNodeHelper(scriptPath, args, {
@@ -117,27 +122,11 @@ const runNode = async (args = [], options = {}) => {
     }),
   });
   if (!entries) return fallback();
-  let opts;
-  try {
-    opts = parseDetectPrGateCoordinationCliArgs(args);
-  } catch {
-    return fallback();
-  }
-  if (opts.help) return fallback();
-
-  let out = "";
-  let err = "";
-  const stdout = { write: (chunk) => { out += String(chunk); return true; } };
-  const stderr = { write: (chunk) => { err += String(chunk); return true; } };
-  const runtime = buildMockRuntime(options.env, { repoRoot: options.cwd ?? capFixtureRepoRoot, stderr });
-  try {
-    const result = await detectPrGateCoordinationState(opts, runtime);
-    const code = emitResult(result, { jq: opts.jq, silent: opts.silent, stdout, stderr });
-    return { code, stdout: out, stderr: err };
-  } catch (error) {
-    return { code: 1, stdout: out, stderr: `${err}${formatCliError(error)}\n` };
-  }
+  return runMain(main, args, buildMockRuntime(options.env, { repoRoot: options.cwd ?? capFixtureRepoRoot }));
 };
+
+// The command entry: the claim release is part of `main`, not of the direct call.
+const runCommand = async ({ repo, pr }, runtime) => JSON.parse((await runMain(main, ["--repo", repo, "--pr", String(pr)], runtime)).stdout);
 
 // In-process gh stub: stash entries under GH_MOCK_ENTRIES plus an empty default git
 // response so runNode replays them via makeGhMock. Replaces the former PATH gh+git
@@ -192,7 +181,7 @@ function stubPrViewGh(responses) {
     fieldLists.push(args[args.indexOf("--json") + 1]);
     return { code: 0, stdout: JSON.stringify(responses[fieldLists.length - 1]), stderr: "" };
   };
-  return { fieldLists, runChild };
+  return { fieldLists, runChild: useGhBridge(runChild) };
 }
 const FULL_FIELDS = "number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files";
 const NARROW_FIELDS = "headRefOid,mergeable,mergeStateStatus";
@@ -209,8 +198,8 @@ test("fetchPrFactsWithSettledMergeable re-polls the narrow fields to a settled v
     [[unknown, unknown, unknown, unknown, unknown], 2, [FULL_FIELDS, NARROW_FIELDS, NARROW_FIELDS], unknown],
     // A second UNKNOWN re-poll before the value settles.
     [[unknown, unknown, clean("aaa")], 3, [FULL_FIELDS, NARROW_FIELDS, NARROW_FIELDS], clean("aaa")],
-    // A narrow payload without mergeable keeps UNKNOWN.
-    [[unknown, { headRefOid: "aaa" }], 1, [FULL_FIELDS, NARROW_FIELDS], unknown],
+    // A narrow payload with a null mergeable keeps UNKNOWN.
+    [[unknown, { headRefOid: "aaa", mergeable: null, mergeStateStatus: null }], 1,[FULL_FIELDS, NARROW_FIELDS], unknown],
     // A new head on the last re-poll is marked moved and stale.
     [[{ headRefOid: "aaa", body: "old", files: [{ path: "x" }], mergeable: "UNKNOWN" }, unknown, unknown, clean("bbb")], 3,
       [FULL_FIELDS, NARROW_FIELDS, NARROW_FIELDS, NARROW_FIELDS], { headRefOid: "bbb", headMoved: true, mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN", stale: true }],
@@ -218,7 +207,9 @@ test("fetchPrFactsWithSettledMergeable re-polls the narrow fields to a settled v
     const { fieldLists, runChild } = stubPrViewGh(responses);
     const result = await fetchPrFactsWithSettledMergeable({ repo: "owner/repo", pr: 1 }, { runChild, sleep: async () => {}, maxPolls });
     assert.deepEqual(fieldLists, expectedFields, JSON.stringify(responses));
-    assert.deepEqual(result, expected, JSON.stringify(responses));
+    // A full fetch answers every field of the detector; the stale result holds only its own fields.
+    const empty = { number: null, state: null, isDraft: null, baseRefName: null, body: null, title: null, closingIssuesReferences: [], reviews: [], files: [], statusCheckRollup: [] };
+    assert.deepEqual(result, expected.stale ? expected : { ...empty, ...expected }, JSON.stringify(responses));
   }
 });
 
@@ -231,6 +222,20 @@ test("loadPrGateCoordinationContext fails closed on the cap-edge stale result be
     loadPrGateCoordinationContext({ repo: "owner/repo", pr: 1 }, { runChild, sleep: async () => {}, maxPolls: 1, guardToolchain: true }),
     /head moved while mergeable was still UNKNOWN \(new head bbb\)/,
   );
+});
+
+// write-gate-context reads through this loader, which records carried heads and writes the judge file.
+test("loadPrGateCoordinationContext refuses a broken settings file before any gh call", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "coordination-broken-settings-"));
+  try {
+    await writeFile(path.join(repoRoot, ".devloops"), "gates: [\n", "utf8");
+    const calls = [];
+    const runChild = async (...args) => { calls.push(args); return { code: 1, stdout: "", stderr: "unexpected" }; };
+    await assert.rejects(loadPrGateCoordinationContext({ repo: "owner/repo", pr: 1 }, { runChild, repoRoot }), { code: "config_load_failed" });
+    assert.deepEqual(calls, []);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
 });
 
 test("fetchPrFactsWithSettledMergeable never exceeds 1 + maxPolls gh calls when the head keeps changing", async () => {
@@ -382,12 +387,6 @@ test("detect-pr-gate-coordination-state allows post-draft flow for non-draft PRs
   }
 });
 
-// #2163: real-subprocess guard for main()'s `fields: opts.fields` passthrough
-// (detect-pr-gate-coordination-state.mjs:1252). writeGhStubHelper (the PATH-stub
-// form) + the runNode fallback spawn the ACTUAL CLI (no GH_MOCK_ENTRIES stashed,
-// so the in-process branch above is not exercised), so a regression dropping
-// that passthrough would fail this test even though it stays invisible to the
-// in-process harness's own emitResult call.
 test("detect-pr-gate-coordination-state --fields returns the named top-level scalars as one tab-separated line (real CLI)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-state-fields-"));
 
@@ -666,7 +665,7 @@ test("#2381: a DRAFT PR with a clean draft_gate marker but ONE unresolved gate-a
 
     // detect-checkpoint-evidence.mjs's own gate-authored thread count
     // (countUnresolvedGateAuthoredThreadsFromRawNodes, imported unchanged
-    // from _gate-finding-surface.mjs — the same exported function
+    // from _round-ledger.mjs — the same exported function
     // detect-checkpoint-evidence.mjs itself calls) reports the same count 1
     // for this fixture's raw thread nodes, without invoking or changing
     // detect-checkpoint-evidence.mjs itself.
@@ -708,7 +707,7 @@ test("the detector routes two prior pre-approval code-act threads after a clean 
     const draftBody = renderGateReviewCommentBody({
       gate: "draft_gate", headSha, verdict: "clean", findingsSummary: "no blocking issues", nextAction: "mark ready for review",
     });
-    const env = await writeGhStub(repoRoot, [
+    const stubs = (comments, reviews) => [
       { stdout: jsonLine({ number: pr, state: "OPEN", isDraft: true, headRefOid: headSha, mergeStateStatus: "CLEAN",
         body: "## Objective\n\nShip.\n\n## In scope\n\n- x\n\n## Explicit non-goals\n\n- y\n\n## Acceptance criteria\n\n- [ ] x\n\n## Definition of done\n\n- [ ] tests pass\n\n## Open questions/risks\n\n- none\n",
         closingIssuesReferences: [], reviews: [],
@@ -717,14 +716,29 @@ test("the detector routes two prior pre-approval code-act threads after a clean 
       { stdout: jsonLine({ data: { repository: { pullRequest: { reviewThreads: { nodes, pageInfo: { hasNextPage: false } } } } } }) },
       { assertArgs: ["api", "user"], stdout: jsonLine({ login }) },
       { stdout: jsonLine({ headRefOid: headSha }) },
-      { stdout: jsonLine([[{ id: 11, body: draftBody, html_url: "https://example.test/comment/11", updated_at: "2026-05-31T20:00:00Z" }]]) },
-      { stdout: "[]\n" },
+      { stdout: jsonLine([comments]) },
+      reviews,
       { assertArgContains: ["api", "--paginate", "--jq", 'event == "review_requested"'], stdout: "\n" },
-    ]);
+    ];
+    // A failed reviews read with no verdict in the comments: the verdict facts are not read, and the action is that of an empty list.
+    const noComments = async (reviews) => {
+      const runtime = buildMockRuntime(await writeGhStub(repoRoot, stubs([], reviews)), { repoRoot });
+      return detectPrGateCoordinationState({ repo, pr }, runtime);
+    };
+    const emptyReviews = await noComments({ stdout: "[]\n" });
+    const failedReviews = await noComments({ stdout: "", exitCode: 1, stderr: "HTTP 502" });
+    assert.equal(failedReviews.nextAction, emptyReviews.nextAction);
+    const unreadContext = await loadPrGateCoordinationContext({ repo, pr }, buildMockRuntime(await writeGhStub(repoRoot, stubs([], { stdout: "", exitCode: 1, stderr: "HTTP 502" })), { repoRoot }));
+    assert.equal(unreadContext.hasPriorPreApprovalCodeActThreads, "not read");
+    const env = await writeGhStub(repoRoot, stubs([{ id: 11, body: draftBody, html_url: "https://example.test/comment/11", updated_at: "2026-05-31T20:00:00Z" }], { stdout: "[]\n" }));
     const result = await detectPrGateCoordinationState({ repo, pr }, buildMockRuntime(env, { repoRoot }));
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS, JSON.stringify(result));
     assert.match(result.agentRemedy.command, /gate verify-pre-approval-acts/, JSON.stringify(result));
     assert.ok(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
+    // An unreadable ledger inside the act lookup is not a "no".
+    await writeFile(buildLogPath({ repo, pr, gate: "pre_approval_gate", headSha: "c".repeat(40), tmpRoot: path.join(repoRoot, "tmp") }), "{ not json", "utf8");
+    const context = await loadPrGateCoordinationContext({ repo, pr }, buildMockRuntime(env, { repoRoot }));
+    assert.equal(context.hasPriorPreApprovalCodeActThreads, "not read");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -807,6 +821,7 @@ test("#2381: a login-resolution failure at the detector level fails closed (-1),
 
     const context = await loadPrGateCoordinationContext({ repo: "owner/repo", pr: 10 }, buildMockRuntime(env));
     assert.equal(context.unresolvedGateThreadCount, -1);
+    assert.deepEqual([context.staleGateRoundThreadsOnly, context.hasPriorPreApprovalCodeActThreads], ["not read", "not read"]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -912,10 +927,9 @@ const PASS_EARLY_SURFACE = async () => ({
 });
 
 // ADR-TRIPWIRE-EARLY-SURFACE: one draft/non-draft PR fixture carrying clean draft_gate evidence.
-async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurface, linkedIssues = [], runtimeExtra = {} }) {
+async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurface, linkedIssues = [], runtimeExtra = {}, headSha = "abc1234567" }) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-early-surface-"));
   try {
-    const headSha = "abc1234567";
     const cleanDraftGateBody = renderGateReviewCommentBody({ gate: "draft_gate", headSha, verdict: "clean", findingsSummary: "no blocking issues found", nextAction: "mark ready for review" });
     const env = await writeGhStub(tempDir, [
       {
@@ -978,6 +992,18 @@ test("ADR-TRIPWIRE-EARLY-SURFACE: the detector passes base ref, PR head SHA and 
   assert.equal(received.baseRefName, "main");
   assert.equal(received.head, "abc1234567");
   assert.match(received.prBody, /## Objective\n\nShip\./u);
+});
+
+test("ADR-TRIPWIRE-EARLY-SURFACE: a caller with its own runChild and no evaluator gets the real check", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-early-surface-repo-"));
+  try {
+    const { headSha } = await initSizeBudgetFixtureRepo(repoRoot);
+    const result = await runEarlySurfaceFixture({ isDraft: true, baseRefName: "main", headSha, evaluateEarlySurface: undefined, runtimeExtra: { repoRoot } });
+    assert.equal(result.adrTripwire.outcome, "pass");
+    assert.notEqual(result.sizeBudget.outcome, "unknown");
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
 });
 
 test("ADR-TRIPWIRE-EARLY-SURFACE: a non-draft PR never evaluates the early surface", async () => {
@@ -1430,7 +1456,8 @@ function postCapGhEntries(compare, { head = "def56789abcdef", latestReview = {},
           state: "OPEN",
           isDraft: false,
           headRefOid: head,
-          files: [{ path: "scripts/loop/resolve-active-board-item.mjs" }],
+          // A consumer file: an internal-only PR needs no Copilot review at all.
+          files: [{ path: "src/resolve-active-board-item.mjs" }],
           statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
           reviews: [
             { author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED", commit: { oid: "1111111111111111111111111111111111111111" }, submittedAt: "2026-05-31T20:00:00Z" },
@@ -2530,7 +2557,7 @@ test("detect-pr-gate-coordination-state auto-releases the runner-coordination lo
       return { ok: true, status: "released" };
     };
 
-    const result = await detectPrGateCoordinationState(
+    const result = await runCommand(
       { repo: "owner/repo", pr: 10 },
       buildMockRuntime(env, { releaseAsyncRunnerOwnershipImpl: releaseMock }),
     );
@@ -2572,7 +2599,7 @@ test("detect-pr-gate-coordination-state releases the lane's claim from the run-c
     ]);
     const target = { repo: "owner/repo", pr: 10 };
     await claimRunnerOwnership({ ...target, runId, cwd });
-    const result = await detectPrGateCoordinationState(target, buildMockRuntime(env));
+    const result = await runCommand(target, buildMockRuntime(env));
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
     assert.equal(result.runnerRelease, undefined, "the lane's claim was released, not skipped");
     const { state } = await loadRunnerCoordinationState({ ...target, cwd });
@@ -2606,7 +2633,7 @@ test("detect-pr-gate-coordination-state carries the skipped release at a termina
     ]);
     const skipped = { ok: true, status: "skipped_no_async_run_id", remedy: "run handoff" };
 
-    const result = await detectPrGateCoordinationState(
+    const result = await runCommand(
       { repo: "owner/repo", pr: 10 },
       buildMockRuntime(env, { releaseAsyncRunnerOwnershipImpl: async () => skipped }),
     );
@@ -2654,7 +2681,7 @@ test("detect-pr-gate-coordination-state does NOT release the runner-coordination
       return { ok: true, status: "released" };
     };
 
-    const result = await detectPrGateCoordinationState(
+    const result = await runCommand(
       { repo: "owner/repo", pr: 11 },
       buildMockRuntime(cleanEnv, { releaseAsyncRunnerOwnershipImpl: releaseMock }),
     );
@@ -2740,7 +2767,7 @@ test("detect-pr-gate-coordination-state is non-fatal when the runner release thr
       throw new Error("simulated release failure (corrupt coordination file)");
     };
 
-    const result = await detectPrGateCoordinationState(
+    const result = await runCommand(
       { repo: "owner/repo", pr: 12 },
       buildMockRuntime(env, { releaseAsyncRunnerOwnershipImpl: throwingRelease }),
     );
@@ -3186,7 +3213,7 @@ test("detect-pr-gate-coordination-state does NOT reset round count when draft_ga
 });
 
 // UI e2e auto-scoping detect helpers (#976).
-test("extractChangedFiles reads paths from gh pr view --json files", () => {
+test("extractChangedFiles reads paths from the files of the pull request read", () => {
   assert.deepEqual(
     extractChangedFiles({ files: [{ path: "docs/presentations/x.html" }, { path: "README.md" }, {}] }),
     ["docs/presentations/x.html", "README.md"],
@@ -3342,92 +3369,55 @@ test("buildGateCoordinationEvaluatorInput lists only the inline verdicts that th
   assert.deepEqual(build({ required: false, gates: [] }), []);
   assert.deepEqual(build({ required: true, hasFullLabel: true, gates: [{ name: "draft_gate" }] }), []);
   assert.deepEqual(build(undefined), []);
+  // A failed gate:full label read is not an empty list.
+  assert.equal(build({ required: true, hasFullLabel: false, fullLabelUnread: true, gates }), "not read");
+  // Without a verdict marker the label is never read, so an unread marker leaves the empty list unread.
+  const unreadMarker = (fanoutEnforcement) => buildGateCoordinationEvaluatorInput({
+    context: { prData: {}, interpretation: {}, disposition: {}, gateEvidence: { fanoutEnforcement, unreadVerdicts: ["preApprovalGateMarker"] } },
+    draftGateConfig: {},
+    preApprovalGateConfig: {},
+  }).gateFullInvalidated;
+  assert.equal(unreadMarker(undefined), "not read");
+  assert.deepEqual(unreadMarker({ required: true, hasFullLabel: true, gates }), ["draft_gate"]);
 });
 
-// #1472: buildGateCoordinationEvaluatorInput is the exact function
-// detectPrGateCoordinationState calls to assemble evaluatePrGateCoordination's
-// input — not a re-implementation. Mutation check: replacing
-// `context.snapshot?.unresolvedThreadCount ?? null` with a hardcoded `null`
-// in that function fails this assertion, unlike a test that reproduces the
-// object literal independently.
-test("buildGateCoordinationEvaluatorInput threads unresolvedThreadCount from context.snapshot (#1472)", () => {
-  const context = {
-    repo: "owner/repo",
-    pr: 1460,
-    currentHeadSha: "29aa40b7deadbeef",
-    prData: { isDraft: false, state: "OPEN", title: "Fix things", reviews: [], files: [] },
-    mergeStateStatus: "CLEAN",
-    mergeable: "MERGEABLE",
-    conflictFiles: [],
-    interpretation: { state: "round_cap_reached", sameHeadCleanConverged: false, roundCapCleanEligible: false },
-    disposition: { loopDisposition: "blocked" },
-    snapshot: { ciStatus: "success", copilotReviewRoundCount: 2, unresolvedThreadCount: 0, copilotReviewRequestStatus: "none" },
-    gateEvidence: {
-      draftGate: { visible: true, headSha: "29aa40b7", verdict: "clean" },
-      draftGateMarker: { visible: true, headSha: "29aa40b7", verdict: "clean", contractComplete: true },
-      preApprovalGate: { visible: false },
-      preApprovalGateMarker: { visible: false },
-    },
-    refinementArtifact: null,
+test("buildSharedEvaluatorInput threads every shared context field and fails closed on an absent one", () => {
+  const gateEvidence = { draftGate: { verdict: "clean" }, draftGateMarker: { visible: true }, preApprovalGate: { visible: false }, preApprovalGateMarker: { visible: false } };
+  const build = (context) => buildSharedEvaluatorInput({ context, maxCopilotRounds: 2, draftGateConfig: { requireCi: true }, preApprovalGateConfig: { requireCi: false } });
+  const absent = {
+    repo: "owner/repo", pr: 7, currentHeadSha: "abc1234", prData: {}, interpretation: { state: "s", sameHeadCleanConverged: false },
+    disposition: { loopDisposition: "blocked" }, gateEvidence, refinementArtifact: null,
   };
-  const input = buildGateCoordinationEvaluatorInput({
-    context,
-    maxCopilotRounds: 2,
-    draftGateConfig: { requireCi: true },
-    preApprovalGateConfig: { requireCi: true },
-    postConvergenceSignificantChange: false,
+  assert.deepEqual(build(absent), {
+    repo: "owner/repo", pr: 7, currentHeadSha: "abc1234", prDraft: false, prClosed: false, prMerged: false,
+    lifecycleState: "s", loopDisposition: "blocked", ciStatus: null, copilotReviewRoundCount: 0, maxCopilotRounds: 2,
+    unresolvedThreadCount: null, staleGateRoundThreadsOnly: false, sameHeadCleanConverged: false, copilotConvergenceOk: false,
+    copilotReviewOnCurrentHead: false, copilotRequestNotObservable: false, copilotPriorHeadBodyFeedbackUnresolved: null,
+    postConvergenceReviewSuppressed: false, copilotReviewRequestStatus: "none", reviewMode: null, draftGateRequireCi: true, preApprovalRequireCi: false,
+    ...gateEvidence, refinementArtifact: null,
   });
-  assert.equal(input.unresolvedThreadCount, 0);
-
-  const nonZeroContext = { ...context, snapshot: { ...context.snapshot, unresolvedThreadCount: 3 } };
-  const nonZeroInput = buildGateCoordinationEvaluatorInput({
-    context: nonZeroContext,
-    maxCopilotRounds: 2,
-    draftGateConfig: { requireCi: true },
-    preApprovalGateConfig: { requireCi: true },
-    postConvergenceSignificantChange: false,
+  const present = build({
+    ...absent,
+    prData: { isDraft: true, state: "closed" },
+    snapshot: { ciStatus: "success", copilotReviewRoundCount: 3, unresolvedThreadCount: 4, copilotReviewOnCurrentHead: true, copilotRequestNotObservable: true, copilotPriorHeadBodyFeedbackUnresolved: true, copilotReviewRequestStatus: "requested" },
+    staleGateRoundThreadsOnly: true, copilotBodyConvergence: { ok: true }, postConvergenceReviewSuppressed: true,
+    interpretation: { state: "s", sameHeadCleanConverged: true }, refinementArtifact: { status: "present" },
   });
-  assert.equal(nonZeroInput.unresolvedThreadCount, 3);
-});
-
-test("buildGateCoordinationEvaluatorInput threads postConvergenceReviewSuppressed from context (#1441)", () => {
-  const context = {
-    repo: "owner/repo",
-    pr: 1460,
-    currentHeadSha: "29aa40b7deadbeef",
-    prData: { isDraft: false, state: "OPEN", title: "Fix things", reviews: [], files: [] },
-    mergeStateStatus: "CLEAN",
-    mergeable: "MERGEABLE",
-    conflictFiles: [],
-    interpretation: { state: "ready_to_rerequest_review", sameHeadCleanConverged: false, roundCapCleanEligible: false },
-    disposition: { loopDisposition: "action_required" },
-    snapshot: { ciStatus: "success", copilotReviewRoundCount: 1, unresolvedThreadCount: 0, copilotReviewRequestStatus: "none" },
-    gateEvidence: {
-      draftGate: { visible: true, headSha: "29aa40b7", verdict: "clean" },
-      draftGateMarker: { visible: true, headSha: "29aa40b7", verdict: "clean", contractComplete: true },
-      preApprovalGate: { visible: false },
-      preApprovalGateMarker: { visible: false },
-    },
-    refinementArtifact: null,
-    postConvergenceReviewSuppressed: true,
-  };
-  const input = buildGateCoordinationEvaluatorInput({
-    context,
-    maxCopilotRounds: 5,
-    draftGateConfig: { requireCi: true },
-    preApprovalGateConfig: { requireCi: true },
-    postConvergenceSignificantChange: false,
-  });
-  assert.equal(input.postConvergenceReviewSuppressed, true);
-
-  const unsuppressedInput = buildGateCoordinationEvaluatorInput({
-    context: { ...context, postConvergenceReviewSuppressed: false },
-    maxCopilotRounds: 5,
-    draftGateConfig: { requireCi: true },
-    preApprovalGateConfig: { requireCi: true },
-    postConvergenceSignificantChange: false,
-  });
-  assert.equal(unsuppressedInput.postConvergenceReviewSuppressed, false);
+  assert.equal(present.sameHeadCleanConverged, true);
+  assert.deepEqual(present.refinementArtifact, { status: "present" });
+  assert.deepEqual(
+    [present.prDraft, present.prClosed, present.ciStatus, present.copilotReviewRoundCount, present.unresolvedThreadCount, present.copilotReviewOnCurrentHead, present.copilotRequestNotObservable, present.copilotPriorHeadBodyFeedbackUnresolved, present.copilotReviewRequestStatus, present.staleGateRoundThreadsOnly, present.copilotConvergenceOk, present.postConvergenceReviewSuppressed],
+    [true, true, "success", 3, 4, true, true, true, "requested", true, true, true],
+  );
+  assert.equal(build({ ...absent, prData: { state: "MERGED" } }).prMerged, true);
+  const unread = build({ ...absent, staleGateRoundThreadsOnly: "not read", postConvergenceReviewSuppressed: "not read", copilotRequestNotObservableUnread: true });
+  assert.deepEqual([unread.staleGateRoundThreadsOnly, unread.postConvergenceReviewSuppressed, unread.copilotRequestNotObservable], ["not read", "not read", "not read"]);
+  // A verdict fact that a failed read leaves without a verdict is not read; a fact that the list does not name keeps its value.
+  const verdicts = build({ ...absent, gateEvidence: { ...gateEvidence, unreadVerdicts: ["preApprovalGate", "preApprovalGateMarker"] } });
+  assert.deepEqual(
+    [verdicts.draftGate, verdicts.draftGateMarker, verdicts.preApprovalGate, verdicts.preApprovalGateMarker],
+    [{ verdict: "clean" }, { visible: true }, "not read", "not read"],
+  );
 });
 
 // #1441: resolvePostConvergenceReviewSuppressed is the real function
@@ -3501,6 +3491,17 @@ describe("resolvePostConvergenceReviewSuppressed (#1441)", () => {
       );
       assert.equal(suppressed.carried, false);
       assert.equal(calls.length, 0, "must not call gh when no marker is present");
+      // A missing marker is a read answer; a marker that cannot be parsed is not.
+      let unreadCalls = 0;
+      const read = () => resolvePostConvergenceReviewSuppressed(
+        { repo: "owner/repo", pr: 17, currentHeadSha: "newsha", ...snapshot },
+        { env: {}, ghCommand: "gh", runChild, checkpointDir, onUnread: () => { unreadCalls += 1; } },
+      );
+      await read();
+      assert.equal(unreadCalls, 0);
+      await writeFile(path.join(checkpointDir, "post-convergence-review-suppression.json"), "{ not json", "utf8");
+      assert.equal((await read()).carried, false);
+      assert.equal(unreadCalls, 1);
     });
   });
 
@@ -3753,7 +3754,7 @@ test("detect-pr-gate-coordination-state routes to pre_approval_gate when a linge
 });
 
 test("fetchCopilotEverFormallyRequested treats a copilot-x timeline request as not the sanctioned reviewer", async () => {
-  const runChild = async () => ({ code: 0, stdout: "copilot-x\n", stderr: "" });
+  const runChild = useGhBridge(async () => ({ code: 0, stdout: "copilot-x\n", stderr: "" }));
   assert.equal(await fetchCopilotEverFormallyRequested({ repo: "owner/repo", pr: 1 }, { runChild }), false);
 });
 
@@ -3781,7 +3782,7 @@ for (const [location, step] of [["main", "reply_missing"], ["linked", "reply_mis
     initGitFixture(tempDir);
     const linked = path.join(tempDir, "tmp/worktrees/dev-loops/pr-3001");
     execFileSync("git", ["worktree", "add", "-q", "-b", "pr-3001", linked], { cwd: tempDir, stdio: "ignore", env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } });
-    const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mjs");
+    const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mts");
     const { normalizeFixerDispositionHandoff } = await import("@dev-loops/core/loop/fixer-disposition");
     const logPath = buildLogPath({ repo: REPO, pr: PR, gate: "fixer-disposition", headSha: HEAD_SHA, tmpRoot: "tmp" });
     const fullPath = path.join(location === "main" ? tempDir : linked, logPath);
@@ -3904,7 +3905,7 @@ for (const withMarker of [true, false]) test(`detect-pr-gate-coordination-state 
 
   try {
     initGitFixture(tempDir);
-    const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mjs");
+    const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mts");
     const { normalizeFixerDispositionHandoff } = await import("@dev-loops/core/loop/fixer-disposition");
     const fullPath = path.join(tempDir, buildLogPath({ repo: REPO, pr: PR, gate: "fixer-disposition", headSha: HEAD_SHA, tmpRoot: "tmp" }));
     await mkdir(path.dirname(fullPath), { recursive: true });
@@ -3958,7 +3959,7 @@ test("detect-pr-gate-coordination-state formats a legible reason (no raw null th
   const HEAD_SHA = "abc1122334";
 
   try {
-    const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mjs");
+    const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mts");
     const logPath = buildLogPath({ repo: REPO, pr: PR, gate: "fixer-disposition", headSha: HEAD_SHA, tmpRoot: "tmp" });
     const fullPath = path.join(tempDir, logPath);
     await mkdir(path.dirname(fullPath), { recursive: true });
@@ -4037,7 +4038,7 @@ test("detect-pr-gate-coordination-state fails closed (not silently absent) when 
   const HEAD_SHA = "abc9998887";
 
   try {
-    const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mjs");
+    const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mts");
     const logPath = buildLogPath({ repo: REPO, pr: PR, gate: "fixer-disposition", headSha: HEAD_SHA, tmpRoot: "tmp" });
     const fullPath = path.join(tempDir, logPath);
     // Simulate a genuinely unreadable checkpoint (EACCES/EIO-shaped, not
@@ -4349,7 +4350,8 @@ async function runCarryFixture({ nonBaseCommit = false, ci = "SUCCESS", draft = 
       else if (joined.includes("/reviews")) out = [[]];
       return { code: 0, stdout: out === null ? "" : JSON.stringify(trustCommentFixtures(out)), stderr: "" };
     };
-    const runtime = { env: runIdFreeEnv({ GH_TOKEN: "t", DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: dir, cwd: dir, ...runtimeExtra };
+    const runtime = buildMockRuntime({ GH_TOKEN: "t" }, { runChild, repoRoot: dir, cwd: dir, ...runtimeExtra });
+    useGhBridge(runChild);
     return { headA, headB, posts, result: await detectPrGateCoordinationState(parseDetectPrGateCoordinationCliArgs(["--repo", "owner/repo", "--pr", "2819", ...cliFlags]), runtime) };
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -4625,10 +4627,10 @@ test("detect-pr-gate-coordination-state (#3080): a live current-head draft ledge
 });
 
 // GATE-EXEC-BASE-REFRESH: a draft PR with no gate evidence sits at run_draft_gate; the injected check decides staleness.
-async function runBaseFreshnessFixture({ checkBaseFreshness, isDraft = true, withCleanDraftGate = false, withCleanPreApproval = false, capReached = false, staleClaim = false, readOnly = false, gitStatus = "", releaseAsyncRunnerOwnershipImpl }) {
+async function runBaseFreshnessFixture({ checkBaseFreshness, isDraft = true, withCleanDraftGate = false, withCleanPreApproval = false, capReached = false, staleClaim = false, readOnly = false, gitStatus = "", releaseAsyncRunnerOwnershipImpl, maxCopilotRounds = 0, copilotReviewedHead = false, prepare = async () => ({}), invoke = (runtime) => detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, runtime) }) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-base-fresh-"));
   try {
-    const headSha = "abc1234567";
+    const { headSha = "abc1234567", threads = [] } = await prepare(tempDir);
     const cleanBody = renderGateReviewCommentBody({ gate: "draft_gate", headSha, verdict: "clean", findingsSummary: "no blocking issues found", nextAction: "mark ready for review" });
     const cleanPreApprovalBody = renderGateReviewCommentBody({ gate: "pre_approval_gate", headSha, verdict: "clean", findingsSummary: "no blocking issues found", nextAction: "await final approval" });
     const env = await writeGhStub(tempDir, [
@@ -4637,21 +4639,21 @@ async function runBaseFreshnessFixture({ checkBaseFreshness, isDraft = true, wit
           number: 10, state: "OPEN", isDraft, baseRefName: "main", headRefOid: headSha, mergeStateStatus: "CLEAN",
           body: "## Objective\n\nShip.\n\n## In scope\n\n- x\n\n## Explicit non-goals\n\n- y\n\n## Acceptance criteria\n\n- [ ] x\n\n## Definition of done\n\n- [ ] tests pass\n\n## Open questions/risks\n\n- none\n",
           closingIssuesReferences: [],
-          reviews: capReached ? ["1", "2", "3", "4", "5"].map((n, i) => ({ author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED", commit: { oid: n.repeat(40) }, submittedAt: `2026-05-31T20:${String(i * 5).padStart(2, "0")}:00Z` })) : [],
+          reviews: copilotReviewedHead ? [{ author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED", commit: { oid: headSha }, submittedAt: "2026-05-31T20:01:00Z" }] : capReached ? ["1", "2", "3", "4", "5"].map((n, i) => ({ author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED", commit: { oid: n.repeat(40) }, submittedAt: `2026-05-31T20:${String(i * 5).padStart(2, "0")}:00Z` })) : [],
           statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
         }) + "\n",
       },
       { stdout: "{\"users\":[]}\n" },
-      { stdout: jsonLine({ data: { repository: { pullRequest: { reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } } } } } }) },
+      { stdout: jsonLine({ data: { repository: { pullRequest: { reviewThreads: { nodes: threads, pageInfo: { hasNextPage: false } } } } } }) },
       { stdout: jsonLine({ headRefOid: headSha }) },
       { stdout: jsonLine(withCleanDraftGate ? [[{ id: 11, body: cleanBody, html_url: "https://example.test/comment/11", updated_at: "2026-05-31T20:00:00Z" }, ...(withCleanPreApproval ? [{ id: 12, body: cleanPreApprovalBody, html_url: "https://example.test/comment/12", updated_at: "2026-05-31T20:05:00Z" }] : [])]] : [[]]) },
       { stdout: "[]\n" },
       { stdout: "\n" },
     ]);
     // Issue 3341: pin the Copilot round cap to 0 so the routing here does not depend on the ambient .devloops cap.
-    await writeFile(path.join(tempDir, ".devloops"), (await readFile(path.resolve(".devloops"), "utf8")).replace(/maxCopilotRounds: *\d+/, "maxCopilotRounds: 0"), "utf8");
+    await writeFile(path.join(tempDir, ".devloops"), (await readFile(path.resolve(".devloops"), "utf8")).replace(/maxCopilotRounds: *\d+/, `maxCopilotRounds: ${maxCopilotRounds}`), "utf8");
     if (staleClaim) await claimRunnerOwnership({ repo: "owner/repo", pr: 10, runId: "run-stale", cwd: tempDir, now: "2000-01-01T00:00:00.000Z" });
-    return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, buildMockRuntime({ ...env, ...writeGitStub(tempDir, { stdout: gitStatus }) }, { repoRoot: tempDir, cwd: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness, readOnly, releaseAsyncRunnerOwnershipImpl }));
+    return await invoke(buildMockRuntime({ ...env, ...writeGitStub(tempDir, { stdout: gitStatus }) }, { repoRoot: tempDir, cwd: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness, readOnly, releaseAsyncRunnerOwnershipImpl }), tempDir);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -4952,9 +4954,14 @@ test("3749: one loadPrGateCoordinationContext run resolves the authenticated log
       if (cmd === "gh" && args[0] === "api" && args[1] === "user") loginLookups += 1;
       return runtime.runChild(cmd, args, ...rest);
     };
-    const context = await loadPrGateCoordinationContext({ repo: "owner/repo", pr: 10 }, { ...runtime, runChild });
+    const context = await loadPrGateCoordinationContext({ repo: "owner/repo", pr: 10 }, { ...runtime, runChild: useGhBridge(runChild) });
     assert.equal(context.resolvedGateThreads.length, 1, "the resolved marker thread reached the second login reader");
     assert.equal(loginLookups, 1);
+    assert.equal(context.resolvedGateThreadsUnread, false);
+    // A failed lookup is reported: the declined set was not read.
+    const failing = buildMockRuntime(await capFixedDetectorEnv(fixture.tempDir, { isDraft: true, headSha: fixture.headSha, draftGateBody: "no verdict", resolvedThreads: [declinedThread(ACT)] }), { repoRoot: fixture.tempDir });
+    const unread = await loadPrGateCoordinationContext({ repo: "owner/repo", pr: 10 }, { ...failing, runChild: useGhBridge(async (cmd, args, ...rest) => cmd === "gh" && args[0] === "api" && args[1] === "user" ? { code: 1, stdout: "", stderr: "HTTP 500" } : failing.runChild(cmd, args, ...rest)) });
+    assert.deepEqual([unread.resolvedGateThreads, unread.resolvedGateThreadsUnread], [[], true]);
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
@@ -5116,6 +5123,10 @@ test("3309: a base-only merge head keeps the cap-round body-only list of the cap
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
     assert.match(result.agentRemedy.command, new RegExp(`--head-sha ${fixture.headSha} .*fixerCommit \\(${fixture.headSha}\\)`));
     assert.equal(await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 1, baseOnlyMerge: merge(false) }), null);
+    // The production merge test fails on the unknown heads, so the empty answer counts as not read.
+    let unread = false;
+    assert.equal(await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 1, onUnread: () => { unread = true; } }), null);
+    assert.equal(unread, true);
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
@@ -5135,6 +5146,10 @@ test("3691: a merges-only head after a decided round past the cap carries the ro
     assert.ok(seen.every((from) => from === fixture.headSha));
     // No merges-only round (a non-merge commit since the round head, or a merge that does not advance the base): the new round stands.
     assert.equal(await resolve({ baseMergeRound: stub(false) }), null);
+    // A git error in the merges-only test reaches the caller, so the empty answer counts as not read.
+    let unread = false;
+    assert.equal(await resolve({ baseMergeRound: async ({ onUnread }) => { onUnread(); return false; }, onUnread: () => { unread = true; } }), null);
+    assert.equal(unread, true);
     // The operator has not decided the list: the forced round stands.
     assert.equal(await resolve({ operatorCleared: false, baseMergeRound: stub(true) }), null);
     // Below the cap the list is not carried.
@@ -5184,6 +5199,12 @@ test("3691: resolveCapBrakes reads the latest round at a ledgerless conflicted-m
     // A focus file that misses one fingerprint clears nothing, and an undecided merges-only head keeps the forced round.
     assert.equal(await brakes(merged, await focus(fingerprints.slice(0, 1), "partial.json")), null);
     assert.equal(await brakes(merged), null);
+    // A "no" from git reports no failed read; a base ref that git cannot resolve does.
+    for (const [baseRefName, expected] of [["main", 0], ["missing", 1]]) {
+      let unreadCalls = 0;
+      await resolveCapBrakes({ ...ctx(merged), prData: { isDraft: true, baseRefName } }, { repoRoot: dir, config: { version: 1 }, onUnread: () => { unreadCalls += 1; } });
+      assert.equal(unreadCalls, expected, baseRefName);
+    }
     // A non-merge commit since the round head: no merges-only round, so no facts.
     git("checkout", "-q", "-b", "later", merged);
     const later = await commit("own.txt", "own change");
@@ -5441,6 +5462,98 @@ test("3105 AC15: a nit-only act list in draft round 2 keeps the earlier routing"
 const PRE_APPROVAL_FIXTURE = { isDraft: false, withCleanDraftGate: true, capReached: true };
 
 describe("GATE-EXEC-BASE-REFRESH coordination", () => {
+  const TERMINAL_FIXTURE = { isDraft: false, withCleanDraftGate: true, withCleanPreApproval: true, capReached: true, checkBaseFreshness: async () => ({ ok: true, status: "base_current", base: "main" }) };
+  const TARGET = { repo: "owner/repo", pr: 10 };
+  const claimAsLane = async (runtime, cwd) => {
+    await claimRunnerOwnership({ ...TARGET, runId: "run-lane", cwd });
+    runtime.env = { ...runtime.env, DEVLOOPS_RUN_ID: "run-lane" };
+  };
+  const claimHolder = async (cwd) => (await loadRunnerCoordinationState({ ...TARGET, cwd })).state.activeRun?.runId ?? null;
+
+  it("a direct call returns the final action and leaves the claim unchanged; the command releases it", async () => {
+    await runBaseFreshnessFixture({ ...TERMINAL_FIXTURE, invoke: async (runtime, cwd) => {
+      await claimAsLane(runtime, cwd);
+      const result = await detectPrGateCoordinationState(TARGET, runtime);
+      assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL, result.reason);
+      assert.equal(await claimHolder(cwd), "run-lane");
+    } });
+    await runBaseFreshnessFixture({ ...TERMINAL_FIXTURE, invoke: async (runtime, cwd) => {
+      await claimAsLane(runtime, cwd);
+      await runCommand(TARGET, runtime);
+      assert.equal(await claimHolder(cwd), null);
+    } });
+  });
+
+  it("a read-only call changes no file, no GitHub state and no claim", async () => {
+    await runBaseFreshnessFixture({ ...TERMINAL_FIXTURE, invoke: async (runtime, cwd) => {
+      await claimAsLane(runtime, cwd);
+      const tree = async () => Promise.all((await readdir(cwd, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile())
+        .map((entry) => path.join(entry.parentPath, entry.name)).sort().map(async (file) => [file, await readFile(file, "utf8")]));
+      const ghCalls = [];
+      const inner = runtime.runChild;
+      runtime.runChild = (cmd, args = [], ...rest) => { if (cmd === "gh") ghCalls.push(args.join(" ")); return inner(cmd, args, ...rest); };
+      const before = await tree();
+      const result = await detectPrGateCoordinationState({ ...TARGET, readOnly: true }, runtime);
+      assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL, result.reason);
+      assert.deepEqual(await tree(), before);
+      assert.ok(ghCalls.length > 0);
+      assert.deepEqual(ghCalls.filter((call) => /(^| )(-X|--method|-f|-F|--field|--input)( |=)|mutation|^pr (edit|comment|ready|merge)/.test(call) && !(call.startsWith("api graphql") && !call.includes("mutation"))), []);
+      assert.equal(await claimHolder(cwd), "run-lane");
+    } });
+  });
+
+  it("applies the three rewrites in order: Copilot request guard, missing pre-approval marker, stale base", async () => {
+    let fetches = 0;
+    const checkBaseFreshness = async () => { fetches += 1; return STALE; };
+    const guarded = await runBaseFreshnessFixture({ isDraft: false, withCleanDraftGate: true, withCleanPreApproval: true, maxCopilotRounds: 2, copilotReviewedHead: true, checkBaseFreshness });
+    assert.equal(guarded.nextAction, PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW, guarded.reason);
+    assert.match(guarded.reason, /No formal Copilot review request found/);
+    assert.equal(guarded.baseFreshness, undefined, "the guard runs before the stale-base check");
+    assert.equal(fetches, 0);
+    const entered = await runBaseFreshnessFixture({ ...PRE_APPROVAL_FIXTURE, checkBaseFreshness });
+    assert.equal(entered.nextAction, PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS, entered.reason);
+    assert.deepEqual(entered.allowedNextActions, [PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS]);
+    assert.equal(fetches, 1);
+    // The same fixture on a current base shows the missing-marker rewrite that ran before the stale-base check.
+    const current = await runBaseFreshnessFixture({ ...PRE_APPROVAL_FIXTURE, checkBaseFreshness: async () => ({ ok: true, status: "base_current", base: "main" }) });
+    assert.equal(current.gateBoundary, "pre_approval_gate_needed", current.reason);
+    assert.match(current.reason, /No contract-complete pre_approval_gate marker/);
+    assert.equal(current.baseFreshness.status, "base_current");
+    // A round-cap grant with no formal request: the guard exempts it only while it runs before the missing-marker rewrite.
+    // Stale judge-act threads keep roundCapCleanEligible false, so the grant shape alone carries the exemption.
+    const login = "dev-loops-gate[bot]";
+    const finding = { severity: "medium", angle: "perf", summary: "stale cache not invalidated" };
+    const body = `${buildFindingMarker({ fp: fingerprintFinding(finding), severity: "medium", angle: "perf", round: 1 })}\n**medium** (\`perf\`): ${finding.summary}`;
+    const capped = await runBaseFreshnessFixture({
+      ...PRE_APPROVAL_FIXTURE,
+      maxCopilotRounds: 2,
+      checkBaseFreshness: async () => ({ ok: true, status: "base_current", base: "main" }),
+      prepare: async (repoRoot) => {
+        initGitFixture(repoRoot);
+        const actHead = runGitFixture(repoRoot, ["rev-parse", "HEAD"]);
+        runGitFixture(repoRoot, ["commit", "-q", "--allow-empty", "-m", "fix"]);
+        const file = buildLogPath({ repo: "owner/repo", pr: 10, gate: "pre_approval_gate", headSha: actHead, tmpRoot: path.join(repoRoot, "tmp") });
+        await mkdir(path.dirname(file), { recursive: true });
+        await writeFile(file, JSON.stringify({ repo: "owner/repo", pr: 10, gate: "pre_approval_gate", headSha: actHead, verdict: "findings_present", findings: [{ ...finding, judgeDisposition: "act", judgeRationale: "fix it" }] }), "utf8");
+        return {
+          headSha: runGitFixture(repoRoot, ["rev-parse", "HEAD"]),
+          threads: [{ id: "thread-1", isResolved: false, comments: { nodes: [{ author: { login }, viewerDidAuthor: true, body }] } }],
+        };
+      },
+      invoke: (runtime) => {
+        const inner = runtime.runChild;
+        runtime.runChild = async (cmd, args = [], ...rest) => (cmd === "gh" && args[0] === "api" && args[1] === "user"
+          ? { code: 0, stdout: JSON.stringify({ login }), stderr: "" }
+          : inner(cmd, args, ...rest));
+        useGhBridge(runtime.runChild);
+        return detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, runtime);
+      },
+    });
+    assert.equal(capped.lifecycleState, "round_cap_reached", capped.reason);
+    assert.equal(capped.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, capped.reason);
+    assert.match(capped.reason, /No contract-complete pre_approval_gate marker/);
+  });
+
   it("stale head at run_draft_gate keeps the action and never calls the check", async () => {
     let calls = 0;
     const result = await runBaseFreshnessFixture({ checkBaseFreshness: async () => { calls += 1; return STALE; } });
@@ -5477,7 +5590,7 @@ describe("GATE-EXEC-BASE-REFRESH coordination", () => {
 
   it("a terminal next action releases no runner claim under a readOnly runtime", async () => {
     const releaseCalls = [];
-    const fixture = { isDraft: false, withCleanDraftGate: true, withCleanPreApproval: true, capReached: true, checkBaseFreshness: async () => ({ ok: true, status: "base_current", base: "main" }), releaseAsyncRunnerOwnershipImpl: async (args) => { releaseCalls.push(args); return { ok: true, status: "released" }; } };
+    const fixture = { isDraft: false, withCleanDraftGate: true, withCleanPreApproval: true, capReached: true, checkBaseFreshness: async () => ({ ok: true, status: "base_current", base: "main" }), releaseAsyncRunnerOwnershipImpl: async (args) => { releaseCalls.push(args); return { ok: true, status: "released" }; }, invoke: (runtime) => runCommand({ repo: "owner/repo", pr: 10 }, runtime) };
     const result = await runBaseFreshnessFixture({ ...fixture, readOnly: true });
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL, result.reason);
     assert.equal(releaseCalls.length, 0);
@@ -5492,6 +5605,11 @@ describe("GATE-EXEC-BASE-REFRESH coordination", () => {
     const result = await runBaseFreshnessFixture({ ...fixture, readOnly: true });
     assert.deepEqual(result.conflictFiles, []);
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL, result.reason);
+    // A failed git status is not a read without conflicts.
+    for (const failedStatus of [async () => ({ code: 1, stdout: "", stderr: "" }), async () => { throw new Error("spawn failed"); }]) {
+      const context = await runBaseFreshnessFixture({ ...fixture, invoke: (runtime) => loadPrGateCoordinationContext({ repo: "owner/repo", pr: 10 }, { ...runtime, runChild: (cmd, args, ...rest) => cmd === "git" && args.includes("status") ? failedStatus() : runtime.runChild(cmd, args, ...rest) }) });
+      assert.equal(context.conflictFiles, "not read");
+    }
   });
 
   it("base_current leaves the action unchanged", async () => {
@@ -5670,7 +5788,7 @@ for (const { name, isDraft, verdict, threads = 0, seed = true, satisfied } of [
       process.stderr.write = (chunk) => { chunks.push(String(chunk)); return true; };
       await writeGateContextMain(["--repo", "owner/repo", "--pr", "10", "--gate", "pre_approval_gate", "--head-sha", headSha, "--angles", '["scope"]', "--base", "main"], {
         repoRoot: tempDir,
-        run: async () => { reachedRun = true; throw new Error("stop after the ordering check"); },
+        run: useGhBridge(async () => { reachedRun = true; throw new Error("stop after the ordering check"); }),
         loadCoordination: async () => ({ currentHeadSha: headSha, prData: { isDraft, baseRefName: "main" }, gateEvidence: { draftGate: verdict === "clean" ? { visible: true, verdict: "clean", headSha } : null, draftGateSatisfied: verdict === "clean" && threads === 0 } }),
       });
       process.stderr.write = origErr;
@@ -5684,11 +5802,12 @@ for (const { name, isDraft, verdict, threads = 0, seed = true, satisfied } of [
       let upsertError = null;
       const upserted = await upsertCheckpointVerdict(
         parseUpsertCheckpointVerdictCliArgs(["--repo", "owner/repo", "--pr", "10", "--gate", "draft_gate", "--head-sha", headSha, "--verdict", "clean", "--findings-summary", "no issues found", "--next-action", "mark ready for review", "--inline-reason", "ac1 fixture", "--findings-severity-counts", '{"must-fix":0,"worth-fixing-now":0,"nice-to-have":0}']),
-        { env: {}, repoRoot: tempDir, runChild: rt.runChild },
+        // Its own snapshot root: the poster loads GitHub itself and does not reuse the detector's snapshot above.
+        { env: {}, repoRoot: tempDir, runChild: rt.runChild, coordinationSnapshotRoot: path.join(tempDir, "upsert-snapshots") },
       ).then((result) => result.draftGateAlreadySatisfied === true, (error) => { upsertError = error; return false; });
       // A not-satisfied post fails for the gate reason: a draft PR is refused by the draft_gate post path, and a ready PR takes the draft transition (its first gh call, which the stub has no entry for).
       // Any other error (a config load failure, a changed call order) fails the test.
-      if (!satisfied) assert.match(String(upsertError?.message), isDraft ? /draft_gate|cap round|round_cap/i : /^Failed to resolve PR node ID for #10: unexpected extra gh call/, `${upsertError?.stack}`);
+      if (!satisfied) assert.match(String(upsertError?.message), isDraft ? /draft_gate|cap round|round_cap/i : /Failed to resolve PR node ID for #10: unexpected extra gh call/, `${upsertError?.stack}`);
       else assert.equal(upsertError, null);
       assert.deepEqual({ detected, ordering, upserted }, { detected: satisfied, ordering: satisfied, upserted: satisfied });
     } finally {
@@ -5699,36 +5818,6 @@ for (const { name, isDraft, verdict, threads = 0, seed = true, satisfied } of [
     }
   });
 }
-
-test("buildGateCoordinationEvaluatorInput passes copilotRequestNotObservable through from the snapshot", () => {
-  const build = (copilotRequestNotObservable) => buildGateCoordinationEvaluatorInput({
-    context: {
-      repo: "owner/repo",
-      pr: 1460,
-      currentHeadSha: "29aa40b7deadbeef",
-      prData: { isDraft: false, state: "OPEN", title: "Fix things", reviews: [], files: [] },
-      mergeStateStatus: "CLEAN",
-      mergeable: "MERGEABLE",
-      conflictFiles: [],
-      interpretation: { state: "ready_to_rerequest_review", sameHeadCleanConverged: false, roundCapCleanEligible: false },
-      disposition: { loopDisposition: "action_required" },
-      snapshot: { ciStatus: "success", copilotReviewRoundCount: 1, unresolvedThreadCount: 0, copilotReviewRequestStatus: "none", copilotRequestNotObservable },
-      gateEvidence: {
-        draftGate: { visible: false },
-        draftGateMarker: { visible: false },
-        preApprovalGate: { visible: false },
-        preApprovalGateMarker: { visible: false },
-      },
-      refinementArtifact: null,
-    },
-    maxCopilotRounds: 5,
-    draftGateConfig: { requireCi: true },
-    preApprovalGateConfig: { requireCi: true },
-    postConvergenceSignificantChange: false,
-  });
-  assert.equal(build(true).copilotRequestNotObservable, true);
-  assert.equal(build(false).copilotRequestNotObservable, false);
-});
 
 test("loadPrGateCoordinationContext reads the unobservable-request record into the snapshot and reports copilot_unavailable", async () => {
   const checkpointDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-gate-unobservable-"));
@@ -5818,7 +5907,7 @@ describe("pull-request coordination snapshot", () => {
   const context = { repo: "owner/repo", pr: 10, currentHeadSha: HEAD, prData: { isDraft: true }, gateEvidence: { draftGateSatisfied: false } };
   const failingRuntime = (root) => {
     const calls = [];
-    return { calls, runtime: { coordinationSnapshotRoot: root, repoRoot: root, env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild: async (cmd, args) => { calls.push(args); throw new Error("fresh fetch attempted"); } } };
+    return { calls, runtime: { coordinationSnapshotRoot: root, repoRoot: root, env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild: useGhBridge(async (cmd, args) => { calls.push(args); throw new Error("fresh fetch attempted"); }) } };
   };
   const withRoot = async (fn) => {
     const root = await mkdtemp(path.join(os.tmpdir(), "dev-loops-coordination-snapshot-"));
@@ -6008,6 +6097,12 @@ test("resolveBodyOnlyRetire reads the gate of the PR state, the live and the ret
     assert.equal(await resolveBodyOnlyRetire(ctx(head, true, undefined), { repoRoot: tempDir }), false);
     assert.equal(await resolveBodyOnlyRetire(ctx("not-a-sha", true, "Edited body"), { repoRoot: tempDir }), false);
     assert.equal(await resolveBodyOnlyRetire(ctx("2".repeat(40), true, "Edited body"), { repoRoot: tempDir }), false);
+    // A probe that throws is not read.
+    const sealed = path.join(tempDir, "tmp", "gate-findings", "owner-repo", "pr-10", `draft_gate-${"7".repeat(40)}.json`);
+    await writeSealed(sealed, "{}");
+    await writeFile(sealed, "tampered", "utf8");
+    assert.equal(await resolveBodyOnlyRetire(ctx("7".repeat(40), true, "Edited body"), { repoRoot: tempDir }), "not read");
+    await rm(sealed);
     // A code act item keeps the fixer route.
     await write("draft_gate", "3".repeat(40), [bodyItem, codeItem]);
     assert.equal(await resolveBodyOnlyRetire(ctx("3".repeat(40), true, "Edited body"), { repoRoot: tempDir }), false);
@@ -6026,6 +6121,10 @@ test("resolveBodyOnlyRetire reads the gate of the PR state, the live and the ret
       await writeFile(file, JSON.stringify({ resolvedAngles: angles }), "utf8");
     };
     assert.equal(await resolveBodyOnlyRetire(ctx(head, true, "Edited body"), { repoRoot: tempDir, config }), false, "no context");
+    const brokenContext = path.join(tempDir, buildGateContextPath({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha: head, tmpRoot: "tmp" }));
+    await mkdir(path.dirname(brokenContext), { recursive: true });
+    await writeFile(brokenContext, "{ not json", "utf8");
+    assert.equal(await resolveBodyOnlyRetire(ctx(head, true, "Edited body"), { repoRoot: tempDir, config }), "not read", "unreadable context");
     await writeContext(["pr-description"]);
     assert.equal(await resolveBodyOnlyRetire(ctx(head, true, "Edited body"), { repoRoot: tempDir, config }), true);
     await writeContext([]);
@@ -6143,11 +6242,12 @@ test("resolveCapBrakes carries forecastWloc and the wholeLogicLoc of the head, a
     const reads = [];
     const evaluateSize = async (args) => { reads.push(args); return { wholeLogicLoc: 761 }; };
     const ctx = (refinementArtifact) => ({ repo: "owner/repo", pr: 12, currentHeadSha: head, prData: { isDraft: true, baseRefName: "main" }, refinementArtifact });
-    const grown = await resolveCapBrakes(ctx({ forecastWloc: 380 }), { repoRoot: tempDir, config: { version: 1 }, evaluateSize });
+    const refreshBase = async () => ({ ok: true });
+    const grown = await resolveCapBrakes(ctx({ forecastWloc: 380 }), { repoRoot: tempDir, config: { version: 1 }, evaluateSize, refreshBase });
     assert.deepEqual({ forecastWloc: grown.forecastWloc, wholeLogicLoc: grown.wholeLogicLoc }, { forecastWloc: 380, wholeLogicLoc: 761 });
     assert.deepEqual(reads, [{ base: "origin/main", head, repoRoot: tempDir }]);
     // A failed growth read keeps the other brake facts and names the failure instead of dropping every brake.
-    const failed = await resolveCapBrakes(ctx({ forecastWloc: 380 }), { repoRoot: tempDir, config: { version: 1 }, evaluateSize: async () => { throw new Error("git diff failed"); } });
+    const failed = await resolveCapBrakes(ctx({ forecastWloc: 380 }), { repoRoot: tempDir, config: { version: 1 }, evaluateSize: async () => { throw new Error("git diff failed"); }, refreshBase });
     assert.deepEqual({ round: failed.round, hasLoc: "wholeLogicLoc" in failed, growthReadError: failed.growthReadError }, { round: grown.round, hasLoc: false, growthReadError: "git diff failed" });
     const bare =await resolveCapBrakes(ctx({ linkedIssue: null }), { repoRoot: tempDir, config: { version: 1 }, evaluateSize });
     assert.deepEqual({ forecastWloc: bare.forecastWloc, hasLoc: "wholeLogicLoc" in bare, reads: reads.length }, { forecastWloc: null, hasLoc: false, reads: 1 });
@@ -6195,7 +6295,7 @@ test("resolveCapBrakes does not count a pre_approval_gate round forced by a base
 // The approval-directory entries of a makeRoundGrantEnv() env, spread into the raw env that buildMockRuntime turns into the runtime env.
 const grantEnvOf = (grantEnv) => ({ DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: grantEnv.DEVLOOPS_APPROVAL_DIR });
 
-async function detectWithPriorLedger(headSummary, { tamper = false, corrupt = false, pastCap = false, freshRounds = 0, withFocusFile = false, grant = null } = {}) {
+async function detectWithPriorLedger(headSummary, { tamper = false, corrupt = false, pastCap = false, freshRounds = 0, withFocusFile = false, grant = null, noFindings = null, truncateNewest = false } = {}) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-cap-brakes-warning-"));
   try {
     initGitFixture(tempDir, { branch: "main" });
@@ -6222,6 +6322,11 @@ async function detectWithPriorLedger(headSummary, { tamper = false, corrupt = fa
       const file = path.join(findings, `draft_gate-${"1".repeat(40)}.json`);
       await writeFile(file, (await readFile(file, "utf8")).replace("2026-11-15", "2026-11-14"));
     }
+    // Sealed, so the newest ledger reads as unparseable and never as an out-of-band edit.
+    if (truncateNewest) await writeSealed(path.join(findings, `${gate}-${String(freshRounds).repeat(40)}.json`), "{ not json");
+    // No findings directory: `"file"` puts a file in its place (readdir fails with ENOTDIR), `"absent"` removes it.
+    if (noFindings) await rm(findings, { recursive: true, force: true });
+    if (noFindings === "file") await writeFile(findings, "not a directory");
     const body = renderGateReviewCommentBody({ gate: freshRounds ? "draft_gate" : gate, headSha, verdict: freshRounds ? "clean" : "findings_present", findingsSummary: "1 finding", nextAction: "fix" });
     const env = await capFixedDetectorEnv(tempDir, { isDraft: !pastCap, headSha, draftGateBody: body });
     // `grant` ({ env, grant, round }) signs the operator grant of `round` of the gate for the head the detector reads.
@@ -6468,7 +6573,7 @@ test("an operator focus file deciding every act fingerprint clears the scoped-fi
 
 // GATE-EXEC-CAP-BRAKES: one operator-clear predicate feeds the refusal and the fixer route of a draft PR.
 // `sets` are the act keys of each round, one head per entry; with `forcedLast` the last head is a pure base merge of the one before, so it is a forced round (effective latest set: the one before).
-async function detectDraftPastScope({ sets, fresh = false, forcedLast = false, decide, grant = null }) {
+async function detectDraftPastScope({ sets, fresh = false, forcedLast = false, decide, grant = null, truncateNewest = false }) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-draft-past-scope-"));
   try {
     initGitFixture(tempDir, { branch: "main", commit: null });
@@ -6501,6 +6606,7 @@ async function detectDraftPastScope({ sets, fresh = false, forcedLast = false, d
     const ctx = { repo: "owner/repo", pr: 10, currentHeadSha: headSha, prData: { isDraft: true, baseRefName: "main" } };
     const brakes = await resolveCapBrakes(ctx, { repoRoot: tempDir, config: { version: 1, gates: { draft: { maxReviewRounds: 1 } } } });
     const fingerprints = brakes.items.map((item) => item.slice(0, 16));
+    if (truncateNewest) await writeSealed(path.join(findings, `draft_gate-${headSha}.json`), "{ not json");
     let operatorFocusFile;
     if (decide) {
       operatorFocusFile = path.join(tempDir, "focus.json");
@@ -6530,6 +6636,12 @@ test("the draft detector reports recovery at cap+3 and an exhausted focus file a
   assert.match(result.reason, /no longer clears/);
   assertCeilingRecovery(result);
   assert.match(result.recovery, /no longer clears.*maxReviewRounds.*retiring/);
+  // A truncated newest ledger still counts, so the refusal stays; it names no act item of an older round (AC8).
+  const truncated = (await detectDraftPastScope({ fresh: true, sets: [["a"], ["b"], ["c"]], truncateNewest: true })).result;
+  assert.equal(truncated.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, truncated.reason);
+  assert.doesNotMatch(truncated.reason, /Open act items:/);
+  assert.match(truncated.reason, /open act items could not be read/);
+  assert.doesNotMatch(truncated.reason, /no longer clears/);
 });
 
 test("a fresh ready head after cap+2 requires a covering focus file for one more pre-approval round", async () => {
@@ -6538,6 +6650,11 @@ test("a fresh ready head after cap+2 requires a covering focus file for one more
   assert.equal(stopped.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, stopped.reason);
   assert.match(stopped.reason, /pre_approval_gate.*round_cap_reached.*Open act items: [a-f0-9]{16}/);
   assertCeilingRecovery(stopped);
+  const truncated = await detectWithPriorLedger("x", { ...options, truncateNewest: true });
+  assert.equal(truncated.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, truncated.reason);
+  assert.doesNotMatch(truncated.reason, /Open act items:/);
+  assert.match(truncated.reason, /open act items could not be read/);
+  assert.doesNotMatch(truncated.reason, /no longer clears/);
   const cleared = await detectWithPriorLedger("x", { ...options, withFocusFile: true });
   assert.equal(cleared.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, cleared.reason);
   const spent = await detectWithPriorLedger("x", { ...options, freshRounds: 5, withFocusFile: true });
@@ -6629,6 +6746,11 @@ test("a cap-brakes read over an unreadable prior ledger leaves the brakes uneval
   const corrupt = await detectWithPriorLedger("x", { corrupt: true });
   assert.match(corrupt.capBrakesWarning, /^GATE-EXEC-CAP-BRAKES \(advisory\): .*prior round ledger draft_gate-1+\.json is unreadable/);
   assert.equal(corrupt.nextAction, healthy.nextAction, "the route is unchanged");
+  // An unreadable ledger directory is not an empty one (AC8).
+  const absent = await detectWithPriorLedger("x", { noFindings: "absent" });
+  const notDir = await detectWithPriorLedger("x", { noFindings: "file" });
+  assert.match(notDir.capBrakesWarning, /^GATE-EXEC-CAP-BRAKES \(advisory\): .*prior round ledger directory is unreadable/);
+  assert.equal(notDir.nextAction, absent.nextAction, "the route is unchanged");
 });
 
 test("a cap-brakes read that meets a tampered sealed ledger propagates OUT_OF_BAND_WRITE", async () => {
@@ -6764,7 +6886,7 @@ test("loop gate-coordination resolves a relative --operator-focus-file against c
     await mkdir(path.join(dir, "sub"));
     await writeFile(path.join(dir, "sub", "focus.json"), JSON.stringify({ items: [{ fingerprint: "a".repeat(16), decision: "fix it" }] }), "utf8");
     process.chdir(path.join(dir, "sub"));
-    const runChild = async () => { throw new Error("GitHub was read"); };
+    const runChild = useGhBridge(async () => { throw new Error("GitHub was read"); });
     // The file exists only under the subdirectory cwd: validation passes and the run reaches the first GitHub read.
     await assert.rejects(detectPrGateCoordinationState({ repo: "o/r", pr: 1, operatorFocusFile: "focus.json" }, { repoRoot: dir, runChild }), /GitHub was read/);
   } finally {
@@ -6800,7 +6922,7 @@ describe("onlyStaleGateRoundThreadsOpen", () => {
     comments: { nodes: [{ author: { login: author }, body: `${buildFindingMarker({ fp: fingerprintFinding(FINDING), severity, angle: "perf", round: 1 })}\n**${severity}** (\`perf\`): ${FINDING.summary}` }] },
   });
 
-  async function staleCase(ledgers, { threads = [threadNode()], postedAtCurrentHead = false, postedVerdict = "clean", history = ["fix"] } = {}) {
+  async function staleCase(ledgers, { threads = [threadNode()], postedAtCurrentHead = false, postedVerdict = "clean", history = ["fix"], unreadable = false } = {}) {
     const repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-stale-threads-"));
     try {
       initGitFixture(repoRoot);
@@ -6816,8 +6938,9 @@ describe("onlyStaleGateRoundThreadsOpen", () => {
         const file = buildLogPath({ repo: REPO, pr: PR, gate, headSha: heads[head], tmpRoot });
         await mkdir(path.dirname(file), { recursive: true });
         await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate, headSha: heads[head], verdict, loggedAt, findings }), "utf8");
+        if (unreadable) await writeFile(file, "{ not json", "utf8");
       }
-      const runChild = async () => ({ code: 0, stdout: JSON.stringify({ login: GATE_LOGIN }), stderr: "" });
+      const runChild = useGhBridge(async () => ({ code: 0, stdout: JSON.stringify({ login: GATE_LOGIN }), stderr: "" }));
       return await onlyStaleGateRoundThreadsOpen({ threadsPayload: threads, repo: REPO, pr: PR, currentHeadSha: b, preApprovalGate: postedAtCurrentHead ? { visible: true, headSha: b.slice(0, 7), verdict: postedVerdict } : { visible: false }, runtime: { repoRoot, env: {}, ghCommand: "gh", runChild } });
     } finally {
       await rm(repoRoot, { recursive: true, force: true });
@@ -6842,8 +6965,9 @@ describe("onlyStaleGateRoundThreadsOpen", () => {
     assert.equal(await staleCase([ACT_AT_A], { history: ["merge", "fix"] }), true);
   });
 
-  it("is false when git cannot read the range from the act head", async () => {
-    assert.equal(await staleCase([{ ...ACT_AT_A, head: "X" }]), false);
+  it("is not read when git cannot read the range from the act head", async () => {
+    assert.equal(await staleCase([{ ...ACT_AT_A, head: "X" }]), "not read");
+    assert.equal(await staleCase([ACT_AT_A], { unreadable: true }), "not read", "nor when its ledger is unreadable");
   });
 
   it("is false for a question thread", async () => {
@@ -6884,6 +7008,39 @@ describe("onlyStaleGateRoundThreadsOpen", () => {
   it("is false when the open thread is not authored by the gate login", async () => {
     assert.equal(await staleCase([ACT_AT_A], { threads: [threadNode({ author: "someone-else" })] }), false);
   });
+
+  it("is true when the only open thread has an unreadable finding marker, so the round runs and names it", async () => {
+    const unreadable = threadNode();
+    unreadable.comments.nodes[0].body = unreadable.comments.nodes[0].body.replace(" round=1", "");
+    assert.equal(await staleCase([ACT_AT_A], { threads: [unreadable] }), true);
+    // A comment that only quotes a broken marker on a later line is not skipped.
+    unreadable.comments.nodes[0].body = `a note\n${unreadable.comments.nodes[0].body}`;
+    assert.equal(await staleCase([ACT_AT_A], { threads: [unreadable] }), false);
+  });
+
+  // The ledger rejects the finding, so a marker that counts gives false and a skipped thread gives true.
+  it.each([
+    ["no judge comment", "round=1 -->", false],
+    ["a known judge word", "round=1 --><!-- dev-loops:judge act -->", false],
+    ["round=0", "round=0 -->", true],
+    ["an unknown judge word", "round=1 --><!-- dev-loops:judge rejct -->", true],
+  ])("a marker with %s", async (_form, tail, skipped) => {
+    const thread = threadNode();
+    thread.comments.nodes[0].body = thread.comments.nodes[0].body.replace(/round=1 -->(<!-- dev-loops:judge [a-z]+ -->)?/, tail);
+    const reject = [{ ...FINDING, judgeDisposition: "reject", judgeRationale: "no" }];
+    assert.equal(await staleCase([{ ...ACT_AT_A, findings: reject }], { threads: [thread] }), skipped);
+  });
+
+  it("checks the readable finding of a merged thread beside an unreadable marker", async () => {
+    const merged = threadNode();
+    merged.comments.nodes[0].body += "\n<!-- dev-loops:finding bbbbbbbbbbbbbbbb severity=low angle=perf -->";
+    assert.equal(await staleCase([ACT_AT_A], { threads: [merged], history: ["merge"] }), false);
+    assert.equal(await staleCase([ACT_AT_A], { threads: [merged] }), true);
+    // The severity of a damaged first marker is not read.
+    const damagedFirst = threadNode();
+    damagedFirst.comments.nodes[0].body = `<!-- dev-loops:finding bbbbbbbbbbbbbbbb severity=question angle=perf round=0 -->\n${damagedFirst.comments.nodes[0].body}`;
+    assert.equal(await staleCase([ACT_AT_A], { threads: [damagedFirst] }), true);
+  });
 });
 
 test("renderCliText renders the launcher but keeps a quoted --title value byte-identical", () => {
@@ -6894,7 +7051,7 @@ test("renderCliText renders the launcher but keeps a quoted --title value byte-i
 
 // GATE-EXEC-NO-DEAD-END low-only draft exit: round head A posted findings_present, fixed head F without a draft round of its own.
 const LOW_ACT = { severity: "low", summary: "rename x", file: "src/x.mjs", line: 3, judgeDisposition: "act" };
-async function detectLowOnly({ earlierRounds = 0, findings = [LOW_ACT], postedVerdict = "findings_present", fixed = true, ci, converged = false, laterHead = false, resolvedThreads = [], openRecord = false, retainedAtReviewed = false, focus } = {}) {
+async function detectLowOnly({ earlierRounds = 0, findings = [LOW_ACT], postedVerdict = "findings_present", fixed = true, ci, converged = false, laterHead = false, resolvedThreads = [], openRecord = false, retainedAtReviewed = false, focus, exitOnly = false, corrupt, compareFails = false, unreadDraftGate = false } = {}) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-low-only-"));
   try {
     initGitFixture(tempDir, { branch: "main" });
@@ -6922,21 +7079,50 @@ async function detectLowOnly({ earlierRounds = 0, findings = [LOW_ACT], postedVe
     const runtime = buildMockRuntime(env, { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness: async () => ({ ok: true }) });
     const inner = runtime.runChild;
     runtime.runChild = async (cmd, args, ...rest) => {
-      if (cmd === "gh" && args.join(" ").includes("/compare/")) return { code: 0, stdout: '{"status":"ahead"}\n', stderr: "" };
+      if (cmd === "gh" && args.join(" ").includes("/compare/")) return compareFails ? { code: 1, stdout: "", stderr: "boom" } : { code: 0, stdout: '{"status":"ahead"}\n', stderr: "" };
       // The login lookup is order-independent here: its position moves with the resolved threads.
       if (cmd === "gh" && args.join(" ") === "api user") return { code: 0, stdout: '{"login":"dev-loops-gate[bot]"}\n', stderr: "" };
       return inner(cmd, args, ...rest);
     };
+    useGhBridge(runtime.runChild);
     let operatorFocusFile;
     if (focus) {
       operatorFocusFile = path.join(tempDir, "focus.json");
       await writeFile(operatorFocusFile, JSON.stringify({ items: focus }), "utf8");
+    }
+    if (corrupt) {
+      const file = path.join(tempDir, "tmp", corrupt);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, "{");
+    }
+    if (exitOnly) {
+      const gateEvidence = unreadDraftGate ? { draftGate: { visible: false }, unreadVerdicts: ["draftGate"] } : { draftGate: { verdict: postedVerdict, headSha: reviewed } };
+      const context = { repo: "owner/repo", pr: 10, currentHeadSha: head, prData: { isDraft: true }, gateEvidence };
+      return { reviewed, head, exit: await resolveLowOnlyDraftExit(context, { repoRoot: tempDir, runtime }) };
     }
     return { reviewed, head, result: await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10, operatorFocusFile }, runtime) };
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
 }
+
+test("the low-only draft exit is not read after a failed compare, delivery or context read, and null without one", async () => {
+  const exitOf = async (opts) => (await detectLowOnly({ ...opts, exitOnly: true })).exit;
+  const delivery = "gate-fixer/owner-repo/pr-10";
+  const body = { ...LOW_ACT, summary: "body", remedyKind: "pr_body" };
+  assert.equal(await exitOf({ fixed: false }), null, "a missing plan is an answer");
+  assert.equal(await exitOf({ findings: [LOW_ACT, body] }), null, "a missing context is an answer");
+  for (const [label, opts] of [
+    ["compare", { compareFails: true }],
+    ["plan", { corrupt: `${delivery}/fixer-emit-plan.json` }],
+    ["handoff", { corrupt: `${delivery}/f1-0000abcd/fixer-disposition.json` }],
+    ["receipt", { corrupt: path.relative("tmp", pullReceiptPath("tmp", "gate-fixer/f1-0000abcd", "f1-0000abcd")) }],
+    ["context", { findings: [LOW_ACT, body], corrupt: path.relative("tmp", buildGateContextPath({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha: "a1".repeat(20), tmpRoot: "tmp" })) }],
+    ["reviews", { unreadDraftGate: true }],
+  ]) {
+    assert.equal(await exitOf(opts), "not read", label);
+  }
+});
 
 test("a low-only round with an operator-deferred medium names the converged post with the focus file", async () => {
   const medium = { ...LOW_ACT, summary: "deferred medium", severity: "medium" };

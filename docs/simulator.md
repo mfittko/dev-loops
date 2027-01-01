@@ -39,7 +39,7 @@ bun scripts/run-bun-test.mjs test/packaged-install-smoke.test.mjs
 bun scripts/run-bun-test.mjs packages/core/test/ui-e2e-scoping.test.mjs packages/core/test/validation-classify.test.mjs test/loop/rendered-artifact-ci-changes.test.mjs test/loop/playwright-config-generation.test.mjs
 bun run test:playwright:simulator-article
 bun run test:playwright:simulator-overview-article
-node scripts/pages/build-site.mjs --out /tmp/dev-loops-simulator-site
+dev-loops-run scripts/pages/build-site.mjs --out /tmp/dev-loops-simulator-site
 ```
 
 Both original browser suites remain automatically registered and scheduled in article CI. They exercise desktop/mobile layout, graph/trace keyboard interaction, stepping, Back replay, Reset and completion, using controlled local fallback fonts to avoid external Google Fonts variability. The publication test builds actual output and checks its exact resource set. Request any full-repository validation only through the canonical `dev-loops gate resolve-validation` interface, bound to the exact head.

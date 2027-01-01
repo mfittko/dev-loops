@@ -29,7 +29,7 @@ The shorthand `auto dev loop on issue 112` resolves to the same bounded public `
 
 Stop-boundary contract for this shorthand:
 
-1. continue through the normal GitHub/Copilot loop (assignment, PR watch, draft/Copilot review-fix, final pre-approval) unless a genuine stop condition is reached
+1. continue through the normal GitHub/Copilot loop (implementation, draft PR, draft/Copilot review-fix, final pre-approval) unless a genuine stop condition is reached
 2. stop at the final human approval decision by default
 3. after formal approval, stop again in `waiting_for_merge_authorization` unless merge authorization is explicitly granted for the active issue/PR scope
 4. merge only after explicit merge authorization for the active issue/PR scope
@@ -62,7 +62,7 @@ The public router consumes one canonical current state with these top-level dime
 | `status` | `active` \| `waiting` \| `blocked` \| `approval_ready` \| `merge_ready` \| `done` |
 | `authorization` | `authorized` \| `needs_confirmation` \| `not_authorized` |
 
-The authoritative first-slice evaluator and startup/resume bundle helper (`resolveAuthoritativeStartupResumeBundle()`) all live in `packages/core/src/loop/public-dev-loop-routing.mjs`. Tests: `packages/core/test/public-dev-loop-routing-*.test.mjs`.
+`resolveAuthoritativeStartupResumeBundle()` in `packages/core/src/loop/public-dev-loop-routing.mts` evaluates the route and builds the startup/resume bundle. Tests: `packages/core/test/public-dev-loop-routing-*.test.mjs`.
 
 ## Authoritative-state-first status reporting contract
 
@@ -80,11 +80,11 @@ Prior chat context is only a hint, never state authority.
 `FACADE-STATUS-AUTHORITATIVE-FAIL-CLOSED`: If authoritative identity/state (including issue↔PR linkage when relevant) cannot be resolved confidently, consumers MUST fail closed to reconcile/unknown instead of guessing.
 For async/durable-auto flows, do not claim that `dev-loop` has started or is running unless a visible Pi-managed async run id has also been resolved.
 
-When the routed next step requires confirmation for a mutation, the status/startup next action should name that concrete pending mutation (for example issue assignment to `copilot-swe-agent`) instead of generic "approval gate" wording.
+When the routed next step requires confirmation for a mutation, the status/startup next action should name that concrete pending mutation (for example the start of the implementation of an issue) instead of generic "approval gate" wording.
 
 ## Authoritative startup/resume bundle contract
 
-The bundle schema has one definition. `resolveAuthoritativeStartupResumeBundle` in `packages/core/src/loop/public-dev-loop-routing.mjs` validates the authoritative inputs and builds the bundle, `scripts/loop/resolve-dev-loop-startup.mjs` resolves those inputs and emits it, and `validateHandoffEnvelope` in `packages/core/src/loop/handoff-envelope.mjs` states the envelope fields a coordinator reads. The initial Codex coordinator dispatch is owned by [Codex coordinator dispatch](main-agent-contract.md#codex-coordinator-dispatch). The rest of this section states the startup fields those three do not.
+The bundle schema has one definition. `resolveAuthoritativeStartupResumeBundle` in `packages/core/src/loop/public-dev-loop-routing.mts` validates the authoritative inputs and builds the bundle, `scripts/loop/resolve-dev-loop-startup.mjs` resolves those inputs and emits it, and `validateHandoffEnvelope` in `packages/core/src/loop/handoff-envelope.mts` states the envelope fields a coordinator reads. The initial Codex coordinator dispatch is owned by [Codex coordinator dispatch](main-agent-contract.md#codex-coordinator-dispatch). The rest of this section states the startup fields those three do not.
 
 On Codex, for a routed tracker issue with no open linked PR, `loop startup --issue <n>`
 reads the issue worktree. If its branch is ahead of `origin/<base>`, startup
@@ -156,7 +156,7 @@ Deterministic GitHub-backed spec resolution:
 
 1. accept either a full GitHub issue URL or an explicit `<owner/name>` + `<number>` tracker reference
 2. parse that reference into one deterministic repo slug + issue number pair
-3. resolve the issue through the bounded GitHub helper path (`scripts/github/resolve-tracker-local-spec.mjs`) or the equivalent `node scripts/github/view-issue.mjs --repo <owner/name> --issue <number> --json number,title,body,url,state` call
+3. resolve the issue through the bounded GitHub helper path (`scripts/github/resolve-tracker-local-spec.mjs`) or the equivalent `node <dev-loops-package-root>/scripts/github/view-issue.mjs --repo <owner/name> --issue <number> --json number,title,body,url,state` call
 4. treat the returned issue `title`, `body`, `url`, and `state` as the usable local spec bundle
 5. if the tracker reference cannot be resolved into one valid issue payload, fail closed instead of guessing or falling back to a duplicate phase doc
 
@@ -164,16 +164,15 @@ Local branch state and `tmp/` artifacts remain local execution state. Durable sc
 
 Do not create, read, or update `docs/phases/phase-<n>.md` for the same tracker-backed session. If such a duplicate phase doc already exists, reconcile explicitly before continuing.
 
-## Copilot-first issue-assignment seam (unassigned issues)
+## Issue readiness (issues without a linked PR)
 
-For Copilot-first issue flows (`currentState.target.kind=issue`, `ownership=copilot`, and no linked PR), orchestration must resolve this seam from authoritative issue facts before follow-up routing:
+For an issue without a linked PR (`currentState.target.kind=issue`), orchestration reads readiness and authorization from authoritative issue facts before routing:
 
-1. `issueReadiness=needs_clarification` → ask clarification questions and stop before assignment (`issueAssignmentSeam=needs_refinement`); when `issueReadinessReason` is set, follow the startup `nextAction` instead: `provenance_missing`, `simplest_design_missing`, `simplicity_review_missing`, `simplicity_review_counts_mismatch`, `simplicity_review_malformed` and `await_answers` route to a grill (`GRILL-SUBLOOP-SIMPLICITY-REVIEW`) and `spec_change_read_failed` routes to a startup retry (`GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL`)
-2. `issueReadiness=ready` + `issueAssignmentState=unassigned` + `authorization=needs_confirmation` → ask for explicit assignment confirmation (`issueAssignmentSeam=ready_needs_assignment_confirmation`)
-3. `issueReadiness=ready` + `issueAssignmentState=unassigned` + `authorization=authorized` → assign `copilot-swe-agent` now before PR/bootstrap/watch follow-up (`issueAssignmentSeam=ready_assign_now`)
-4. `issueReadiness=ready` + `issueAssignmentState=assigned_to_copilot` → assignment seam satisfied; proceed to follow-up (`issueAssignmentSeam=assigned_to_copilot`)
+1. `issueReadiness=needs_clarification` → for a Copilot-owned issue (`ownership=copilot`), ask clarification questions and stop; for every owner, when `issueReadinessReason` is set, follow the startup `nextAction` instead: `provenance_missing`, `simplest_design_missing`, `simplicity_review_missing`, `simplicity_review_counts_mismatch`, `simplicity_review_malformed` and `await_answers` route to a grill (`GRILL-SUBLOOP-SIMPLICITY-REVIEW`) and `spec_change_read_failed` routes to a startup retry (`GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL`)
+2. `issueReadiness=ready` + `authorization=needs_confirmation` → ask for the confirmation to start the implementation
+3. `issueReadiness=ready` + `authorization=authorized` → normalize the issue, confirm scope, and determine whether an existing PR already exists
 
-Fail closed if those readiness/assignment facts are missing or invalid.
+Fail closed if the readiness facts are invalid, or if they are missing for a Copilot-owned issue.
 
 ## Single-contributor ownership gate (resolve-dev-loop-startup)
 
@@ -188,7 +187,7 @@ Authoritative route selection is a two-step boundary for this slice:
 1. resolve one authoritative canonical current state
 2. map that state to one explicit gate, then to the corresponding route/strategy outcome
 
-The shared machine-checkable gate contract is exported from `packages/core/src/loop/public-dev-loop-routing.mjs` as `DEV_LOOP_GATE` and `PUBLIC_DEV_LOOP_GATE_CONTRACT`.
+The shared machine-checkable gate contract is exported from `packages/core/src/loop/public-dev-loop-routing.mts` as `DEV_LOOP_GATE` and `PUBLIC_DEV_LOOP_GATE_CONTRACT`.
 
 | Gate | Route kind | Strategy | Meaning |
 |---|---|---|---|
@@ -237,7 +236,7 @@ First-match-wins routing posture:
 
 ## Required transitions
 
-The gate graph is stateless per cycle: each `evaluatePublicDevLoopRouting` call re-derives one gate from fresh authoritative state, so every non-terminal (route/wait) gate can be followed by any gate on the next cycle.
+The gate graph is stateless per cycle: each `resolveAuthoritativeStartupResumeBundle` call re-derives one gate from fresh authoritative state, so every non-terminal (route/wait) gate can be followed by any gate on the next cycle.
 
 - `final_approval` -> any dev-loop gate
 - `wait_watch` -> any dev-loop gate
@@ -250,7 +249,7 @@ The gate graph is stateless per cycle: each `evaluatePublicDevLoopRouting` call 
 - `ux_refine` -> any dev-loop gate
 - `review` -> any dev-loop gate
 
-Terminal gates (`stop_blocked_or_not_authorized`, `stop_done_terminal`, `waiting_for_merge_authorization`, `fail_closed_reconcile`) have no outgoing transitions; reaching one ends the current evaluation cycle. Their route kind (`stop` / `needs_reconcile`) is the authoritative terminal marker. `validate-state-machine-conformance.mjs` checks this list.
+Terminal gates (`stop_blocked_or_not_authorized`, `stop_done_terminal`, `waiting_for_merge_authorization`, `fail_closed_reconcile`) have no outgoing transitions; reaching one ends the current evaluation cycle. Their route kind (`stop` / `needs_reconcile`) is the authoritative terminal marker. `test/docs/_state-machine-conformance.mjs` checks this list.
 
 ## Conflict reconciliation path (`CONFLICTING` / `DIRTY`)
 
@@ -286,15 +285,8 @@ When the public intent is `auto dev loop`, the router MUST:
 
 In healthy waiting states, quiet watcher observations (for example `timeout` or `idle`) are observational only and MUST NOT be surfaced as attention by themselves. Escalation is still expected for true blocked/authorization/reconcile states.
 
-Bootstrap-only exception to the general blocked-escalation rule for `waiting_for_initial_copilot_implementation`:
-
 | Rule ID | Condition | Outcome |
 |---|---|---|
-| <!-- rule: FACADE-BOOTSTRAP-WATCH-ROUTE --> `FACADE-BOOTSTRAP-WATCH-ROUTE` | durable-auto ownership of this seam | ownership MUST route to the dedicated `watch-initial-copilot-pr.mjs` watcher with its default 1-hour watch budget; a `timed_out` result with `outcome: "pending"` means the budget is not exhausted, so the agent runs `reissue` unchanged per `GATE-EXEC-BOUNDED-WAIT-CAP` |
-| <!-- rule: FACADE-BOOTSTRAP-QUIET-NO-EJECT --> `FACADE-BOOTSTRAP-QUIET-NO-EJECT` | quiet/no-activity observation while refreshed state still resolves this seam | durable ownership MUST NOT be ejected; inspect/status intents MAY still summarize that state and exit normally |
-| <!-- rule: FACADE-BOOTSTRAP-ACTION-REQUIRED-NONBLOCKING --> `FACADE-BOOTSTRAP-ACTION-REQUIRED-NONBLOCKING` | bootstrap-only linked PR; approval-gated Actions/Copilot run reports `action_required` (a run conclusion, not a lifecycle state) | treated as a non-blocking observational signal (concluded session activity); MUST NOT by itself force stop/escalation |
-| <!-- rule: FACADE-BOOTSTRAP-CLOSED-UNMERGED-RECONCILE --> `FACADE-BOOTSTRAP-CLOSED-UNMERGED-RECONCILE` | refreshed bootstrap state resolves `prior_linked_pr_closed_unmerged` | MUST fail closed to reconcile so status/startup surfaces the prior closed-unmerged decision instead of normal watch continuity |
-| <!-- rule: FACADE-BOOTSTRAP-FOLLOWUP-REENTRY --> `FACADE-BOOTSTRAP-FOLLOWUP-REENTRY` | refreshed seam state advances to `linked_pr_ready_for_followup` | durable-auto continuation MUST re-enter the same linked PR follow-up path |
 | <!-- rule: FACADE-BOOTSTRAP-ISOLATED-WORKTREE-CONTINUATION --> `FACADE-BOOTSTRAP-ISOLATED-WORKTREE-CONTINUATION` | follow-up handoff carries `conductorRouting.handoffEnvelope.requiresLocalIsolation=true` | orchestration SHOULD continue through an isolated checkout/worktree transition rather than treat that boundary as final completion (the runtime surfaces the flag; it does not enforce re-entry) |
 
 Main conductor orchestration MUST treat non-terminal follow-up/wait states (for example `waiting_for_copilot_review`) as continuation boundaries rather than clean completion. If an async child exits before the requested stop boundary and continuation is feasible, re-dispatch via the main session driver; otherwise surface the concrete blocker.
@@ -307,7 +299,7 @@ Main conductor orchestration MUST treat non-terminal follow-up/wait states (for 
 
 ## Bounded variation and the grill pickup check
 
-Variation parameters (`mode`, `watch`, `intent`, `targetPreference`) steer `dev-loop` and never replace authoritative routing. The precedence order, the allow-list and the fail-closed rules live in the [Public dev-loop maintainer contract](public-dev-loop-maintainer-contract.md#bounded-variation-parameter-contract). `issueReadinessReason` stops `loop startup` on every target preference (`GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL`, `GRILL-SUBLOOP-SIMPLICITY-REVIEW`).
+Variation parameters (`mode`, `intent`, `targetPreference`) steer `dev-loop` and never replace authoritative routing. The precedence order, the allow-list and the fail-closed rules live in the [Public dev-loop maintainer contract](public-dev-loop-maintainer-contract.md#bounded-variation-parameter-contract). `issueReadinessReason` stops `loop startup` on every target preference (`GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL`, `GRILL-SUBLOOP-SIMPLICITY-REVIEW`).
 
 <!-- rule: GRILL-SUBLOOP-SIMPLICITY-REVIEW -->
 `GRILL-SUBLOOP-SIMPLICITY-REVIEW`: an issue pickup in `loop startup` MUST fail closed before any claim write, on every target preference and with `--issue <n> --lightweight`, unless the grill detector (`scripts/loop/detect-refinement-grill-state.mjs`) returns `grill_clean` for the issue. `grill_clean` needs recorded provenance, a `## Simplest design` section in the body and a `simplicity-review: <n> finding(s), <n> corrected, <n> rejected` line in the latest results comment (the latest by `createdAt`, with findings equal to corrected plus rejected). The `## Simplest design` section counts outside code fences. Startup and the grill detector read these facts and the open-gap check through one reader (`buildGrillFactsSnapshot`), so both see the same comments (with `--repo` and `--number` the detector takes the fetched comments over `--comments-file`) and return the same state, except that startup clears the spec-change fact (ADR 4135). The two simplicity facts apply to an issue only. The stop reports `issueReadinessReason` (`provenance_missing`, `simplest_design_missing`, `simplicity_review_missing`, `simplicity_review_counts_mismatch`, `simplicity_review_malformed` or `await_answers`) and prints the grill command. When `spec_changed_since_grill` is the only grill stop, startup proceeds with a `warnings` entry that names the delta re-grill (ADR 4135); the grill detector keeps the reason. A failed read stops with the `loop startup --issue <n>` retry command, which repeats the caller's `--claim` and `--lightweight`. A grill stop keeps the foreign-owner refusal and skips the claim write and the unassigned refusal. Four routes keep their behavior: resuming an issue or PR with an open PR, `--lightweight` without an issue, `prefer_local` with the `phase-docs` input source, and local plan files. The grill gives its spec to one fresh `review` agent that did not write it, with the prompts of `refinement.roles` (shipped default `kiss` and `yagni`), corrects or rejects each finding with cited evidence, and records the `simplicity-review:` line only in the results comment of a `grill-clean` verdict. Nothing writes a waiver line. Who wrote a results comment stays outside the check (ADR 0084, amended by ADR 0154).

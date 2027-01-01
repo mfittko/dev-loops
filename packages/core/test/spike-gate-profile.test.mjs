@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, test } from "bun:test";
 
-import { resolveGateConfig, loadDevLoopConfig } from "../src/config/config.mjs";
+import { resolveGateConfig, loadDevLoopConfig } from "../src/config/config.mts";
 
 describe("relaxed spike gate profile (config)", () => {
   test("resolveGateConfig accepts the spike profile and resolves configured angles", () => {

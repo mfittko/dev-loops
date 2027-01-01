@@ -26,22 +26,22 @@ import { test } from "bun:test";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const RELEASE_DIR = path.join(REPO_ROOT, "scripts", "release");
 
-// The four release scripts release.yml / npm-publish.yml invoke with bare node.
+// The release scripts the release workflows invoke with bare node.
 const RELEASE_ENTRIES = [
-  "verify-release-approval.mjs",
-  "assert-core-dependency-version.mjs",
-  "extract-changelog-section.mjs",
-  "resolve-npm-dist-tag.mjs",
+  "assert-gh-wire-release.mts",
+  "verify-release-approval.mts",
+  "assert-core-dependency-version.mts",
+  "extract-changelog-section.mts",
+  "resolve-npm-dist-tag.mts",
 ].map((f) => path.join(RELEASE_DIR, f));
 // verify-release-approval spawns this child by path before every gh call, so its static closure must stay node:-pure too.
-RELEASE_ENTRIES.push(path.join(REPO_ROOT, "packages", "core", "src", "github", "gh-throttle-slot.mjs"));
+RELEASE_ENTRIES.push(path.join(REPO_ROOT, "packages", "gh-wire", "src", "gh-throttle-slot.ts"));
 // gate-evidence.yml runs this script from the `trusted/` checkout, where nothing is installed.
-RELEASE_ENTRIES.push(path.join(REPO_ROOT, "scripts", "github", "report-head-declared-keys.mjs"));
+RELEASE_ENTRIES.push(path.join(REPO_ROOT, "scripts", "github", "report-head-declared-keys.mts"));
 
 // Static `import ... from`, side-effect `import "x"`, and `export ... from`
 // specifiers — the imports that execute at module load. The match is anchored
-// to a line-leading import/export STATEMENT (the shape the core-runtime-boundary
-// contract uses) so a `from "..."` inside a string literal or help text is not
+// to a line-leading import/export STATEMENT so a `from "..."` inside a string literal or help text is not
 // mistaken for an import, and dynamic `import(...)` (lazy/guarded, no load-time
 // crash) is excluded by requiring whitespace after `import`. The binding-list
 // char class spans newlines so multi-line import blocks still resolve.
@@ -108,6 +108,6 @@ test("the closure actually traversed jq-output (guards against a walker that sil
   // above. Anchor it: verify-release-approval imports jq-output.mjs, so the
   // closure MUST contain it — otherwise the traversal is broken, not clean.
   const { closure } = walkClosure(RELEASE_ENTRIES);
-  const jqOutput = path.join(REPO_ROOT, "scripts", "lib", "jq-output.mjs");
+  const jqOutput = path.join(REPO_ROOT, "scripts", "lib", "jq-output.mts");
   assert.ok(closure.has(jqOutput), "expected jq-output.mjs in the traversed closure");
 });

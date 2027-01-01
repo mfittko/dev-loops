@@ -4,8 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, test } from "bun:test";
 
-import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { main } from "../../scripts/loop/gate-prior-heads.mjs";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
+import { runCli } from "../../scripts/loop/gate-prior-heads.mts";
+import { runForCode } from "../_helpers.mjs";
+
+const main = (argv, io) => runForCode(runCli, argv, io);
 
 const dirs = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });

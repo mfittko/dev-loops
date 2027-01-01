@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { decideBashGate, decideJudgeWriteGuard, decideWriteGuard, decideCoordinatorWriteGuard, decideSubagentStopGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV, normalizeAgentType, decideFixerWriteGuard, decideWorkerWriteGuard, decideAgentDispatch, isFixerPullAttempt, judgeVerdictRoot, parseSanctionedPullLine, isRootPullLineWithIndexEntry } from "../src/claude/hook-decisions.mjs";
+import { decideBashGate as decide, isIndexedEmitterVerdict, decideJudgeWriteGuard, decideWriteGuard, decideCoordinatorWriteGuard, decideSubagentStopGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV, normalizeAgentType, decideFixerWriteGuard, decideWorkerWriteGuard, decideAgentDispatch, isFixerPullAttempt, judgeVerdictRoot, parseSanctionedPullLine, isRootPullLineWithIndexEntry } from "../src/claude/hook-decisions.mjs";
 import { shellWriteTargets } from "../src/loop/bash-command-classify.mjs";
 import { withHookMarker } from "../src/loop/bash-gate-decisions.mjs";
 import { DISPATCH_POINTER_MAX_BYTES as CORE_DISPATCH_POINTER_MAX_BYTES } from "../src/loop/work-order-digest.mjs";
-import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer } from "../../../scripts/github/_work-order-protocol.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer } from "../../../scripts/github/_work-order-protocol.mts";
 
 const TARGET = "mfittko/dev-loops";
 
@@ -81,6 +81,9 @@ test("worker template lookup accepts only the sanctioned role argument form", ()
   }
 });
 
+// The hook reads the root pull line's index entry and passes it in.
+const decideBashGate = (facts) => decide({ ...facts, rootPullIndexed: isRootPullLineWithIndexEntry(facts.command) });
+
 // The judge's root form of the pull line: allowed only for a safe root that holds the execution index entry.
 const ROOT_ID = "j1-0123abcd";
 const rootPull = (root, id = ROOT_ID) => `dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs ${id}`;
@@ -94,6 +97,7 @@ const indexedRoot = (parent, name = "root") => {
 test("decideBashGate lets the judge run the root pull form with an index entry, and the plain line", () => {
   const root = indexedRoot(mkdtempSync(path.join(tmpdir(), "root-pull-")));
   assert.equal(decideBashGate({ command: rootPull(root), agentType: "judge" }).decision, "allow");
+  assert.equal(decide({ command: rootPull(root), agentType: "judge" }).decision, "deny", "without the file fact the root form is denied");
   assert.equal(decideBashGate({ command: `dev-loops-run scripts/github/pull-work-order.mjs ${ROOT_ID}`, agentType: "judge" }).decision, "allow");
   const check = `dev-loops-run scripts/loop/check-judge-decision.mjs --file ${root}/tmp/gate-judge/o-r/pr-1/draft_gate-abc/${ROOT_ID}/judge-verdict.json`;
   assert.equal(decideBashGate({ command: check, agentType: "judge" }).decision, "allow");
@@ -162,7 +166,7 @@ test("decideBashGate denies git stash behind env-assignment/wrapper/path/git-opt
 test("decideBashGate denies ungated gh pr ready in the target repo", () => {
   const d = decideBashGate({ command: "gh pr ready 17", repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET, gatePassed: false });
   assert.equal(d.decision, "deny");
-  assert.match(d.reason, /no visible clean draft_gate/);
+  assert.match(d.reason, /readiness checks did not pass/);
   assert.match(d.reason, /#17/);
 });
 
@@ -371,7 +375,7 @@ test("decideBashGate denies raw gh pr create in the target repo", () => {
   const d = decideBashGate({ command: "gh pr create --title x --body y", repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET });
   assert.equal(d.decision, "deny");
   assert.match(d.reason, /gh pr create blocked/);
-  assert.match(d.reason, /create-pr\.mjs/);
+  assert.match(d.reason, /dev-loops-run --repo-root <checkout> cli\/index\.mjs pr create/);
 });
 
 test("decideBashGate denies raw gh pr create --draft too (wrapper is the only path)", () => {
@@ -1475,7 +1479,7 @@ test("decideBashGate denies a raw gh pr merge in a non-mfittko managed repo (RAW
 test("decideBashGate denies gh pr ready without gate evidence in a non-mfittko managed repo", () => {
   const d = decideBashGate({ command: "gh pr ready 5", ...CONSUMER_CTX, gatePassed: false });
   assert.equal(d.decision, "deny");
-  assert.match(d.reason, /no visible clean draft_gate/);
+  assert.match(d.reason, /readiness checks did not pass/);
 });
 
 test("decideBashGate refuses gh pr merge under humanMergeOnly in a non-mfittko managed repo (STOP-HUMAN-MERGE-001)", () => {
@@ -1889,7 +1893,7 @@ test("decideJudgeWriteGuard allows a verdict file in the emitter layout under an
   const root = indexedRoot(parent);
   const bare = path.join(parent, "bare");
   const layout = (r, identity = ROOT_ID, file = "judge-verdict.json", extra = "") => `${r}/tmp/gate-judge/o-r/pr-7/draft_gate-abc${extra}/${identity}/${file}`;
-  const decide = (targetPath, symlinked = false) => decideJudgeWriteGuard({ agentType: "judge", targetPath, gateJudgeRoots: [], symlinked });
+  const decide = (targetPath, symlinked = false) => decideJudgeWriteGuard({ agentType: "judge", targetPath, gateJudgeRoots: [], symlinked, layoutVerdictIndexed: isIndexedEmitterVerdict(targetPath) });
   assert.equal(judgeVerdictRoot(layout(root)), root);
   assert.equal(judgeVerdictRoot(`${root}/tmp/gate-judge/o-r/pr-7/judge-verdict.json`), null);
   assert.equal(decide(layout(root)).decision, "allow");

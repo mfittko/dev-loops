@@ -8,7 +8,7 @@ import { evaluateConductorRouting } from "@dev-loops/core/loop/conductor-routing
 import { interpretReviewerLoopState } from "@dev-loops/core/loop/reviewer-loop-state";
 import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
-const scriptPath = path.resolve("scripts/loop/detect-reviewer-loop-state.mjs");
+const scriptPath = path.resolve("scripts/loop/detect-reviewer-loop-state.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 
@@ -60,7 +60,7 @@ test("detect-reviewer-loop-state auto-detect returns review_requested when revie
         stdout: '{"users":[{"login":"pi-reviewer"}],"teams":[]}\n',
       },
       {
-        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"],
         stdout: "[]\n",
       },
     ]);
@@ -100,7 +100,7 @@ test("detect-reviewer-loop-state auto-detect returns waiting_for_user_submit for
         stdout: '{"users":[],"teams":[]}\n',
       },
       {
-        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"],
         stdout: JSON.stringify([
           {
             id: 100,
@@ -149,7 +149,7 @@ test("detect-reviewer-loop-state auto-detect treats missing local state as empty
         stdout: '{"users":[],"teams":[]}\n',
       },
       {
-        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"],
         stdout: "[]\n",
       },
     ]);
@@ -192,7 +192,7 @@ test("detect-reviewer-loop-state auto-detect keeps fresh pending review ahead of
         stdout: '{"users":[],"teams":[]}\n',
       },
       {
-        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"],
         stdout: JSON.stringify([
           {
             id: 200,
@@ -248,7 +248,7 @@ test("detect-reviewer-loop-state auto-detect marks stale draft as review_invalid
         stdout: '{"users":[],"teams":[]}\n',
       },
       {
-        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"],
         stdout: JSON.stringify([
           { id: 101, state: "PENDING", user: { login: "pi-reviewer" }, commit_id: "oldsha", html_url: "u" },
         ]) + "\n",
@@ -280,7 +280,7 @@ test("detect-reviewer-loop-state counts only canonical submitted-review states",
         stdout: '{"users":[],"teams":[]}\n',
       },
       {
-        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"],
         stdout: JSON.stringify([
           // The non-canonical state gets the higher id: without the whitelist
           // filter it would win pickLatestById, so this test fails if the
@@ -326,7 +326,7 @@ test("detect-reviewer-loop-state auto-detect fails when gh stub call budget is e
     const parsed = JSON.parse(result.stderr);
     assert.equal(parsed.ok, false);
     // The stub reports the overflowing call's index and args; only the budget-exceeded prefix is stable.
-    assert.match(parsed.error, /^gh command failed: unexpected extra gh call #2: /);
+    assert.match(parsed.error, /^unexpected extra gh call #2: /);
     assert.match(parsed.error, /requested_reviewers/);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -361,13 +361,6 @@ test("detect-reviewer-loop-state rejects malformed arguments deterministically",
     ok: false,
     error: "--review-requested must be true or false",
   });
-
-  const unknown = await runNode(["--repo", "owner/repo", "--pr", "17", "--wat"]);
-  assert.equal(unknown.code, 1);
-  assert.deepEqual(JSON.parse(unknown.stderr), {
-    ok: false,
-    error: "Unknown argument: --wat",
-  });
 });
 
 test("detect-reviewer-loop-state auto-detect reads every review page and excludes Copilot logins from the human reviewers", async () => {
@@ -380,7 +373,7 @@ test("detect-reviewer-loop-state auto-detect reads every review page and exclude
     const { env } = await writeGhStub(tempDir, [
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo"], stdout: JSON.stringify({ isDraft: false, state: "OPEN", number: 17, headRefOid: "abc123" }) + "\n" },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: requested },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews"], stdout: JSON.stringify([pageOne, pageTwo]) + "\n" },
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: JSON.stringify([pageOne, pageTwo]) + "\n" },
     ]);
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
@@ -401,7 +394,7 @@ async function detectWith({ requested = [], reviews = [] }) {
     const { env } = await writeGhStub(tempDir, [
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo"], stdout: JSON.stringify({ isDraft: false, state: "OPEN", number: 17, headRefOid: "abc123" }) + "\n" },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: JSON.stringify({ users: requested.map((login) => ({ login })), teams: [] }) + "\n" },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews"], stdout: JSON.stringify(reviews) + "\n" },
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: JSON.stringify(reviews) + "\n" },
     ]);
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
     assert.equal(result.code, 0, result.stderr);

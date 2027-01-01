@@ -1,0 +1,1 @@
+- The round cap rule has its own module, so the poster, the detector and the fixer no longer load it from the context writer (#4623)

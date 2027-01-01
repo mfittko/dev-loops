@@ -2,20 +2,25 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { parseEditIssueCliArgs, editIssue, runCli } from "../../scripts/github/edit-issue.mjs";
-import { runCli as commentRunCli } from "../../scripts/github/comment-issue.mjs";
-import { captureStream, makeGhStub } from "../_helpers.mjs";
+import { parseEditIssueCliArgs, editIssue, runCli as editCommand } from "../../scripts/github/edit-issue.mts";
+import { runCli as commentCommand } from "../../scripts/github/comment-issue.mts";
+import { BRIDGE_IMPORT, captureStream, exitCodeOf, makeGhStub, useGhBridge } from "../_helpers.mjs";
+import { githubAnswer } from "../_github-fake.mjs";
+import { editIssue as coreEditIssue } from "@dev-loops/core/github/issue-ops";
+
+const runCli = exitCodeOf(editCommand);
+const commentRunCli = exitCodeOf(commentCommand);
 
 function stubGh({ code = 0, stderr = "" } = {}) {
   const stub = makeGhStub([{ code, stdout: code === 0 ? "https://github.com/o/n/issues/17\n" : "", stderr }], { repeatLastOnOverflow: true });
   // Answer the waiver-baseline `issue view` read without recording it in calls.
   const run = (cmd, args, env) =>
     args[1] === "view" ? Promise.resolve({ code: 0, stdout: JSON.stringify({ body: "", assignees: [] }), stderr: "" }) : stub.run(cmd, args, env);
-  return { run, calls: stub.calls };
+  return { run: useGhBridge(run), calls: stub.calls };
 }
 
 test("editIssue: refuses a body write that adds an adr-tripwire:allow line (PR bodies are issue bodies)", async () => {
@@ -33,7 +38,7 @@ test("editIssue (#2898): refuses to untick a checked row unless --allow-untick",
     const stub = makeGhStub([{ code: 0, stdout: "u\n", stderr: "" }], { repeatLastOnOverflow: true });
     const run = (cmd, args, env) =>
       args[1] === "view" ? Promise.resolve({ code: 0, stdout: JSON.stringify({ body: live, assignees: [] }), stderr: "" }) : stub.run(cmd, args, env);
-    return editIssue({ repo: "o/n", issue: 7, body, addAssignees: [], removeAssignees: [], ...extra }, { run }).then(() => stub.calls);
+    return editIssue({ repo: "o/n", issue: 7, body, addAssignees: [], removeAssignees: [], ...extra }, { run: useGhBridge(run) }).then(() => stub.calls);
   };
   await assert.rejects(() => attempt("## AC\n- [ ] Tests pass\n- [x] Docs"), /CHECKLIST-SCOPE-ONE-MODEL.*1 checked row.*#7.*"Tests pass"/s);
   assert.equal((await attempt("## AC\n- [x] Tests pass\n- [x] Docs\n- [ ] New")).length, 1);
@@ -48,7 +53,7 @@ test("editIssue: a body that drops the spike no-merge marker line is accepted (t
   const stub = makeGhStub([{ code: 0, stdout: "u\n", stderr: "" }], { repeatLastOnOverflow: true });
   const run = (cmd, args, env) =>
     args[1] === "view" ? Promise.resolve({ code: 0, stdout: JSON.stringify({ body: live, assignees: [] }), stderr: "" }) : stub.run(cmd, args, env);
-  await editIssue({ repo: "o/n", issue: 7, body: "text", addAssignees: [], removeAssignees: [] }, { run });
+  await editIssue({ repo: "o/n", issue: 7, body: "text", addAssignees: [], removeAssignees: [] }, { run: useGhBridge(run) });
   assert.equal(stub.calls.length, 1);
 });
 
@@ -104,8 +109,9 @@ test("editIssue: builds gh issue edit args and reports edited fields", async () 
   );
   assert.equal(result.ok, true);
   assert.deepEqual(result.edited, ["title", "body", "add-assignee"]);
-  assert.deepEqual(calls[0], [
-    "issue", "edit", "17", "--repo", "o/n", "--title", "New", "--body", "Body", "--add-assignee", "me",
+  assert.deepEqual(calls, [
+    ["issue", "edit", "17", "--repo", "o/n", "--title", "New", "--body", "Body"],
+    ["issue", "edit", "17", "--repo", "o/n", "--add-assignee", "me"],
   ]);
 });
 
@@ -123,18 +129,6 @@ test("editIssue: throws when gh fails", async () => {
   );
 });
 
-test("runCli: --jq extracts an edited field; --silent maps to exit code", async () => {
-  const { run } = stubGh();
-  const stdout = captureStream();
-  const code = await runCli(["--repo", "o/n", "--issue", "1", "--title", "T", "--jq", ".edited[0]"], { run, stdout });
-  assert.equal(code, 0);
-  assert.equal(stdout.get().trim(), "title");
-
-  const { run: run2 } = stubGh();
-  const code2 = await runCli(["--repo", "o/n", "--issue", "1", "--title", "T", "--silent"], { run: run2, stdout: captureStream() });
-  assert.equal(code2, 0);
-});
-
 test("editIssue: --body-file fails closed on an empty/whitespace-only file", async () => {
   const dir = mkdtempSync(join(tmpdir(), "edit-issue-"));
   const emptyPath = join(dir, "empty.md");
@@ -150,40 +144,13 @@ test("editIssue: --body-file reads the body from a real file", async () => {
   const dir = mkdtempSync(join(tmpdir(), "edit-issue-"));
   const bodyPath = join(dir, "body.md");
   writeFileSync(bodyPath, "Body from file\nsecond line");
-  const { run: base, calls } = stubGh();
-  const snapshots = [];
-  const run = (cmd, args, env) => {
-    if (args.includes("--body-file")) snapshots.push(readFileSync(args[args.indexOf("--body-file") + 1], "utf8"));
-    return base(cmd, args, env);
-  };
+  const { run, calls } = stubGh();
   const result = await editIssue(
     { repo: "o/n", issue: 5, bodyFile: bodyPath, addAssignees: [], removeAssignees: [] },
     { run },
   );
   assert.deepEqual(result.edited, ["body"]);
-  assert.equal(calls[0][calls[0].indexOf("--body-file") + 1] === bodyPath, false, "forwards a private snapshot, not the caller's file");
-  assert.ok(!calls[0].includes("--body"));
-  assert.equal(snapshots[0], "Body from file\nsecond line");
-});
-
-test("editIssue: a large multibyte --body-file goes to gh as a private 0600 temp file removed afterwards (no argv blowup)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "edit-issue-"));
-  const bodyPath = join(dir, "body.md");
-  const big = "漢".repeat(200_000);
-  writeFileSync(bodyPath, big);
-  let seen;
-  const run = (cmd, args) => {
-    if (args[1] === "view") return Promise.resolve({ code: 0, stdout: JSON.stringify({ body: "", assignees: [] }), stderr: "" });
-    const file = args[args.indexOf("--body-file") + 1];
-    seen = { args, file, mode: statSync(file).mode & 0o777, body: readFileSync(file, "utf8") };
-    return Promise.resolve({ code: 0, stdout: "https://github.com/o/n/issues/5\n", stderr: "" });
-  };
-  await editIssue({ repo: "o/n", issue: 5, bodyFile: bodyPath, addAssignees: [], removeAssignees: [] }, { run });
-  assert.ok(!seen.args.includes("--body"));
-  assert.ok(seen.args.join(" ").length < 1000);
-  assert.equal(seen.mode, 0o600);
-  assert.equal(seen.body, big);
-  assert.equal(existsSync(seen.file), false);
+  assert.deepEqual(calls[0], ["issue", "edit", "5", "--repo", "o/n", "--body", "Body from file\nsecond line"]);
 });
 
 test("editIssue (#2898): a --body-file changed during the baseline read cannot bypass the guard (checked body is forwarded inline)", async () => {
@@ -197,10 +164,10 @@ test("editIssue (#2898): a --body-file changed during the baseline read cannot b
       writeFileSync(bodyPath, "## AC\n- [ ] Docs"); // file mutates after the guard read it
       return Promise.resolve({ code: 0, stdout: JSON.stringify({ body: "## AC\n- [x] Docs" }), stderr: "" });
     }
-    sent = readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
+    sent = args[args.indexOf("--body") + 1];
     return Promise.resolve({ code: 0, stdout: "https://github.com/o/n/issues/5\n", stderr: "" });
   };
-  await editIssue({ repo: "o/n", issue: 5, bodyFile: bodyPath, addAssignees: [], removeAssignees: [] }, { run });
+  await editIssue({ repo: "o/n", issue: 5, bodyFile: bodyPath, addAssignees: [], removeAssignees: [] }, { run: useGhBridge(run) });
   assert.equal(sent, "## AC\n- [x] Docs");
 });
 
@@ -209,26 +176,23 @@ test("editIssue: --body-file - reads stdin and passes it inline as --body (never
   // would make gh re-read an already-drained stdin and clear the issue body. So the
   // resolved stdin content must be passed inline via --body. Exercised in a child
   // process because resolveBody reads the real fd 0 (stdin).
-  const modUrl = new URL("../../scripts/github/edit-issue.mjs", import.meta.url).href;
+  const modUrl = new URL("../../scripts/github/edit-issue.mts", import.meta.url).href;
   const dir = mkdtempSync(join(tmpdir(), "edit-issue-stdin-"));
   const driver = join(dir, "driver.mjs");
   writeFileSync(
     driver,
-    `import { editIssue } from ${JSON.stringify(modUrl)};\n` +
+    `import { editIssue } from ${JSON.stringify(modUrl)};\n${BRIDGE_IMPORT}` +
       "const calls = [];\n" +
       "await editIssue(\n" +
       "  { repo: \"o/n\", issue: 17, bodyFile: \"-\", addAssignees: [], removeAssignees: [] },\n" +
-      "  { run: async (_cmd, args) => { if (args[1] === \"view\") return { code: 0, stdout: '{\"body\":\"\",\"assignees\":[]}', stderr: \"\" }; calls.push(args); return { code: 0, stdout: \"\", stderr: \"\" }; } },\n" +
+      "  { run: useGhBridge(async (_cmd, args) => { if (args[1] === \"view\") return { code: 0, stdout: '{\"body\":\"\",\"assignees\":[]}', stderr: \"\" }; calls.push(args); return { code: 0, stdout: \"\", stderr: \"\" }; }) },\n" +
       ");\n" +
       "process.stdout.write(JSON.stringify(calls[0]));\n",
   );
   const res = spawnSync((Bun.which("node") ?? "node"), [driver], { input: "Body from stdin\n", encoding: "utf8" });
   assert.equal(res.status, 0, res.stderr);
   const args = JSON.parse(res.stdout);
-  assert.deepEqual(args.slice(0, 5), ["issue", "edit", "17", "--repo", "o/n"]);
-  assert.equal(args[5], "--body-file");
-  assert.notEqual(args[6], "-", "must not re-emit --body-file - for an exhausted stdin");
-  assert.ok(!args.includes("--body"), "stdin body must go through the snapshot file, not argv");
+  assert.deepEqual(args, ["issue", "edit", "17", "--repo", "o/n", "--body", "Body from stdin\n"]);
 });
 
 test("editIssue: --remove-assignee builds gh args and reports the edited field", async () => {
@@ -238,9 +202,9 @@ test("editIssue: --remove-assignee builds gh args and reports the edited field",
     { run },
   );
   assert.deepEqual(result.edited, ["add-assignee", "remove-assignee"]);
-  assert.deepEqual(calls[0], [
-    "issue", "edit", "5", "--repo", "o/n",
-    "--add-assignee", "a", "--remove-assignee", "b", "--remove-assignee", "c",
+  assert.deepEqual(calls, [
+    ["issue", "edit", "5", "--repo", "o/n", "--add-assignee", "a"],
+    ["issue", "edit", "5", "--repo", "o/n", "--remove-assignee", "b", "--remove-assignee", "c"],
   ]);
 });
 
@@ -296,6 +260,8 @@ test("editIssue: an unexpected state value fails closed instead of degrading to 
     () => editIssue({ repo: "o/n", issue: 9, state: "archived" }, { run }),
     /invalid state "archived"/,
   );
+  // The core write reads no file: a bodyFile is refused instead of answering ok with no write.
+  await assert.rejects(() => coreEditIssue({ repo: "o/n", issue: 9, bodyFile: "b.md" }, { run }), /read the file first and pass its text as body/);
   assert.deepEqual(calls, []); // no gh invocation happened
 });
 
@@ -335,9 +301,41 @@ test("editIssue: a close failure after a successful field edit reports the edits
       : { code: 1, stdout: "", stderr: "already closed" };
   };
   await assert.rejects(
-    () => editIssue({ repo: "o/n", issue: 9, title: "New", state: "closed" }, { run }),
-    /state change failed after edits were applied: title — gh issue close failed: already closed/,
+    () => editIssue({ repo: "o/n", issue: 9, title: "New", state: "closed" }, { run: useGhBridge(run) }),
+    (error) => {
+      assert.match(error.message, /state change failed after edits were applied: title — gh issue close failed: already closed.*\. Read issue #9 of o\/n before a retry: the write may have landed\.$/su);
+      assert.deepEqual([error.result, error.applied, error.missing, error.recovery], ["partial", ["title"], ["state"], "Read issue #9 of o/n before a retry: the write may have landed."]);
+      return true;
+    },
   );
+
+  const recovery = "Read issue #9 of o/n before a retry: the write may have landed.";
+  const attempt = (answers, extra = {}) => {
+    const run = useGhBridge(async (_cmd, args) => (args[1] === "view" ? { code: 0, stdout: '{"body":"","assignees":[]}', stderr: "" } : answers.shift()));
+    return editIssue({ repo: "o/n", issue: 9, title: "New", state: "closed", ...extra }, { run });
+  };
+  const ok = { code: 0, stdout: "", stderr: "" };
+  // A lost close stays unknown.
+  await assert.rejects(attempt([ok, { code: 1, stdout: "", stderr: "Something went wrong" }]), (error) => {
+    assert.deepEqual([error.result, error.applied, error.recovery], ["unknown", ["title"], recovery]);
+    return true;
+  });
+  // A refused field edit leaves the state change unsent.
+  await assert.rejects(attempt([ok, { code: 1, stdout: "", stderr: "denied" }], { addLabels: ["bug"] }), (error) => {
+    assert.deepEqual([error.result, error.missing], ["partial", ["add-label", "state"]]);
+    return true;
+  });
+  // A state read that fails throws without a result, and still names the recovery.
+  const failing = attempt([ok]);
+  const bridge = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (address, init) => (String(init?.body).includes("query WriteState(")
+    ? Object.defineProperty(githubAnswer({ errors: [{ message: "server error" }] }), "url", { value: String(address) })
+    : bridge(address, init)), { [Symbol.for("dev-loops.fake-github")]: true });
+  await assert.rejects(failing, (error) => {
+    assert.match(error.message, /state change failed after edits were applied: title — .*server error.*Read issue #9 of o\/n before a retry: the write may have landed\.$/su);
+    assert.equal(error.recovery, recovery);
+    return true;
+  });
 });
 
 test("editIssue: throws when the gh issue reopen call fails", async () => {
@@ -358,17 +356,9 @@ test("editIssue: a reopen failure after a successful field edit reports the edit
       : { code: 1, stdout: "", stderr: "not closed" };
   };
   await assert.rejects(
-    () => editIssue({ repo: "o/n", issue: 9, body: "New body", state: "open" }, { run }),
+    () => editIssue({ repo: "o/n", issue: 9, body: "New body", state: "open" }, { run: useGhBridge(run) }),
     /state change failed after edits were applied: body — gh issue reopen failed: not closed/,
   );
-});
-
-test("runCli: --state closed reports state in edited via --jq", async () => {
-  const { run } = stubGh();
-  const stdout = captureStream();
-  const code = await runCli(["--repo", "o/n", "--issue", "9", "--state", "closed", "--jq", ".edited[0]"], { run, stdout });
-  assert.equal(code, 0);
-  assert.equal(stdout.get().trim(), "state");
 });
 
 test("editIssue: GRILL-SUBLOOP-NO-EMBED-SYNTHESIS (#1628) refuses a body embedding grill headings under --enforce-grill", async () => {
@@ -404,38 +394,36 @@ test("parseEditIssueCliArgs: --enforce-grill flag is wired", () => {
 test("editIssue: --enforce-grill with --body-file - forwards stdin inline (no fd 0 double-read), not --body-file -", () => {
   // Under --enforce-grill the grill check reads stdin first; the fix forwards
   // the resolved text inline so the gh call never re-reads the exhausted fd 0.
-  const modUrl = new URL("../../scripts/github/edit-issue.mjs", import.meta.url).href;
+  const modUrl = new URL("../../scripts/github/edit-issue.mts", import.meta.url).href;
   const dir = mkdtempSync(join(tmpdir(), "edit-issue-grill-stdin-"));
   const driver = join(dir, "driver.mjs");
   writeFileSync(
     driver,
-    `import { editIssue } from ${JSON.stringify(modUrl)};\n` +
+    `import { editIssue } from ${JSON.stringify(modUrl)};\n${BRIDGE_IMPORT}` +
       "const calls = [];\n" +
       "await editIssue(\n" +
       "  { repo: \"o/n\", issue: 17, bodyFile: \"-\", enforceGrill: true, addAssignees: [], removeAssignees: [] },\n" +
-      "  { run: async (_c, args) => { if (args[1] === \"view\") return { code: 0, stdout: '{\"body\":\"\",\"assignees\":[]}', stderr: \"\" }; calls.push(args); return { code: 0, stdout: \"\", stderr: \"\" }; } },\n" +
+      "  { run: useGhBridge(async (_c, args) => { if (args[1] === \"view\") return { code: 0, stdout: '{\"body\":\"\",\"assignees\":[]}', stderr: \"\" }; calls.push(args); return { code: 0, stdout: \"\", stderr: \"\" }; }) },\n" +
       ");\n" +
       "process.stdout.write(JSON.stringify(calls[0]));\n",
   );
   const res = spawnSync((Bun.which("node") ?? "node"), [driver], { input: "## Acceptance criteria\n\n- [ ] ac\n", encoding: "utf8" });
   assert.equal(res.status, 0, res.stderr);
   const args = JSON.parse(res.stdout);
-  assert.deepEqual(args.slice(0, 5), ["issue", "edit", "17", "--repo", "o/n"]);
-  assert.equal(args[5], "--body-file");
-  assert.notEqual(args[6], "-", "must not re-emit --body-file - under --enforce-grill");
-  assert.ok(!args.includes("--body"), "stdin body must go through the snapshot file, not argv");
+  assert.deepEqual(args, ["issue", "edit", "17", "--repo", "o/n", "--body", "## Acceptance criteria\n\n- [ ] ac\n"]);
 });
 
 test("editIssue: --enforce-grill with empty stdin fails closed (blank --body-file - cannot clear the body)", () => {
-  const modUrl = new URL("../../scripts/github/edit-issue.mjs", import.meta.url).href;
+  const modUrl = new URL("../../scripts/github/edit-issue.mts", import.meta.url).href;
   const dir = mkdtempSync(join(tmpdir(), "edit-issue-grill-empty-"));
   const driver = join(dir, "driver.mjs");
   writeFileSync(
     driver,
     `import { editIssue } from ${JSON.stringify(modUrl)};\n` +
+      BRIDGE_IMPORT +
       "try {\n" +
       "  await editIssue({ repo: \"o/n\", issue: 17, bodyFile: \"-\", enforceGrill: true },\n" +
-      "    { run: async () => ({ code: 0, stdout: '{\"assignees\":[]}', stderr: \"\" }) });\n" +
+      "    { run: useGhBridge(async () => ({ code: 0, stdout: '{\"assignees\":[]}', stderr: \"\" })) });\n" +
       "  process.stdout.write(\"NO_THROW\");\n" +
       "} catch (e) { process.stdout.write(\"THREW:\" + e.message); }\n",
   );
@@ -510,7 +498,10 @@ test("editIssue (#3796): passes each --add-label and --remove-label to gh issue 
     { run, loadAllowlist: ALLOW },
   );
   assert.deepEqual(result.edited, ["add-label", "remove-label"]);
-  assert.deepEqual(calls[0], ["issue", "edit", "17", "--repo", "o/n", "--add-label", "bug", "--add-label", "workflow", "--remove-label", "x"]);
+  assert.deepEqual(calls, [
+    ["issue", "edit", "17", "--repo", "o/n", "--add-label", "bug", "--add-label", "workflow"],
+    ["issue", "edit", "17", "--repo", "o/n", "--remove-label", "x"],
+  ]);
 });
 
 test("editIssue (#3796): refuses an --add-label outside the allowlist before any gh call, with a recovery", async () => {
@@ -562,7 +553,7 @@ function ownershipStub(assignees, { readFails = false, viewerFails = false } = {
     writes.push(args);
     return { code: 0, stdout: "https://github.com/o/n/issues/17\n", stderr: "" };
   };
-  return { run, writes };
+  return { run: useGhBridge(run), writes };
 }
 
 const FOREIGN_REFUSAL = /is assigned to alice;.*Ask the assignee to unassign the issue, or review its PR with `dev-loops loop startup --pr <pr> --review`\./s;

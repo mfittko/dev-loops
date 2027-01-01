@@ -1,0 +1,340 @@
+#!/usr/bin/env node
+import { loadCommentTrustConfig, TRUST_REFUSAL } from "../github/_comment-trust-config.mts";
+import { mkdir, writeFile } from "node:fs/promises";
+import { parseCommandArgs, parsePrNumber, runChild } from "../_cli-primitives.mts";
+import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
+import { viewPr } from "@dev-loops/core/github/pr-reads";
+import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import {
+  buildCheckpointFilePath,
+  buildDefaultCheckpointDir,
+} from "./_checkpoint-paths.mts";
+import { readExistingCheckpoint } from "./_checkpoint-io.mts";
+import { loadCopilotEvidence, loadReviewerEvidence } from "./_loop-evidence.mts";
+import { gitEnvNoDirOverrides, resolveRepoRoot } from "./_repo-root-resolver.mts";
+import {
+  buildPrLocalIdentityStopRouting,
+  evaluateConductorRouting,
+  evaluatePrLocalIdentity,
+} from "@dev-loops/core/loop/conductor-routing";
+import {
+  ASYNC_START_STATUS,
+  buildAsyncStartRejection,
+  validateAsyncStartContext,
+  resolveEffectiveAsyncStartMode,
+} from "@dev-loops/core/loop/async-start-contract";
+import { loadDevLoopConfigStrict, resolveAutonomyStopAt, resolveWorkflowConfig } from "@dev-loops/core/config";
+import { resolveConductorModel } from "@dev-loops/core/config/role-routing";
+import { resolveNativeCodexContext, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+const USAGE = `Usage: outer-loop.mjs --repo <owner/name> --pr <number>
+Thin outer-loop wrapper for the Copilot PR remediation loop.
+Detects current PR state from both the Copilot inner loop and the reviewer
+inner loop, decides the outer-loop action, and persists a minimal checkpoint.
+Required:
+  --repo <owner/name>                   Repository slug (e.g. owner/repo)
+  --pr <number>                         Pull request number
+Optional:
+  --checkpoint-dir <dir>                Directory for checkpoint artifact
+                                        (default: tmp/copilot-loop/<owner>/<repo>/pr-<n>/)
+  --copilot-input <path>                Path to a pre-built copilot snapshot JSON
+                                        (skips live copilot detection; for testing)
+  --reviewer-input <path>               Path to a pre-built reviewer snapshot JSON
+                                        (skips live reviewer detection; for testing)
+Output (stdout, JSON):
+  { "ok": true, "outerAction": "...", "copilotState": "...",
+    "reviewerState": "...", "reviewerScope": { "mode": "...",
+      "reviewerLogin": "..."|null }, "reason"?: "...",
+    "conductorRouting": { "routingOutcome": "...", "outerAction": "...",
+      "stopReason": null|"...", "handoffEnvelope": { ... } },
+    "checkpoint": { "pr": N, "repo": "...", "outerAction": "...",
+      "copilotState": "...", "reviewerState": "...",
+      "reviewerScope": "...", "reviewerLogin": "..."|null,
+      "reason": null|"...", "timestamp": "...", "waitCycles": N,
+      "headSha": "..."|null },
+    "conductorModel": "..."|null }
+Outer actions:
+  continue_wait          Durable outer-loop wait state; re-run after bounded wait
+  reenter_copilot_loop   Copilot inner loop needs action
+  reenter_reviewer_loop  Reviewer inner loop needs action
+  stop                   Terminal, blocked, or reconcile-needed; do not proceed
+  done                   PR is merged or closed; loop complete
+Stop reasons:
+  pr_not_ready                         PR does not exist
+  copilot_blocked                      Copilot loop is blocked
+  reviewer_blocked                     Reviewer loop is blocked
+  review_unavailable                   Copilot review is unavailable
+  unsafe_local_branch_mismatch_requires_reconcile
+                                       Next step needs PR-local work but local
+                                       branch does not match PR head branch
+  unsafe_local_head_mismatch_requires_reconcile
+                                       Next step needs PR-local work but local
+                                       HEAD does not match PR head commit
+  unknown_state                        Unrecognized combined state
+Async-start contract:
+  This loop must run within a visible harness-managed async context when
+  workflow.asyncStartMode is set to required (default). It fails closed unless
+  DEVLOOPS_RUN_ID is set, to prevent hidden detached-process fallback
+  (nohup, disowned shell jobs, etc.). Snapshot/test input mode
+  (both --copilot-input and --reviewer-input) is exempt. Any relaxed
+  async-start posture is maintainer-controlled repository policy, not an
+  agent-tunable runtime path.
+Error output (stderr, JSON):
+  Argument/usage errors:
+    { "ok": false, "error": "...", "usage": "..." }
+  gh/git/runtime failures:
+    { "ok": false, "error": "..." }
+  Async-start contract rejection:
+    { "ok": false, "error": "...", "asyncStartContract": "rejected" }
+${JQ_OUTPUT_USAGE}
+Exit codes:
+  0  Success
+  1  Argument error, config load failure, gh/git failure, or indeterminate state
+  2  Invalid --jq filter
+  3  Comment trust config refused (stderr JSON with a state field)`.trim();
+interface Options extends OutputOptions {
+  repo: string;
+  pr: number;
+  checkpointDir?: string;
+  copilotInputPath?: string;
+  reviewerInputPath?: string;
+}
+
+/** The parsed values before the checks. */
+type Values = OutputOptions & { repo?: string; pr?: string; checkpointDir?: string; copilotInput?: string; reviewerInput?: string };
+
+interface Seams {
+  gitCommand?: string;
+}
+
+interface HeadIdentity {
+  branchName: string | null;
+  headSha: string | null;
+}
+
+type Routing = ReturnType<typeof evaluateConductorRouting>;
+type Checkpoint = Awaited<ReturnType<typeof readExistingCheckpoint>>["checkpoint"];
+
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  repo: { type: "string" },
+  pr: { type: "string" },
+  "checkpoint-dir": { type: "string" },
+  "copilot-input": { type: "string" },
+  "reviewer-input": { type: "string" },
+};
+export function parseOuterLoopCliArgs(argv: string[]): Options {
+  const parseError = buildParseError(USAGE);
+  const { copilotInput, reviewerInput, repo, pr, ...rest } = parseCommandArgs<Values>(argv, OPTIONS, parseError, { positionalLabel: null });
+  const options = { help: false, ...rest, repo: repo?.trim() ?? "", pr: 0, copilotInputPath: copilotInput, reviewerInputPath: reviewerInput };
+  if (options.help) return options;
+  if (pr !== undefined) options.pr = parsePrNumber(pr, parseError);
+  if (repo === undefined || pr === undefined) {
+    throw parseError("outer-loop requires both --repo <owner/name> and --pr <number>");
+  }
+  try {
+    parseRepoSlug(options.repo);
+  } catch (error) {
+    throw parseError(error instanceof Error ? error.message : String(error));
+  }
+  return options;
+}
+async function checkGitStatus({ env = process.env, gitCommand = "git" } = {}) {
+  const gitEnv = gitEnvNoDirOverrides(env);
+  const [statusResult, headRefResult, headShaResult] = await Promise.all([
+    runChild(gitCommand, ["status", "--porcelain"], gitEnv),
+    runChild(gitCommand, ["rev-parse", "--abbrev-ref", "HEAD"], gitEnv),
+    runChild(gitCommand, ["rev-parse", "HEAD"], gitEnv),
+  ]);
+  const isDirty = statusResult.code === 0
+    ? statusResult.stdout.trim().length > 0
+    : false;
+  const headRef = headRefResult.code === 0
+    ? headRefResult.stdout.trim()
+    : "";
+  const isDetached = headRef === "HEAD";
+  const branchName = !isDetached && headRef.length > 0 ? headRef : null;
+  const headSha = headShaResult.code === 0
+    ? headShaResult.stdout.trim() || null
+    : null;
+  return { isDirty, isDetached, branchName, headSha };
+}
+async function fetchPrHeadIdentity({ repo, pr }: { repo: string; pr: number }, env: NodeJS.ProcessEnv) {
+  const { pr: payload } = await viewPr({ repo, pr, fields: "headRefName,headRefOid" }, { env }).catch((error: unknown) => {
+    throw new Error(`Failed to read PR head identity: ${error instanceof Error ? error.message : String(error)}`);
+  });
+  const branchName = typeof payload.headRefName === "string" && payload.headRefName.trim().length > 0
+    ? payload.headRefName.trim()
+    : null;
+  const headSha = typeof payload.headRefOid === "string" && payload.headRefOid.trim().length > 0
+    ? payload.headRefOid.trim()
+    : null;
+  return { branchName, headSha };
+}
+function requiresPrLocalIdentityGate(outerAction: string) {
+  return outerAction === "reenter_copilot_loop" || outerAction === "reenter_reviewer_loop";
+}
+function enrichHandoffWithPrHeadIdentity(routing: Routing, { branchName, headSha }: HeadIdentity): Routing {
+  if (!routing || typeof routing !== "object" || !routing.handoffEnvelope || typeof routing.handoffEnvelope !== "object") {
+    return routing;
+  }
+  const requiredArgs = {
+    ...(routing.handoffEnvelope.requiredArgs && typeof routing.handoffEnvelope.requiredArgs === "object"
+      ? routing.handoffEnvelope.requiredArgs
+      : {}),
+    ...(typeof branchName === "string" && branchName.length > 0 ? { headRefName: branchName } : {}),
+    ...(typeof headSha === "string" && headSha.length > 0 ? { headRefOid: headSha } : {}),
+  };
+  return {
+    ...routing,
+    handoffEnvelope: {
+      ...routing.handoffEnvelope,
+      requiredArgs,
+    },
+  };
+}
+async function writeCheckpoint(checkpointDir: string, checkpoint: object) {
+  await mkdir(checkpointDir, { recursive: true });
+  const filePath = buildCheckpointFilePath(checkpointDir);
+  await writeFile(filePath, `${JSON.stringify(checkpoint, null, 2)}\n`, "utf8");
+}
+function shouldCarryForwardWaitCycles(previousCheckpoint: Checkpoint, { repo, pr, headSha, outerAction }: { repo: string; pr: number; headSha: string | null; outerAction: string }) {
+  return previousCheckpoint !== null
+    && previousCheckpoint.outerAction === "continue_wait"
+    && outerAction === "continue_wait"
+    && previousCheckpoint.repo === repo
+    && previousCheckpoint.pr === pr
+    && typeof previousCheckpoint.headSha === "string"
+    && previousCheckpoint.headSha.length > 0
+    && typeof headSha === "string"
+    && headSha.length > 0
+    && previousCheckpoint.headSha === headSha;
+}
+export async function runOuterLoop(options: Options, { env = process.env, ghCommand = "gh", gitCommand = "git" }: { env?: NodeJS.ProcessEnv; ghCommand?: string; gitCommand?: string } = {}) {
+  const { repo, pr, copilotInputPath, reviewerInputPath } = options;
+  const normalizedRepo = repo.trim().toLowerCase();
+  const checkpointDir = options.checkpointDir ?? buildDefaultCheckpointDir(normalizedRepo, pr);
+  const isSnapshotMode = copilotInputPath !== undefined && reviewerInputPath !== undefined;
+  let devLoopConfig = null;
+  if (!isSnapshotMode) {
+    devLoopConfig = (await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(process.cwd()) })).config;
+  }
+  const configuredAsyncStartMode = devLoopConfig === null
+    ? "required"
+    : resolveWorkflowConfig(devLoopConfig, "asyncStartMode");
+  // Relaxed to "allowed" under the Claude harness (Pi async-start contract does not apply).
+  const asyncStartMode = resolveEffectiveAsyncStartMode(configuredAsyncStartMode as string, env);
+  const nativeCodexContext = !isSnapshotMode && resolveRuntimeHarness(env) === "codex"
+    ? resolveNativeCodexContext({ env }) : null;
+  const asyncStartValidation = validateAsyncStartContext({ env, isSnapshotMode, asyncStartMode, nativeCodexContext });
+  if (asyncStartValidation.status === ASYNC_START_STATUS.REJECTED) {
+    return buildAsyncStartRejection(asyncStartValidation);
+  }
+  const { snapshot: copilotSnapshot, interpretation: copilotInterpretation } = await loadCopilotEvidence(
+    { repo: normalizedRepo, pr, copilotInputPath },
+    { env, ghCommand },
+  );
+  const { snapshot: reviewerSnapshot, interpretation: reviewerInterpretation } = await loadReviewerEvidence(
+    { repo: normalizedRepo, pr, reviewerLogin: undefined, reviewerInputPath },
+    { env, ghCommand },
+  );
+  const currentHeadSha = typeof reviewerSnapshot?.prHeadSha === "string" && reviewerSnapshot.prHeadSha.length > 0
+    ? reviewerSnapshot.prHeadSha
+    : null;
+  const gitStatus = await checkGitStatus({ env, gitCommand });
+  const sourceMode = (copilotInputPath !== undefined && reviewerInputPath !== undefined)
+    ? "snapshot"
+    : "local";
+  let conductorRouting = evaluateConductorRouting({
+    target: { repo: normalizedRepo, pr },
+    copilotState: copilotInterpretation.state,
+    reviewerState: reviewerInterpretation.state,
+    sourceMode,
+    requiresLocalIsolation: gitStatus.isDirty || gitStatus.isDetached,
+  });
+  let outerAction = conductorRouting.outerAction;
+  let outerReason = conductorRouting.stopReason;
+  let branchIdentity = null;
+  if (outerReason === null && sourceMode === "local" && requiresPrLocalIdentityGate(outerAction)) {
+    const prHeadIdentity = await fetchPrHeadIdentity({ repo: normalizedRepo, pr }, env);
+    conductorRouting = enrichHandoffWithPrHeadIdentity(conductorRouting, prHeadIdentity);
+    branchIdentity = evaluatePrLocalIdentity({
+      localBranch: gitStatus.branchName,
+      localHeadSha: gitStatus.headSha,
+      prBranch: prHeadIdentity.branchName,
+      prHeadSha: prHeadIdentity.headSha ?? currentHeadSha,
+    });
+    const isolationManagedHandoff = conductorRouting.handoffEnvelope?.requiresLocalIsolation === true;
+    if (branchIdentity.mismatchReason !== null && !isolationManagedHandoff) {
+      outerAction = "stop";
+      outerReason = branchIdentity.mismatchReason;
+      conductorRouting = buildPrLocalIdentityStopRouting({
+        repo: normalizedRepo,
+        pr,
+        branchIdentity,
+      });
+    }
+  }
+  // readExistingCheckpoint infers no `checkpointDir` from its untyped parameter.
+  const checkpointOptions = { checkpointDir: options.checkpointDir } as Parameters<typeof readExistingCheckpoint>[2];
+  const { checkpoint: prevCheckpoint } = await readExistingCheckpoint(normalizedRepo, pr, checkpointOptions);
+  const prevWaitCycles = typeof prevCheckpoint?.waitCycles === "number" ? prevCheckpoint.waitCycles : 0;
+  const waitCycles = shouldCarryForwardWaitCycles(prevCheckpoint, {
+    repo: normalizedRepo,
+    pr,
+    headSha: currentHeadSha,
+    outerAction,
+  })
+    ? prevWaitCycles + 1
+    : (outerAction === "continue_wait" ? 1 : 0);
+  const checkpoint = {
+    pr,
+    repo: normalizedRepo,
+    outerAction,
+    copilotState: copilotInterpretation.state,
+    reviewerState: reviewerInterpretation.state,
+    reviewerScope: reviewerSnapshot.reviewerScope,
+    reviewerLogin: reviewerSnapshot.reviewerLogin,
+    reason: outerReason ?? null,
+    timestamp: new Date().toISOString(),
+    waitCycles,
+    headSha: currentHeadSha,
+  };
+  await writeCheckpoint(checkpointDir, checkpoint);
+  let conductorModel = null;
+  let autonomyStopAt = null;
+  if (devLoopConfig !== null) {
+    conductorModel = resolveConductorModel(devLoopConfig);
+    autonomyStopAt = resolveAutonomyStopAt(devLoopConfig);
+  }
+  return {
+    ok: true,
+    outerAction,
+    copilotState: copilotInterpretation.state,
+    reviewerState: reviewerInterpretation.state,
+    reviewerScope: {
+      mode: reviewerSnapshot.reviewerScope,
+      reviewerLogin: reviewerSnapshot.reviewerLogin,
+    },
+    ...(outerReason !== null && outerReason !== undefined ? { reason: outerReason } : {}),
+    ...(branchIdentity !== null ? { branchIdentity } : {}),
+    conductorRouting,
+    checkpoint,
+    conductorModel,
+    autonomyStopAt,
+  };
+}
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof runOuterLoop>>, Seams> = {
+  ...TRUST_REFUSAL,
+  loadTrust: () => loadCommentTrustConfig(),
+  usage: `${USAGE}\n`,
+  parse: parseOuterLoopCliArgs,
+  operate: (options, { env, ghCommand, gitCommand }) => runOuterLoop(options, { env, ghCommand, gitCommand }),
+  outputToStderr: (result) => result.ok === false,
+  strictPaths: false,
+};
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

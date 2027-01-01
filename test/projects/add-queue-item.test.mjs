@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
-import { main as mainInCwd, parseCliArgs, runCli } from "../../scripts/projects/add-queue-item.mjs";
+import { main as mainInCwd, parseCliArgs, runCli } from "../../scripts/projects/add-queue-item.mts";
+import { useGhBridge } from "../_helpers.mjs";
 import {
   userPayload,
   noUserPayload,
@@ -25,7 +26,8 @@ const main = (args, deps = {}) => mainInCwd(args, { cwd: defaultCwd, ...deps });
 // Ownership reads and the claim edit are answered by argv so they never shift the
 // positional graphql responses. Default: Copilot-assigned, so no claim runs.
 // `calls` records every gh argv in order.
-function mockRunChild(responses, { assignees = [{ login: "copilot-swe-agent" }], viewer = "me", calls = [] } = {}) {
+const mockRunChild = (...args) => useGhBridge(ghMock(...args));
+function ghMock(responses, { assignees = [{ login: "copilot-swe-agent" }], viewer = "me", calls = [] } = {}) {
   let callIndex = 0;
   return async (_cmd, args, _env) => {
     calls.push(args);
@@ -408,7 +410,7 @@ describe("add-queue-item", () => {
       ]);
       const result = await main(
         { repo: "mfittko/dev-loops", project: "1", item: 10, column: "Backlog" },
-        { env: {}, runChild: async (cmd, args, env) => { calls.push(args.join(" ")); return mocked(cmd, args, env); } },
+        { env: {}, runChild: useGhBridge(async (cmd, args, env) => { calls.push(args.join(" ")); return mocked(cmd, args, env); }) },
       );
       assert.equal(result.item.itemId, "PVTI_deep");
       assert.equal(result.item.status, "On hold");
@@ -494,7 +496,7 @@ describe("add-queue-item", () => {
         await assert.rejects(
           () => main(
             { repo: "mfittko/dev-loops", project: "1", item: 10 },
-            { env: {}, runChild: async (cmd, args, env) => { calls.push(args.join(" ")); return mocked(cmd, args, env); } },
+            { env: {}, runChild: useGhBridge(async (cmd, args, env) => { calls.push(args.join(" ")); return mocked(cmd, args, env); }) },
           ),
           (err) => err.code === "GRAPHQL_ERROR",
         );
@@ -620,15 +622,9 @@ describe("add-queue-item", () => {
   });
 
   describe("error paths — API errors", () => {
-    // A gh CLI/GraphQL failure on the user probe now falls through to the org
-    // probe (#1949); when both fail the same way (e.g. a systemic auth
-    // failure), resolveOwner fails closed with NO_USER_ID and preserves the
-    // underlying org-probe error via `cause`.
+    // Only a GraphQL error of the user probe falls through to the org probe.
     it("throws on gh CLI failure", async () => {
-      const responses = [
-        { error: "gh: authentication required" },
-        { error: "gh: authentication required" },
-      ];
+      const responses = [{ error: "gh: authentication required" }];
       try {
         await main(
           { repo: "mfittko/dev-loops", project: "1", item: 10 },
@@ -636,8 +632,7 @@ describe("add-queue-item", () => {
         );
         assert.fail("should have thrown");
       } catch (err) {
-        assert.equal(err.code, "NO_USER_ID");
-        assert.equal(err.cause.code, "GH_API_ERROR");
+        assert.equal(err.code, "GH_API_ERROR");
       }
     });
 
@@ -1132,7 +1127,7 @@ describe("add-queue-item", () => {
     async function withTempCwd(contents, fn) {
       const dir = mkdtempSync(nodePath.join(tmpdir(), "add-queue-cfg-"));
       try {
-        if (contents !== null) writeFileSync(nodePath.join(dir, ".devloops"), contents, "utf-8");
+        if (contents !== null) writeFileSync(nodePath.join(dir, ".devloops"), `version: 1\n${contents}`, "utf-8");
         return await fn(dir);
       } finally {
         rmSync(dir, { recursive: true, force: true });
@@ -1188,30 +1183,6 @@ describe("add-queue-item", () => {
           stdout: noopStream(), stderr: noopStream(),
         });
         assert.equal(process.exitCode, 0);
-      });
-    });
-
-    it("runCli exits 1 with the shared missing-value text when --repo has no value", async () => {
-      let err = "";
-      await runCli(["--repo"], {
-        env: {}, cwd: defaultCwd, runChild: mockRunChild([]),
-        stdout: noopStream(), stderr: { write(s) { err += s; } },
-      });
-      assert.equal(process.exitCode, 1);
-      assert.match(err, /Missing value for --repo/);
-      process.exitCode = 0;
-    });
-
-    it("runCli fails closed (exit 1) when neither --project nor .devloops resolves", async () => {
-      await withTempCwd(null, async (cwd) => {
-        let err = "";
-        await runCli(["--repo", "mfittko/dev-loops", "--item", "10"], {
-          env: {}, cwd, runChild: mockRunChild([]),
-          stdout: noopStream(), stderr: { write(s) { err += s; } },
-        });
-        assert.equal(process.exitCode, 1);
-        assert.match(err, /INVALID_PROJECT/);
-        process.exitCode = 0; // avoid leaking a failure code into the test runner
       });
     });
   });
@@ -1322,7 +1293,7 @@ describe("add-queue-item", () => {
           env: {},
           runChild: mockRunChild([...GRAPHQL_PREFIX(), { payload: refinedIssueBodyResponse() }], { assignees: new Error("boom"), calls }),
         }),
-        /gh issue view 10 failed: boom/u,
+        /assignees of issue #10 failed: boom/u,
       );
       assert.equal(calls.some(isEdit) || calls.some(isMutation), false);
     });

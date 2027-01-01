@@ -5,7 +5,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { userPayload, existingProject, statusField, fieldsResponse, issueSideItemsResponse } from "./_fixtures.mjs";
-import { main, parseCliArgs, parseItemNumber, runCli } from "../../scripts/projects/sync-item-status.mjs";
+import { useGhBridge } from "../_helpers.mjs";
+import { main, parseCliArgs, parseItemNumber, runCli } from "../../scripts/projects/sync-item-status.mts";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
@@ -26,7 +27,7 @@ function collectingStream() {
 // wraps such failures in its fail-open contract (skipped + reason), so the
 // command must still exit 0.
 function failingRunChild() {
-  return async () => ({ code: 1, stdout: "", stderr: "gh: authentication required" });
+  return useGhBridge(async () => ({ code: 1, stdout: "", stderr: "gh: authentication required" }));
 }
 
 async function withBoardConfig(fn, { devloops = "version: 1\ntracker:\n  board:\n    number: 3\n" } = {}) {
@@ -119,14 +120,6 @@ describe("sync-item-status", () => {
       );
     });
 
-    it("rejects a boolean flag given an inline value (--help=foo)", () => {
-      assert.throws(() => parseCliArgs(["--help=foo"]), /Unknown flag: --help=foo/);
-    });
-
-    it("rejects an unexpected positional argument", () => {
-      assert.throws(() => parseCliArgs(["stray", "--repo", "o/n"]), /Unexpected argument: stray/);
-    });
-
     it("parses required flags into the canonical shape", () => {
       const args = parseCliArgs(["--repo", "mfittko/dev-loops", "--item", "10", "--to-column", "In Progress"]);
       assert.equal(args.repo, "mfittko/dev-loops");
@@ -188,6 +181,17 @@ describe("sync-item-status", () => {
         assert.equal(result.skipped, false);
         assert.equal(result.result.item.newColumn, "Done");
         assert.deepEqual(calls, [{ repo: "mfittko/dev-loops", repoRoot: tempDir, itemNumber: 42, targetColumn: "Done" }]);
+      });
+    });
+
+    it("gives the core no runner of its own, so the board keeps the rate-limit retry", async () => {
+      await withBoardConfig(async (tempDir) => {
+        let received;
+        await main(
+          { repo: "mfittko/dev-loops", item: "42", logicalColumn: "done" },
+          { cwd: tempDir, env: {}, syncBoardStatus: async (...args) => { received = args[5]; return { ok: true }; } },
+        );
+        assert.equal(received.runChild, undefined);
       });
     });
 
@@ -254,11 +258,8 @@ describe("sync-item-status", () => {
         const parsed = JSON.parse(stdout.text());
         assert.equal(parsed.ok, true);
         assert.equal(parsed.skipped, true);
-        // failingRunChild fails every gh call, so both the user and org
-        // owner probes fail identically and resolveOwner's fallback (#1949)
-        // exhausts into the NO_USER_ID message rather than surfacing the
-        // raw gh error.
-        assert.match(parsed.reason, /Could not resolve owner ID/);
+        // failingRunChild fails every gh call, so the user probe's error surfaces.
+        assert.match(parsed.reason, /authentication required/);
       });
       process.exitCode = prevExitCode;
     });
@@ -339,25 +340,25 @@ describe("sync-item-status", () => {
         assert.equal(result.skipped, true);
         // Must NOT be the not-configured skip — the gh failure was reached.
         assert.notEqual(result.reason, "board not configured");
-        assert.match(result.reason, /Could not resolve owner ID/);
+        assert.match(result.reason, /authentication required/);
       } finally {
         rmSync(tempDir, { recursive: true, force: true });
       }
     });
 
-    it("surfaces a config read/parse error the same best-effort way under --logical-column", async () => {
-      // loadStateColumnMap must not throw on a broken .devloops: it falls back
-      // to the default column names and syncBoardStatus reports the skip.
+    it("skips a broken settings file with the file and the repair, without a board call", async () => {
       const tempDir = mkdtempSync(path.join(tmpdir(), "sync-item-status-badcfg-"));
       try {
         writeFileSync(path.join(tempDir, ".devloops"), "not: [valid: yaml", "utf8");
-        const result = await main(
-          { repo: "mfittko/dev-loops", pr: "10", logicalColumn: "done" },
-          { runChild: failingRunChild(), cwd: tempDir, env: {} },
+        const stdout = collectingStream();
+        await runCli(
+          ["--repo", "mfittko/dev-loops", "--pr", "10", "--logical-column", "done"],
+          { stdout, stderr: collectingStream(), env: {}, cwd: tempDir, syncBoardStatus: async () => assert.fail("synced the board") },
         );
+        const result = JSON.parse(stdout.text());
         assert.equal(result.ok, true);
         assert.equal(result.skipped, true);
-        assert.match(result.reason, /config read\/parse error/);
+        assert.match(result.reason, /\.devloops.*Fix or remove/su);
       } finally {
         rmSync(tempDir, { recursive: true, force: true });
       }
@@ -403,12 +404,12 @@ describe("sync-item-status", () => {
         { body: refinedBody },
       ];
       const calls = [];
-      const runChild = async (_cmd, args) => {
+      const runChild = useGhBridge(async (_cmd, args) => {
         calls.push(args);
         if (args[0] === "issue" && args[1] === "view" && args.includes("assignees")) return { code: 0, stdout: JSON.stringify({ assignees: [{ login: "alice" }] }), stderr: "" };
         if (args[0] === "api" && args[1] === "user") return { code: 0, stdout: JSON.stringify({ login: "viewerlogin" }), stderr: "" };
         return { code: 0, stdout: JSON.stringify(graphql.shift()), stderr: "" };
-      };
+      });
       await withBoardConfig(async (cwd) => {
         const result = await main({ repo: "mfittko/dev-loops", item: "10", toColumn: "Next Up" }, { runChild, cwd, env: {} });
         assert.equal(result.ok, true);

@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
-import { ROUND_CAUSES, deriveRoundCause, resolveRoundCause } from "../../scripts/github/_round-cause.mjs";
-import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { resolveDraftRoundCap } from "../../scripts/github/write-gate-context.mjs";
+import { ROUND_CAUSES, deriveRoundCause, resolveRoundCause } from "../../scripts/github/_round-cause.mts";
+import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { resolveDraftRoundCap } from "../../scripts/github/_gate-round-cap.mts";
 import { initGitFixture, runGitFixture, withTempDir } from "../_helpers.mjs";
 
 const A = "a".repeat(40);
@@ -77,7 +77,7 @@ test("a conflicted base merge keeps its ledger-root base and discount after a bl
     git("switch", "topic");
     assert.throws(() => git("merge", "main"));
     const headSha = await commit("resolved");
-    const { writeGateFindingsLog } = await import("../../scripts/github/write-gate-findings-log.mjs");
+    const { writeGateFindingsLog } = await import("../../scripts/github/write-gate-findings-log.mts");
     const args = { ...ID, verdict: "clean", findings: "[]", tmpRoot: path.join(dir, "ledger"), contextTmpRoot: path.join(dir, "contexts") };
     await writeGateFindingsLog({ ...args, headSha: priorHead }, { repoRoot: dir });
     await writeBaseCtx(args.tmpRoot, headSha);
@@ -95,7 +95,7 @@ test("a conflicted base merge keeps its ledger-root base and discount after a bl
 
 test("T7 a throwing base probe is called once, never throws and is not base_refresh", async () => {
   await withTempDir(async (dir) => {
-    const { writeGateFindingsLog } = await import("../../scripts/github/write-gate-findings-log.mjs");
+    const { writeGateFindingsLog } = await import("../../scripts/github/write-gate-findings-log.mts");
     const args = { ...ID, verdict: "clean", findings: "[]", tmpRoot: dir, contextTmpRoot: dir };
     await writeGateFindingsLog({ ...args, headSha: A }, { repoRoot: dir });
     await writeBaseCtx(dir, B);
@@ -109,7 +109,7 @@ test("T7 a throwing base probe is called once, never throws and is not base_refr
 
 test("T8 the base probe is not called for a first or same-head round and is called once for a head move", async () => {
   await withTempDir(async (dir) => {
-    const { writeGateFindingsLog } = await import("../../scripts/github/write-gate-findings-log.mjs");
+    const { writeGateFindingsLog } = await import("../../scripts/github/write-gate-findings-log.mts");
     const args = { ...ID, verdict: "clean", findings: "[]", tmpRoot: dir, contextTmpRoot: dir };
     await writeBaseCtx(dir, A);
     await writeBaseCtx(dir, B);
@@ -127,7 +127,7 @@ test("T8 the base probe is not called for a first or same-head round and is call
 
 test("T9 a prior ledger with a seal mismatch is excluded with a warning and never throws", async () => {
   await withTempDir(async (dir) => {
-    const { writeGateFindingsLog } = await import("../../scripts/github/write-gate-findings-log.mjs");
+    const { writeGateFindingsLog } = await import("../../scripts/github/write-gate-findings-log.mts");
     const args = { ...ID, verdict: "clean", findings: "[]", tmpRoot: dir, contextTmpRoot: dir };
     const written = await writeGateFindingsLog({ ...args, headSha: A }, { repoRoot: dir });
     const file = path.resolve(dir, written.path);

@@ -9,7 +9,7 @@ import {
   assertSupportedNodeVersion,
   parseCliArgs,
   resolveRepoWikiPaths,
-} from "../../scripts/repo-wiki.mjs";
+} from "../../scripts/repo-wiki.mts";
 
 test("parseCliArgs recognizes prepare as a helper-only command", () => {
   assert.deepEqual(parseCliArgs(["prepare"]), {

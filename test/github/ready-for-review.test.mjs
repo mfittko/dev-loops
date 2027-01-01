@@ -22,12 +22,14 @@ function passingCommentDiscipline() {
   return { ok: true, outcome: "pass", findings: [], reasons: [] };
 }
 
-import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY, describeUnresolvedGateThreadReasons, fetchCiStatus, normalizeCheckBucket, parseReadyForReviewCliArgs, readyForReview } from "../../scripts/github/ready-for-review.mjs";
-import { formatCliError } from "../../scripts/_core-helpers.mjs";
-import { verifyPolicyChangeApproval as realVerifyPolicyChangeApproval } from "../../scripts/github/_policy-change-approval.mjs";
-import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { describeUnresolvedGateThreadReasons, fetchCiStatus, normalizeCheckBucket } from "../../scripts/github/_ready-checks.mts";
+import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY } from "../../scripts/github/_ready-recoveries.mts";
+import { parseReadyForReviewCliArgs, readyForReview } from "../../scripts/github/ready-for-review.mts";
+import { formatCliError } from "../../scripts/_core-helpers.mts";
+import { verifyPolicyChangeApproval as realVerifyPolicyChangeApproval } from "../../scripts/github/_policy-change-approval.mts";
+import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 
-const scriptPath = path.resolve("scripts/github/ready-for-review.mjs");
+const scriptPath = path.resolve("scripts/github/ready-for-review.mts");
 const GH_RUNNER = Symbol("ready-for-review-gh-runner");
 const ghCallsByRoot = new Map();
 
@@ -125,19 +127,10 @@ test("parseReadyForReviewCliArgs rejects invalid input", () => {
     [["--repo", "invalid", "--pr", "1"], /must match.*owner.*name/i],
     [["--repo", "owner/repo", "--pr", "abc"], /positive integer/],
     [["--repo", "owner/repo", "--pr", "0"], /positive integer/],
-    [["--repo", "owner/repo", "--pr", "1", "--unknown"], /Unknown argument/],
   ]) assert.throws(() => parseReadyForReviewCliArgs(args), error);
-  for (const flag of ["--help", "-h"]) assert.equal(parseReadyForReviewCliArgs([flag]).help, true);
 });
 
 // --- integration tests ---
-
-test("--help prints usage to stdout", async () => {
-  const result = await runNode(["--help"]);
-  assert.equal(result.code, 0);
-  assert.match(result.stdout, /ready-for-review\.mjs/);
-  assert.match(result.stdout, /gate-evidence/);
-});
 
 test("fails when PR is not in draft state", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-not-draft-"));
@@ -536,7 +529,7 @@ test("marking ready with a board configured makes no board call and returns no b
 // #1585: ready-for-review backstop — 0 unresolved gate-authored threads
 // ---------------------------------------------------------------------------
 
-import { buildFindingMarker } from "../../scripts/github/_gate-finding-surface.mjs";
+import { buildFindingMarker } from "../../scripts/github/_gate-finding-text.mts";
 
 function reviewThreadsResponse(nodes) {
   return `${JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } } } } })}\n`;
@@ -620,13 +613,18 @@ function nitThreadNode({ commentId = 9003, fp = "7".repeat(16) } = {}) {
 test("#2381: the refusal text for an open nit thread names the close-gate-findings unconditional-resolve remedy, distinct from the defect and question remedies", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-2381-nit-reason-"));
   try {
+    // A merged comment whose second marker line crosses the 200 characters of a listing excerpt.
+    const thread = nitThreadNode();
+    const comment = thread.comments.nodes[0];
+    const second = buildFindingMarker({ fp: "8".repeat(16), severity: "nit", angle: "style", round: 1 });
+    comment.body = `${comment.body.padEnd(150, ".")}\n${second}`;
     const { env } = await writeGhStub(tempDir, [
       { stdout: JSON.stringify({ data: { repository: { pullRequest: { id: "PR_abc123", isDraft: true, headRefOid: "abc123def456", state: "OPEN", mergeStateStatus: "CLEAN" } } } }) },
       { stdout: JSON.stringify([{ name: "test", state: "success", bucket: "pass" }]) },
       { stdout: JSON.stringify([{ body: "Gate review: draft_gate\nReviewed head SHA: abc123def456\nVerdict: clean\nFindings summary: no issues found\nNext action: mark ready for review", id: 101, html_url: "x", created_at: "2026-06-05T00:00:00Z", updated_at: "2026-06-05T00:00:00Z" }]) },
       { stdout: "[]" },
       { assertArgs: ["api", "user"], stdout: `${JSON.stringify({ login: "pi-local-run" })}\n` },
-      { assertArgs: ["api", "graphql"], assertArgContains: ["reviewThreads"], stdout: reviewThreadsResponse([nitThreadNode()]) },
+      { assertArgs: ["api", "graphql"], assertArgContains: ["reviewThreads"], stdout: reviewThreadsResponse([thread]) },
     ]);
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
@@ -636,6 +634,7 @@ test("#2381: the refusal text for an open nit thread names the close-gate-findin
     assert.match(result.stderr, /a fixed act nit closes through the fixed-act close at the next clean gate verdict post after a new PR commit/);
     assert.doesNotMatch(result.stderr, /open defect thread\(s\)/i);
     assert.doesNotMatch(result.stderr, /question thread\(s\)/i);
+    assert.doesNotMatch(result.stderr, /unreadable/i);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -676,7 +675,8 @@ test("#2381: the refusal text for a question thread names the answer-reply/rejec
 });
 
 test("describeUnresolvedGateThreadReasons: names all three remedies when all buckets are non-zero, and falls back on an all-zero breakdown", () => {
-  const all = describeUnresolvedGateThreadReasons({ question: 1, nit: 4, other: 2 }, 7);
+  const all = describeUnresolvedGateThreadReasons({ question: 1, nit: 4, other: 2, unreadable: [501, 502] }, 9);
+  assert.match(all, /2 thread\(s\) with a finding marker that cannot be read \(review comment 501, 502\): correct that marker line in the comment on GitHub, then the close that the same-head clean gate verdict post/);
   assert.match(all, /1 question thread\(s\)/);
   assert.match(all, /4 open nit thread\(s\): the close that the same-head clean gate verdict post runs through the dev-loop gate route closes it once the judge has rejected or deferred it/);
   assert.doesNotMatch(all, /close-gate-findings/i);
@@ -889,7 +889,7 @@ test("a check in state expected counts as pending and blocks (issue 3471)", asyn
   assert.equal(ci.status, "blocked");
 });
 
-test("a gate refusal prints no usage hint; a parse error still does (issue 3471)", async () => {
+test("a gate refusal prints no usage hint (issue 3471)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-hint-"));
   try {
     const gh = path.join(tempDir, "gh");
@@ -901,8 +901,6 @@ test("a gate refusal prints no usage hint; a parse error still does (issue 3471)
     assert.equal(refused.ok, false);
     assert.match(refused.error, /not in draft state/);
     assert.equal(refused.hint, undefined);
-    const parseFailure = await runNodeHelper(scriptPath, ["--bogus"], { env, cwd: tempDir });
-    assert.ok(JSON.parse(parseFailure.stderr.trim()).hint);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

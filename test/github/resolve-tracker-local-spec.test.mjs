@@ -9,9 +9,9 @@ import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson a
 import {
   parseGitHubIssueUrl,
   parseResolveTrackerLocalSpecCliArgs,
-} from "../../scripts/github/resolve-tracker-local-spec.mjs";
+} from "../../scripts/github/resolve-tracker-local-spec.mts";
 
-const scriptPath = path.resolve("scripts/github/resolve-tracker-local-spec.mjs");
+const scriptPath = path.resolve("scripts/github/resolve-tracker-local-spec.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 
@@ -131,18 +131,12 @@ test("resolve-tracker-local-spec accepts GitHub issue URLs as input", async () =
   }
 });
 
-test("resolve-tracker-local-spec reports usage errors with a short hint (not the full usage text)", async () => {
-  const result = await runNode(["--issue-url", "not-a-url"]);
-
-  assert.equal(result.code, 1);
-  assert.equal(result.stdout, "");
-  const payload = JSON.parse(result.stderr);
-  assert.equal(payload.ok, false);
-  assert.match(payload.error, /--issue-url must be a valid GitHub issue URL/);
-  assert.equal(payload.hint, "run with --help for usage");
-  assert.equal("usage" in payload, false);
+test("parseResolveTrackerLocalSpecCliArgs rejects an invalid --issue-url", () => {
+  assert.throws(
+    () => parseResolveTrackerLocalSpecCliArgs(["--issue-url", "not-a-url"]),
+    /--issue-url must be a valid GitHub issue URL/,
+  );
 });
-
 
 test("resolve-tracker-local-spec normalizes repo slug in gh call and output", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-resolve-tracker-local-spec-normalize-"));
@@ -194,31 +188,6 @@ test("resolve-tracker-local-spec fails closed with a clear, actionable error whe
     // does not require the reader to know resolveTrackerAdapter internals.
     assert.match(payload.error, /Unknown tracker\.provider "bogus"/);
     assert.match(payload.error, /Registered: github/);
-    assert.equal("usage" in payload, false);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("resolve-tracker-local-spec reports gh failures without usage for runtime errors", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-resolve-tracker-local-spec-ghfail-"));
-
-  try {
-    const env = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["issue", "view", "85", "--repo", "owner/repo"],
-        stderr: "issue not found\n",
-        exitCode: 1,
-      },
-    ]);
-
-    const result = await runNode(["--repo", "owner/repo", "--issue", "85"], { env });
-
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    const payload = JSON.parse(result.stderr);
-    assert.equal(payload.ok, false);
-    assert.match(payload.error, /gh issue view failed: issue not found/);
     assert.equal("usage" in payload, false);
   } finally {
     await rm(tempDir, { recursive: true, force: true });

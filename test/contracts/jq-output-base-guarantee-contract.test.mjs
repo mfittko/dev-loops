@@ -9,7 +9,7 @@
 //      command (a direct-run guard + a JSON.stringify usage) and assert each
 //      discovered file routes its output through the shared jq-output module —
 //      directly, or transitively through scripts/refine/_refine-helpers.mjs's
-//      shared writeCheckerOutput/parseCheckerCliArgs (used by the six refine
+//      shared CHECKER_SHELL/parseCheckerCliArgs (used by the six refine
 //      checker scripts). A file that is neither wired nor in the reasoned
 //      EXCLUDED allowlist below fails the test — the omission is loud, not
 //      silent. This is what would have caught the original gap
@@ -27,13 +27,15 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import ts from "typescript";
 import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "bun:test";
 
-import { runNode, withTempDir } from "../_helpers.mjs";
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
+import { commandName, isSourceModule, runNode, withFiles, withTempDir } from "../_helpers.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const scriptsRoot = path.join(repoRoot, "scripts");
@@ -57,23 +59,18 @@ const DIRECT_RUN_GUARD_RE =
 // the real risk (a regression sailing through silently), so this stays loose.
 const JSON_STRINGIFY_RE = /JSON\.stringify/;
 
-// A file is ALSO JSON-emitting if it delegates its whole CLI to the shared
-// read-command execution shell (issue #2037): view-issue/view-pr/list-issues
-// moved their parse -> help -> operate -> emit boilerplate (including the
-// `JSON.stringify` runtime-error envelope) into `runReadCommandCli` in
-// scripts/lib/jq-output.mjs, so the migrated files no longer literally contain
-// `JSON.stringify` themselves. Without this signal the extraction would make
-// them silently disappear from discovery — the exact vacuous-pass this guard
-// exists to prevent. The shell still emits their JSON, so they remain
-// JSON-emitting direct-CLI commands and must stay discovered.
-const RUN_READ_COMMAND_SHELL_RE = /runReadCommandCli/;
+// A file is ALSO JSON-emitting if it delegates its whole CLI to the command
+// shell `runCommandCli` in scripts/lib/jq-output.mjs: the shell prints the
+// result and the error line, so such a file holds no literal `JSON.stringify`.
+// Without this signal it would silently disappear from discovery.
+const RUN_COMMAND_SHELL_RE = /runCommandCli/;
 
 // Accepted "routes through the shared emit path" evidence: a direct import of
 // jq-output.mjs (emitResult), or the refine checkers' shared
 // _refine-helpers.mjs wrapper (which itself imports jq-output.mjs — verified
 // below as its own assertion so that indirection can't silently rot).
-const JQ_OUTPUT_REFERENCE_RE = /jq-output\.mjs/;
-const REFINE_HELPERS_REFERENCE_RE = /_refine-helpers\.mjs/;
+const JQ_OUTPUT_REFERENCE_RE = /jq-output\.m[jt]s/;
+const REFINE_HELPERS_REFERENCE_RE = /_refine-helpers\.m[jt]s/;
 
 // Reasoned exclusions: JSON-emitting direct-CLI scripts that are
 // intentionally NOT wired to the shared --jq/--silent contract. Every entry
@@ -110,7 +107,7 @@ const EXCLUDED = new Map([
   ],
   [
     "loop/run-queue.mjs",
-    "Dormant no-op queue adapter: its runQueue() driver is not on any live pickup path (the active path is `scripts/projects/resolve-active-board-item.mjs`, wired into `loop-continue`), and its pretty-printed JSON is a human-readable dump, not a --jq-consumed tool result. Wire to emitResult if it is ever reactivated.",
+    "No-op command: it prints one constant pretty-printed result, not a --jq-consumed tool result. The live pickup path is `scripts/projects/resolve-active-board-item.mjs`.",
   ],
   [
     "github/create-pr.mjs",
@@ -145,27 +142,32 @@ async function walk(dir) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       files.push(...(await walk(full)));
-    } else if (entry.name.endsWith(".mjs")) {
+    } else if (isSourceModule(entry.name)) {
       files.push(full);
     }
   }
   return files;
 }
 
-async function discoverJsonEmittingCliScripts() {
-  const files = await walk(scriptsRoot);
+async function discoverJsonEmittingCliScripts(root = scriptsRoot) {
+  const files = await walk(root);
   const candidates = [];
   for (const absPath of files) {
     const source = await readFile(absPath, "utf8");
     if (
       DIRECT_RUN_GUARD_RE.test(source) &&
-      (JSON_STRINGIFY_RE.test(source) || RUN_READ_COMMAND_SHELL_RE.test(source))
+      (JSON_STRINGIFY_RE.test(source) || RUN_COMMAND_SHELL_RE.test(source))
     ) {
-      candidates.push({ absPath, relPath: path.relative(scriptsRoot, absPath), source });
+      candidates.push({ absPath, relPath: commandName(path.relative(root, absPath)), source });
     }
   }
   return candidates.sort((a, b) => a.relPath.localeCompare(b.relPath));
 }
+
+test("discovery reports a JSON-emitting .mts script under its .mjs name", () =>
+  withFiles({ "loop/x.mts": "if (isDirectCliRun(import.meta.url)) console.log(JSON.stringify({}));\n" }, async (root) => {
+    assert.deepEqual((await discoverJsonEmittingCliScripts(root)).map(({ relPath }) => relPath), ["loop/x.mjs"]);
+  }));
 
 function routesThroughSharedEmitPath(source) {
   return JQ_OUTPUT_REFERENCE_RE.test(source) || REFINE_HELPERS_REFERENCE_RE.test(source);
@@ -183,15 +185,19 @@ test("discovery recognizes UNCONDITIONAL entrypoint idioms, not just guarded one
   assert.doesNotMatch("export function main(argv) { return 0; }\n", DIRECT_RUN_GUARD_RE);
 });
 
+test("an import of a .mts output module counts as the shared emit path", () => {
+  for (const source of ['import "../lib/jq-output.mts";', 'import "./_refine-helpers.mts";']) assert.ok(routesThroughSharedEmitPath(source), source);
+});
+
 test("_refine-helpers.mjs (the refine checkers' shared output wrapper) itself routes through jq-output.mjs", async () => {
   const helperSource = await readFile(
-    path.join(scriptsRoot, "refine/_refine-helpers.mjs"),
+    resolveScriptPath("refine/_refine-helpers.mjs", scriptsRoot),
     "utf8",
   );
   assert.match(
     helperSource,
     JQ_OUTPUT_REFERENCE_RE,
-    "_refine-helpers.mjs must import the shared jq-output module so every checker built on writeCheckerOutput inherits --jq/--silent",
+    "_refine-helpers.mjs must import the shared jq-output module so every checker built on CHECKER_SHELL inherits --jq/--silent",
   );
 });
 
@@ -218,7 +224,7 @@ test("every JSON-emitting direct-CLI script routes through the shared jq-output 
 });
 
 test("the shared read-command shell keeps the migrated commands discovered (#2037: extraction cannot pass vacuously)", async () => {
-  // view-issue/view-pr/list-issues delegate to runReadCommandCli and no longer
+  // view-issue/view-pr/list-issues delegate to runCommandCli and no longer
   // contain a literal JSON.stringify. This asserts the discovery signal above
   // still finds all three AND that each routes through the shared emit path —
   // so the consolidation cannot silently drop them from the base-guarantee set.
@@ -235,6 +241,83 @@ test("every EXCLUDED entry is still a real, currently-discovered file (no stale 
   const discovered = new Set(candidates.map((c) => c.relPath));
   const stale = [...EXCLUDED.keys()].filter((rel) => !discovered.has(rel));
   assert.deepEqual(stale, [], `stale EXCLUDED entries (no longer discovered as JSON-emitting direct-CLI scripts): ${stale.join(", ")}`);
+});
+
+// A command on the runner does no work before the output check, because its entry only calls
+// runCommandCli. unconverted-commands.json lists the commands that are not on the runner yet;
+// each conversion removes its files from it.
+const UNCONVERTED = JSON.parse(readFileSync(path.join(repoRoot, "test/fixtures/recorded/unconverted-commands.json"), "utf8"));
+const DECLARATIONS = [ts.isImportDeclaration, ts.isExportDeclaration, ts.isVariableStatement, ts.isFunctionDeclaration, ts.isInterfaceDeclaration, ts.isTypeAliasDeclaration];
+
+// A top-level initializer runs on import, before the runner, so it may call only Object.*, new Map,
+// new Set, the trim of a literal and the join of a named list (the usage texts). A function body
+// does not run on import.
+// Writes inside `parse` stay unchecked.
+function callsOnImport(node) {
+  if (ts.isFunctionLike(node)) return false;
+  if (ts.isTaggedTemplateExpression(node)) return true;
+  if (ts.isNewExpression(node) && !/^(?:Map|Set)$/u.test(node.expression.getText())) return true;
+  if (ts.isCallExpression(node)) {
+    const callee = node.expression;
+    const allowed = ts.isPropertyAccessExpression(callee) && (callee.expression.getText() === "Object"
+      || (callee.name.text === "trim" && (ts.isStringLiteralLike(callee.expression) || ts.isTemplateExpression(callee.expression)))
+      || (callee.name.text === "join" && ts.isIdentifier(callee.expression)));
+    if (!allowed) return true;
+  }
+  return ts.forEachChild(node, callsOnImport) ?? false;
+}
+
+function runnerProblems(source) {
+  const file = ts.createSourceFile("command.mts", source, ts.ScriptTarget.Latest, true);
+  const problems = [];
+  let entry;
+  for (const statement of file.statements) {
+    if (ts.isIfStatement(statement) && statement.expression.getText() === "isDirectCliRun(import.meta.url)"
+      && statement.thenStatement.getText() === "void runCli(process.argv.slice(2));" && !statement.elseStatement) continue;
+    if (ts.isFunctionDeclaration(statement) && statement.name?.text === "runCli") entry = statement;
+    if (!DECLARATIONS.some((is) => is(statement))) problems.push("a statement outside the entry runs without the runner runCommandCli");
+    if (ts.isVariableStatement(statement) && callsOnImport(statement)) problems.push("a top-level initializer calls code before the runner runCommandCli");
+  }
+  // A default value or a pattern of a parameter runs before the runner call.
+  if (entry?.parameters.some((parameter) => parameter.initializer || !ts.isIdentifier(parameter.name))) {
+    problems.push("runCli must take plain parameters, so nothing runs before the runner runCommandCli");
+  }
+  const body = entry?.body?.statements;
+  if (body?.length !== 1 || !/^process\.exitCode = await runCommandCli\(\w+, argv, io\);$/u.test(body[0].getText())) {
+    problems.push("runCli must only call the runner: process.exitCode = await runCommandCli(SHELL, argv, io);");
+  }
+  if (/\bemitResult\(|process\.stdout|console\.(?:log|info)\(/u.test(source)) problems.push("the result must be written by the runner runCommandCli only");
+  return problems;
+}
+
+test("every command outside the unconverted list only calls the runner, and the list holds no stale entry", async () => {
+  const commands = [];
+  for (const absPath of await walk(scriptsRoot)) {
+    const source = await readFile(absPath, "utf8");
+    // A bare `main();` also starts a command.
+    if (DIRECT_RUN_GUARD_RE.test(source) || /^main\(\);$/mu.test(source)) commands.push({ relPath: commandName(path.relative(scriptsRoot, absPath)), source });
+  }
+  assert.deepEqual(UNCONVERTED.filter((rel) => !commands.some((command) => command.relPath === rel)), []);
+  const problems = commands.filter(({ relPath }) => !UNCONVERTED.includes(relPath))
+    .flatMap(({ relPath, source }) => runnerProblems(source).map((problem) => `${relPath}: ${problem}`));
+  assert.deepEqual(problems, [], problems.join("\n"));
+});
+
+test("a command that writes its result itself or changes a file before the runner call fails the check, which names the runner", () => {
+  const command = (entry, operation = "") => `${operation}\nasync function runCli(argv, io) {\n  ${entry}\n}\nif (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));\n`;
+  const call = "process.exitCode = await runCommandCli(SHELL, argv, io);";
+  assert.deepEqual(runnerProblems(command(call)), []);
+  for (const planted of [
+    command(call, "function operate(result) { process.stdout.write(JSON.stringify(result)); }"),
+    command(`writeFileSync("state", "1");\n  ${call}`),
+    command(call, 'writeFileSync("state", "1");'),
+    command(call, 'const state = writeFileSync("state", "1");'),
+    command(call).replace("runCli(argv, io)", 'runCli(argv, io = writeFileSync("state", "1"))'),
+  ]) {
+    const problems = runnerProblems(planted);
+    assert.equal(problems.length, 1, planted);
+    assert.match(problems[0], /runner.*runCommandCli|runCommandCli/u);
+  }
 });
 
 // --fields is part of the base guarantee: a script that accepts it through
@@ -268,7 +351,7 @@ function emitResultCallTexts(source) {
 }
 
 test("every emitResult call in a --fields-accepting script passes fields (or the file is a reasoned exclusion)", async () => {
-  const files = (await walk(scriptsRoot)).filter((f) => path.relative(scriptsRoot, f) !== "lib/jq-output.mjs");
+  const files = (await walk(scriptsRoot)).filter((f) => commandName(path.relative(scriptsRoot, f)) !== "lib/jq-output.mjs");
   const missing = [];
   let checkedCalls = 0;
   for (const absPath of files) {
@@ -284,12 +367,13 @@ test("every emitResult call in a --fields-accepting script passes fields (or the
       missing.push(`${relPath}: ${call.replace(/\s+/g, " ").slice(0, 100)}`);
     }
   }
-  assert.ok(checkedCalls > 100, `expected over 100 discovered emitResult calls, got ${checkedCalls}`);
+  // A guard against a scan that finds too little. The tree has 23 calls: a command that leaves or moves to the runner lowers this bound with it.
+  assert.ok(checkedCalls > 22, `expected over 22 discovered emitResult calls, got ${checkedCalls}`);
   assert.deepEqual(missing, [], `emitResult call(s) drop options.fields; add fields: options.fields:\n  ${missing.join("\n  ")}`);
 });
 
-test("runReadCommandCli passes fields", async () => {
-  const shell = await readFile(path.join(scriptsRoot, "lib/jq-output.mjs"), "utf8");
+test("runCommandCli passes fields", async () => {
+  const shell = await readFile(path.join(scriptsRoot, "lib/jq-output.mts"), "utf8");
   const readShellCall = emitResultCallTexts(shell).find((call) => call.includes("jqRoot, strictPaths"));
   assert.match(readShellCall ?? "", /fields: options\.fields/);
 });
@@ -353,22 +437,19 @@ describe("sync-item-status.mjs (the originally observed gap): --jq/--silent/inva
   });
 });
 
-// --fields reaches the output for a read shell, a loop script and a projects script.
+// --fields reaches the output for a read shell and a projects script.
 test("github/view-issue.mjs: --fields number prints only the number", async () => {
-  const { runCli } = await import("../../scripts/github/view-issue.mjs");
-  const { makeJsonGhStub } = await import("../_helpers.mjs");
+  const { runCli } = await import("../../scripts/github/view-issue.mts");
+  const { exitCodeOf, makeJsonGhStub } = await import("../_helpers.mjs");
   const { run } = makeJsonGhStub({ number: 1354, title: "t", body: "b", state: "OPEN" });
   const out = [];
-  const code = await runCli(["--repo", "o/n", "--issue", "1354", "--fields", "number"], { run, stdout: { write: (s) => out.push(s) } });
+  const code = await exitCodeOf(runCli)(["--repo", "o/n", "--issue", "1354", "--fields", "number"], { run, stdout: { write: (s) => out.push(s) } });
   assert.equal(code, 0);
   assert.equal(out.join(""), "1354\n");
 });
 
-test("loop/checkpoint-contract.mjs and projects/sync-item-status.mjs: --fields prints only the requested field", async () => {
+test("projects/sync-item-status.mjs: --fields prints only the requested field", async () => {
   await withTempDir(async (fixtureDir) => {
-    const loop = await runNode(path.join(scriptsRoot, "loop/checkpoint-contract.mjs"), ["--state", "none", "--fields", "ok"], { cwd: fixtureDir });
-    assert.equal(loop.code, 0, loop.stderr);
-    assert.equal(loop.stdout, "true\n");
     const projects = await runNode(
       path.join(scriptsRoot, "projects/sync-item-status.mjs"),
       ["--repo", "owner/repo", "--item", "5", "--to-column", "Done", "--fields", "ok"],
@@ -382,59 +463,21 @@ test("loop/checkpoint-contract.mjs and projects/sync-item-status.mjs: --fields p
 // A mutation wrapper must reject a bad --jq or --fields before its first gh call,
 // so a late output error cannot make a caller retry a post that already happened.
 const MUTATION_WRAPPERS = [
-  ["github/create-issue.mjs", () => ["--repo", "o/n", "--title", "t", "--body", "b"]],
-  ["github/comment-issue.mjs", () => ["--repo", "o/n", "--issue", "1", "--body", "b"]],
-  ["github/reply-resolve-review-thread.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--comment-id", "1", "--thread-id", "T", "--body-file", path.join(dir, "body.md"), "--disposition", "rejected"]],
-  ["github/reply-resolve-review-threads.mjs", () => ["--repo", "o/n", "--pr", "1", "--message", "m", "--disposition", "rejected"]],
   ["github/post-gate-findings.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--findings", "[]"]],
   ["github/close-gate-findings.mjs", (dir) => ["--ledger", path.join(dir, "ledger.json")]],
-  ["github/tick-verified-checkboxes.mjs", () => ["--repo", "o/n", "--pr", "1", "--verified", "x"]],
-  ["github/edit-pr.mjs", () => ["--repo", "o/n", "--pr", "1", "--title", "t"]],
   ["github/merge-pr.mjs", () => ["--repo", "o/n", "--pr", "1", "--check"]],
-  ["github/ready-for-review.mjs", () => ["--repo", "o/n", "--pr", "1"]],
-  ["github/request-copilot-review.mjs", () => ["--repo", "o/n", "--pr", "1"]],
-  ["github/convert-to-draft.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/upsert-checkpoint-verdict.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "a".repeat(40), "--verdict", "clean", "--findings-summary", "s", "--next-action", "n", "--inline-reason", "r"]],
-  // Each of these mutation wrappers must also refuse a bad --jq or --fields
-  // before its first gh call, not only after the gh write completes.
-  ["github/edit-comment.mjs", () => ["--repo", "o/n", "--comment-id", "1", "--body", "b"]],
-  ["github/create-label.mjs", () => ["--repo", "o/n", "--name", "test-label"]],
-  ["github/rerun-failed-ci.mjs", () => ["--repo", "o/n", "--pr", "1", "--head-sha", "a".repeat(40)]],
-  ["github/restore-ready.mjs", () => ["--repo", "o/n", "--pr", "1"]],
-  ["github/withdraw-copilot-review-request.mjs", () => ["--repo", "o/n", "--pr", "1"]],
-  ["github/edit-issue.mjs", () => ["--repo", "o/n", "--issue", "1", "--title", "t"]],
-  ["github/manage-sub-issues.mjs", () => ["list", "--repo", "o/n", "--issue", "1"]],
-  // Needs the confirmed --assign action flag to reach the gh pr edit call
-  // (without --assign/--request-review the command stays in no-op offer mode).
-  ["github/offer-human-handoff.mjs", () => ["--repo", "o/n", "--pr", "1", "--assign", "octocat"]],
   ["github/reconcile-draft-gate.mjs", () => ["--repo", "o/n", "--pr", "1"]],
   ["github/reconcile-gate-evidence-status.mjs", () => ["--repo", "o/n", "--pr", "1"]],
-  ["github/stage-reviewer-draft.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--review-file", path.join(dir, "review.json")]],
   // verify-fixer-disposition.mjs's main() runs preflightFieldsSpec/preflightJqFilter before
   // the only await that reads --fixer-plan (verifyFixerDisposition), so no fixer-plan.json
   // fixture is needed here: a bad --jq/--fields never reaches that read.
   ["github/verify-fixer-disposition.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--head-sha", "a".repeat(40), "--fixer-plan", path.join(dir, "fixer-plan.json")]],
-  ["projects/add-queue-item.mjs", () => ["--repo", "o/n", "--item", "1"]],
-  ["projects/archive-done-items.mjs", () => ["--repo", "o/n"]],
-  ["projects/ensure-queue-board.mjs", () => ["--repo", "o/n"]],
-  ["projects/move-queue-item.mjs", () => ["--repo", "o/n", "--item", "1", "--to-column", "Done"]],
-  ["projects/reconcile-queue.mjs", () => ["--repo", "o/n"]],
-  ["projects/remove-queue-item.mjs", () => ["--repo", "o/n", "--item", "1"]],
-  ["projects/reorder-queue-item.mjs", () => ["by-priority", "--repo", "o/n"]],
-  ["projects/resolve-active-board-item.mjs", () => ["--repo", "o/n"]],
-  ["projects/sync-item-status.mjs", () => ["--repo", "o/n", "--item", "1", "--to-column", "Done"]],
-  ["loop/copilot-pr-handoff.mjs", () => ["--pr", "1", "--repo", "o/n"]],
-  // Needs --repo (the fixture cwd is not a git checkout, so repo detection
-  // fails before the signal reaches createRemediationIssue/gh) and a
-  // DebtSignalSchema-valid signal shaped into a remediation_item (score >=
-  // ITEM_THRESHOLD with a file path) so the pipeline reaches gh issue create.
-  ["loop/debt-remediate.mjs", (dir) => ["--input", path.join(dir, "debt-signals.json"), "--repo", "o/n"]],
   // judge-pass.mjs's main() runs preflightFieldsSpec/preflightJqFilter before judgePassCli is
   // ever called, and --judge-plan is enforced only inside judgePassCli (verifyJudgeDelivery), so
   // this row needs no --judge-plan flag or findings/verdict-file fixtures.
   ["loop/judge-pass.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "review", "--head-sha", "a".repeat(40), "--findings-file", "findings.json", "--judge-verdict", "verdict.json"]],
-  ["loop/resolve-dev-loop-startup.mjs", () => ["--issue", "1"]],
-  // ui-review-submit.mjs's main() runs preflightFieldsSpec/preflightJqFilter before the only
+  // runCommandCli runs preflightFieldsSpec/preflightJqFilter before ui-review-submit.mjs's only
   // readFileSync of --summary-file, so no summary.md fixture is needed here.
   ["loop/ui-review-submit.mjs", (dir) => ["--pr", "1", "--head", "a".repeat(40), "--review-id", "1", "--author", "octocat", "--repo", "o/n", "--summary-file", path.join(dir, "summary.md")]],
 ];
@@ -445,24 +488,11 @@ for (const [relPath, buildArgs] of MUTATION_WRAPPERS) {
       await withTempDir(async (fixtureDir) => {
         const marker = path.join(fixtureDir, "gh-called");
         await writeFile(path.join(fixtureDir, "gh"), '#!/bin/sh\n: > "$DEVLOOPS_GH_CALL_MARKER"\nexit 97\n', { mode: 0o755 });
-        await writeFile(path.join(fixtureDir, "body.md"), "body\n");
         await writeFile(path.join(fixtureDir, "ledger.json"), "{}\n");
         // A board command resolves --project from .devloops tracker.board.number when
         // --project is absent, so it reaches gh instead of refusing INVALID_PROJECT first.
         await writeFile(path.join(fixtureDir, ".devloops"), "version: 1\ntracker:\n  board:\n    number: 3\n");
         await writeFile(path.join(fixtureDir, "review.json"), JSON.stringify({ event: "COMMENT", body: "b", headSha: "a".repeat(40) }));
-        // DebtSignalSchema-valid, single critical signal with a file path:
-        // score (20*0.35 + 100*0.40 + 75*0.25 = 65.75 -> 66) >= ITEM_THRESHOLD
-        // and signalCount (1) <= EPIC_SIGNAL_COUNT_THRESHOLD, so it shapes to a
-        // remediation_item and debt-remediate.mjs reaches gh issue create.
-        await writeFile(path.join(fixtureDir, "debt-signals.json"), JSON.stringify([{
-          id: "550e8400-e29b-41d4-a716-446655440000",
-          sourceType: "repo_audit",
-          signalKind: "complexity",
-          location: { filePath: "a.js" },
-          severityHint: "critical",
-          timestamp: "2024-06-03T12:00:00Z",
-        }]));
         // The stub attestation lets a gh call reach the marker; every row must exit 2
         // before the stub is reached. For verify-fixer-disposition.mjs, judge-pass.mjs and
         // ui-review-submit.mjs, main's entry function fails at its --fixer-plan file read,
@@ -489,12 +519,6 @@ for (const [relPath, buildArgs] of MUTATION_WRAPPERS) {
 // coverage (actual --jq/--silent invocation) lives in the dedicated tests
 // below for a representative subset of these.
 const HELP_DOCUMENTS_JQ_FLAGS_SCRIPTS = [
-  "loop/checkpoint-contract.mjs",
-  "loop/detect-tracker-first-loop-state.mjs",
-  "loop/detect-tracker-pr-state.mjs",
-  "loop/cleanup-worktree.mjs",
-  "loop/inspect-run-viewer-ci-changes.mjs",
-  "refine/validate-plan-file.mjs",
   "github/close-gate-findings.mjs",
 ];
 
@@ -507,30 +531,6 @@ for (const scriptRelPath of HELP_DOCUMENTS_JQ_FLAGS_SCRIPTS) {
     assert.match(stdout, /--silent, -s/);
   });
 }
-
-test("loop/checkpoint-contract.mjs: --jq filters the result and --silent maps to exit code, in a scratch cwd", async () => {
-  const { mkdtemp, rm } = await import("node:fs/promises");
-  const os = await import("node:os");
-  const scriptPath = path.join(scriptsRoot, "loop/checkpoint-contract.mjs");
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "checkpoint-contract-jq-"));
-  try {
-    const { code, stdout, stderr } = await runNode(scriptPath, ["--state", "none", "--jq", ".ok"], { cwd: tempDir });
-    assert.equal(code, 0, stderr);
-    assert.equal(stdout.trim(), "true");
-
-    const silentResult = await runNode(scriptPath, ["--state", "none", "--silent"], { cwd: tempDir });
-    assert.equal(silentResult.code, 0);
-    assert.equal(silentResult.stdout, "");
-
-    const invalidResult = await runNode(scriptPath, ["--state", "none", "--jq", "bogus!!"], { cwd: tempDir });
-    assert.equal(invalidResult.code, 2);
-    assert.match(invalidResult.stderr, /--jq/);
-    // The --jq error names the rule ID so operators can trace it to the registry.
-    assert.match(invalidResult.stderr, /BASE-JQ-OUTPUT-GUARANTEE/);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
 
 test("refine/validate-plan-file.mjs (a shared _refine-helpers.mjs checker): --json + --jq/--silent compose per the documented contract", async () => {
   const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
@@ -583,7 +583,6 @@ async function initRepo(dir) {
 }
 
 const HEAD_SHA = "a".repeat(40);
-const steerArgs = ["submit", "--run-id", "r", "--kind", "stop_at_next_safe_gate", "--directive", "d", "--seq", "1"];
 
 const STATE_CHANGING_COMMANDS = [
   ["loop/resolve-pr-conflicts.mjs", "merge", async (dir) => {
@@ -614,17 +613,7 @@ const STATE_CHANGING_COMMANDS = [
     const repo = await initRepo(dir);
     return ["--repo-root", repo, "--issue", "1"];
   }],
-  ["loop/cleanup-worktree.mjs", "worktree remove", async (dir) => {
-    const repo = await initRepo(dir);
-    git(repo, "worktree", "add", "-b", "issue-1", path.join(repo, "tmp/worktrees/dev-loops/issue-1"));
-    return ["--repo-root", repo, "--issue", "1"];
-  }],
-  ["loop/steer-loop.mjs", "submit", async () => steerArgs],
-  ["loop/steer-loop.mjs", "promote", async (dir, scriptPath) => {
-    const queued = await runNode(scriptPath, [...steerArgs, "--loop-state", "unresolved_feedback_present"], { cwd: dir });
-    assert.equal(queued.code, 0, queued.stderr);
-    return ["promote", "--run-id", "r", "--loop-state", "waiting_for_ci"];
-  }],
+  ["loop/steer-loop.mjs", "submit", async () => ["submit", "--run-id", "r", "--kind", "stop_at_next_safe_gate", "--directive", "d", "--seq", "1"]],
 ];
 
 // Every file outside .git with its content, plus the refs and worktrees of the fixture repo.
@@ -650,7 +639,7 @@ async function runStateRow(relPath, setup, extra, verify) {
   await withTempDir(async (tempDir) => {
     const dir = await realpath(tempDir);
     const scriptPath = path.join(scriptsRoot, relPath);
-    const args = await setup(dir, scriptPath);
+    const args = await setup(dir);
     await writeFile(path.join(dir, "gh"), `#!/bin/sh\n: > "${path.join(dir, "gh-called")}"\nexit 97\n`, { mode: 0o755 });
     const env = { ...gitEnv, PATH: `${dir}${path.delimiter}${process.env.PATH ?? ""}`, DEV_LOOPS_GH_STUB: "1" };
     const before = await snapshot(dir);

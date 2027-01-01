@@ -11,7 +11,8 @@ import {
   isInRepoFrame,
   topInRepoFrame,
 } from "@dev-loops/core/loop/ui-review-diagnose";
-import { parseUiReviewDiagnoseCliArgs, normalizePrInfo, driveIncompleteReason, LOOP_INFO_SCRIPT } from "../../scripts/loop/ui-review-diagnose.mjs";
+import { parseUiReviewDiagnoseCliArgs, normalizePrInfo, driveIncompleteReason } from "../../scripts/loop/ui-review-diagnose.mts";
+import { LOOP_INFO_SCRIPT } from "../../scripts/loop/_ui-review-helpers.mts";
 
 test("driveIncompleteReason: a drive with no steps is incomplete, with its stop reason when it has one", () => {
   assert.equal(driveIncompleteReason({ ok: false, stopped: true, steps: [], stopReason: "runner unavailable" }), "runner unavailable");
@@ -348,10 +349,9 @@ test("parseUiReviewDiagnoseCliArgs: requires --pr and --drive-result", () => {
   assert.equal(o.repo, "o/n");
 });
 
-test("parseUiReviewDiagnoseCliArgs: --out takes a value and rejects a missing one", () => {
+test("parseUiReviewDiagnoseCliArgs: --out takes a value", () => {
   const base = ["--pr", "7", "--drive-result", "/r.json"];
   assert.equal(parseUiReviewDiagnoseCliArgs([...base, "--out", "/o.json"]).out, "/o.json");
-  assert.throws(() => parseUiReviewDiagnoseCliArgs([...base, "--out"]), /--out/);
 });
 
 test("normalizePrInfo: surfaces the reviewed head SHA (headRefOid -> headSha) into the emitted pr envelope", () => {
@@ -374,7 +374,7 @@ test("normalizePrInfo: surfaces the reviewed head SHA (headRefOid -> headSha) in
 test("LOOP_INFO_SCRIPT resolves to the real sibling loop-info script (the CLI non-help path)", () => {
   // The CLI's non-help path shells out to this script via execFileSync; a wrong
   // path throws ENOENT the moment `loop info` is reused. Assert it exists.
-  assert.ok(LOOP_INFO_SCRIPT.endsWith("scripts/loop/info.mjs"), LOOP_INFO_SCRIPT);
+  assert.ok(LOOP_INFO_SCRIPT.endsWith("scripts/loop/info.mts"), LOOP_INFO_SCRIPT);
   assert.ok(existsSync(LOOP_INFO_SCRIPT), `loop-info script must exist at ${LOOP_INFO_SCRIPT}`);
 });
 

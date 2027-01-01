@@ -5,48 +5,32 @@ import path from "node:path";
 import { test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 
-import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { containsBareCopilotSummon } from "../../scripts/_core-helpers.mjs";
-import { trustCommentFixtures } from "../_helpers.mjs";
+import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
+import { containsBareCopilotSummon } from "../../scripts/_core-helpers.mts";
+import { trustCommentFixtures, useGhBridge } from "../_helpers.mjs";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import {
   buildCommentableLineSet,
-  buildFindingMarker,
-  buildNonLocatableFindingMarker,
-  buildReviewHeaderMarker,
-  collectSuppressedFingerprints,
-  collectVerdictHeadShas,
   createGateReview,
   discardPendingReview,
   submitPendingReview,
-  fetchDraftGateEvidence,
-  buildDeferredFindingsComment,
-  commentDeferredFindings,
-  resolveDeferralCommentTarget,
-  filterTrustedRoundInputs,
-  fingerprintFinding,
   isBelowInlineFloor,
-  isDeferralCommentFromPr,
-  isDeferredAtRound,
-  isFileableDeferral,
   isLocatableFinding,
-  listPrReviews,
-  normalizePrReviewsPayload,
-  parseFindingMarker,
-  readGateFindingsLedger,
-  renderVerdictDetailsBlock,
   isVisibleFinding,
-  renderInlineCommentBody,
-  resolveGateRound,
-  resolveTrustedEvidencePredicate,
-  unwrapReviewDetails,
   updateGateReview,
-} from "../../scripts/github/_gate-finding-surface.mjs";
-import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { prBodyReopensIssue, rejectClosingRefRemoval, releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
-import { resolveLinkedIssuesFromPr } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
+} from "../../scripts/github/_review-writes.mts";
+import { buildFindingMarker, fingerprintFinding, isDeferredAtRound } from "../../scripts/github/_gate-finding-text.mts";
+import { buildNonLocatableFindingMarker, buildReviewHeaderMarker, renderVerdictDetailsBlock, unwrapReviewDetails } from "../../scripts/github/_verdict-body.mts";
+import { listPrReviews, readGateFindingsLedger, resolveGateRound } from "../../scripts/github/_round-ledger.mts";
+import { collectVerdictHeadShas, fetchDraftGateEvidence, normalizePrReviewsPayload } from "../../scripts/github/_round-ledger.mts";
+import { commentDeferredFindings, resolveDeferralCommentTarget } from "../../scripts/github/_review-writes.mts";
+import { collectSuppressedFingerprints, filterTrustedRoundInputs, isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "../../scripts/github/_finding-markers.mts";
+import { renderInlineCommentBody } from "../../scripts/github/_finding-rendering.mts";
+import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { prBodyReopensIssue, rejectClosingRefRemoval, releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mts";
+import { resolveLinkedIssuesFromPr } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { extractClosingIssueNumbers } from "@dev-loops/core/github/closing-ref-guard";
-import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/pr-body-spec";
 import { selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import { applyJudgeDispositions } from "@dev-loops/core/loop/gate-fanin";
 import { rejectFindingConflicts } from "@dev-loops/core/loop/spec-authority";
@@ -112,8 +96,7 @@ test("buildFindingMarker / parseFindingMarker round-trip: a legacy-spelled sever
 });
 
 // #1846: the explicit operator-visibility signal round-trips through the
-// marker's `ov=1` field — absent/false renders no field at all (the
-// conservative default `isFileableDeferral` treats as NOT operator visible).
+// marker's `ov=1` field — absent/false renders no field at all.
 test("buildFindingMarker / parseFindingMarker round-trip: operatorVisible", () => {
   const visible = buildFindingMarker({ fp: "0123456789abcdef", severity: "low", angle: "naming", round: 1, operatorVisible: true });
   assert.match(visible, / ov=1( |-->)/);
@@ -208,18 +191,15 @@ test("buildReviewHeaderMarker renders the gate-scoped round marker at column 0",
 // Disposition window
 // ---------------------------------------------------------------------------
 
-test("isDeferredAtRound and isFileableDeferral read only the judge disposition", () => {
-  for (const check of [isDeferredAtRound, isFileableDeferral]) {
-    assert.equal(check("defer"), true);
-    for (const other of ["act", "reject", "unjudged", "", undefined]) assert.equal(check(other), false);
-  }
+test("isDeferredAtRound reads only the judge disposition", () => {
+  assert.equal(isDeferredAtRound("defer"), true);
+  for (const other of ["act", "reject", "unjudged", "", undefined]) assert.equal(isDeferredAtRound(other), false);
 });
 
 test("no stamping path reads severity or round without a judgeDisposition (AC21 contract)", () => {
   assert.equal(isDeferredAtRound.length, 1);
-  assert.equal(isFileableDeferral.length, 1);
-  const surface = readFileSync(new URL("../../scripts/github/_gate-finding-surface.mjs", import.meta.url), "utf8");
-  const stampLine = surface.split("\n").find((line) => line.includes("? \"deferred\" : undefined"));
+  const body = readFileSync(new URL("../../scripts/github/_verdict-body.mts", import.meta.url), "utf8");
+  const stampLine = body.split("\n").find((line) => line.includes("? \"deferred\" : undefined"));
   assert.match(stampLine, /isDeferredAtRound\(finding\.judgeDisposition\)/);
   assert.doesNotMatch(stampLine, /severity|round/);
 });
@@ -850,9 +830,10 @@ import {
   countUnresolvedGateAuthoredThreadsBySeverity,
   countUnresolvedGateAuthoredThreadsFromRawNodes,
   findJudgeDispositionForFingerprint,
-  parseRenderedJudgeDisposition,
-  renderFindingLine,
-} from "../../scripts/github/_gate-finding-surface.mjs";
+} from "../../scripts/github/_round-ledger.mts";
+import { renderFindingLine } from "../../scripts/github/_gate-finding-text.mts";
+import { buildDeferredFindingsComment, parseFindingMarker } from "../../scripts/github/_finding-markers.mts";
+import { parseRenderedJudgeDisposition } from "../../scripts/github/_finding-rendering.mts";
 
 const GATE_LOGIN = "gate-bot";
 
@@ -927,22 +908,25 @@ test("#2381: countUnresolvedGateAuthoredThreadsBySeverity splits question from e
   const question = thread({ body: `${buildFindingMarker({ fp: "e".repeat(16), severity: "question", angle: "scope", round: 1 })}\n**question** (\`scope\`): why?` });
   const high = thread({ body: `${buildFindingMarker({ fp: "f".repeat(16), severity: "must-fix", angle: "sec", round: 1 })}\n**must-fix** (\`sec\`): x` });
   const resolvedQuestion = thread({ body: `${buildFindingMarker({ fp: "1".repeat(16), severity: "question", angle: "scope", round: 1 })}\n**question** (\`scope\`): resolved already`, isResolved: true });
-  const threads = [question, high, resolvedQuestion];
+  const damaged = { ...thread({ body: "<!-- dev-loops:finding aaaaaaaaaaaaaaaa severity=low angle=dry -->" }), commentId: 501 };
+  const threads = [question, high, resolvedQuestion, damaged];
   const breakdown = countUnresolvedGateAuthoredThreadsBySeverity(threads, GATE_LOGIN);
-  assert.deepEqual(breakdown, { total: 2, question: 1, nit: 0, other: 1 });
+  assert.deepEqual(breakdown, { total: 3, question: 1, nit: 0, other: 1, unreadable: [501] });
   assert.equal(breakdown.total, countUnresolvedGateAuthoredThreads(threads, GATE_LOGIN));
 });
 
 // Copilot review (PR 2402): a nit must split out of "other" into its OWN
 // bucket — a nit is never a fixer target (NON_DEFECT_SEVERITIES,
-// gate-fanin.mjs), unlike high/medium/low, so lumping it into "other" told
+// gate-fanin.mts), unlike high/medium/low, so lumping it into "other" told
 // operators to use a remedy (a close-gate-findings rerun) that cannot clear it.
 test("#2381: countUnresolvedGateAuthoredThreadsBySeverity splits nit into its own bucket, separate from question and other defect severities", () => {
   const nit = thread({ body: `${buildFindingMarker({ fp: "9".repeat(16), severity: "nit", angle: "style", round: 1 })}\n**nit** (\`style\`): x` });
   const low = thread({ body: `${buildFindingMarker({ fp: "8".repeat(16), severity: "nice-to-have", angle: "naming", round: 1 })}\n**nice-to-have** (\`naming\`): y` });
-  const threads = [nit, low];
+  // A readable marker beside a damaged one: the thread counts once, as unreadable.
+  const mixed = { ...thread({ body: `${buildFindingMarker({ fp: "7".repeat(16), severity: "nit", angle: "style", round: 1 })}\n<!-- dev-loops:finding aaaaaaaaaaaaaaaa severity=low angle=dry -->` }), commentId: 502 };
+  const threads = [nit, low, mixed];
   const breakdown = countUnresolvedGateAuthoredThreadsBySeverity(threads, GATE_LOGIN);
-  assert.deepEqual(breakdown, { total: 2, question: 0, nit: 1, other: 1 });
+  assert.deepEqual(breakdown, { total: 3, question: 0, nit: 1, other: 1, unreadable: [502] });
   assert.equal(breakdown.total, countUnresolvedGateAuthoredThreads(threads, GATE_LOGIN));
 });
 
@@ -1339,6 +1323,7 @@ function fakeGh({ closing = [], listedComments = [], body = "", stickyClosing = 
     }
     throw new Error(`unexpected gh call: ${args.join(" ")}`);
   };
+  useGhBridge(run);
   return { run, calls, state };
 }
 const sameRepo = (number) => ({ number, repository: { name: "r", owner: { login: "o" } } });
@@ -1749,6 +1734,7 @@ test("fetchDraftGateEvidence: a stranger's clean draft_gate comment is not evide
     const runChild = async (_cmd, args) => (args.some((a) => String(a).includes("issues/7/comments"))
       ? { code: 0, stdout: JSON.stringify([[{ id: 1, body: draft, user: { login: "someone", type: "User" }, author_association: association, created_at: "2026-01-01T00:00:00Z" }]]), stderr: "" }
       : { code: 1, stdout: "", stderr: "unavailable" });
+    useGhBridge(runChild);
     return (await fetchDraftGateEvidence({ repo: "o/r", pr: 7, headSha: HEAD_SHA }, { env: {}, ghCommand: "gh", runChild })).currentHeadClean;
   };
   assert.equal(await run("MEMBER"), true);
@@ -1765,6 +1751,7 @@ test("fetchDraftGateEvidence: a stranger's clean draft_gate PR review is not evi
       if (joined.includes("pulls/7/reviews")) return { code: 0, stdout: JSON.stringify([[review]]), stderr: "" };
       return { code: 1, stdout: "", stderr: "unavailable" };
     };
+    useGhBridge(runChild);
     return (await fetchDraftGateEvidence({ repo: "o/r", pr: 7, headSha: HEAD_SHA }, { env: {}, ghCommand: "gh", runChild })).currentHeadClean;
   };
   assert.equal(await run("MEMBER"), true);

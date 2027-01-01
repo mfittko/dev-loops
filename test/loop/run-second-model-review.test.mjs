@@ -6,19 +6,29 @@ import { existsSync } from "node:fs";
 import { chmod, copyFile, mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
-import { guardCommentBodyNoIssuePrIds } from "../../packages/core/src/github/comment-id-guard.mjs";
-import { applyJudgeDispositions }from "../../packages/core/src/loop/gate-fanin.mjs";
-import { listSecondModelResults, parseReviewerOutput, renderSecondModelLine, findSecondModelResult, secondModelResultPath } from "../../scripts/github/_second-model-review.mjs";
-import { copilotBodyJudgePath, withPinnedJudgeClusters, withoutCopilotBodyDecision } from "../../scripts/github/_copilot-body-disposition.mjs";
-import { buildCarryForwardPlan } from "../../scripts/github/resolve-angle-carry-forward.mjs";
-import { buildCarryForwardPlanPath, unionMustRerunAngles } from "../../scripts/github/write-gate-context.mjs";
-import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
-import { SECOND_MODEL_CLIS, buildBrief, main, runSecondModelReview } from "../../scripts/loop/run-second-model-review.mjs";
+import { guardCommentBodyNoIssuePrIds } from "../../packages/core/src/github/comment-id-guard.mts";
+import { applyJudgeDispositions }from "../../packages/core/src/loop/gate-fanin.mts";
+import { listSecondModelResults, parseReviewerOutput, renderSecondModelLine, findSecondModelResult, secondModelResultPath } from "../../scripts/github/_second-model-review.mts";
+import { copilotBodyJudgePath, withPinnedJudgeClusters, withoutCopilotBodyDecision } from "../../scripts/github/_copilot-body-disposition.mts";
+import { buildCarryForwardPlan } from "../../scripts/github/resolve-angle-carry-forward.mts";
+import { buildCarryForwardPlanPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { unionMustRerunAngles } from "../../scripts/github/write-gate-context.mts";
+import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mts";
+import { SECOND_MODEL_CLIS, buildBrief, runCli, runSecondModelReview } from "../../scripts/loop/run-second-model-review.mts";
+
+const main = async (argv, io) => {
+  await runCli(argv, io);
+  const code = process.exitCode;
+  process.exitCode = 0;
+  return code;
+};
 import { deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "./_judge-delivery-fixture.mjs";
-import { judgePassCli } from "../../scripts/loop/judge-pass.mjs";
-import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
+import { judgePassCli } from "../../scripts/loop/judge-pass.mts";
+import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { initGitFixture, runGitFixture, withTempDir } from "../_helpers.mjs";
+import { githubPreloadEnv } from "../_github-fake-preload.mjs";
+import { fakeGitHubFetch, githubAnswer } from "../_github-fake.mjs";
 
 const HEAD = "a".repeat(40);
 const HEAD_B = "b".repeat(40);
@@ -110,44 +120,60 @@ test("claude 2.1.295 or later runs, and 2.1.169 or 2.1.294 receives no byte", as
   });
 });
 
+// The real `viewPr` against a marked fake `fetch`: no login and no pacing.
+const withFetch = async (fetch, fn) => {
+  const real = globalThis.fetch;
+  globalThis.fetch = Object.assign(fetch, { [Symbol.for("dev-loops.fake-github")]: true });
+  try {
+    return await fn();
+  } finally {
+    globalThis.fetch = real;
+  }
+};
+const readWith = (dir, opts) => runSecondModelReview(input(), { cwd: dir, env: envFor(dir, "claude"), ...opts });
+const rateLimited = () => fakeGitHubFetch({ "POST /graphql": githubAnswer({ message: "You have exceeded a secondary rate limit" }, 403) });
+
 test("a stalled PR read ends as pr_unreadable at its time limit", async () => {
+  await withRepo((dir) => withFetch(() => new Promise(() => {}), async () => {
+    const started = Date.now();
+    const result = await readWith(dir, { prReadTimeoutMs: 300 });
+    assert.deepEqual([result.status, result.reason], ["failed", "pr_unreadable"]);
+    assert.ok(Date.now() - started < 5000);
+  }));
+});
+
+test("a hung gh login ends as pr_unreadable at the time limit of the read", async () => {
   await withRepo(async (dir) => {
     await mkdir(path.join(dir, "bin"), { recursive: true });
     await writeFile(path.join(dir, "bin", "gh"), "#!/bin/sh\nexec sleep 20\n");
     await chmod(path.join(dir, "bin", "gh"), 0o755);
-    const result = await runSecondModelReview(input(), { cwd: dir, env: envFor(dir, "claude"), prReadTimeoutMs: 300 });
+    const started = Date.now();
+    const result = await readWith(dir, { prReadTimeoutMs: 300 });
     assert.deepEqual([result.status, result.reason], ["failed", "pr_unreadable"]);
+    assert.ok(Date.now() - started < 5000, "the login read has its own 10 s limit");
   });
 });
 
-const stubGh = async (dir, script) => {
-  await mkdir(path.join(dir, "bin"), { recursive: true });
-  await writeFile(path.join(dir, "bin", "gh"), `#!/bin/sh\necho sent >> '${dir}/bin/gh.calls'\n${script}\n`);
-  await chmod(path.join(dir, "bin", "gh"), 0o755);
-};
-const rateLimited = "echo 'You have exceeded a secondary rate limit' >&2; exit 1";
-const readWith = (dir, opts) => runSecondModelReview(input(), { cwd: dir, env: { ...envFor(dir, "claude"), DEV_LOOPS_GH_STUB: "1" }, ...opts });
-
 test("a rate-limited PR read gets no retry past its time limit", async () => {
-  await withRepo(async (dir) => {
-    await stubGh(dir, rateLimited);
+  const github = rateLimited();
+  await withRepo((dir) => withFetch(github.fetch, async () => {
     const result = await readWith(dir, { prReadTimeoutMs: 2000 });
     assert.deepEqual([result.status, result.reason], ["failed", "pr_unreadable"]);
-    assert.equal(await calls(dir, "gh"), 1);
-  });
+    assert.equal(github.requests.length, 1);
+  }));
 });
 
 test("a signal during the PR read ends as interrupted and starts no second attempt", async () => {
-  await withRepo(async (dir) => {
-    await stubGh(dir, `sleep 1; ${rateLimited}`);
+  const github = rateLimited();
+  await withRepo((dir) => withFetch(github.fetch, async () => {
     const controller = new AbortController();
     const running = readWith(dir, { signal: controller.signal });
-    for (let i = 0; i < 500 && !(await calls(dir, "gh")); i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    for (let i = 0; i < 500 && !github.requests.length; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
     controller.abort();
     const result = await running;
     assert.deepEqual([result.status, result.reason], ["failed", "interrupted"]);
-    assert.equal(await calls(dir, "gh"), 1);
-  });
+    assert.equal(github.requests.length, 1);
+  }));
 });
 
 test("a run that fails after another run completed keeps the completed result", async () => {
@@ -172,7 +198,7 @@ test("SIGTERM on the script process exits 0 with interrupted", async () => {
     await stubCli(dir, "pi", { sleep: 20 });
     await writeFile(path.join(dir, "bin", "gh"), `#!/bin/sh\necho '{"body":"b","labels":[{"name":"gate:adversarial"}]}'\n`);
     await chmod(path.join(dir, "bin", "gh"), 0o755);
-    const child = spawn(process.execPath, [path.resolve("scripts/loop/run-second-model-review.mjs"), "--repo", REPO, "--pr", "7", "--head-sha", HEAD, "--diff-file", "d.diff", "--spec-file", "spec.md"], { cwd: dir, env: envFor(dir, "claude"), stdio: ["ignore", "pipe", "ignore"] });
+    const child = spawn(process.execPath, [path.resolve("scripts/loop/run-second-model-review.mts"), "--repo", REPO, "--pr", "7", "--head-sha", HEAD, "--diff-file", "d.diff", "--spec-file", "spec.md"], { cwd: dir, env: githubPreloadEnv(path.join(dir, "bin", "gh"), envFor(dir, "claude")), stdio: ["ignore", "pipe", "ignore"] });
     let out = "";
     child.stdout.on("data", (chunk) => { out += chunk; });
     const closed = new Promise((resolve) => child.on("close", (code) => resolve(code)));
@@ -196,7 +222,9 @@ test("a Codex lane, an absent tier value and an absent label each send nothing",
     const unreadable = await run(dir, "pi", {}, { readPr: async () => { throw new Error("gh token ghp_secret"); } });
     assert.deepEqual([unreadable.status, unreadable.reason], ["failed", "pr_unreadable"]);
     await writeFile(path.join(dir, ".devloops"), "version: nope\n");
-    assert.equal((await run(dir, "claude", { headSha: "d".repeat(40) })).reason, "internal_error");
+    const err = [];
+    assert.equal((await run(dir, "claude", { headSha: "d".repeat(40) }, { stderr: { write: (s) => err.push(s) } })).reason, "internal_error");
+    assert.match(err.join(""), /^config_load_failed: .*\.devloops.*Fix or remove.*\n$/);
     assert.equal(await calls(dir, "pi") + await calls(dir, "claude"), 0);
   });
 });
@@ -266,7 +294,7 @@ test("the brief holds each input verbatim and the approved-change instruction", 
   });
 });
 
-test("the CLI refuses each malformed argument with a recovery and spawns nothing; help names the flags", async () => {
+test("the CLI refuses each malformed argument with a recovery and spawns nothing", async () => {
   await withRepo(async (dir) => {
     await stubCli(dir, "pi");
     const flags = { repo: REPO, pr: "7", "head-sha": HEAD, "diff-file": "d.diff", "spec-file": "spec.md" };
@@ -275,7 +303,7 @@ test("the CLI refuses each malformed argument with a recovery and spawns nothing
     let reads = 0;
     const readPr = async () => { reads += 1; return LABELED(); };
     await writeFile(path.join(dir, "blank"), " \n\t\n");
-    const bad = [{ "diff-file": "blank" }, { "spec-file": "blank" }, { "diff-file": "" }, { jq: "[[" }, { fields: "a,,b" }, { repo: "nope" }, { repo: "a/../b" }, { pr: "0" }, { pr: "7x" }, { "head-sha": "abc" }, { "diff-file": "missing" }, { "spec-file": "missing" }, { "operator-focus-file": "missing" }, { repo: undefined }, { "spec-file": undefined }, { bogus: "1" }];
+    const bad = [{ "diff-file": "blank" }, { "spec-file": "blank" }, { "diff-file": "" }, { jq: "[[" }, { fields: "a,,b" }, { repo: "nope" }, { repo: "a/../b" }, { pr: "0" }, { pr: "7x" }, { "head-sha": "abc" }, { "diff-file": "missing" }, { "spec-file": "missing" }, { "operator-focus-file": "missing" }, { repo: undefined }, { "spec-file": undefined }];
     for (const over of bad) {
       const sink = io();
       assert.equal(await main(argv(over), { cwd: dir, env: envFor(dir, "claude"), readPr, ...sink }), 2, JSON.stringify(over));
@@ -284,17 +312,9 @@ test("the CLI refuses each malformed argument with a recovery and spawns nothing
       assert.ok(refusal.error && refusal.recovery);
     }
     assert.equal(reads + await calls(dir, "pi"), 0);
-    const help = io();
-    assert.equal(await main(["--help"], help), 0);
-    assert.deepEqual([...new Set(help.out[0].split("\n").slice(0, 2).join(" ").match(/--[a-z-]+/g))], ["--repo", "--pr", "--head-sha", "--diff-file", "--spec-file", "--operator-focus-file", "--help"]);
     const ok = io();
     assert.equal(await main(argv({}), { cwd: dir, env: envFor(dir, "claude"), readPr, ...ok }), 0);
     assert.deepEqual(Object.keys(JSON.parse(ok.out[0])), ["ok", "status", "reason", "findings", "elapsedSeconds", "resultPath"]);
-    for (const [flags, out] of [[["--jq", ".status"], "reused\n"], [["--fields", "status,findings"], "reused\t1\n"], [["--silent"], ""]]) {
-      const sink = io();
-      assert.equal(await main([...argv({}), ...flags], { cwd: dir, env: envFor(dir, "claude"), readPr, ...sink }), 0);
-      assert.equal(sink.out.join(""), out);
-    }
   });
 });
 

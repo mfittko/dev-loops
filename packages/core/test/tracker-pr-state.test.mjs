@@ -6,7 +6,7 @@ import {
   REVERSE_SYNC_ACTION,
   normalizeTrackerPrSnapshot,
   interpretTrackerPrState,
-} from "../src/loop/tracker-pr-state.mjs";
+} from "../src/loop/tracker-pr-state.mts";
 
 // ---------------------------------------------------------------------------
 // normalizeTrackerPrSnapshot

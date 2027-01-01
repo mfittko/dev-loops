@@ -6,18 +6,24 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 
 import { analyzeDiff, analyzeT0, classifyFile, compileClassifyRules, decodeGitDiffPathToken, diffHasSecuritySeam, isProsePath, matchesGlob } from "@dev-loops/core/analysis/diff-analyzer";
-import { resolveDynamicAngles } from "../../packages/core/src/analysis/change-classifier.mjs";
-import { resolveGateAnglesDynamic, touchesRiskPath } from "../../packages/core/src/config/config.mjs";
-import { filterDiffForInline } from "../../packages/core/src/loop/review-dispatch-plan.mjs";
-import { buildAdjacentBundle, classifyStripReason } from "../../scripts/github/build-adjacent-bundle.mjs";
-import { captureDiffFromBase, parseDiffFileBlocks, resolveDiffScope } from "../../scripts/github/write-gate-context.mjs";
-import { captureChangedFilesBetween, captureMainRelativeChangedFilesSince, parseChangedFiles } from "../../scripts/lib/git-delta.mjs";
-import { computeSizeBudget, countCommentChangedLinesByFile, parseNumstatZ } from "../../scripts/loop/check-size-budget.mjs";
-import { evaluateCommentDiscipline } from "../../scripts/loop/check-comment-discipline.mjs";
-import { evaluateSpawnTimeout } from "../../scripts/loop/check-spawn-timeout.mjs";
-import { detectMergeBaseChangedFiles, detectWorkingTreeChangedFiles } from "../../scripts/loop/detect-change-scope.mjs";
-import { parseNameStatus } from "../../scripts/loop/check-adr-tripwire.mjs";
-import { runGitFixture } from "../_helpers.mjs";
+import { resolveDynamicAngles } from "../../packages/core/src/analysis/change-classifier.mts";
+import { resolveGateAnglesDynamic } from "../../packages/core/src/loop/gate-angle-selection.mts";
+import { touchesRiskPath } from "../../packages/core/src/loop/gate-dispatch-policy.mts";
+import { filterDiffForInline } from "../../packages/core/src/loop/review-dispatch-plan.mts";
+import { buildAdjacentBundle, classifyStripReason } from "../../scripts/github/build-adjacent-bundle.mts";
+import { captureDiffFromBase } from "../../scripts/lib/git-delta.mts";
+import { resolveDiffScope } from "../../scripts/github/write-gate-context.mts";
+import { parseDiffFileBlocks } from "../../packages/core/src/analysis/diff-analyzer.mts";
+import { captureChangedFilesBetween, captureMainRelativeChangedFilesSince, parseChangedFiles } from "../../scripts/lib/git-delta.mts";
+import { computeSizeBudget, countCommentChangedLinesByFile, parseNumstatZ } from "../../packages/core/src/loop/size-budget.mts";
+import { isCommentLine } from "../../scripts/lib/comment-line.mts";
+import { evaluateCommentDiscipline } from "../../scripts/loop/check-comment-discipline.mts";
+import { evaluateSpawnTimeout } from "../../scripts/loop/check-spawn-timeout.mts";
+import { detectMergeBaseChangedFiles, detectWorkingTreeChangedFiles } from "../../scripts/loop/detect-change-scope.mts";
+import { parseNameStatus } from "../../scripts/loop/_adr-tripwire.mts";
+import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mts";
+import { runCli as runRefinementAudit } from "../../scripts/loop/run-refinement-audit.mts";
+import { exitCodeOf, runGitFixture } from "../_helpers.mjs";
 
 // [label, path at head, path at base (rename or deletion), why the filtered diff excludes it]
 const TABLE = [
@@ -99,6 +105,29 @@ describe("gate diff path text", () => {
     assert.deepEqual(detectWorkingTreeChangedFiles({ base: "base", cwd: repoRoot }).files.sort(), ends);
   });
 
+  it("the refinement audit and the freshness guard list each path", async () => {
+    let stdout = "";
+    const code = await exitCodeOf(runRefinementAudit)(["--root", repoRoot, "--paths", "scripts,docs"], { stdout: { write: (chunk) => { stdout += chunk; } } });
+    assert.equal(code, 0);
+    const tracked = TABLE.map(([, head]) => head).filter((head) => /^(?:scripts|docs)\//u.test(head ?? "")).sort();
+    assert.deepEqual(JSON.parse(stdout).auditedFiles.map((file) => file.path).sort(), tracked);
+
+    // A branch at the base content lacks the head commit, so every changed path is a foreign file.
+    const clone = await mkdtemp(path.join(os.tmpdir(), "gate-diff-stale-"));
+    try {
+      gitIn(clone, "clone", "-q", repoRoot, ".");
+      gitIn(clone, "checkout", "-q", "-b", "topic", "origin/base");
+      await put("topic.txt", "topic\n", clone);
+      gitIn(clone, "add", "-A");
+      gitIn(clone, "commit", "-q", "-m", "topic");
+      const freshness = await checkBaseFreshness({ base: "main", cwd: clone, trusted: true });
+      // The diff runs from the base branch back, so a rename shows its base name.
+      assert.deepEqual([...freshness.foreignFiles].sort(), TABLE.map(([, head, base]) => base ?? head).sort());
+    } finally {
+      await rm(clone, { recursive: true, force: true });
+    }
+  });
+
   it("keeps a trailing space on the last name-status row", () => {
     assert.deepEqual(analyzeT0("M\ta.mjs\nM\tb.mjs \n").files, ["a.mjs", "b.mjs "]);
     assert.deepEqual(parseChangedFiles("M\tb.mjs \r\n"), ["b.mjs "]);
@@ -115,7 +144,7 @@ describe("gate diff path text", () => {
     const numstat = parseNumstatZ(git("diff", "--numstat", "-z", "base...HEAD")).map((f) => f.path).sort();
     assert.deepEqual(numstat, paths);
     const written = TABLE.map(([, head]) => head).filter(Boolean).sort();
-    assert.deepEqual([...countCommentChangedLinesByFile(diff.diffOutput).keys()].sort(), written);
+    assert.deepEqual([...countCommentChangedLinesByFile(diff.diffOutput, isCommentLine).keys()].sort(), written);
     const comments = await evaluateCommentDiscipline({ base: "base", repoRoot });
     assert.deepEqual(comments.findings.map((f) => f.path).sort(), code);
     const spawns = await evaluateSpawnTimeout({ base: "base", repoRoot });
@@ -124,9 +153,11 @@ describe("gate diff path text", () => {
 
   it("each code path has the code category and selects the threat-model angle", () => {
     const blocks = parseDiffFileBlocks(diff.diffOutput);
+    const texts = diff.diffOutput.split(/^(?=diff --git )/m);
     for (const [label, head] of TABLE.filter((row) => row[1])) {
-      const block = blocks.find((b) => b.path === head);
-      const blockText = [block.header, ...block.hunks].join("\n");
+      const index = blocks.findIndex((b) => b.path === head);
+      const block = blocks[index];
+      const blockText = texts[index];
       const isCode = isCodeName(head);
       assert.equal(classifyFile(block.path), isCode ? "code" : head.endsWith(".md") ? "docs" : "unknown", label);
       assert.equal(diffHasSecuritySeam(blockText), isCode, label);
@@ -136,7 +167,7 @@ describe("gate diff path text", () => {
       const { recommendedAngles } = resolveDynamicAngles({ configuredAngles: ["threat-model"], changeCategories: categories });
       assert.deepEqual(recommendedAngles, ["threat-model"], label);
     }
-    assert.equal(computeSizeBudget({ nameStatusOutput: diff.nameStatusOutput, diffOutput: diff.diffOutput, numstatOutput: git("diff", "--numstat", "-z", "base...HEAD") }).outcome, "pass");
+    assert.equal(computeSizeBudget({ nameStatusOutput: diff.nameStatusOutput, diffOutput: diff.diffOutput, numstatOutput: git("diff", "--numstat", "-z", "base...HEAD"), excludedPaths: [], isCommentLine }).outcome, "pass");
   });
 
   it("angle resolution reads a quoted rename source as its path", async () => {

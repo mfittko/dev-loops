@@ -11,7 +11,23 @@ import {
   OUTER_TRANSITIONS,
   getAllowedOuterTransitions,
   interpretOuterLoopState,
-} from "../src/loop/conductor-routing.mjs";
+  evaluatePrLocalIdentity,
+} from "../src/loop/conductor-routing.mts";
+
+test("evaluatePrLocalIdentity: a fact that was not read", () => {
+  const facts = { localBranch: "feature", localHeadSha: "abc", prBranch: "feature", prHeadSha: "abc" };
+  // [fact that is null, branchMatches, headMatches, mismatchReason]
+  for (const [fact, branchMatches, headMatches, mismatchReason] of [
+    ["prBranch", null, true, null],
+    ["prHeadSha", true, null, null],
+    ["localBranch", false, true, "unsafe_local_branch_mismatch_requires_reconcile"],
+    ["localHeadSha", true, false, "unsafe_local_head_mismatch_requires_reconcile"],
+  ]) {
+    assert.deepEqual(evaluatePrLocalIdentity({ ...facts, [fact]: null }), {
+      ...facts, [fact]: null, branchMatches, headMatches, mismatchReason,
+    }, fact);
+  }
+});
 
 function makeBaseInput(overrides = {}) {
   return {

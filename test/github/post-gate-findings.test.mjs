@@ -6,18 +6,16 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { writeGhStub } from "../_helpers.mjs";
-import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 
 import {
   buildFindingsMarker,
   findMarkedComment,
   GITHUB_COMMENT_MAX_CHARS,
-  parseFindings,
-  parsePostGateFindingsCliArgs,
-  postGateFindings,
   renderBoundedFindingsCommentBody,
   renderFindingsCommentBody,
-} from "../../scripts/github/post-gate-findings.mjs";
+} from "../../scripts/github/_comment-text.mts";
+import { parseFindings, parsePostGateFindingsCliArgs, postGateFindings } from "../../scripts/github/post-gate-findings.mts";
 
 // #1592: several fixtures below deliberately keep pre-rename severity
 // spellings ("must-fix"/"worth-fixing-now"/"nice-to-have") as INPUT — this is
@@ -257,7 +255,7 @@ test("post-gate-findings CLI prints the recovery for an edited sealed --findings
     await writeSealed(findingsFile, FINDINGS_JSON);
     await writeFile(findingsFile, "[]", "utf8");
     const run = spawnSync(process.execPath, [
-      path.resolve("scripts/github/post-gate-findings.mjs"),
+      path.resolve("scripts/github/post-gate-findings.mts"),
       "--repo", "owner/repo", "--pr", "42", "--gate", "draft_gate", "--head-sha", "abc1234", "--findings-file", findingsFile,
     ], { encoding: "utf8", timeout: 30_000 });
     assert.equal(run.status, 1);
@@ -377,7 +375,7 @@ test("renderFindingsCommentBody sanitizes file refs (collapses whitespace/newlin
 });
 
 test("renderFindingsCommentBody neutralizes bare @copilot/`/copilot`* tokens so the rendered body cannot arm the anti-summon guard", async () => {
-  const { containsBareCopilotSummon } = await import("../../scripts/_core-helpers.mjs");
+  const { containsBareCopilotSummon } = await import("../../scripts/_core-helpers.mts");
   const findings = parseFindings(JSON.stringify([
     {
       severity: "must-fix",
@@ -700,11 +698,7 @@ test("postGateFindings is a skipped no-op when gates.postFindingsComments is fal
   }
 });
 
-test("postGateFindings falls back to the default (skips) when the config fails to load/validate", async () => {
-  // loadDevLoopConfig never throws; a config that fails schema validation yields a
-  // non-empty errors array. We must treat that as config-unavailable and fall back to
-  // the default behavior (postFindingsComments default-off => skip the second
-  // surface), NOT silently trust the malformed/partial config object.
+test("postGateFindings refuses when the config fails to load/validate", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "post-gate-findings-"));
   const repoRoot = await optedInRepoRoot();
   try {
@@ -714,17 +708,12 @@ test("postGateFindings falls back to the default (skips) when the config fails t
       "version: 1\ngates:\n  postFindingsComments: \"yes\"\n",
       "utf8",
     );
-    // Empty gh stub: any gh call would overflow and fail, proving the fallback
-    // never posts off an unreadable config.
+    // Empty gh stub: any gh call would overflow and fail.
     const { env, ghPath } = await writeGhStub(tmpDir, []);
-    const result = await postGateFindings(
+    await assert.rejects(postGateFindings(
       { repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: "abc1234", findings: FINDINGS_JSON },
       { env, ghCommand: ghPath, repoRoot },
-    );
-    // Default-off fallback => no second surface despite the malformed config.
-    assert.equal(result.ok, true);
-    assert.equal(result.action, "skipped");
-    assert.match(result.reason, /postFindingsComments/);
+    ), { code: "config_load_failed" });
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
     await rm(repoRoot, { recursive: true, force: true });
@@ -737,8 +726,8 @@ test("postGateFindings falls back to the default (skips) when the config fails t
 // match the other tool's rendered body (the class of silent overwrite
 // observed live on PR 1513 before the single-surface rework).
 test("findings comment and verdict body are mutually unclaimable (#1514)", async () => {
-  const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mjs");
-  const { parseGateReviewCommentMarkerBody, summarizeGateReviewCommentMarkers } = await import("@dev-loops/core/github/copilot-helpers");
+  const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mts");
+  const { parseGateReviewCommentMarkerBody, summarizeGateReviewCommentMarkers } = await import("@dev-loops/core/github/gate-verdict-comment");
 
   const findingsBody = renderFindingsCommentBody({
     gate: "draft_gate",
@@ -779,7 +768,7 @@ test("findings comment and verdict body are mutually unclaimable (#1514)", async
   // The findings comment's body is a machine artifact (the marker-boundary
   // cases themselves are pinned in the filter's owner suite,
   // packages/core/test/copilot-helpers.test.mjs).
-  const { isGateMachineArtifactBody } = await import("@dev-loops/core/github/copilot-helpers");
+  const { isGateMachineArtifactBody } = await import("@dev-loops/core/github/gate-verdict-comment");
   assert.equal(isGateMachineArtifactBody(findingsBody), true);
 });
 
@@ -979,7 +968,7 @@ test("renderFindingsCommentBody never renders a heading for a severity with zero
 // that shape would pass vacuously for that renderer — the payload for each
 // renderer targets a field that is actually exercised there.
 test("both gate finding renderers neutralize a link-injection payload built entirely from bare-prose fields (parity guard: sanitizeInline / sanitizeStructuredInline)", async () => {
-  const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mjs");
+  const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mts");
 
   // post-gate-findings.mjs: a dangling `[` in `summary` completes into a live
   // link when combined with `](url)` supplied by `disposition`, another bare
@@ -1024,7 +1013,7 @@ test("both gate finding renderers neutralize a link-injection payload built enti
 });
 
 test("both gate finding renderers neutralize a backtick-unbalance payload that would otherwise unwrap a later field's code span (parity guard: sanitizeCodeSpan / sanitizeStructuredCodeSpan)", async () => {
-  const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mjs");
+  const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mts");
 
   // A stray backtick in `summary` (bare prose) can shift CommonMark's
   // left-to-right backtick pairing and steal a LATER field's own opening
@@ -1804,7 +1793,7 @@ test("renderFindingsCommentBody omits judge suffix when judgeDisposition absent 
 
 // #1731 guard-refusal: the findings comment create/update write helpers must
 // refuse a rendered body carrying a raw issue/PR id BEFORE posting. Pin the
-// guard wiring in createComment/updateComment (post-gate-findings.mjs 750/760).
+// guard wiring in createComment/updateComment (_comment-text.mjs).
 test("postGateFindings refuses a findings body containing a raw issue/PR id (guard fires before POST)", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "post-gate-findings-guard-"));
   const repoRoot = await optedInRepoRoot();

@@ -7,7 +7,8 @@ import {
   GH_STUB_ATTESTATION_ENV,
 } from "@dev-loops/core/github/test-mode-write-guard";
 import { runChild as liveRunChild } from "@dev-loops/core/cli/primitives";
-import { createIssue, editIssue, commentIssue } from "@dev-loops/core/github/issue-ops";
+import { createIssue, editIssue, commentIssue, updateIssueComment } from "@dev-loops/core/github/issue-ops";
+import { useGhBridge } from "../../../test/_helpers.mjs";
 
 // A run seam that must never actually execute: if the guard fails to fire, the
 // test fails loudly here instead of reaching a live `gh` call.
@@ -75,7 +76,7 @@ test("guard passes with a process-boundary gh-stub attestation", () => {
 
 // ── fail-open regression (issue 2216) ────────────────────────────────────
 // A caller-supplied write-target `env` must NEVER be able to disable the
-// guard by simply omitting NODE_ENV. Simulate `createGithubTrackerAdapter`
+// guard by simply omitting NODE_ENV. Simulate a caller
 // passing a sparse env (GH_TOKEN, no NODE_ENV) to the live default `run` —
 // the real process IS under test (ambient bun NODE_ENV=test), so the guard
 // must still fire even though `env` says nothing about test mode.
@@ -126,21 +127,29 @@ test("AC1/AC3 commentIssue throws unstubbed in test mode", async () => {
   );
 });
 
+// The command does not exist, so a missing guard cannot reach GitHub.
+test("updateIssueComment throws unstubbed in test mode, before it calls gh", async () => {
+  await assert.rejects(
+    () => updateIssueComment({ repo: "owner/repo", commentId: 1, body: "hi" }, { ghCommand: "dev-loops-no-such-gh" }),
+    (err) => err.code === "GH_WRITE_UNSTUBBED_IN_TEST",
+  );
+});
+
 // ── AC2: a properly-stubbed call runs unaffected ─────────────────────────────
 
 test("AC2 createIssue with an injected run stub runs normally", async () => {
-  const result = await createIssue({ repo: "owner/repo", title: "t", body: "b" }, { run: okIssueCreate });
+  const result = await createIssue({ repo: "owner/repo", title: "t", body: "b" }, { run: useGhBridge(okIssueCreate) });
   assert.equal(result.ok, true);
   assert.equal(result.issueNumber, 7);
 });
 
 test("AC2 editIssue with an injected run stub runs normally", async () => {
-  const result = await editIssue({ repo: "owner/repo", issue: 7, title: "t" }, { run: okEditOrComment });
+  const result = await editIssue({ repo: "owner/repo", issue: 7, title: "t" }, { run: useGhBridge(okEditOrComment) });
   assert.equal(result.ok, true);
 });
 
 test("AC2 commentIssue with an injected run stub runs normally", async () => {
-  const result = await commentIssue({ repo: "owner/repo", issue: 7, body: "hi" }, { run: okEditOrComment });
+  const result = await commentIssue({ repo: "owner/repo", issue: 7, body: "hi" }, { run: useGhBridge(okEditOrComment) });
   assert.equal(result.ok, true);
 });
 
@@ -154,7 +163,7 @@ test("AC3 an unstubbed createIssue throws the guard error, and an injected run s
   // And when the sentinel IS injected it is a valid (non-live) stub, so the
   // guard passes and the sentinel runs (throwing its own distinct error).
   await assert.rejects(
-    () => createIssue({ repo: "owner/repo", title: "t", body: "b" }, { run: failIfCalled }),
+    () => createIssue({ repo: "owner/repo", title: "t", body: "b" }, { run: useGhBridge(failIfCalled) }),
     (err) => err.message === "run seam should not be invoked",
   );
 });

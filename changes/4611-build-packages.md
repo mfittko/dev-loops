@@ -1,0 +1,1 @@
+- The npm packages are now packed and published from built folders. Their contents do not change. (#4611)

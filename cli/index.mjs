@@ -2,7 +2,6 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync, realpathSync, readFileSync, statSync, constants as fsConstants } from "node:fs";
 import { access } from "node:fs/promises";
-import https from "node:https";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +16,9 @@ import {
   DEV_LOOP_CHECK_IDS,
   SETUP_GUIDANCE,
   findRecorderSettingsProblems,
-} from "../lib/dev-loops-core.mjs";
+} from "../lib/dev-loops-core.mts";
+import { resolveScriptPath, SUBCOMMAND_DESCRIPTIONS, SUBCOMMAND_ROUTES } from "../scripts/lib/command-routes.mts";
+import { compareSemver, fetchLatestPublishedVersion } from "../scripts/lib/semver.mts";
 
 // Zero-dep preflight: a Claude Code plugin marketplace checkout ships
 // `.claude/` (and this `cli/`) with no `node_modules` — no install hook runs.
@@ -61,141 +62,6 @@ function readOwnVersion(pkgPath = path.join(REPO_ROOT, "package.json")) {
   } catch {
     return null;
   }
-}
-
-// Split off build metadata (ignored for precedence per SemVer) and the
-// prerelease suffix, e.g. "1.0.0-rc.3+abc" -> { core: "1.0.0", prerelease: "rc.3" }.
-function splitVersion(version) {
-  const withoutBuild = String(version).split("+")[0];
-  const dashIndex = withoutBuild.indexOf("-");
-  return dashIndex === -1
-    ? { core: withoutBuild, prerelease: null }
-    : { core: withoutBuild.slice(0, dashIndex), prerelease: withoutBuild.slice(dashIndex + 1) };
-}
-
-function compareCoreVersions(a, b) {
-  const numsA = a.split(".").map(Number);
-  const numsB = b.split(".").map(Number);
-  for (let i = 0; i < 3; i++) {
-    const diff = (numsA[i] || 0) - (numsB[i] || 0);
-    if (diff !== 0) return diff > 0 ? 1 : -1;
-  }
-  return 0;
-}
-
-// SemVer prerelease precedence: compare dot-separated identifiers left to
-// right; numeric identifiers compare numerically, a shorter identifier list
-// is lower, numeric identifiers are always lower than alphanumeric ones.
-function comparePrereleaseIdentifiers(a, b) {
-  const idsA = a.split(".");
-  const idsB = b.split(".");
-  const len = Math.max(idsA.length, idsB.length);
-  for (let i = 0; i < len; i++) {
-    const idA = idsA[i];
-    const idB = idsB[i];
-    if (idA === undefined) return -1;
-    if (idB === undefined) return 1;
-    const numA = /^\d+$/.test(idA) ? Number(idA) : null;
-    const numB = /^\d+$/.test(idB) ? Number(idB) : null;
-    if (numA !== null && numB !== null) {
-      if (numA !== numB) return numA < numB ? -1 : 1;
-      continue;
-    }
-    if (numA !== null) return -1;
-    if (numB !== null) return 1;
-    if (idA !== idB) return idA < idB ? -1 : 1;
-  }
-  return 0;
-}
-
-// -1/0/1 per SemVer 2.0.0 precedence rules (build metadata ignored).
-// Exported for direct unit testing (prerelease ordering, malformed input).
-export function compareSemver(a, b) {
-  const va = splitVersion(a);
-  const vb = splitVersion(b);
-  const coreDiff = compareCoreVersions(va.core, vb.core);
-  if (coreDiff !== 0) return coreDiff;
-  if (va.prerelease === vb.prerelease) return 0;
-  if (va.prerelease === null) return 1; // a stable release outranks any prerelease
-  if (vb.prerelease === null) return -1;
-  return comparePrereleaseIdentifiers(va.prerelease, vb.prerelease);
-}
-
-// Shape/length gate a registry-controlled dist-tag value must pass before it
-// can reach compareSemver's max-reduction or doctor's stdout: a plain
-// `x.y.z` numeric core (splitVersion already strips any prerelease/build
-// suffix off the core check) AND, since that core check alone leaves the
-// prerelease/build suffix unvalidated, the WHOLE string must also match
-// SemVer's own identifier charset. Rejects control/escape bytes, empty/
-// absurdly long strings, and non-numeric cores — the class of value that
-// otherwise coerces to 0.0.0 in compareCoreVersions (`Number("x") || 0`) or
-// gets echoed verbatim into doctor's output.
-export function isPlausibleDistTagVersion(v) {
-  if (typeof v !== "string" || v.length === 0 || v.length > 64) return false;
-  if (!/^\d+\.\d+\.\d+$/.test(splitVersion(v).core)) return false;
-  return /^[0-9A-Za-z.+-]+$/.test(v);
-}
-
-const REGISTRY_TIMEOUT_MS = 2000;
-const REGISTRY_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
-
-// ponytail: bare `https.get` (no `fetch`/dependency) keeps `doctor` zero-dep;
-// resolves null (never rejects) on any failure so a flaky/offline registry
-// degrades the freshness check instead of ever crashing `doctor`.
-// `getImpl` is an injectable https.get seam so tests can drive the
-// status/size-cap/deadline/dist-tag paths without network.
-export function fetchLatestPublishedVersion(packageName, { timeoutMs = REGISTRY_TIMEOUT_MS, getImpl = https.get } = {}) {
-  return new Promise((resolve) => {
-    let settled = false;
-    let deadline;
-    const settle = (value) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(deadline);
-      resolve(value);
-    };
-    // The abbreviated packument's dist-tags, not /latest: a prerelease line
-    // (dist-tag `rc`) can be ahead of `latest`, and an rc install behind the
-    // rc tag must still warn. The freshest published version is the MAX
-    // across all dist-tags.
-    const req = getImpl(`https://registry.npmjs.org/${packageName}`, {
-      timeout: timeoutMs,
-      headers: { accept: "application/vnd.npm.install-v1+json" },
-    }, (res) => {
-      if (res.statusCode !== 200) { res.resume(); settle(null); return; }
-      let body = "";
-      let bodyBytes = 0;
-      res.on("data", (chunk) => {
-        bodyBytes += chunk.length;
-        // Response-size cap: `timeout` above is a socket INACTIVITY timeout, so
-        // an endpoint that keeps trickling bytes would otherwise let `body`
-        // grow unbounded. Abort and degrade rather than accumulate forever.
-        if (bodyBytes > REGISTRY_MAX_RESPONSE_BYTES) {
-          req.destroy();
-          settle(null);
-          return;
-        }
-        body += chunk;
-      });
-      res.on("end", () => {
-        try {
-          const parsed = JSON.parse(body);
-          const tagVersions = Object.values(parsed?.["dist-tags"] ?? {}).filter(isPlausibleDistTagVersion);
-          if (tagVersions.length === 0) { settle(null); return; }
-          settle(tagVersions.reduce((max, v) => (compareSemver(v, max) > 0 ? v : max)));
-        } catch {
-          settle(null);
-        }
-      });
-    });
-    req.on("timeout", () => { req.destroy(); settle(null); });
-    req.on("error", () => settle(null));
-    // Wall-clock deadline: `timeout` above only fires on socket INACTIVITY, so
-    // a slow-drip response that keeps resetting it would otherwise hang this
-    // promise (and `doctor`) indefinitely. This is a hard ceiling regardless
-    // of activity.
-    deadline = setTimeout(() => { req.destroy(); settle(null); }, timeoutMs);
-  });
 }
 
 async function buildStaleInstallChecks({
@@ -243,127 +109,6 @@ async function buildStaleInstallChecks({
       : `Running the latest published version (${currentVersion}).`,
   }];
 }
-
-// `project` is an alias for `queue` minus the run driver — derived, not duplicated.
-const QUEUE_ROUTES = {
-  run:            "scripts/loop/run-queue.mjs",
-  list:    "scripts/projects/list-queue-items.mjs",
-  add:     "scripts/projects/add-queue-item.mjs",
-  move:    "scripts/projects/move-queue-item.mjs",
-  reorder: "scripts/projects/reorder-queue-item.mjs",
-  remove:  "scripts/projects/remove-queue-item.mjs",
-  "archive-done": "scripts/projects/archive-done-items.mjs",
-  "sync-status": "scripts/projects/sync-item-status.mjs",
-  ensure:  "scripts/projects/ensure-queue-board.mjs",
-  "resolve-active": "scripts/projects/resolve-active-board-item.mjs",
-  "parked-unrefined": "scripts/projects/list-parked-unrefined-items.mjs",
-  reconcile: "scripts/projects/reconcile-queue.mjs",
-};
-const { run: _queueRunRoute, ...PROJECT_ROUTES } = QUEUE_ROUTES;
-
-const QUEUE_DESCRIPTIONS = {
-  run: "Run queue driver",
-  list: "List queue board items",
-  add: "Add issue/PR to queue board",
-  move: "Move queue item between Status columns",
-  reorder: "Reorder items (move-to-top/move-after/order/by-priority, --dry-run)",
-  remove: "Remove one mistakenly added item from the board (proven by direct item lookup)",
-  "archive-done": "Archive closed Done items older than a duration",
-  "sync-status": "Sync a queued issue/PR's board Status column (best-effort)",
-  ensure: "Create/repair queue board bootstrap surface",
-  "parked-unrefined": "List parked issues awaiting auto-refine (un-refined, in the park column)",
-  reconcile: "Reconcile board Status columns from live GitHub state (idempotent)",
-};
-const { run: _queueRunDescription, ...PROJECT_DESCRIPTIONS } = QUEUE_DESCRIPTIONS;
-
-export const SUBCOMMAND_ROUTES = {
-  gate: {
-    "upsert-verdict":     "scripts/github/upsert-checkpoint-verdict.mjs",
-    "detect-evidence":    "scripts/github/detect-checkpoint-evidence.mjs",
-    "consolidate-fanin":  "scripts/loop/consolidate-fanin.mjs",
-    "write-findings-log": "scripts/github/write-gate-findings-log.mjs",
-    "judge-pass":         "scripts/loop/judge-pass.mjs",
-    "finding-classes":    "scripts/loop/gate-finding-classes.mjs",
-    "post-findings":      "scripts/github/post-gate-findings.mjs",
-    "request-copilot":    "scripts/github/request-copilot-review.mjs",
-    "probe-copilot":      "scripts/github/probe-copilot-review.mjs",
-    "capture-threads":    "scripts/github/capture-review-threads.mjs",
-    "reply-resolve":      "scripts/github/reply-resolve-review-threads.mjs",
-    "verify-pre-approval-acts": "scripts/github/close-gate-findings.mjs",
-    "offer-human-handoff": "scripts/github/offer-human-handoff.mjs",
-    "size-budget":        "scripts/loop/check-size-budget.mjs",
-    "resolve-role":       "scripts/loop/resolve-reviewer-role.mjs",
-    "resolve-validation": "scripts/loop/resolve-validation.mjs",
-    "wait-for-units":     "scripts/loop/wait-for-gate-units.mjs",
-    "prior-heads":        "scripts/loop/gate-prior-heads.mjs",
-    "check-operator-focus": "scripts/loop/check-operator-focus.mjs",
-  },
-  loop: {
-    startup:        "scripts/loop/resolve-dev-loop-startup.mjs",
-    "build-envelope": "scripts/loop/build-handoff-envelope.mjs",
-    "coordinator-work-order": "scripts/loop/emit-coordinator-work-order.mjs",
-    "validate-handback": "scripts/loop/validate-coordinator-handback.mjs",
-    outer:          "scripts/loop/outer-loop.mjs",
-    "watch-cycle":  "scripts/loop/run-watch-cycle.mjs",
-    "claude-launch": "scripts/loop/claude-launch.mjs",
-    "watch-ci":     "scripts/github/probe-ci-status.mjs",
-    handoff:        "scripts/loop/copilot-pr-handoff.mjs",
-    "watch-initial": "scripts/loop/watch-initial-copilot-pr.mjs",
-    "loop-state":           "scripts/loop/detect-copilot-loop-state.mjs",
-    "reviewer-state":       "scripts/loop/detect-reviewer-loop-state.mjs",
-    "gate-coordination":    "scripts/loop/detect-pr-gate-coordination-state.mjs",
-    "runner-coordination":  "scripts/loop/pr-runner-coordination.mjs",
-    "linked-issue-pr":      "scripts/github/detect-linked-issue-pr.mjs",
-    "info":                  "scripts/loop/info.mjs",
-    "board":                 "scripts/loop/loop-board.mjs",
-    "gh-calls":             "scripts/loop/gh-calls.mjs",
-    "round-causes":         "scripts/loop/round-causes.mjs",
-    "issue-refinement":     "scripts/loop/detect-issue-refinement-artifact.mjs",
-    "debt-remediate":       "scripts/loop/debt-remediate.mjs",
-    "pre-flight-gate":      "scripts/loop/pre-flight-gate.mjs",
-    "ensure-worktree":      "scripts/loop/ensure-worktree.mjs",
-    "ui-review-provision":  "scripts/loop/ui-review-provision.mjs",
-    "ui-review-drive":      "scripts/loop/ui-review-drive.mjs",
-    "ui-review-diagnose":   "scripts/loop/ui-review-diagnose.mjs",
-    "ui-review-report":     "scripts/loop/ui-review-report.mjs",
-    "ui-review-submit":     "scripts/loop/ui-review-submit.mjs",
-    "ui-review-teardown":   "scripts/loop/ui-review-teardown.mjs",
-    "ui-review-converge":   "scripts/loop/ui-review-lenses.mjs",
-    "usability-judge":      "scripts/loop/usability-judge.mjs",
-    "usability-provision":  "scripts/loop/usability-provision.mjs",
-    "usability-report":     "scripts/loop/usability-report.mjs",
-    "visual-grill-capture": "scripts/loop/visual-grill-capture.mjs",
-    "audit-session":        "scripts/loop/audit-pi-session.mjs",
-    "pre-pr-review":        "scripts/loop/record-pre-pr-review.mjs",
-    "spec-lint":            "scripts/loop/spec-lint.mjs",
-    "validation-record":    "scripts/loop/validation-record.mjs",
-    "wait-until":           "scripts/loop/wait-until.mjs",
-    "path-exists":          "scripts/loop/path-exists.mjs",
-  },
-  pr: {
-    create:             "scripts/github/create-pr.mjs",
-    edit:               "scripts/github/edit-pr.mjs",
-    "ready-for-review": "scripts/github/ready-for-review.mjs",
-    "reconcile-draft":  "scripts/github/reconcile-draft-gate.mjs",
-    "convert-to-draft": "scripts/github/convert-to-draft.mjs",
-    "restore-ready":    "scripts/github/restore-ready.mjs",
-  },
-  decision: { record: "scripts/github/record-operator-decision.mjs" },
-  issue: {
-    edit:   "scripts/github/edit-issue.mjs",
-    create: "scripts/github/create-issue.mjs",
-  },
-  queue: QUEUE_ROUTES,
-  project: PROJECT_ROUTES,
-  inspect: {
-    run:    "scripts/loop/inspect-run.mjs",
-    viewer: "scripts/loop/inspect-run-viewer.mjs",
-  },
-  refine: {
-    verify: "scripts/refine/verify.mjs",
-    "decision-page": "scripts/refine/ux-decision-page.mjs",
-  },
-};
 
 // Back-compat subcommand aliases: { category: { oldName: { canonical, notice } } }.
 // Aliases keep existing callers working while emitting a one-line deprecation
@@ -413,97 +158,6 @@ const EXTRA_SUBCOMMAND_HELP = {
 
 const TOP_LEVEL_HELP_CATEGORY_ORDER = ["gate", "loop", "pr", "decision", "issue", "queue", "project", "inspect", "refine"];
 
-export const SUBCOMMAND_DESCRIPTIONS = {
-  gate: {
-    "upsert-verdict": "Post/update gate review comment",
-    "detect-evidence": "Check merge preconditions",
-    "consolidate-fanin": "Consolidate per-angle findings artifacts",
-    "write-findings-log": "Write disposition ledger",
-    "judge-pass": "Derive the fixer act list from the judge verdict (fan-in → judge → fixer)",
-    "finding-classes": "Report the most frequent act-judged finding angles of each PR first draft_gate round (offline)",
-    "post-findings": "Post gate fan-out findings comment",
-    "request-copilot": "Request Copilot review",
-    "probe-copilot": "Poll for Copilot review activity",
-    "capture-threads": "Capture review threads",
-    "reply-resolve": "Reply and resolve review threads",
-    "verify-pre-approval-acts": "Plan or close prior pre-approval code-act threads using fresh draft-head review evidence",
-    "offer-human-handoff": "Offer to assign PR to a human reviewer/assignee",
-    "size-budget": "Compute PR size/tier budget outcome (pass/escalate/block; pure computation, no enforcement)",
-    "resolve-role": "Resolve a review angle's role, Codex conductor/role native settings or a Claude or Pi role's Agent model",
-    "resolve-validation": "Resolve gate validation at an exact head (ci-only CI evidence, declared full command, or the pinned-Bun verify script)",
-    "prior-heads": "List the closed-round heads of a PR's gate, oldest first, for PREV and PRIORS (read-only)",
-    "wait-for-units": "Block until a gate round's dispatched reviewer or judge units are done, or (--artifact, requires --after <reference file>) a single child's hand-back file is final: it parses with its terminal field (outcome, or headSha on a fixer handoff) or stays unchanged for 10 seconds (read-only)",
-    "check-operator-focus": "Check an operator focus file against the reader's bounds and shape before the coordinator is dispatched (read-only)",
-  },
-  loop: {
-    startup: "Resolve dev-loop startup bundle",
-    "build-envelope": "Build handoff envelope from startup output",
-    "coordinator-work-order": "Emit coordinator work order from startup output (Claude, Pi, Codex)",
-    "validate-handback": "Validate a coordinator hand-back packet before SubagentHandback (exit 1 on refusal)",
-    outer: "Run outer-loop detection",
-    "watch-cycle": "Run Copilot wait cycle",
-    "claude-launch": "Start Claude Code with .devloops extraTools delivered to developer/fixer/refiner",
-    "watch-ci": "Block-wait on provider-agnostic CI (CircleCI/Actions/external)",
-    handoff: "Copilot PR handoff",
-    "watch-initial": "Watch initial Copilot PR",
-    "loop-state": "Detect Copilot loop state",
-    "reviewer-state": "Detect reviewer loop state",
-    "gate-coordination": "Detect PR gate coordination state",
-    "runner-coordination": "One-runner-per-PR claim helper (status, claim, assert, release, takeover, handoff)",
-    "linked-issue-pr": "Detect linked issue ↔ PR",
-    "issue-refinement": "Detect issue refinement artifact",
-    info: "Show read-only issue/PR state summary",
-    board: "Print the read-only loop board: live or recent open PR units and pending operator actions",
-    "gh-calls": "Summarize the shared gh call log (per script, PR, minute, GraphQL share, rate-limit refusals)",
-    "round-causes": "Report gate rounds per merged change split by roundCause, with issues filed per merge (local exports, no gh call)",
-    "debt-remediate": "File debt remediation issues",
-    "pre-flight-gate": "Gate local implementation mutations before planning or editing",
-    "ensure-worktree": "Create/reuse and provision a loop-owned worktree",
-    "ui-review-provision": "Provision an isolated worktree + boot the app for a UI review",
-    "ui-review-drive": "Drive a headless browser through the PR's changed UI surfaces",
-    "ui-review-diagnose": "Classify UI-review drive errors and anchor findings to the diff",
-    "ui-review-report": "Post the UI-review findings as a pending PR review",
-    "ui-review-submit": "Submit the own pending UI review as a Comment review with an adjudicated summary (preview, then --confirmed-preview)",
-    "ui-review-teardown": "Tear down the UI-review worktree/app and emit the side-effect ledger",
-    "ui-review-converge": "Converge the vision template's flat findings into the deduped findings, outcome and coverage",
-    "usability-judge": "Write the usability judge input, validate the judge output and seed a redesign spike",
-    "usability-provision": "Provision an isolated worktree + app for one usability study tester",
-    "usability-report": "Write the usability tester briefs of a run and validate and write each tester report",
-    "visual-grill-capture": "Drive a headless browser to a described screen and capture it for loop-grill",
-    "audit-session": "Audit Pi or Claude Code session transcripts to measure token efficiency and context snowballing",
-    "pre-pr-review": "Write the pre-PR review record for the current head after the stale-surface sweep (required by pr create); --scan prints the sweep only",
-    "spec-lint": "Lint an issue body (a local file, or one GitHub read with --issue) against required-rules.json and docs/decisions",
-    "validation-record": "Run the validation profile at a clean head and write the head-pinned validation record (foreground, bounded timeout)",
-    "wait-until": "Wait in the foreground, bounded by --timeout, until a local probe command exits 0 (no GitHub state; PR, CI and Copilot waits keep their capped probes)",
-    "path-exists": "Exit 0 when a local path exists, 1 when it does not (the probe for loop wait-until)",
-  },
-  pr: {
-    create: "Create PR (always draft, self-assigned by default)",
-    edit: "Edit PR title/body/assignees/milestone/base (--body and --body-file render the Acceptance criteria and Definition of done sections from the linked issue matrix; refuses adr-tripwire:allow line changes)",
-    "ready-for-review": "Mark PR ready for review",
-    "reconcile-draft": "Reconcile non-draft PR",
-    "convert-to-draft": "Convert a ready PR to draft (idempotent)",
-    "restore-ready": "Restore a transient draft PR to ready while CI is blocking",
-  },
-  decision: {
-    record: "Post an operator decision comment (accept, exempt, defer) behind the permission prompt",
-  },
-  issue: {
-    edit: "Edit issue title/body/assignees/milestone/state (close/reopen)",
-    create: "Create an issue",
-  },
-  queue: QUEUE_DESCRIPTIONS,
-  project: PROJECT_DESCRIPTIONS,
-  inspect: {
-    run: "Inspect run state",
-    viewer: "Start inspection viewer",
-  },
-  refine: {
-    verify: "Verify epic tree refinement integrity",
-    "decision-page": "Render the static UX decision page from a run directory",
-  },
-};
-
 function spawnResult(command, args, options = {}) {
   try {
     const result = spawnSync(command, args, { encoding: "utf8", ...options });
@@ -538,12 +192,9 @@ async function commandExists(
 function buildSubcommandLines(category, { includeHeader = false } = {}) {
   const routes = SUBCOMMAND_ROUTES[category];
   if (!routes) return [];
-  const descriptions = SUBCOMMAND_DESCRIPTIONS[category] ?? {};
+  const descriptions = SUBCOMMAND_DESCRIPTIONS[category];
   const lines = [
-    ...Object.keys(routes).map((subcommand) => {
-      const description = descriptions[subcommand];
-      return description ? `    ${subcommand.padEnd(16)} ${description}` : `    ${subcommand}`;
-    }),
+    ...Object.keys(routes).map((subcommand) => `    ${subcommand.padEnd(16)} ${descriptions[subcommand]}`),
     ...(EXTRA_SUBCOMMAND_HELP[category] ?? []),
   ];
   if (!includeHeader) return lines;
@@ -680,7 +331,7 @@ export function createCliRuntime({
 // ── Subcommand routing dispatch ────────────────────────────────────
 
 const SPAWN_MAX_BUFFER = 64 * 1024 * 1024;
-const INHERIT_STDIO_SCRIPTS = new Set([path.resolve(REPO_ROOT, "scripts/loop/claude-launch.mjs")]);
+const INHERIT_STDIO_SCRIPTS = new Set([resolveScriptPath("scripts/loop/claude-launch.mjs")]);
 
 function resolveSubcommandRoute(args) {
   if (args.length === 0) return null;
@@ -699,11 +350,11 @@ function resolveSubcommandRoute(args) {
   const scriptPath = routes[subcommand];
   if (!scriptPath) {
     const subs = Object.keys(routes).join(", ");
-    return { error: `Unknown subcommand '${requestedSubcommand}' for '${category}'. Available: ${subs}` };
+    return { error: `Unknown subcommand '${requestedSubcommand}' for '${category}'. Available: ${subs}. Run 'dev-loops ${category} --help' for usage.` };
   }
 
   return {
-    scriptPath: path.resolve(REPO_ROOT, scriptPath),
+    scriptPath: resolveScriptPath(scriptPath),
     forwardedArgs: category === "gate" && subcommand === "verify-pre-approval-acts"
       ? ["--verify-pre-approval", ...args.slice(2)]
       : args.slice(2),
@@ -762,7 +413,7 @@ function parseTopLevelCommand(argv) {
       if (!scriptPath) return { kind: "category_help", category: cmd };
       return {
         kind: "subcommand_help",
-        scriptPath: path.resolve(REPO_ROOT, scriptPath),
+        scriptPath: resolveScriptPath(scriptPath),
         // Surface the deprecation notice on the --help fast-path too, so a
         // deprecated alias signals migration in help mode (not only on dispatch).
         ...(alias ? { deprecationNotice: alias.notice } : {}),
@@ -854,7 +505,7 @@ async function delegateToCheckout({ argv, cwd, env, stdout, stderr, spawnMaxBuff
   }
   if (result.error) {
     // Lazy: the refusal module loads only on this error path and has no @dev-loops/core dependency.
-    const { checkoutDelegationRefusal } = await import("../scripts/lib/checkout-delegation-refusal.mjs");
+    const { checkoutDelegationRefusal } = await import("../scripts/lib/checkout-delegation-refusal.mts");
     writeLines(stderr, [checkoutDelegationRefusal({ installed, checkoutVersion: checkout.version, root: checkout.root, code: result.error.code ?? result.error.message, argv })]);
     return 1;
   }
@@ -917,13 +568,13 @@ export async function runCli({
       // shared executor); every other top-level action (help/status/doctor) is
       // core-independent and must keep working in a deps-less checkout.
       // `inspect` is in the same class: its lifecycle manager reaches
-      // `@dev-loops/core` transitively (viewer CLI parsing -> repo-slug/gh).
+      // `@dev-loops/core` transitively (viewer listener leaf -> repo-slug).
       if ((fromTop.action === "gates" || fromTop.action === "inspect") && !isCoreResolvable()) {
         return writeCoreUnresolvableError(stderr);
       }
       const activeRuntime = runtime ?? createCliRuntime({ cwd });
       if (fromTop.action === "inspect" && !activeRuntime.uiLifecycle) {
-        const { createInspectRunViewerLifecycleManager } = await import("../scripts/loop/inspect-run-viewer/managed-instance.mjs");
+        const { createInspectRunViewerLifecycleManager } = await import("../scripts/loop/inspect-run-viewer/managed-instance.mts");
         activeRuntime.uiLifecycle = createInspectRunViewerLifecycleManager();
       }
       const result = await executeDevLoopsCommand({ input: argv, surface: "cli", runtime: activeRuntime, stdout });
@@ -997,7 +648,7 @@ export async function runCli({
           writeLines(stderr, [`subcommand_spawn_failed: ${result.error.code ?? result.error.message}`]);
           return 1;
         }
-        const hint = fromTop.scriptPath.endsWith("audit-pi-session.mjs")
+        const hint = /audit-pi-session\.m[jt]s$/.test(fromTop.scriptPath)
           ? " Audit one transcript at a time (pass a single transcript file) or narrow the output with --jq/--fields."
           : "";
         writeLines(stderr, [`child_output_too_large: the subcommand output exceeded the ${spawnMaxBuffer}-byte wrapper buffer.${hint}`]);

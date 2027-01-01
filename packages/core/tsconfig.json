@@ -8,7 +8,8 @@
     "target": "es2024",
     "module": "nodenext",
     "moduleResolution": "nodenext",
-    "types": []
+    "allowImportingTsExtensions": true,
+    "types": ["node"]
   },
   "include": ["src/**/*.mjs", "bin/**/*.mjs"]
 }

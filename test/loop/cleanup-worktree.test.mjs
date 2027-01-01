@@ -9,7 +9,7 @@ import { initGitFixture } from "../_helpers.mjs";
 import {
   cleanupWorktree,
   parseCleanupWorktreeCliArgs,
-} from "../../scripts/loop/cleanup-worktree.mjs";
+} from "../../scripts/loop/cleanup-worktree.mts";
 
 // A git stub that logs its args to a file and exits with `exitCode`. With
 // `failSubcommand`, that subcommand fails and every other call runs real git.
@@ -563,7 +563,7 @@ test("deleteMergedBranch: a missing branch or merged head SHA deletes nothing", 
 }));
 
 test("cleanup CLI: --branch with --head-sha removes the worktree and keeps the branch", () => mergedRepo(({ main, wt, merged }) => {
-  const script = path.resolve(import.meta.dirname, "../../scripts/loop/cleanup-worktree.mjs");
+  const script = path.resolve(import.meta.dirname, "../../scripts/loop/cleanup-worktree.mts");
   const out = JSON.parse(execFileSync("node", [script, "--repo-root", main, "--branch", "issue-7", "--head-sha", merged], { encoding: "utf8" }));
   assert.equal(out.removed, wt);
   assert.equal("branch" in out, false);
@@ -573,7 +573,7 @@ test("cleanup CLI: --branch with --head-sha removes the worktree and keeps the b
 test("cleanup: skips a target that contains a protected path", () => {
   const { base, main, paths } = makeRepo([{ dir: "issue-7", branch: "issue-7" }]);
   try {
-    const inside = path.join(paths["issue-7"], "scripts/github/merge-pr.mjs");
+    const inside = path.join(paths["issue-7"], "scripts/github/merge-pr.mts");
     const res = cleanupWorktree({ repoRoot: main, branch: "issue-7", protectedPaths: [main, inside] });
     assert.deepEqual({ ok: res.ok, removed: res.removed }, { ok: true, removed: null });
     assert.ok(res.reason.includes(inside), res.reason);

@@ -240,7 +240,7 @@ test('Detailed size formula weights removed lines by deletionDiscount', () => {
 
 test('Detailed pins each scenario trace apart from the size forecast line', () => {
   // Pins: sha256 prefix of the JSON trace per scenario; update them only when a trace changes on purpose (issue 3666).
-  const pins = { 1: '85aee0253410', 2: '93dbc2d53f13', 3: '1b95787d8cb5', 4: '3fcf01e419f2', 5: 'c74250291e38', 6: 'd0c8876a9468', 7: 'c02f67497939', 8: '3a1177584ba8', 9: '66fed99880a4', 10: 'b812b94ead61', 12: '27a1204dba0a', 13: '326129892046', 14: '0b017c7eeb91', 15: '9d8e2975e52d', 16: '47be8ecb9b14', 17: '2b490c7f40f0', 18: '1f8bcaea1b9b', 19: '94f7851bcd64', 20: '3bee8997ca3f', 21: 'fc901dbe0847', 22: 'e57858c6fc58', 23: 'a3b0eac55968', 24: 'c406640e0863', 25: '420e0b607acc' };
+  const pins = { 1: 'c1fc7f9c3f9f', 2: '93dbc2d53f13', 3: 'cd2da15d1ac2', 4: '66b6ddd3f6f0', 5: 'c74250291e38', 6: 'd0c8876a9468', 7: 'c02f67497939', 8: '3a1177584ba8', 9: 'ec60c3e2076b', 10: '115e3f3289e7', 12: '4411c578c28b', 13: 'addef7baf467', 14: '0b017c7eeb91', 15: '9d8e2975e52d', 16: '8fdfe7e05ed0', 17: 'bc1e2397e4c2', 18: 'd82d9e07bbdd', 19: '94f7851bcd64', 20: '3bee8997ca3f', 21: '22d675c3c7a2', 22: 'e57858c6fc58', 23: 'a3b0eac55968', 24: '5ed5c4cedb84', 25: 'db2af93f8c59' };
   const actual = {};
   for (const sc of detailedModel().SC.filter((x) => x.id in pins)) {
     const { S } = runDetailed(sc.w);

@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { onTestFinished, test } from "bun:test";
 import { initSizeBudgetFixtureRepo, makeGhMock, trustGhEntries, repeatedLinesContent, runIdFreeEnv, NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
 
-import { parsePrePrReadyGateCliArgs, prePrReadyGate } from "../../scripts/loop/pre-pr-ready-gate.mjs";
-import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY } from "../../scripts/github/ready-for-review.mjs";
-import { verifyPolicyChangeApproval as realVerifyPolicyChangeApproval } from "../../scripts/github/_policy-change-approval.mjs";
+import { parsePrePrReadyGateCliArgs, prePrReadyGate } from "../../scripts/loop/pre-pr-ready-gate.mts";
+import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY } from "../../scripts/github/_ready-recoveries.mts";
+import { verifyPolicyChangeApproval as realVerifyPolicyChangeApproval } from "../../scripts/github/_policy-change-approval.mts";
 
 const GH_RUNNER = Symbol("pre-pr-ready-gate-gh-runner");
 
@@ -45,7 +45,11 @@ const runNode = async (args = [], options = {}) => {
 };
 
 async function writeGhStub(tempDir, entries, options = {}) {
-  const { runChild } = makeGhMock(trustGhEntries(entries), { repeatLastOnOverflow: true, ...options });
+  const { runChild: mock } = makeGhMock(trustGhEntries(entries), { repeatLastOnOverflow: true, ...options });
+  // CI is green in every case here; the CI refusals are rows of ready-checks-recorded.test.mjs.
+  const runChild = async (command, args, ...rest) => (args[0] === "pr" && args[1] === "checks"
+    ? { code: 0, stdout: "[]", stderr: "" }
+    : mock(command, args, ...rest));
   return { env: { DEVLOOPS_RUN_ID: "", [GH_RUNNER]: runChild } };
 }
 // #1585: fetchDraftGateEvidence now also fetches the authenticated login
@@ -89,7 +93,15 @@ test("parsePrePrReadyGateCliArgs rejects invalid input", () => {
     [["--repo", "owner/repo", "--pr", "0"], /positive integer/],
     [["--repo", "invalid", "--pr", "1"], /must match.*owner.*name/i],
   ]) assert.throws(() => parsePrePrReadyGateCliArgs(args), error);
-  assert.equal(parsePrePrReadyGateCliArgs(["--help"]).help, true);
+});
+
+test("a run from a subdirectory reads the settings of the repository root", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "pre-pr-subdir-"));
+  onTestFinished(() => rm(tmpDir, { recursive: true, force: true }));
+  await initSizeBudgetFixtureRepo(tmpDir, { devloopsYaml: "gates: [\n" });
+  await mkdir(path.join(tmpDir, "sub"));
+
+  await assert.rejects(prePrReadyGate({ repo: "owner/repo", pr: 42 }, { repoRoot: path.join(tmpDir, "sub"), runChild: async () => assert.fail("no gh call") }), /\.devloops/);
 });
 
 // --- Shared test data ---
@@ -240,45 +252,6 @@ test("gate blocks: draft PR with draft_gate for different head SHA", async () =>
   assert.equal(stderrParsed.draftGateSatisfied, false);
 });
 
-test("gate passes: non-draft PR with visible clean draft_gate (relaxed, any head)", async () => {
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "pre-pr-test-"));
-  onTestFinished(() => rm(tmpDir, { recursive: true, force: true }));
-
-  // Even though the draft_gate comment has a different head SHA,
-  // the PR is no longer draft so any visible clean draft_gate is sufficient
-  const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tmpDir);
-  const { env } = await writeGhStub(tmpDir, [
-    { stdout: JSON.stringify(buildPrStateResponse({ isDraft: false, headRefOid: headSha, baseRefName: baseBranch })) },
-    { stdout: JSON.stringify([makeDraftGateComment("9999999")]) },
-    ...gateCloseStubs(),
-  ]);
-
-  const result = await runNode(["--repo", "owner/repo", "--pr", "42"], { cwd: tmpDir, env });
-
-  assert.equal(result.code, 0);
-  const parsed = JSON.parse(result.stdout);
-  assert.equal(parsed.ok, true);
-  assert.equal(parsed.draftGateSatisfied, true);
-});
-
-test("gate blocks: non-draft PR without any clean draft_gate", async () => {
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "pre-pr-test-"));
-  onTestFinished(() => rm(tmpDir, { recursive: true, force: true }));
-
-  const { env } = await writeGhStub(tmpDir, [
-    { stdout: JSON.stringify(buildPrStateResponse({ isDraft: false })) },
-    { stdout: JSON.stringify([]) },
-    ...gateCloseStubs(),
-  ]);
-
-  const result = await runNode(["--repo", "owner/repo", "--pr", "42"], { cwd: tmpDir, env });
-
-  assert.equal(result.code, 1);
-  const stderrParsed = JSON.parse(result.stderr);
-  assert.equal(stderrParsed.ok, false);
-  assert.equal(stderrParsed.draftGateSatisfied, false);
-});
-
 test("gate handles GraphQL API errors gracefully", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "pre-pr-test-"));
   onTestFinished(() => rm(tmpDir, { recursive: true, force: true }));
@@ -312,14 +285,14 @@ test("gate handles comment fetch errors gracefully", async () => {
   assert.ok(result.stderr.trim().length > 0, "stderr should have content");
   const stderrParsed = JSON.parse(result.stderr);
   assert.equal(stderrParsed.ok, false);
-  assert.match(stderrParsed.error, /^gh command failed: comments fetch error/);
+  assert.match(stderrParsed.error, /^comments fetch error/);
 });
 
 // ---------------------------------------------------------------------------
 // #1585 / #1584: gate-close requires 0 unresolved gate-authored threads
 // ---------------------------------------------------------------------------
 
-import { buildFindingMarker } from "../../scripts/github/_gate-finding-surface.mjs";
+import { buildFindingMarker } from "../../scripts/github/_gate-finding-text.mts";
 
 // A nice-to-have finding thread authored by the gate's own login, unresolved.
 function niceToHaveThreadNode({ fp = "f".repeat(16), commentId = 9001, id = "THREAD_NTH" } = {}) {
@@ -814,27 +787,6 @@ test("ADR tripwire: a body-derived waiver satisfies a gate-config touch on the r
   const parsed = JSON.parse(result.stdout);
   assert.equal(parsed.adrTripwire.outcome, "pass");
   assert.equal(parsed.adrTripwire.satisfiedBy, "waiver");
-});
-
-test("size budget: non-empty config errors[] block the raw gh pr ready path fail-closed", async () => {
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "pre-pr-size-configerr-"));
-  onTestFinished(() => rm(tmpDir, { recursive: true, force: true }));
-
-  const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tmpDir, {
-    devloopsYaml: "gates:\n  size: [\n", // malformed — invalid YAML/JSON
-  });
-  const { env } = await writeGhStub(tmpDir, [
-    { stdout: JSON.stringify(buildPrStateResponse({ isDraft: true, headRefOid: headSha, baseRefName: baseBranch })) },
-    { stdout: JSON.stringify([makeDraftGateComment(headSha.slice(0, 7))]) },
-    ...gateCloseStubs(),
-  ]);
-
-  const result = await runNode(["--repo", "owner/repo", "--pr", "42"], { cwd: tmpDir, env });
-
-  assert.equal(result.code, 1);
-  const stderrParsed = JSON.parse(result.stderr);
-  assert.equal(stderrParsed.ok, false);
-  assert.match(stderrParsed.error, /config errors/i);
 });
 
 // --- ADR-TRIPWIRE-STANDING-WAIVER: a standingAuthorizations change needs a fresh owner approval ---

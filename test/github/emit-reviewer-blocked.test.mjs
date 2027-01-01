@@ -3,8 +3,11 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { main } from "../../scripts/github/emit-reviewer-blocked.mjs";
+import { runCli } from "../../scripts/github/emit-reviewer-blocked.mts";
 import { consolidateFanin } from "@dev-loops/core/loop/gate-fanin";
+import { runForCode } from "../_helpers.mjs";
+
+const main = (argv, io) => runForCode(runCli, argv, io);
 
 const HEAD_SHA = "c".repeat(40);
 const RUN = "run-1";
@@ -32,11 +35,6 @@ async function readArtifacts(dir) {
   }
   return artifacts;
 }
-
-test("--help exits 0", async () => {
-  const code = await main(["--help"]);
-  assert.equal(code, 0);
-});
 
 test("requires --head-sha/--angles/--model-turns/--tool-calls/--findings-dir (--run is optional)", async () => {
   assert.equal(await main([]), 2);

@@ -16,6 +16,7 @@ site/
 worktrees/
 .pi/input-history.jsonl
 .pi/runner-coordination/
+.pi/controller/
 .pi/agents/
 # written by Claude Code when `--plugin-dir .claude` loads the mod
 .claude/tsconfig.json

@@ -77,21 +77,25 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          node scripts/release/verify-release-approval.mjs \
+          node scripts/release/verify-release-approval.mts \
             --version "$(jq -r .version package.json)" \
             --repo "${{ github.repository }}"
-          node scripts/release/verify-release-approval.mjs \
+          node scripts/release/verify-release-approval.mts \
             --version "$(jq -r .version packages/core/package.json)" \
             --repo "${{ github.repository }}"
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # Both packages are packed and published from the built folders.
+      - name: Build packages
+        run: node scripts/release/build-packages.mts "${RUNNER_TEMP}/packages"
+
       - name: Dry-run pack core package
-        run: npm pack --dry-run -w packages/core
+        run: npm pack --dry-run "${RUNNER_TEMP}/packages/core"
 
       - name: Dry-run pack root package
-        run: npm pack --dry-run
+        run: npm pack --dry-run "${RUNNER_TEMP}/packages/dev-loops"
 
       # Per-package idempotency: a re-run after a partial failure must not
       # fail on the package that already made it to the registry.
@@ -100,19 +104,19 @@ jobs:
           # jq, not `npm pkg get`: inside a workspace npm prints a name->version
           # map, not the bare version.
           VERSION=$(jq -r .version packages/core/package.json)
-          DIST_TAG=$(node scripts/release/resolve-npm-dist-tag.mjs --version "${VERSION}")
+          DIST_TAG=$(node scripts/release/resolve-npm-dist-tag.mts --version "${VERSION}")
           if npm view "@dev-loops/core@${VERSION}" version >/dev/null 2>&1; then
             echo "::notice::@dev-loops/core@${VERSION} already published; skipping."
           else
-            npm publish -w packages/core --provenance --access public --tag "${DIST_TAG}"
+            npm publish "${RUNNER_TEMP}/packages/core" --provenance --access public --tag "${DIST_TAG}"
           fi
 
       - name: Publish root package to npm
         run: |
           VERSION=$(npm pkg get version | tr -d '"')
-          DIST_TAG=$(node scripts/release/resolve-npm-dist-tag.mjs --version "${VERSION}")
+          DIST_TAG=$(node scripts/release/resolve-npm-dist-tag.mts --version "${VERSION}")
           if npm view "dev-loops@${VERSION}" version >/dev/null 2>&1; then
             echo "::notice::dev-loops@${VERSION} already published; skipping."
           else
-            npm publish --provenance --access public --tag "${DIST_TAG}"
+            npm publish "${RUNNER_TEMP}/packages/dev-loops" --provenance --access public --tag "${DIST_TAG}"
           fi

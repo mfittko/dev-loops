@@ -7,10 +7,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, test } from "bun:test";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
-import { buildLightTrackComment, buildLightTrackQuestion, extractYesLightTrack, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
-import { buildFanoutEnforcement, buildPreMergeGateCheck, evaluateInlineFanoutMode } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { enforcePostTimeFanoutMode } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { readLightTrack } from "../../scripts/github/_gate-light-track-grant.mjs";
+import { buildLightTrackComment, buildLightTrackQuestion, extractYesAnswer, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
+import { buildFanoutEnforcement, buildPreMergeGateCheck, evaluateInlineFanoutMode } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { enforcePostTimeFanoutMode } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { readLightTrack } from "../../scripts/github/_gate-light-track-grant.mts";
 import { NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
 
 const REPO = "owner/repo";
@@ -50,7 +50,7 @@ const OPTIONS = [{ label: "Yes", description: "Approve the light track" }, { lab
 function grant(env, { targetType = "issue", pr = 42 } = {}) {
   const text = buildLightTrackQuestion({ repo: REPO, targetType, pr });
   const q = { question: text, header: "Light track", options: OPTIONS, multiSelect: false };
-  return writeApprovalRecord({ approval: extractYesLightTrack({ tool_input: { questions: [q] }, tool_response: { questions: [q], answers: { [text]: "Yes" } } }), session: "s1" }, env);
+  return writeApprovalRecord({ approval: extractYesAnswer({ tool_input: { questions: [q] }, tool_response: { questions: [q], answers: { [text]: "Yes" } } }, "lightTrack"), session: "s1" }, env);
 }
 const LINKED = { body: "", closingIssuesReferences: [{ number: 42, repository: { name: "repo", owner: { login: "owner" } } }], isCrossRepository: false };
 function ghStub({ baseRef, labels = [], facts = LINKED, calls = [], comments = {} }) {

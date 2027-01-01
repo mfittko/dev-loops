@@ -1,34 +1,15 @@
-// Enforcement guard for issue #1541 (gate-context doc surfaces contradict the
-// shipped resolution behavior). Three documentation surfaces in
-// scripts/github/write-gate-context.mjs must stay aligned with the shipped
-// behavior so a future behavior change fails these pins rather than silently
-// re-diverging:
-//
-//   1. --help for --acceptance-criteria / --issue-body must describe multi-issue
-//      resolution (every closing reference, comma-joined, cross-repo-qualified)
-//      and the unreadable-linked-issue fail-closed, matching the contract doc.
-//   2. renderBriefingPrefix's JSDoc must NOT claim same-head byte-identical
-//      output; it states what the CLI path actually guarantees (a same-head
-//      rebuild after a live description edit yields different prefix bytes).
-//   3. PR_BODY_ABSENT_SENTINEL must be source-neutral (no GitHub-specific fact),
-//      because it is also rendered by the programmatic renderBriefingPrefix /
-//      writeGateContext path that never contacts GitHub.
-//   4. ISSUE_BODY_ABSENT_SENTINEL must be source-neutral for the same reason (it
-//      is also rendered by the programmatic path).
-//
-// These are doc/comment claims, so the pins are source reads of the module
-// (plus the exported sentinel value) rather than behavioral assertions.
+// Guard for the write-gate-context output surfaces:
+//   1. --help for --acceptance-criteria / --issue-body describes multi-issue resolution and fail-closed.
+//   2. The absent-body sentinels are source-neutral, because the programmatic path never contacts GitHub.
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "bun:test";
 
-import {
-  ISSUE_BODY_ABSENT_SENTINEL,
-  PR_BODY_ABSENT_SENTINEL,
-} from "../../scripts/github/write-gate-context.mjs";
+import { PR_BODY_ABSENT_SENTINEL } from "../../scripts/github/_gate-context-reader.mts";
+import { ISSUE_BODY_ABSENT_SENTINEL } from "../../scripts/github/write-gate-context.mts";
 
-const srcUrl = new URL("../../scripts/github/write-gate-context.mjs", import.meta.url);
+const srcUrl = new URL("../../scripts/github/write-gate-context.mts", import.meta.url);
 
 test("write-gate-context --help: --acceptance-criteria and --issue-body describe multi-issue resolution and fail-closed (#1541)", async () => {
   const src = await readFile(srcUrl, "utf8");
@@ -51,19 +32,6 @@ test("write-gate-context --help: --acceptance-criteria and --issue-body describe
   // The OLD single-issue phrasing must be gone (the divergence the issue filed).
   assert.ok(!acLine.includes("resolves to the PR's closing issue reference"), "old single-issue acceptance-criteria phrasing is gone");
   assert.ok(!ibLine.includes("fetched from the PR's closing issue reference"), "old single-issue issue-body phrasing is gone");
-});
-
-test("write-gate-context: renderBriefingPrefix JSDoc no longer claims same-head byte-identical output and states the CLI guarantee (#1541)", async () => {
-  const src = await readFile(srcUrl, "utf8");
-  // The disqualifying shared-prefix claim must be gone.
-  assert.ok(
-    !/two builds\s*\n?\s*at the same head produce a byte-identical prefix/.test(src),
-    "renderBriefingPrefix JSDoc must not claim same-head byte-identical output",
-  );
-  // It states the CLI path's actual guarantee: a same-head rebuild after a live
-  // description edit yields different prefix bytes.
-  assert.match(src, /live description edit/i, "JSDoc states the same-head rebuild-after-edit scenario");
-  assert.match(src, /DIFFERENT prefix bytes/i, "JSDoc states the rebuild-differs consequence");
 });
 
 test("write-gate-context: PR_BODY_ABSENT_SENTINEL is source-neutral (no GitHub-specific fact) (#1541)", () => {

@@ -5,9 +5,9 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { parseUsabilityProvisionCliArgs, provisionUsabilityTester, runCli } from "../../scripts/loop/usability-provision.mjs";
-import { runCli as teardownCli } from "../../scripts/loop/ui-review-teardown.mjs";
-import { probe } from "../../scripts/loop/ui-review-provision.mjs";
+import { parseUsabilityProvisionCliArgs, provisionUsabilityTester, runCli } from "../../scripts/loop/usability-provision.mts";
+import { runCli as teardownCli } from "../../scripts/loop/ui-review-teardown.mts";
+import { probe } from "../../scripts/loop/ui-review-provision.mts";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 
 const tempRoots = [];
@@ -145,6 +145,21 @@ test("a failed pin leaves no temporary local branch and no mirror ref", async ()
   }
   assert.equal(runGitFixture(root, ["branch", "--list", "usability-*"]).trim(), "");
   assert.equal(runGitFixture(root, ["for-each-ref", "refs/dev-loops/usability"]).trim(), "");
+});
+
+test("a broken .devloops on the target branch names a push, teardown and a fresh provision as the recovery", async () => {
+  const { root } = await fixture();
+  runGitFixture(root, ["checkout", "feature/x"]);
+  writeFileSync(path.join(root, ".devloops"), "gates: [");
+  runGitFixture(root, ["commit", "-am", "chore: break settings"]);
+  runGitFixture(root, ["push", "origin", "feature/x"]);
+  runGitFixture(root, ["checkout", "main"]);
+  const result = await provisionUsabilityTester({ repoRoot: root, branch: "feature/x" });
+  assert.equal(result.findings[0].kind, "run-recipe-unreadable", result.stopReason);
+  assert.equal(result.findings[0].recovery, result.recovery);
+  assert.match(result.recovery, /target branch, commit and push it.*ui-review-teardown .*--provision-result .*--confirm.*run provision again/u);
+  assert.ok(result.findings[0].message.endsWith(result.recovery));
+  assert.doesNotMatch(result.findings[0].message, /run the command again/u);
 });
 
 test("a failed dependency install names teardown and a fresh provision as the recovery", async () => {

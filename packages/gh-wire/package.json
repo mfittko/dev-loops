@@ -1,0 +1,24 @@
+{
+  "name": "@dev-loops/gh-wire",
+  "version": "0.1.0-pre.1",
+  "private": true,
+  "type": "module",
+  "description": "GitHub operations library used by dev-loops.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mfittko/dev-loops.git",
+    "directory": "packages/gh-wire"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@octokit/core": "7.0.8",
+    "@octokit/plugin-paginate-rest": "16.0.0",
+    "@octokit/plugin-retry": "8.1.1"
+  }
+}

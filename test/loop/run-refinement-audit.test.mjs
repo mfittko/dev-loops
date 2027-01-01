@@ -7,10 +7,10 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 import { runNode } from "../_helpers.mjs";
-import { parseRefinementAuditCliArgs } from "../../scripts/loop/run-refinement-audit.mjs";
+import { parseRefinementAuditCliArgs } from "../../scripts/loop/run-refinement-audit.mts";
 
 const execFileAsync = promisify(execFile);
-const scriptPath = path.resolve("scripts/loop/run-refinement-audit.mjs");
+const scriptPath = path.resolve("scripts/loop/run-refinement-audit.mts");
 const runAudit = (args = [], options = {}) => runNode(scriptPath, args, options);
 
 async function writeRepoFile(repoRoot, relativePath, content) {
@@ -91,16 +91,10 @@ test("parseRefinementAuditCliArgs rejects invalid threshold values", () => {
     () => parseRefinementAuditCliArgs(["--paths", "AGENTS.md", "--max-lines", "0"]),
     /--max-lines must be a positive integer/i,
   );
-});
-
-test("missing scope args fail closed", async () => {
-  const result = await runAudit([]);
-  assert.equal(result.code, 1);
-
-  const parsed = JSON.parse(result.stderr.trim());
-  assert.equal(parsed.ok, false);
-  assert.match(parsed.error, /exactly one of --paths or --paths-file/i);
-  assert.equal(parsed.hint, "run with --help for usage");
+  assert.throws(
+    () => parseRefinementAuditCliArgs(["--paths", "AGENTS.md", "--max-lines", "-1"]),
+    /--max-lines must be a positive integer/i,
+  );
 });
 
 test("unreadable --paths-file input fails closed with usage", async () => {

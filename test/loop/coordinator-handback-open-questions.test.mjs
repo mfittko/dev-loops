@@ -2,9 +2,10 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { OPERATOR_QUESTION_SCOPES, validateCoordinatorHandback } from "../../scripts/loop/_coordinator-handback.mjs";
-import { runCli } from "../../scripts/loop/validate-coordinator-handback.mjs";
+import { OPERATOR_QUESTION_SCOPES, validateCoordinatorHandback } from "../../scripts/loop/_coordinator-handback.mts";
+import { runCli } from "../../scripts/loop/validate-coordinator-handback.mts";
 import { assert, test } from "../imported-assets-helpers.mjs";
+import { exitCodeOf } from "../_helpers.mjs";
 
 const sink = () => ({ text: "", write(chunk) { this.text += String(chunk); return true; } });
 const good = { pr: 7, head: "0123456789abcdef0123456789abcdef01234567", nextAction: "await_final_human_approval", workerRunning: false };
@@ -62,10 +63,10 @@ test("the CLI exits 1 on question_not_operator_scope and the usage names openQue
     const file = path.join(dir, "packet.json");
     await writeFile(file, JSON.stringify({ ...good, openQuestions: [{ question: "File it?", scope: "nope" }] }));
     const stdout = sink();
-    assert.equal(await runCli({ argv: ["--packet", file, "--execution", "c1-aaaaaaaa"], stdout, stderr: sink(), verifyReceipts: async () => ({ ok: true }) }), 1);
+    assert.equal(await exitCodeOf(runCli)(["--packet", file, "--execution", "c1-aaaaaaaa"], { stdout, stderr: sink(), verifyReceipts: async () => ({ ok: true }) }), 1);
     assert.equal(JSON.parse(stdout.text).refusal, "question_not_operator_scope");
     const help = sink();
-    await runCli({ argv: ["--help"], stdout: help, stderr: sink() });
+    await runCli(["--help"], { stdout: help, stderr: sink() });
     assert.match(help.text, /openQuestions/);
     assert.match(help.text, /question_not_operator_scope/);
     for (const scope of OPERATOR_QUESTION_SCOPES) assert.ok(help.text.includes(scope), scope);

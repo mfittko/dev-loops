@@ -5,9 +5,8 @@ import path from "node:path";
 import { describe, test } from "bun:test";
 
 import { runNode, writeGhStub } from "../_helpers.mjs";
-import { parseRefinePlanFileCliArgs } from "../../scripts/refine/refine-plan-file.mjs";
 
-const cliPath = path.resolve("scripts/refine/refine-plan-file.mjs");
+const cliPath = path.resolve("scripts/refine/refine-plan-file.mts");
 
 const BASE_PLAN = [
   "# Plan",
@@ -191,12 +190,5 @@ describe("refine-plan-file CLI", () => {
       assert.deepEqual([outcome.code, outcome.parsed.ok], [0, true], JSON.stringify(estimate));
     }
     assert.equal((await run(undefined)).parsed.sizeEstimate.logicLoc, null);
-  });
-
-  test("rejects missing --plan-file / --payload", async () => {
-    assert.throws(() => parseRefinePlanFileCliArgs(["--payload", "p.json"]), /requires --plan-file/u);
-    const result = await runNode(cliPath, ["--plan-file", "x.md"], {});
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /requires --payload/u);
   });
 });

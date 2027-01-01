@@ -7,17 +7,19 @@ import { test } from "bun:test";
 import {
   createInspectionViewerAdapter,
   describeRetryAfter,
-  isRateLimitError,
-  readRateLimitResetMs,
-} from "../../scripts/loop/_inspect-run-viewer-adapter.mjs";
+} from "../../scripts/loop/_inspect-run-viewer-adapter.mts";
 import {
   formatInspectRunViewerUrl,
   listListeningPidsForPort,
   parseInspectRunViewerCliArgs,
   restartExistingPortListener,
   runCli,
-} from "../../scripts/loop/inspect-run-viewer.mjs";
+} from "../../scripts/loop/inspect-run-viewer.mts";
 import { makeSnapshot } from "./inspect-run-viewer-test-helpers.mjs";
+// The qualifier names and values of one search, as separate words.
+const words = (search) => search.qualifiers.join(" ").split(/[ :]/u);
+const searchOf = (...qualifiers) => ({ qualifiers, limit: 25 });
+
 test("createInspectionViewerAdapter loadSnapshot validates target deterministically", async () => {
   const adapter = createInspectionViewerAdapter({
     inspectRunImpl: async () => ({ ok: true }),
@@ -44,72 +46,17 @@ test("createInspectionViewerAdapter keeps normalized target authoritative over o
 
   await adapter.loadSnapshot(
     { repo: "owner/repo", pr: "55" },
-    { repo: "other/repo", pr: 99, reviewerLogin: "reviewer" },
+    { repo: "other/repo", pr: 99, steeringStateFile: "steering.json" },
   );
 
   assert.deepEqual(inspectRunCall, {
     repo: "owner/repo",
     pr: 55,
-    reviewerLogin: "reviewer",
+    steeringStateFile: "steering.json",
   });
 });
 
-test("rate-limit failures carry a retry-at hint read from the live reset header", async () => {
-  assert.equal(isRateLimitError(new Error("gh command failed: GraphQL: API rate limit already exceeded")), true);
-  assert.equal(isRateLimitError(new Error("You have exceeded a secondary rate limit")), true);
-  assert.equal(isRateLimitError(new Error("gh command failed: not found")), false);
-  // A PR title or proxy body echoing the phrase is not a rate limit, and showing
-  // the operator a retry time for it is wrong guidance.
-  assert.equal(isRateLimitError(new Error('gh command failed: no results for "raise the rate limit doc"')), false);
-
-  // The failing inbox call spends the SEARCH budget, so only a reading that says
-  // it came from the search resource may drive the hint.
-  const probedArgs = [];
-  const resetMs = await readRateLimitResetMs({
-    runChildImpl: async (_command, args) => {
-      probedArgs.push(args);
-      return {
-        code: 0,
-        stdout: "HTTP/2.0 200 OK\r\nX-RateLimit-Resource: search\r\nX-RateLimit-Reset: 1789568063\r\n",
-        stderr: "",
-      };
-    },
-  });
-  assert.equal(resetMs, 1789568063000);
-  assert.match(probedArgs[0].join(" "), /search/, "the probe must hit the resource the failing call spends");
-
-  // graphql resets hourly while search resets per minute, so a graphql reading
-  // would tell the operator "~47 min" for a limit clearing in seconds.
-  assert.equal(
-    await readRateLimitResetMs({
-      runChildImpl: async () => ({
-        code: 0,
-        stdout: "HTTP/2.0 200 OK\r\nX-RateLimit-Resource: graphql\r\nX-RateLimit-Reset: 1789568063\r\n",
-        stderr: "",
-      }),
-    }),
-    null,
-  );
-
-  // An unterminated stdout must not merge its last line into stderr's first and
-  // silently break the anchored header match.
-  assert.equal(
-    await readRateLimitResetMs({
-      runChildImpl: async () => ({
-        code: 0,
-        stdout: "HTTP/2.0 200 OK\r\nx-ratelimit-resource: search",
-        stderr: "x-ratelimit-reset: 1789568063\n",
-      }),
-    }),
-    1789568063000,
-  );
-
-  // A probe that never settles must not hang the request path it is awaited on.
-  assert.equal(
-    await readRateLimitResetMs({ timeoutMs: 20, runChildImpl: () => new Promise(() => {}) }),
-    null,
-  );
-
+test("the retry hint names the minutes until the reset", () => {
   // A reset a year out is a bad header, not a rate limit, and must not reach
   // `new Date(...).toISOString()` where an absurd value throws RangeError.
   assert.equal(describeRetryAfter(Date.now() + (400 * 24 * 60 * 60 * 1000)), null);
@@ -122,10 +69,6 @@ test("rate-limit failures carry a retry-at hint read from the live reset header"
   // A reset already in the past yields no hint rather than a negative countdown.
   assert.equal(describeRetryAfter(1789568063000, 1789568063000 + 1), null);
   assert.equal(describeRetryAfter(null), null);
-
-  // A probe that cannot run degrades to "no hint", never throws.
-  assert.equal(await readRateLimitResetMs({ runChildImpl: async () => { throw new Error("gh missing"); } }), null);
-  assert.equal(await readRateLimitResetMs({ runChildImpl: async () => ({ code: 0, stdout: "no headers", stderr: "" }) }), null);
 });
 
 test("createInspectionViewerAdapter caches snapshots per target, coalesces concurrent loads, and honors refresh", async () => {
@@ -220,7 +163,7 @@ test("createInspectionViewerAdapter keeps an in-flight snapshot cached past the 
 });
 
 test("createInspectionViewerAdapter sweeps an in-flight snapshot that never settles", async () => {
-  // `gh` children carry no timeout, so a hung handshake produces a promise that
+  // A snapshot has no deadline of its own, so a hung read produces a promise that
   // neither resolves nor rejects. Without the in-flight ceiling that entry owns
   // its key for the process lifetime and every later render for that PR joins
   // the hung promise — a wedge the pre-cache behavior never had.
@@ -282,34 +225,17 @@ test("createInspectionViewerAdapter omits --updated when updatedWithinDays is nu
   const seenArgs = [];
   const adapter = createInspectionViewerAdapter({
     inspectRunImpl: async () => ({ ok: true }),
-    runGhJsonImpl: async (args) => {
-      seenArgs.push(args);
+    searchImpl: async (search) => {
+      seenArgs.push(search);
       return [];
     },
   });
 
   await adapter.listAssignedPullRequests({ repo: "owner/repo", updatedWithinDays: null });
 
-  assert.deepEqual(seenArgs[0], [
-    "search",
-    "prs",
-    "--assignee",
-    "@me",
-    "--repo",
-    "owner/repo",
-    "--state",
-    "open",
-    "--sort",
-    "updated",
-    "--order",
-    "desc",
-    "--limit",
-    "25",
-    "--json",
-    "number,title,repository,updatedAt,state,isDraft",
-  ]);
-  for (const args of seenArgs) {
-    assert.equal(args.includes("--updated"), false);
+  assert.deepEqual(seenArgs[0], searchOf("assignee:@me", "repo:owner/repo", "state:open"));
+  for (const search of seenArgs) {
+    assert.equal(words(search).includes("updated"), false);
   }
 });
 
@@ -317,7 +243,8 @@ test("createInspectionViewerAdapter shares one dot-signal fan-out between concur
   let signalCalls = 0;
   const adapter = createInspectionViewerAdapter({
     inspectRunImpl: async () => ({ ok: true }),
-    runGhJsonImpl: async (args) => {
+    searchImpl: async (search) => {
+      const args = words(search);
       if (args.includes("changes_requested") || args.includes("failure") || args.includes("pending") || args.includes("approved")) {
         signalCalls += 1;
         return [];
@@ -340,7 +267,8 @@ test("createInspectionViewerAdapter never caches a failed dot-signal fan-out", a
   let failNextSignalQuery = true;
   const adapter = createInspectionViewerAdapter({
     inspectRunImpl: async () => ({ ok: true }),
-    runGhJsonImpl: async (args) => {
+    searchImpl: async (search) => {
+      const args = words(search);
       if (args.includes("changes_requested") || args.includes("failure") || args.includes("pending") || args.includes("approved")) {
         signalCalls += 1;
         if (failNextSignalQuery) {
@@ -371,7 +299,8 @@ test("createInspectionViewerAdapter refreshes expired assigned PR cache entries"
   const adapter = createInspectionViewerAdapter({
     inspectRunImpl: async () => ({ ok: true }),
     nowImpl: () => nowMs,
-    runGhJsonImpl: async (args) => {
+    searchImpl: async (search) => {
+      const args = words(search);
       ghCalls += 1;
       if (args.includes("changes_requested") || args.includes("failure") || args.includes("pending") || args.includes("approved")) {
         return [];
@@ -411,8 +340,9 @@ test("createInspectionViewerAdapter lists assigned open PRs for the current user
   const adapter = createInspectionViewerAdapter({
     inspectRunImpl: async () => ({ ok: true }),
     nowImpl: () => Date.parse("2026-05-21T00:00:00.000Z"),
-    runGhJsonImpl: async (args) => {
-      seenArgs.push(args);
+    searchImpl: async (search) => {
+      const args = words(search);
+      seenArgs.push(search);
       if (args.includes("changes_requested")) {
         return [
           { number: 77, repository: { owner: { login: "other" }, name: "repo" } },
@@ -450,26 +380,7 @@ test("createInspectionViewerAdapter lists assigned open PRs for the current user
 
   const assigned = await adapter.listAssignedPullRequests({ repo: "owner/repo" });
 
-  assert.deepEqual(seenArgs[0], [
-    "search",
-    "prs",
-    "--assignee",
-    "@me",
-    "--repo",
-    "owner/repo",
-    "--state",
-    "open",
-    "--sort",
-    "updated",
-    "--order",
-    "desc",
-    "--updated",
-    ">=2026-05-14",
-    "--limit",
-    "25",
-    "--json",
-    "number,title,repository,updatedAt,state,isDraft",
-  ]);
+  assert.deepEqual(seenArgs[0], searchOf("assignee:@me", "repo:owner/repo", "state:open", "updated:>=2026-05-18"));
   assert.equal(seenArgs.length, 5);
   assert.deepEqual(assigned, [
     { target: { repo: "other/repo", pr: 77 }, title: "Needs attention PR", updatedAt: null, signal: "attention" },
@@ -477,32 +388,10 @@ test("createInspectionViewerAdapter lists assigned open PRs for the current user
   ]);
 });
 
-test("createInspectionViewerAdapter listAssignedPullRequests reports invalid gh JSON deterministically", async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "inspect-viewer-gh-"));
-
-  try {
-    const fakeGh = path.join(dir, "fake-gh.sh");
-    await writeFile(fakeGh, "#!/bin/sh\nprintf 'not json\n'\n", "utf8");
-    await chmod(fakeGh, 0o755);
-
-    const adapter = createInspectionViewerAdapter({
-      inspectRunImpl: async () => ({ ok: true }),
-    });
-
-    await assert.rejects(
-      () => adapter.listAssignedPullRequests({ repo: "owner/repo", ghCommand: fakeGh }),
-      /Invalid JSON from gh: not json/,
-    );
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-
 test("createInspectionViewerAdapter listAssignedPullRequests wraps malformed repo filters deterministically", async () => {
   const adapter = createInspectionViewerAdapter({
     inspectRunImpl: async () => ({ ok: true }),
-    runGhJsonImpl: async () => {
+    searchImpl: async () => {
       throw new Error("should not reach gh");
     },
   });
@@ -516,7 +405,8 @@ test("createInspectionViewerAdapter listAssignedPullRequests wraps malformed rep
 test("createInspectionViewerAdapter listAssignedPullRequests skips malformed search rows", async () => {
   const adapter = createInspectionViewerAdapter({
     inspectRunImpl: async () => ({ ok: true }),
-    runGhJsonImpl: async (args) => {
+    searchImpl: async (search) => {
+      const args = words(search);
       if (args.includes("changes_requested") || args.includes("failure") || args.includes("pending") || args.includes("approved")) {
         return [];
       }
@@ -580,6 +470,10 @@ test("parseInspectRunViewerCliArgs normalizes repo values and rejects malformed 
     () => parseInspectRunViewerCliArgs(["--repo", "owner/repo", "--host", "   "]),
     /--host must not be empty/i,
   );
+
+  for (const token of ["--allow-non-localhost=false", "--allow-non-localhost=true", "--restart=false"]) {
+    assert.throws(() => parseInspectRunViewerCliArgs(["--host", "0.0.0.0", token]), /Unknown argument/, token);
+  }
 });
 
 test("restartExistingPortListener is a no-op when nothing is listening", async () => {
@@ -616,11 +510,81 @@ test("listListeningPidsForPort only treats empty-stderr lsof exit 1 as no listen
   );
 });
 
+const viewerCommandLine = async () => ({ stdout: "node /repo/scripts/loop/inspect-run-viewer.mjs --restart\n" });
+
+test("restartExistingPortListener signals no process when one listener is not a readable viewer", async () => {
+  const unreadable = async () => {
+    throw new Error("ps failed");
+  };
+  for (const otherListener of [
+    async () => ({ stdout: "python3 -m http.server 4999\n" }),
+    async () => ({ stdout: "node /repo/test/loop/inspect-run-viewer-client.test.mjs\n" }),
+    async () => ({ stdout: "\n" }),
+    async () => ({ stdout: "node server.js /x/inspect-run-viewer.mjs\n" }),
+    async () => ({ stdout: "node /srv/server.js /x/inspect-run-viewer.mjs\n" }),
+    async () => ({ stdout: "python3 /x/inspect-run-viewer.mjs\n" }),
+    async () => ({ stdout: "/usr/bin/python3 /srv/node /x/inspect-run-viewer.mjs\n" }),
+    async () => ({ stdout: "node -r /x/inspect-run-viewer.mjs /srv/server.js\n" }),
+    async () => ({ stdout: "node --import /x/inspect-run-viewer.mjs /srv/server.js\n" }),
+    async () => ({ stdout: "bun --preload /x/inspect-run-viewer.mjs /srv/server.js\n" }),
+    unreadable,
+  ]) {
+    const killed = [];
+    await assert.rejects(
+      () => restartExistingPortListener(4999, {
+        listListeningPidsImpl: async () => [111, 222],
+        execFileImpl: async (command, args) => (args.at(-1) === "111" ? viewerCommandLine() : otherListener()),
+        killProcessImpl: (pid) => killed.push(pid),
+      }),
+      /process 222 on port 4999.*Stop that program or choose another --port/,
+    );
+    assert.deepEqual(killed, []);
+  }
+});
+
+test("restartExistingPortListener accepts a viewer in a checkout path with a space", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "viewer restart "));
+  try {
+    const script = path.join(root, "inspect-run-viewer.mjs");
+    await writeFile(script, "");
+    const program = path.join(root, "node");
+    await writeFile(program, "");
+    for (const launch of ["/usr/local/bin/node --inspect", `${program} --inspect-brk=127.0.0.1:9229`]) {
+      let pollCount = 0;
+      const restarted = await restartExistingPortListener(4999, {
+        listListeningPidsImpl: async () => (++pollCount === 1 ? [111] : []),
+        execFileImpl: async () => ({ stdout: `${launch} ${script} --restart\n` }),
+        killProcessImpl: () => {},
+      });
+      assert.deepEqual(restarted, [111]);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("restartExistingPortListener never signals an unverified process that left the port", async () => {
+  const killed = [];
+  let pollCount = 0;
+  const restarted = await restartExistingPortListener(4999, {
+    listListeningPidsImpl: async () => [[111, 222], [111], []][pollCount++],
+    execFileImpl: async (command, args) => {
+      if (args.at(-1) === "222") throw new Error("no such process");
+      return viewerCommandLine();
+    },
+    killProcessImpl: (pid) => killed.push(pid),
+    sleepImpl: async () => {},
+  });
+  assert.deepEqual(restarted, [111]);
+  assert.deepEqual(killed, [111]);
+});
+
 test("restartExistingPortListener stops existing listeners on the chosen port", async () => {
   const killed = [];
   let pollCount = 0;
 
   const restarted = await restartExistingPortListener(4311, {
+    execFileImpl: viewerCommandLine,
     listListeningPidsImpl: async () => {
       pollCount += 1;
       return pollCount === 1 ? [111, 222] : [];
@@ -644,6 +608,7 @@ test("restartExistingPortListener tolerates listeners that exit before SIGTERM",
   let pollCount = 0;
 
   const restarted = await restartExistingPortListener(4311, {
+    execFileImpl: viewerCommandLine,
     listListeningPidsImpl: async () => {
       pollCount += 1;
       return pollCount === 1 ? [111, 222] : [];
@@ -672,6 +637,7 @@ test("restartExistingPortListener waits for the port to become free, not for the
   let pollCount = 0;
 
   const restarted = await restartExistingPortListener(4311, {
+    execFileImpl: viewerCommandLine,
     listListeningPidsImpl: async () => {
       pollCount += 1;
       return pollCount === 1 ? [111] : [];
@@ -694,25 +660,22 @@ test("formatInspectRunViewerUrl formats IPv4 and IPv6 hosts for copy-pasteable o
   assert.equal(formatInspectRunViewerUrl("0.0.0.0", 4311), "http://0.0.0.0:4311");
 });
 test("runCli explains missing lsof when --restart is requested", async () => {
-  await assert.rejects(
-    () => runCli([
-      "--repo",
-      "owner/repo",
-      "--restart",
-    ], {
-      stdout: { write() {} },
-      restartExistingPortListenerImpl: async () => {
-        const error = new Error("spawn lsof ENOENT");
-        error.code = "ENOENT";
-        error.path = "lsof";
-        throw error;
-      },
-    }),
-    (error) => {
-      assert.match(error.message, /--restart requires lsof\/POSIX support/i);
-      assert.equal(typeof error.usage, "string");
-      assert.match(error.usage, /--restart/);
-      return true;
+  let stderr = "";
+  const exitCode = process.exitCode;
+  await runCli(["--repo", "owner/repo", "--restart"], {
+    stdout: { write() {} },
+    stderr: { write: (chunk) => { stderr += chunk; } },
+    loadTrustConfig: () => {},
+    restartExistingPortListenerImpl: async () => {
+      const error = new Error("spawn lsof ENOENT");
+      error.code = "ENOENT";
+      error.path = "lsof";
+      throw error;
     },
-  );
+  });
+  assert.equal(process.exitCode, 1);
+  process.exitCode = exitCode ?? 0;
+  const line = JSON.parse(stderr);
+  assert.match(line.error, /--restart requires lsof\/POSIX support/i);
+  assert.equal(line.hint, "run with --help for usage");
 });

@@ -4,12 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { test } from "bun:test";
-import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { runNode as runNodeHelper, useGhBridge, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
-import { detectLinkedIssuePr, selectLinkedIssuePr } from "../../scripts/github/detect-linked-issue-pr.mjs";
+import { detectLinkedIssuePr, parseDetectLinkedIssuePrCliArgs, selectLinkedIssuePr } from "../../scripts/github/detect-linked-issue-pr.mts";
 import { detectLinkedIssuePrs } from "@dev-loops/core/github/issue-ops";
 
-const scriptPath = path.resolve("scripts/github/detect-linked-issue-pr.mjs");
+const scriptPath = path.resolve("scripts/github/detect-linked-issue-pr.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 
@@ -410,7 +410,7 @@ test("selectLinkedIssuePr uses locale-independent url fallback ordering", () => 
   assert.equal(winner?.prUrl, "https://github.com/owner/repo/pull/90?a=1");
 });
 
-test("detectLinkedIssuePr uses the injected runChild (no real gh)", async () => {
+test("detectLinkedIssuePr reads the linked PR from the timeline events", async () => {
   const calls = [];
   const runChild = async (cmd, argv) => {
     calls.push({ cmd, argv });
@@ -424,7 +424,8 @@ test("detectLinkedIssuePr uses the injected runChild (no real gh)", async () => 
       stderr: "",
     };
   };
-  const result = await detectLinkedIssuePr({ repo: "owner/repo", issue: 85 }, { env: {}, runChild });
+  useGhBridge(runChild);
+  const result = await detectLinkedIssuePr({ repo: "owner/repo", issue: 85 }, { env: {} });
   assert.equal(result.hasOpenLinkedPr, true);
   assert.equal(result.prNumber, 90);
   // The injected runner was used; no fallback to the module-level (real gh) runner.
@@ -432,22 +433,8 @@ test("detectLinkedIssuePr uses the injected runChild (no real gh)", async () => 
   assert.equal(calls[0].cmd, "gh");
 });
 
-test("detect-linked-issue-pr rejects malformed arguments deterministically", async () => {
-  const missingIssue = await runNode(["--repo", "owner/repo"]);
-  assert.equal(missingIssue.code, 1);
-  assert.equal(missingIssue.stdout, "");
-  const missingIssueErr = JSON.parse(missingIssue.stderr);
-  assert.equal(missingIssueErr.ok, false);
-  assert.equal(missingIssueErr.error, "Linked PR detection requires both --repo <owner/name> and --issue <number>");
-  assert.equal(missingIssueErr.hint, "run with --help for usage");
-
-  const badIssue = await runNode(["--repo", "owner/repo", "--issue", "0"]);
-  assert.equal(badIssue.code, 1);
-  assert.equal(badIssue.stdout, "");
-  const badIssueErr = JSON.parse(badIssue.stderr);
-  assert.equal(badIssueErr.ok, false);
-  assert.equal(badIssueErr.error, "--issue must be a positive integer");
-  assert.equal(badIssueErr.hint, "run with --help for usage");
+test("parseDetectLinkedIssuePrCliArgs requires both --repo and --issue", () => {
+  assert.throws(() => parseDetectLinkedIssuePrCliArgs(["--repo", "owner/repo"]), /requires both --repo <owner\/name> and --issue <number>/);
 });
 
 test("runNode rejects deterministically when the child process cannot spawn", async () => {
@@ -577,6 +564,7 @@ function batchChild(aliases, { code = 0 } = {}) {
     calls.push(argv);
     return { code, stdout: JSON.stringify({ data: { repository: aliases(argv) } }), stderr: "" };
   };
+  useGhBridge(runChild);
   return { runChild, calls };
 }
 
@@ -597,20 +585,18 @@ test("detectLinkedIssuePrs makes one call per 50 issues and matches detectLinked
   assert.equal(map.get(1), 90);
   assert.equal(map.get(3), null);
   for (const n of [1, 2, 3, 4, 5]) {
-    const single = await detectLinkedIssuePr(
-      { repo: "owner/repo", issue: n },
-      { env: {}, runChild: async () => ({ code: 0, stdout: graphqlPayload({ hasNextPage: false, endCursor: null, nodes: fixtures[n] ?? [] }), stderr: "" }) },
-    );
+    useGhBridge(async () => ({ code: 0, stdout: graphqlPayload({ hasNextPage: false, endCursor: null, nodes: fixtures[n] ?? [] }), stderr: "" }));
+    const single = await detectLinkedIssuePr({ repo: "owner/repo", issue: n }, { env: {} });
     assert.equal(map.get(n), single.prNumber, `issue ${n}`);
   }
 });
 
 test("detectLinkedIssuePrs: an errored alias on a non-zero exit leaves only that issue out", async () => {
   const { runChild } = batchChild(
-    () => ({ i1: timeline([connectedNode({ createdAt: "2026-05-12T10:00:00Z", number: 90 })]), i2: null, i3: timeline([]) }),
+    () => ({ i1: timeline([connectedNode({ createdAt: "2026-05-12T10:00:00Z", number: 90 })]), i2: null, i3: timeline([]), i4: timeline(null) }),
     { code: 1 },
   );
-  const map = await detectLinkedIssuePrs({ repo: "owner/repo", issues: [1, 2, 3] }, { env: {}, runChild });
+  const map = await detectLinkedIssuePrs({ repo: "owner/repo", issues: [1, 2, 3, 4] }, { env: {}, runChild });
   assert.deepEqual([...map], [[1, 90], [3, null]]);
 });
 
@@ -619,12 +605,12 @@ test("detectLinkedIssuePrs: invalid and duplicate issue numbers emit no invalid 
   const map = await detectLinkedIssuePrs({ repo: "owner/repo", issues: [-1, 1, 1.5, "x", 1, 2] }, { env: {}, runChild });
   const query = calls[0].find((a) => a.startsWith("query="));
   assert.equal(calls.length, 1);
-  assert.deepEqual(query.match(/i\S+: issue\(number:[^)]*\)/g), ["i1: issue(number:1)", "i2: issue(number:2)"]);
+  assert.deepEqual(query.match(/i-?[\d.x]+: issue\(number:[^)]*\)/g), ["i1: issue(number:1)", "i2: issue(number:2)"]);
   assert.deepEqual([...map.keys()], [1, 2]);
 });
 
 test("detectLinkedIssuePrs: a chunk with no data leaves every issue out", async () => {
-  const runChild = async () => ({ code: 1, stdout: "", stderr: "boom" });
+  const runChild = useGhBridge(async () => ({ code: 1, stdout: "", stderr: "boom" }));
   const map = await detectLinkedIssuePrs({ repo: "owner/repo", issues: [1, 2] }, { env: {}, runChild });
   assert.equal(map.size, 0);
 });
@@ -641,6 +627,7 @@ test("detectLinkedIssuePrs: hasNextPage falls back to paginated detectLinkedIssu
     }
     return { code: 0, stdout: JSON.stringify({ data: { repository: { i1: timeline([]), i2: timeline([], true) } } }), stderr: "" };
   };
+  useGhBridge(runChild);
   const map = await detectLinkedIssuePrs({ repo: "owner/repo", issues: [1, 2] }, { env: {}, runChild });
   assert.deepEqual([...map], [[1, null], [2, 95]]);
   // 1 batch call + 2 pages for issue 2 only.
@@ -652,6 +639,11 @@ test("detectLinkedIssuePrs: a failed hasNextPage fallback leaves only that issue
     if (argv.includes("issue=2")) return { code: 1, stdout: "", stderr: "boom" };
     return { code: 0, stdout: JSON.stringify({ data: { repository: { i1: timeline([]), i2: timeline([], true), i3: timeline([]) } } }), stderr: "" };
   };
+  useGhBridge(runChild);
   const map = await detectLinkedIssuePrs({ repo: "owner/repo", issues: [1, 2, 3] }, { env: {}, runChild });
   assert.deepEqual([...map], [[1, null], [3, null]]);
+});
+
+test("detectLinkedIssuePrs: a configuration refusal is thrown, not an empty map", async () => {
+  await assert.rejects(detectLinkedIssuePrs({ repo: "owner/repo", issues: [1] }, { env: { GH_HOST: "bad host" } }), /GH_HOST is not a host name/);
 });

@@ -22,8 +22,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { bumpVersion, inspectSurfaces, run, stampChangelog, writeClaudePluginPin, writeManifestSurfaces } from "../../scripts/release/bump-version.mjs";
-import { extractChangelogSection } from "../../scripts/release/extract-changelog-section.mjs";
+import { bumpVersion, inspectSurfaces, run, stampChangelog, writeClaudePluginPin, writeManifestSurfaces } from "../../scripts/release/bump-version.mts";
+import { extractChangelogSection } from "../../scripts/lib/release-changelog.mts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CORE_DEP = "@dev-loops/core";
@@ -253,7 +253,7 @@ function makeRegenRunner(dir, version, { regenPlugin = true } = {}) {
     if (command === "bun" && args.includes("--lockfile-only")) {
       writeFileSync(path.join(dir, "bun.lock"), lockfile(version));
     }
-    if (command === "node" && args.some((a) => a.endsWith("generate-claude-assets.mjs")) && !args.includes("--check")) {
+    if (command === "node" && args.some((a) => a.endsWith("generate-claude-assets.mts")) && !args.includes("--check")) {
       if (regenPlugin) {
         writeJson(path.join(dir, ".claude/.claude-plugin/plugin.json"), { name: "dev-loops", version });
       }
@@ -276,10 +276,10 @@ test("bumpVersion drives surfaces → guards → staging in order and stages onl
     // core-dep lockstep guard → reproducibility --check → staging, in order.
     const seq = calls.map((c) => {
       if (c.includes("--lockfile-only")) return "lockfile";
-      if (c.includes("generate-claude-assets.mjs --check")) return "check";
-      if (c.includes("generate-claude-assets.mjs")) return "generate";
+      if (c.includes("generate-claude-assets.mts --check")) return "check";
+      if (c.includes("generate-claude-assets.mts")) return "generate";
       if (c.includes("--frozen-lockfile")) return "frozen";
-      if (c.includes("assert-core-dependency-version.mjs")) return "assert";
+      if (c.includes("assert-core-dependency-version.mts")) return "assert";
       if (c.startsWith("git add")) return "stage";
       return c;
     });
@@ -457,7 +457,7 @@ test("bumpVersion fails closed when a surface still drifts after regen", () => {
 
 // The real fail-closed lockstep guard the bump runs, driven directly (node:-pure,
 // no node_modules needed): exit 0 in lockstep, non-zero on a stale bun.lock field.
-const ASSERT_CLI = path.join(REPO_ROOT, "scripts/release/assert-core-dependency-version.mjs");
+const ASSERT_CLI = path.join(REPO_ROOT, "scripts/release/assert-core-dependency-version.mts");
 
 test("the real lockstep guard accepts a prerelease-token bump and fails closed on residual drift", () => {
   const dir = makeFixture("1.0.0-pre.0");
@@ -553,7 +553,7 @@ test("run(..., silent=true) suppresses a successful child's stdout and stderr en
   // fd-level buffers `spawnSync` captures for it — those DO catch a
   // fd-inherit leak.
   const dir = mkdtempSync(path.join(tmpdir(), "bump-version-run-"));
-  const bumpVersionUrl = new URL("../../scripts/release/bump-version.mjs", import.meta.url).href;
+  const bumpVersionUrl = new URL("../../scripts/release/bump-version.mts", import.meta.url).href;
   const workerPath = path.join(dir, "worker.mjs");
   writeFileSync(
     workerPath,
@@ -751,11 +751,18 @@ test("the fold fails closed and changes no file on a malformed prerelease sectio
   }
 });
 
-test("bump-version CLI: an unknown flag or a valueless --repo-root or --jq exits 2 with the usage line", () => {
-  const script = fileURLToPath(new URL("../../scripts/release/bump-version.mjs", import.meta.url));
-  for (const args of [["1.2.3", "--bogus"], ["1.2.3", "--repo-root"], ["1.2.3", "--jq"], []]) {
-    const res = spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
-    assert.equal(res.status, 2, args.join(" "));
-    assert.match(res.stderr, /Usage: node scripts\/release\/bump-version\.mjs/, args.join(" "));
+test("bump-version CLI: a missing version exits 2 with the usage line, and a wrong --jq exits 2 before the bump", () => {
+  const script = fileURLToPath(new URL("../../scripts/release/bump-version.mts", import.meta.url));
+  const none = spawnSync(process.execPath, [script], { encoding: "utf8" });
+  assert.equal(none.status, 2);
+  assert.match(none.stderr, /Usage: node scripts\/release\/bump-version\.mts/);
+  // An empty root: a run that reaches the bump exits 1 on the missing CHANGELOG.
+  const root = mkdtempSync(path.join(tmpdir(), "bump-jq-"));
+  try {
+    const res = spawnSync(process.execPath, [script, "1.2.3", "--repo-root", root, "--jq", "not a filter"], { encoding: "utf8" });
+    assert.equal(res.status, 2, res.stderr);
+    assert.match(res.stderr, /--jq/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

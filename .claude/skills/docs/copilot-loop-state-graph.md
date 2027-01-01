@@ -6,7 +6,7 @@ Canonical owner for the async Copilot review/fix loop state machine.
 
 The machine maps observable PR/GitHub/worktree facts (the **snapshot**) to exactly one **current state**, its **allowed next transitions**, and a **recommended next action**. [PR Lifecycle Contract](./pr-lifecycle-contract.md) defines the lifecycle that consumes it. Implementation:
 
-- **Pure logic**: `packages/core/src/loop/copilot-loop-state.mjs` — state constants, transition table, `normalizeSnapshot`, `interpretLoopState`
+- **Pure logic**: `packages/core/src/loop/copilot-loop-state.mts` — state constants, transition table, `normalizeSnapshot`, `interpretLoopState`
 - **CLI**: `scripts/loop/detect-copilot-loop-state.mjs` — auto-detect or `--input` snapshot interpretation
 
 ## State Definitions
@@ -27,7 +27,9 @@ The machine maps observable PR/GitHub/worktree facts (the **snapshot**) to exact
 | `done` | Canonical snapshot state; for a merged or closed PR, report completion without entering gates. This state is distinct from the handoff's `loopDisposition: "done"`, which can end only the Copilot sub-loop for an open PR |
 | <!-- term: state:internal_tooling_direct_gate --> `internal_tooling_direct_gate` | Internal-tooling-only PR; Copilot external review is skipped and the loop proceeds to fresh gate coordination. Externally assigned by the routing layer, never derived from a snapshot by `interpretLoopState` — no snapshot field drives it |
 
-The round-cap/low-signal heuristics in `copilot-loop-state.mjs` (`NEXT_ACTIONS`/`isCopilotRoundCapReached`) own three more terminal states and their entry conditions: `low_signal_converged`, `round_cap_reached`, `round_cap_clean_fallback`.
+The round-cap/low-signal heuristics in `copilot-loop-state.mts` (`NEXT_ACTIONS`/`isCopilotRoundCapReached`) own three more terminal states and their entry conditions: `low_signal_converged`, `round_cap_reached`, `round_cap_clean_fallback`.
+
+A draft or ready PR that is assigned to Copilot gets no `draftStart` and no `readyStart` from startup, so the follow-up stops. When the coding agent has finished, the operator lets the session remove the assignment with `dev-loops-run scripts/github/edit-pr.mjs --repo <owner/name> --pr <number> --remove-assignee copilot-swe-agent`. Then `loop startup --pr <number> --claim` gives `draftStart` for a draft and `readyStart` for a ready PR.
 
 ## Required transitions
 
@@ -236,7 +238,7 @@ Consume fresh machine output in this order:
 
 Gate coordination's fresh `nextAction`, `allowedNextActions` and `forbiddenActions` remain authoritative: missing draft evidence requires reconciliation; CI/thread work remains with its owning strategy; gates run only when permitted; blocked/refusal outcomes stop. Consultation does not infer pre-approval or merge readiness. Canonical draft/ready/request boundaries, current-head CI/pre-approval evidence, title markers, ADR/size, review requirements and human approval controls remain unchanged; no implicit merge is authorized. [PR Lifecycle Contract](./pr-lifecycle-contract.md) and [Stop Conditions](./stop-conditions.md) retain ownership of lifecycle gates and genuine stops.
 
-One exception applies: a rerun at the current head that a `dispositionFailures` entry names as its recovery is permitted despite `forbiddenActions`, as the gate coordination `reason` text states ([ADR 4802](https://github.com/mfittko/dev-loops/blob/main/docs/decisions/4802-inline-round-records-checked-act-threads.md)). An act thread of an inline round stays open with no `dispositionFailures` entry only in these cases: the inline ledger verdict is not `clean`; `--operator-focus-file` defers or rejects every one of its findings; a finding marker of the thread is malformed; the earlier local ledgers of this gate do not record every finding of the thread as a judge `act` with no `remedyKind` at one head other than this head (an entry is missing or ambiguous, or has another disposition or a `remedyKind`); or the thread is recorded as `addressed` and either the newest trusted verdict comment of this gate at this head is not a clean inline one (a converged comment does not count) or no commit of the pull request follows the act head.
+One exception applies: a rerun at the current head that a `dispositionFailures` entry names as its recovery is permitted despite `forbiddenActions`, as the gate coordination `reason` text states ([ADR 4802](https://github.com/mfittko/dev-loops/blob/main/docs/decisions/4802-inline-round-records-checked-act-threads.md)). An act thread of an inline round stays open with no `dispositionFailures` entry only in these cases: the inline ledger verdict is not `clean`; `--operator-focus-file` defers or rejects every one of its findings; the earlier local ledgers of this gate do not record every finding of the thread as a judge `act` with no `remedyKind` at one head other than this head (an entry is missing or ambiguous, or has another disposition or a `remedyKind`); or the thread is recorded as `addressed` and either the newest trusted verdict comment of this gate at this head is not a clean inline one (a converged comment does not count) or no commit of the pull request follows the act head.
 
 ## Related Scripts
 

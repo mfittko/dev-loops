@@ -1,12 +1,12 @@
-import { USABILITY_RULES } from "../../packages/core/src/loop/usability-rule-catalog.mjs";
+import { USABILITY_RULES } from "../../packages/core/src/loop/usability-rule-catalog.mts";
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 
 test("gate coordination reads no usability study output, so the study blocks no transition", async () => {
   for (const file of [
-    "packages/core/src/loop/pr-gate-coordination.mjs",
-    "scripts/loop/detect-pr-gate-coordination-state.mjs",
-    "scripts/github/detect-checkpoint-evidence.mjs",
-    "scripts/github/ready-for-review.mjs",
+    "packages/core/src/loop/pr-gate-coordination.mts",
+    "scripts/loop/detect-pr-gate-coordination-state.mts",
+    "scripts/github/detect-checkpoint-evidence.mts",
+    "scripts/github/ready-for-review.mts",
   ]) assert.doesNotMatch(await readRepo(file), /usability|design spike/iu, file);
 });
 

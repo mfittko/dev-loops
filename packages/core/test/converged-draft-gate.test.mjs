@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "bun:test";
 
-import { composeBodyOnlyConvergedDraftGate, isDeltaBodyItem } from "../src/loop/fixer-disposition.mjs";
+import { composeBodyOnlyConvergedDraftGate, isDeltaBodyItem } from "../src/loop/fixer-disposition.mts";
 
 const A = "a".repeat(40);
 

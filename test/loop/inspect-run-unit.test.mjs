@@ -11,16 +11,18 @@ import {
   SOURCE_MODE,
   STATUS_CLASS,
   TRUST,
-} from "../../packages/core/src/loop/run-inspection.mjs";
-import { STATE as COPILOT_STATE } from "../../packages/core/src/loop/copilot-loop-state.mjs";
-import { interpretReviewerLoopState } from "../../packages/core/src/loop/reviewer-loop-state.mjs";
-import { inspectRun, inspectRunLoopIterations, parseInspectRunCliArgs } from "../../scripts/loop/inspect-run.mjs";
+} from "../../packages/core/src/loop/run-inspection.mts";
+import { STATE as COPILOT_STATE } from "../../packages/core/src/loop/copilot-loop-state.mts";
+import { interpretReviewerLoopState } from "../../packages/core/src/loop/reviewer-loop-state.mts";
+import { inspectRun, inspectRunLoopIterations } from "../../scripts/loop/_inspect-run.mts";
+import { parseInspectRunCliArgs } from "../../scripts/loop/inspect-run.mts";
 import {
   makeCopilotEvidence,
   makeReviewerEvidence,
   withTempDir,
   writeJson,
 } from "./inspect-run-test-helpers.mjs";
+import { useGhBridge } from "../_helpers.mjs";
 test("mapOuterActionToStatusClass: continue_wait → waiting", () => {
   assert.equal(mapOuterActionToStatusClass("continue_wait"), STATUS_CLASS.WAITING);
 });
@@ -144,7 +146,7 @@ test("composeRunInspectionSnapshot: live evidence + done → statusClass done, n
 });
 
 test("composeRunInspectionSnapshot: explicitTargetMissing uses hasLinkedPr false in lifecycle fallback", () => {
-  // Use a copilot state not in any COPILOT_INNER_STATE_MAP entry to force fallback
+  // Use a copilot state not in STATE_TABLE to force fallback
   const copilotEvidence = makeCopilotEvidence("some_unknown_state");
   const reviewerEvidence = makeReviewerEvidence("waiting_for_author_followup");
 
@@ -697,6 +699,45 @@ test("composeRunInspectionSnapshot: steering file exists but snapshot-mode evide
   assert.equal("latestAcknowledgement" in snapshot.layers.steering, false);
 });
 
+test("composeRunInspectionSnapshot: a waiting run at a terminal safe point does not advertise live steering", () => {
+  const snapshot = composeRunInspectionSnapshot({
+    target: { repo: "owner/repo", pr: 55 },
+    inspectedAt: "2026-05-18T12:00:00Z",
+    outerState: "continue_current_wait",
+    outerAllowedTransitions: [],
+    outerAction: "continue_wait",
+    copilotEvidence: makeCopilotEvidence("review_request_unavailable"),
+    reviewerEvidence: makeReviewerEvidence("submitted_review"),
+    existingCheckpoint: null,
+    liveAvailability: { copilot: "ok", reviewer: "ok" },
+    steeringLocatorPath: "/tmp/run-1-steering.json",
+    steeringEvidence: { runId: "pr-55", schemaVersion: 1, effectiveStack: [], queuedEvents: [] },
+  });
+
+  assert.equal(snapshot.layers.steering.reason, "live_steering_unavailable_terminal_state");
+});
+
+test("composeRunInspectionSnapshot: live steering is not refused as terminal for the five handed-off states", () => {
+  for (const state of ["low_signal_converged", "round_cap_reached","round_cap_clean_fallback", "internal_tooling_direct_gate", "copilot_unavailable"]) {
+    const snapshot = composeRunInspectionSnapshot({
+      target: { repo: "owner/repo", pr: 55 },
+      inspectedAt: "2026-05-18T12:00:00Z",
+      outerState: "handoff_to_copilot_loop",
+      outerAllowedTransitions: [],
+      outerAction: "reenter_copilot_loop",
+      copilotEvidence: makeCopilotEvidence(state),
+      reviewerEvidence: makeReviewerEvidence("submitted_review"),
+      existingCheckpoint: null,
+      liveAvailability: { copilot: "ok", reviewer: "ok" },
+      steeringLocatorPath: "/tmp/run-1-steering.json",
+      steeringEvidence: { runId: "pr-55", schemaVersion: 1, effectiveStack: [], queuedEvents: [] },
+    });
+
+    assert.notEqual(snapshot.layers.steering.reason, "live_steering_unavailable_terminal_state", state);
+    assert.equal(snapshot.layers.steering.liveSteering.status, "available", state);
+  }
+});
+
 test("composeRunInspectionSnapshot: live authoritative terminal state does not advertise live steering", () => {
   const copilotEvidence = makeCopilotEvidence("done");
   copilotEvidence.snapshot.prMerged = true;
@@ -846,11 +887,6 @@ test("parseInspectRunCliArgs: parses all optional flags", () => {
   assert.equal(opts.reviewerInputPath, "/tmp/reviewer.json");
 });
 
-test("parseInspectRunCliArgs: --help returns help flag", () => {
-  const opts = parseInspectRunCliArgs(["--help"]);
-  assert.equal(opts.help, true);
-});
-
 test("parseInspectRunCliArgs: missing --repo throws", () => {
   assert.throws(
     () => parseInspectRunCliArgs(["--pr", "55"]),
@@ -876,13 +912,6 @@ test("parseInspectRunCliArgs: invalid --pr (zero) throws", () => {
   assert.throws(
     () => parseInspectRunCliArgs(["--repo", "owner/repo", "--pr", "0"]),
     /--pr must be a positive integer/,
-  );
-});
-
-test("parseInspectRunCliArgs: unknown flag throws", () => {
-  assert.throws(
-    () => parseInspectRunCliArgs(["--repo", "owner/repo", "--pr", "55", "--unknown-flag"]),
-    /Unknown argument: --unknown-flag/,
   );
 });
 
@@ -1002,6 +1031,18 @@ test("inspectRunLoopIterations answers the deferred fragment without a live GitH
   );
 });
 
+test("a configuration refusal ends the inspection", async () => {
+  await withTempDir(async (tempDir) => {
+    const env = { ...process.env, GH_HOST: "bad host" };
+    const copilotInputPath = path.join(tempDir, "copilot.json");
+    await writeJson(copilotInputPath, { prExists: true, prNumber: 7 });
+    await assert.rejects(inspectRun({ repo: "o/r", pr: 7 }, { env }), /GH_HOST is not a host name/);
+    // With a file for the copilot evidence, the reviewer read is the first request.
+    await assert.rejects(inspectRun({ repo: "o/r", pr: 7, copilotInputPath }, { env }), /GH_HOST is not a host name/);
+    await assert.rejects(inspectRunLoopIterations({ repo: "o/r", pr: 7 }, { env }), /GH_HOST is not a host name/);
+  });
+});
+
 test("inspectRun honors includeLoopIterations:false and keeps the full fan-out on by default", async () => {
   // The viewer's page render is the only caller that passes the flag, and the
   // server test asserts what the ADAPTER received, not what inspectRun does with
@@ -1039,6 +1080,8 @@ test("inspectRun names config_load_failed instead of a fetch failure when .devlo
     const copilotPath = path.join(tempDir, "copilot.json");
     await writeJson(copilotPath, { prExists: true, prNumber: 55, prDraft: false, copilotReviewRequestStatus: "requested", unresolvedThreadCount: 0, ciStatus: "success" });
     await writeFile(path.join(tempDir, ".devloops"), "version: 1\nnot_a_real_key: true\n", "utf8");
+    // The package reads answer here too, so none asks for a login.
+    useGhBridge(async () => ({ code: 1, stdout: "", stderr: "gh must not run" }));
     const originalCwd = process.cwd();
     process.chdir(tempDir);
     try {

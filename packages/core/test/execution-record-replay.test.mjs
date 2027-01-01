@@ -4,9 +4,9 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { describe, test } from "bun:test";
 
-import { buildExecutionUnitRecord } from "../src/loop/execution-record.mjs";
-import { enforceReviewerUnitBound } from "../src/loop/reviewer-unit-bound.mjs";
-import { buildWatchCycleExecutionRecord } from "../../../scripts/loop/run-watch-cycle.mjs";
+import { buildExecutionUnitRecord } from "../src/loop/execution-record.mts";
+import { enforceReviewerUnitBound } from "../src/loop/reviewer-unit-bound.mts";
+import { buildWatchCycleExecutionRecord } from "../../../scripts/loop/run-watch-cycle.mts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FIXTURE = JSON.parse(

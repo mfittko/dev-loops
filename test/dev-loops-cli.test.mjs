@@ -8,11 +8,14 @@ import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
-import { compareSemver, createCliRuntime, fetchLatestPublishedVersion, isPlausibleDistTagVersion, runCli } from "../cli/index.mjs";
+import { createCliRuntime, runCli } from "../cli/index.mjs";
+import { SUBCOMMAND_ROUTES, resolveScriptPath } from "../scripts/lib/command-routes.mts";
+import { compareSemver, fetchLatestPublishedVersion, isPlausibleDistTagVersion } from "../scripts/lib/semver.mts";
 import { EventEmitter } from "node:events";
-import { SETUP_GUIDANCE } from "../lib/dev-loops-core.mjs";
-import { gitEnvNoDirOverrides } from "../scripts/loop/_repo-root-resolver.mjs";
+import { SETUP_GUIDANCE } from "../lib/dev-loops-core.mts";
+import { gitEnvNoDirOverrides } from "../scripts/loop/_repo-root-resolver.mts";
 import { runGitFixture, writeGhStub } from "./_helpers.mjs";
+import { githubPreloadEnv } from "./_github-fake-preload.mjs";
 
 // createCliRuntime's git probes read the process env, so ambient repo redirects are removed for the whole file.
 const AMBIENT_GIT_VARS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
@@ -72,6 +75,10 @@ test("package CLI entrypoint prints help and rejects hide as unsupported", () =>
   assert.match(help.stdout, /dev-loops help/);
   assert.match(help.stdout, /dev-loops status/);
   assert.equal(help.stderr, "");
+  const withoutText = Object.values(SUBCOMMAND_ROUTES).flatMap((rows) => Object.keys(rows))
+    .filter((subcommand) => !new RegExp(`^ {4}${subcommand} +\\S`, "m").test(help.stdout));
+  assert.deepEqual(withoutText, []);
+  assert.doesNotMatch(help.stdout, / undefined$/m);
 
   const hide = spawnSync("node", ["./cli/index.mjs", "hide"], {
     cwd: repoRoot,
@@ -340,7 +347,7 @@ test("CLI rejects unknown inspect actions with the inspect usage line", async ()
   // `launch` is neither a routed subcommand nor a lifecycle action, so it falls
   // through to the routed-category error instead of the lifecycle parser.
   assert.equal(exitCode, 1);
-  assert.match(stderr.read(), /Unknown subcommand 'launch' for 'inspect'/);
+  assert.match(stderr.read(), /Unknown subcommand 'launch' for 'inspect'\..* Run 'dev-loops inspect --help' for usage\./);
 });
 
 test("inspect category help lists both routed subcommands and lifecycle actions", async () => {
@@ -698,7 +705,7 @@ node "$(dirname "$0")/gh-impl.mjs" "$@"
   await chmod(ghPath, 0o755);
 
   try {
-    const env = { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined, PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` };
+    const env = githubPreloadEnv(ghPath, { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined, PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` });
     const success = spawnSync("node", ["./cli/index.mjs", "project", "list", "--repo", "mfittko/dev-loops", "--project", "1", "--column", "Next Up"], {
       cwd: repoRoot,
       env,
@@ -915,7 +922,7 @@ test("routed subcommands reject an unknown flag exactly like the direct script",
     ];
     for (const { cli, script } of cases) {
       const viaCli = spawnSync("node", ["./cli/index.mjs", ...cli], { cwd: repoRoot, encoding: "utf8" });
-      const direct = spawnSync("node", [script, ...cli.slice(2)], { cwd: repoRoot, encoding: "utf8" });
+      const direct = spawnSync("node", [resolveScriptPath(script), ...cli.slice(2)], { cwd: repoRoot, encoding: "utf8" });
       assert.notEqual(viaCli.status, 0, cli.join(" "));
       assert.equal(viaCli.status, direct.status, cli.join(" "));
       assert.equal(viaCli.stderr, direct.stderr, cli.join(" "));

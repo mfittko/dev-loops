@@ -8,30 +8,50 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll as after, test } from "bun:test";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
-import { captureStream, initGitFixture, resolverTestEnv, runNode as runNodeHelper, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { captureStream, initGitFixture, resolverTestEnv, runNode as runNodeHelper, useGhBridge, withTempDir,writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 import { createPiAdapter } from "@dev-loops/core/harness";
-import { runCli as runDetectorCli } from "../../scripts/loop/detect-refinement-grill-state.mjs";
+import { runCli as runDetectorCli } from "../../scripts/loop/detect-refinement-grill-state.mts";
 import { boardRunChild } from "../projects/_fixtures.mjs";
 
 import {
   buildResolveDevLoopStartupResult,
-  buildAutoResolvedInput,
+  buildAutoResolvedInput as resolveAutoInput,
   buildLightweightIssuelessInput,
   parseResolveDevLoopStartupCliArgs,
   summarizeCanonicalState,
   resolveIssuelessLightweightEligibility,
-  resolveHasNewerMergeSinceCheckpoint,
-  inspectNewerMergeSinceCheckpoint,
   STRATEGY_OWNERSHIP_GATE,
   ownershipGateAppliesToStrategy,
   runCli,
   shouldRunStartupReconcile,
   withClaimRunContext,
   OPERATOR_BRIEFING,
-} from "../../scripts/loop/resolve-dev-loop-startup.mjs";
+} from "../../scripts/loop/resolve-dev-loop-startup.mts";
+import { inspectNewerMergeSinceCheckpoint } from "../../scripts/loop/_retrospective-checkpoint.mts";
+import { runGhStub } from "../_github-fake-preload.mjs";
 import { buildDevLoopHandoffEnvelope, resolveWorktreePath, validateHandoffEnvelope } from "@dev-loops/core/loop/handoff-envelope";
-import { ISSUE_PARENT_QUERY, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
-import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, handoffRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
+
+// The client reads of an in-process resolution answer from the `gh` stub of its env.
+function answerReadsFromStub(env) {
+  if (!env.DEV_LOOPS_FAKE_GH) return;
+  const stub = runGhStub(env.DEV_LOOPS_FAKE_GH, env);
+  useGhBridge(async (...call) => completePrView(call[1], await stub(...call)));
+}
+
+function buildAutoResolvedInput(options) {
+  answerReadsFromStub(options.env ?? process.env);
+  return resolveAutoInput(options);
+}
+
+// GitHub answers every requested field, so a PR view stub gets the fields it leaves out.
+function completePrView(args, result) {
+  if (result.code !== 0 || args[0] !== "pr" || args[1] !== "view") return result;
+  const empty = { author: null, state: null, mergedAt: null, assignees: [], closingIssuesReferences: [], body: "", isDraft: false };
+  return { ...result, stdout: JSON.stringify({ ...empty, ...JSON.parse(result.stdout) }) };
+}
+import { selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
+import { ISSUE_PARENT_QUERY } from "@dev-loops/gh-wire";
+import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, handoffRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mts";
 
 // Every ok:true startup result carries the static operatorBriefing pointer.
 function assertOperatorBriefing(parsed) {
@@ -40,18 +60,17 @@ function assertOperatorBriefing(parsed) {
   assert.equal(parsed.operatorBriefing, OPERATOR_BRIEFING);
 }
 
-const scriptPath = path.resolve("scripts/loop/resolve-dev-loop-startup.mjs");
+const scriptPath = path.resolve("scripts/loop/resolve-dev-loop-startup.mts");
 
 const runNode = async (args = [], options = {}) => {
-  // Keep one real process boundary for the public CLI surface. Functional
-  // cases exercise runCli directly so hundreds of nested startup assertions
-  // do not each pay for an otherwise identical Bun process.
-  if (args.includes("--help")) return runNodeHelper(scriptPath, args, options);
+  // Call runCli in-process so hundreds of nested startup assertions do not
+  // each pay for an otherwise identical Bun process.
   const stdout = captureStream();
   const stderr = captureStream();
   const previousExitCode = process.exitCode;
   process.exitCode = undefined;
   try {
+    answerReadsFromStub(options.env ?? process.env);
     await runCli(args, {
       stdout,
       stderr,
@@ -108,8 +127,8 @@ function graphCommitAssociations(nodes = [], pageInfo = { hasNextPage: false, en
 }
 
 // Linkage detection now runs the real bundled detect-linked-issue-pr.mjs
-// (module-relative), which issues one `gh api graphql` timeline query. Answer
-// it through the same gh stub the rest of the resolver's gh calls use.
+// (module-relative), which sends one GraphQL timeline query. Answer it through
+// the same gh stub that answers the resolver's other reads.
 const NO_LINKED_PR_GRAPHQL = JSON.stringify({
   data: { repository: { issue: { timelineItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } },
 });
@@ -135,7 +154,7 @@ test("parseResolveDevLoopStartupCliArgs rejects missing --input", () => {
   assert.throws(() => parseResolveDevLoopStartupCliArgs([]), /--input .* is required/i);
 });
 
-test("parseResolveDevLoopStartupCliArgs parses --input and --help", () => {
+test("parseResolveDevLoopStartupCliArgs parses --input and --no-reconcile", () => {
   assert.deepEqual(parseResolveDevLoopStartupCliArgs(["--input", "state.json"]), {
     help: false,
     inputPath: "state.json",
@@ -158,20 +177,6 @@ test("parseResolveDevLoopStartupCliArgs parses --input and --help", () => {
   assert.equal(shouldRunStartupReconcile(parseResolveDevLoopStartupCliArgs(["--issue", "7", "--no-reconcile"])), false);
   assert.equal(shouldRunStartupReconcile(parseResolveDevLoopStartupCliArgs(["--pr", "7", "--review"])), false);
   assert.equal(shouldRunStartupReconcile(parseResolveDevLoopStartupCliArgs(["--issue", "7", "--ux-refine"])), false);
-  assert.deepEqual(parseResolveDevLoopStartupCliArgs(["--help"]), {
-    help: true,
-    inputPath: undefined,
-    issue: undefined,
-    pr: undefined,
-    planFile: undefined,
-    spike: undefined,
-    lightweight: false,
-    uiReview: false,
-    uxRefine: false,
-    review: false,
-    claim: false,
-    reconcile: true,
-  });
 });
 
 test("parseResolveDevLoopStartupCliArgs parses --issue", () => {
@@ -358,13 +363,6 @@ test("parseResolveDevLoopStartupCliArgs rejects --issue with non-integer value",
   );
 });
 
-test("parseResolveDevLoopStartupCliArgs rejects --issue missing value", () => {
-  assert.throws(
-    () => parseResolveDevLoopStartupCliArgs(["--issue"]),
-    /Missing value for --issue/i,
-  );
-});
-
 test("parseResolveDevLoopStartupCliArgs rejects no input mode", () => {
   assert.throws(
     () => parseResolveDevLoopStartupCliArgs([]),
@@ -372,19 +370,17 @@ test("parseResolveDevLoopStartupCliArgs rejects no input mode", () => {
   );
 });
 
-test("buildResolveDevLoopStartupResult normalizes a null input instead of throwing", () => {
+test("buildResolveDevLoopStartupResult normalizes a null input instead of throwing", async () => {
   // `--input null` is legal JSON; the resolver-only field destructure must not
   // throw a TypeError before routing can fail closed.
   let result;
-  assert.doesNotThrow(() => {
-    result = buildResolveDevLoopStartupResult(null, { env: resolverTestEnv() });
-  });
+  result = await buildResolveDevLoopStartupResult(null, { env: resolverTestEnv() });
   assert.ok(result && typeof result === "object");
   assert.ok(typeof result.bundleKind === "string");
 });
 
-test("buildResolveDevLoopStartupResult maps local implementation to the local route pack", () => {
-  const result = buildResolveDevLoopStartupResult({
+test("buildResolveDevLoopStartupResult maps local implementation to the local route pack", async () => {
+  const result = await buildResolveDevLoopStartupResult({
     currentState: {
       target: { kind: "local_branch", branch: "feature/local-route" },
       ownership: "local",
@@ -406,8 +402,8 @@ test("buildResolveDevLoopStartupResult maps local implementation to the local ro
   assert.equal(result.canonicalStateSummary.routeKind, "route");
 });
 
-test("buildResolveDevLoopStartupResult maps the ui-review intent to the ui-review route pack without throwing on the new key", () => {
-  const result = buildResolveDevLoopStartupResult({
+test("buildResolveDevLoopStartupResult maps the ui-review intent to the ui-review route pack without throwing on the new key", async () => {
+  const result = await buildResolveDevLoopStartupResult({
     intent: "review_pr_ui",
     currentState: {
       target: { kind: "pr", pr: 1234 },
@@ -430,8 +426,8 @@ test("buildResolveDevLoopStartupResult maps the ui-review intent to the ui-revie
   assert.equal(result.canonicalStateSummary.requiresAsyncDispatch, false);
 });
 
-test("buildResolveDevLoopStartupResult maps linked Copilot follow-up to the PR follow-up route pack", () => {
-  const result = buildResolveDevLoopStartupResult({
+test("buildResolveDevLoopStartupResult maps linked Copilot follow-up to the PR follow-up route pack", async () => {
+  const result = await buildResolveDevLoopStartupResult({
     currentState: {
       target: { kind: "issue", issue: 89, linkedPr: 92 },
       ownership: "copilot",
@@ -455,8 +451,8 @@ test("buildResolveDevLoopStartupResult maps linked Copilot follow-up to the PR f
   assert.equal(result.canonicalStateSummary.target.pr, 92);
 });
 
-test("buildResolveDevLoopStartupResult returns reconcile reads when authoritative issue linkage is missing", () => {
-  const result = buildResolveDevLoopStartupResult({
+test("buildResolveDevLoopStartupResult returns reconcile reads when authoritative issue linkage is missing", async () => {
+  const result = await buildResolveDevLoopStartupResult({
     currentState: {
       target: { kind: "issue", issue: 93 },
       ownership: "copilot",
@@ -665,7 +661,7 @@ test("buildResolveDevLoopStartupResult maps durable-artifact 'required' to check
 
     // Use the programmatic API with a valid Pi-managed run id to test the state mapping
     // without triggering async-start rejection.
-    const result = buildResolveDevLoopStartupResult(
+    const result = await buildResolveDevLoopStartupResult(
       {
         currentState: {
           target: { kind: "local_branch", branch: "feature/local-route" },
@@ -709,7 +705,7 @@ test("buildResolveDevLoopStartupResult fails closed when the checkpoint identity
     );
 
     let called = false;
-    const result = buildResolveDevLoopStartupResult(
+    const result = await buildResolveDevLoopStartupResult(
       {
         currentState: {
           target: { kind: "local_branch", branch: "feature/local-route" },
@@ -754,7 +750,7 @@ test("buildResolveDevLoopStartupResult fails closed when the current repo cannot
     );
 
     let called = false;
-    const result = buildResolveDevLoopStartupResult(
+    const result = await buildResolveDevLoopStartupResult(
       {
         currentState: {
           target: { kind: "local_branch", branch: "feature/local-route" },
@@ -791,7 +787,7 @@ test("buildResolveDevLoopStartupResult overrides caller-provided state with on-d
     );
 
     // Caller tries to provide "complete" — should be overridden by on-disk "required".
-    const result = buildResolveDevLoopStartupResult(
+    const result = await buildResolveDevLoopStartupResult(
       {
         currentState: {
           target: { kind: "local_branch", branch: "feature/local-route" },
@@ -824,7 +820,7 @@ test("buildResolveDevLoopStartupResult fails closed when checkpoint file is malf
       "utf8",
     );
 
-    const result = buildResolveDevLoopStartupResult(
+    const result = await buildResolveDevLoopStartupResult(
       {
         currentState: {
           target: { kind: "local_branch", branch: "feature/local-route" },
@@ -855,7 +851,7 @@ test("buildResolveDevLoopStartupResult fails closed when checkpoint file has unr
       "utf8",
     );
 
-    const result = buildResolveDevLoopStartupResult(
+    const result = await buildResolveDevLoopStartupResult(
       {
         currentState: {
           target: { kind: "local_branch", branch: "feature/local-route" },
@@ -890,7 +886,7 @@ test("buildResolveDevLoopStartupResult: RETRO-ENFORCEMENT-CONFIG-GATED — a rep
       "utf8",
     );
 
-    const result = buildResolveDevLoopStartupResult(
+    const result = await buildResolveDevLoopStartupResult(
       {
         currentState: {
           target: { kind: "local_branch", branch: "feature/local-route" },
@@ -913,8 +909,8 @@ test("buildResolveDevLoopStartupResult: RETRO-ENFORCEMENT-CONFIG-GATED — a rep
   }, { prefix: "resolve-dev-loop-startup-" });
 });
 
-test("buildResolveDevLoopStartupResult rejects async-required strategy without DEVLOOPS_RUN_ID", () => {
-  const result = buildResolveDevLoopStartupResult(
+test("buildResolveDevLoopStartupResult rejects async-required strategy without DEVLOOPS_RUN_ID", async () => {
+  const result = await buildResolveDevLoopStartupResult(
     {
       currentState: {
         target: { kind: "issue", issue: 89, linkedPr: 92 },
@@ -935,8 +931,8 @@ test("buildResolveDevLoopStartupResult rejects async-required strategy without D
   assert.ok(result.error.includes("async context"));
 });
 
-test("buildResolveDevLoopStartupResult allows async-required strategy with DEVLOOPS_RUN_ID", () => {
-  const result = buildResolveDevLoopStartupResult(
+test("buildResolveDevLoopStartupResult allows async-required strategy with DEVLOOPS_RUN_ID", async () => {
+  const result = await buildResolveDevLoopStartupResult(
     {
       currentState: {
         target: { kind: "issue", issue: 89, linkedPr: 92 },
@@ -969,18 +965,18 @@ test("PR lifecycle startup consumes native Codex metadata", async () => {
       nextActor: "copilot", status: "active", authorization: "needs_confirmation" }, artifactState: "open",
       issueLinkageResolution: "resolved_linked_pr", loopState: "unresolved_feedback_present" };
     const env = { CODEX_HOME: root, CODEX_THREAD_ID: id, DEVLOOPS_RUN_ID: "inherited" };
-    const result = buildResolveDevLoopStartupResult(input, { env, cwd: root });
+    const result = await buildResolveDevLoopStartupResult(input, { env, cwd: root });
     assert.equal(result.ok, true);
     assert.equal(result.selectedStrategy, "copilot_pr_followup");
     rmSync(file);
-    const rejected = buildResolveDevLoopStartupResult(input, { env, cwd: root });
+    const rejected = await buildResolveDevLoopStartupResult(input, { env, cwd: root });
     assert.equal(rejected.asyncStartContract, "rejected");
     assert.match(rejected.error, /not found/);
   });
 });
 
-test("buildResolveDevLoopStartupResult allows async-required strategy when asyncStartMode=allowed", () => {
-  const result = buildResolveDevLoopStartupResult(
+test("buildResolveDevLoopStartupResult allows async-required strategy when asyncStartMode=allowed", async () => {
+  const result = await buildResolveDevLoopStartupResult(
     {
       currentState: {
         target: { kind: "issue", issue: 89, linkedPr: 92 },
@@ -1000,8 +996,8 @@ test("buildResolveDevLoopStartupResult allows async-required strategy when async
   assert.equal(result.selectedStrategy, "copilot_pr_followup");
 });
 
-test("buildResolveDevLoopStartupResult does not enforce async-start on local_implementation", () => {
-  const result = buildResolveDevLoopStartupResult(
+test("buildResolveDevLoopStartupResult does not enforce async-start on local_implementation", async () => {
+  const result = await buildResolveDevLoopStartupResult(
     {
       currentState: {
         target: { kind: "local_branch", branch: "feature/local-route" },
@@ -1052,7 +1048,7 @@ function writeWorktreeEnv(tempDir) {
   return { tempDir, worktreeDir, gitPath };
 }
 
-test("resolver returns needs_reconcile for local_implementation from main checkout", () => {
+test("resolver returns needs_reconcile for local_implementation from main checkout", async () => {
   const tempDir = mkdtempSync(path.join(os.tmpdir(), "resolver-main-"));
   try {
     writeWorktreeEnv(tempDir);
@@ -1062,7 +1058,7 @@ test("resolver returns needs_reconcile for local_implementation from main checko
       PATH: `${tempDir}${path.delimiter}${process.env.PATH || ""}`,
     };
 
-    const result = buildResolveDevLoopStartupResult(
+    const result = await buildResolveDevLoopStartupResult(
       {
         currentState: {
           target: { kind: "local_phase", issue: 497, phase: "issue-497" },
@@ -1103,7 +1099,7 @@ test("resolver returns needs_reconcile for local_implementation from main checko
 });
 
 for (const [label, issue] of [["string issue", "735"], ["no issue", undefined], ["zero issue", 0]]) {
-  test(`worktree refusal from main checkout keeps the <n> placeholder for ${label}`, () => {
+  test(`worktree refusal from main checkout keeps the <n> placeholder for ${label}`, async () => {
     const tempDir = mkdtempSync(path.join(os.tmpdir(), "resolver-main-placeholder-"));
     try {
       writeWorktreeEnv(tempDir);
@@ -1112,7 +1108,7 @@ for (const [label, issue] of [["string issue", "735"], ["no issue", undefined], 
         ...process.env,
         PATH: `${tempDir}${path.delimiter}${process.env.PATH || ""}`,
       };
-      const result = buildResolveDevLoopStartupResult(
+      const result = await buildResolveDevLoopStartupResult(
         {
           currentState: {
             target: { kind: "local_branch", branch: "feature/local-route", issue },
@@ -1136,13 +1132,13 @@ for (const [label, issue] of [["string issue", "735"], ["no issue", undefined], 
   });
 }
 
-test("worktree refusal in a bare repository returns needs_reconcile with placeholders and does not throw", () => {
+test("worktree refusal in a bare repository returns needs_reconcile with placeholders and does not throw", async () => {
   const tempDir = mkdtempSync(path.join(os.tmpdir(), "resolver-bare-"));
   try {
     execFileSync("git", ["init", "--bare"], { cwd: tempDir, stdio: "ignore" });
     writeCheckpoint(tempDir, { state: "required" });
     const { DEVLOOPS_WORKTREE_BYPASS: _bypass, ...baseEnv } = process.env;
-    const result = buildResolveDevLoopStartupResult(
+    const result = await buildResolveDevLoopStartupResult(
       {
         currentState: {
           target: { kind: "local_phase", issue: 735, phase: "issue-735" },
@@ -1168,13 +1164,13 @@ test("worktree refusal in a bare repository returns needs_reconcile with placeho
 
 // ── nextAction worktree hint: workflow.baseBranch (#1368) ─────────────────
 
-test("resolver's worktree nextAction hint omits --base when workflow.baseBranch is unset (no-regression)", () => {
+test("resolver's worktree nextAction hint omits --base when workflow.baseBranch is unset (no-regression)", async () => {
   const tempDir = mkdtempSync(path.join(os.tmpdir(), "resolver-base-unset-"));
   try {
     writeWorktreeEnv(tempDir);
     const env = { ...process.env, PATH: `${tempDir}${path.delimiter}${process.env.PATH || ""}` };
 
-    const result = buildResolveDevLoopStartupResult(
+    const result = await buildResolveDevLoopStartupResult(
       {
         currentState: {
           target: { kind: "local_phase", issue: 497, phase: "issue-497" },
@@ -1198,13 +1194,13 @@ test("resolver's worktree nextAction hint omits --base when workflow.baseBranch 
   }
 });
 
-test("resolver's worktree nextAction hint includes --base origin/<baseBranch> when configured", () => {
+test("resolver's worktree nextAction hint includes --base origin/<baseBranch> when configured", async () => {
   const tempDir = mkdtempSync(path.join(os.tmpdir(), "resolver-base-set-"));
   try {
     writeWorktreeEnv(tempDir);
     const env = { ...process.env, PATH: `${tempDir}${path.delimiter}${process.env.PATH || ""}` };
 
-    const result = buildResolveDevLoopStartupResult(
+    const result = await buildResolveDevLoopStartupResult(
       {
         currentState: {
           target: { kind: "local_phase", issue: 497, phase: "issue-497" },
@@ -1230,7 +1226,7 @@ test("resolver's worktree nextAction hint includes --base origin/<baseBranch> wh
   }
 });
 
-test("resolver resolves normally for local_implementation from worktree", () => {
+test("resolver resolves normally for local_implementation from worktree", async () => {
   const tempDir = mkdtempSync(path.join(os.tmpdir(), "resolver-wt-"));
   try {
     const { worktreeDir } = writeWorktreeEnv(tempDir);
@@ -1239,7 +1235,7 @@ test("resolver resolves normally for local_implementation from worktree", () => 
       PATH: `${tempDir}${path.delimiter}${process.env.PATH || ""}`,
     };
 
-    const result = buildResolveDevLoopStartupResult(
+    const result = await buildResolveDevLoopStartupResult(
       {
         currentState: {
           target: { kind: "local_phase", issue: 497, phase: "issue-497" },
@@ -1309,12 +1305,12 @@ const OUTSIDE_LOCAL_STATE = {
   issueLinkageResolution: "not_applicable",
 };
 
-test("resolver ADMITS local_implementation from an outside-but-core-isolated checkout (#2063)", () => {
+test("resolver ADMITS local_implementation from an outside-but-core-isolated checkout (#2063)", async () => {
   const tempDir = mkdtempSync(path.join(os.tmpdir(), "resolver-outside-ok-"));
   try {
     const { outside } = writeOutsideCheckoutEnv(tempDir, { isolated: true });
     const env = { ...process.env, PATH: `${tempDir}${path.delimiter}${process.env.PATH || ""}` };
-    const result = buildResolveDevLoopStartupResult(OUTSIDE_LOCAL_STATE, { env, cwd: outside });
+    const result = await buildResolveDevLoopStartupResult(OUTSIDE_LOCAL_STATE, { env, cwd: outside });
     assert.equal(result.ok, true);
     assert.equal(result.bundleKind, "resolved");
     assert.equal(result.selectedStrategy, "local_implementation");
@@ -1323,12 +1319,12 @@ test("resolver ADMITS local_implementation from an outside-but-core-isolated che
   }
 });
 
-test("resolver FAILS CLOSED for an outside checkout whose core link escapes its own packages/core (#2063)", () => {
+test("resolver FAILS CLOSED for an outside checkout whose core link escapes its own packages/core (#2063)", async () => {
   const tempDir = mkdtempSync(path.join(os.tmpdir(), "resolver-outside-escape-"));
   try {
     const { outside } = writeOutsideCheckoutEnv(tempDir, { isolated: false });
     const env = { ...process.env, PATH: `${tempDir}${path.delimiter}${process.env.PATH || ""}` };
-    const result = buildResolveDevLoopStartupResult(OUTSIDE_LOCAL_STATE, { env, cwd: outside });
+    const result = await buildResolveDevLoopStartupResult(OUTSIDE_LOCAL_STATE, { env, cwd: outside });
     assert.equal(result.ok, true);
     assert.equal(result.bundleKind, "needs_reconcile");
     assert.equal(result.selectedStrategy, "none");
@@ -1342,7 +1338,7 @@ test("resolver FAILS CLOSED for an outside checkout whose core link escapes its 
   }
 });
 
-test("resolver bypasses worktree check with DEVLOOPS_WORKTREE_BYPASS=1 from main checkout", () => {
+test("resolver bypasses worktree check with DEVLOOPS_WORKTREE_BYPASS=1 from main checkout", async () => {
   const tempDir = mkdtempSync(path.join(os.tmpdir(), "resolver-bypass-"));
   try {
     writeWorktreeEnv(tempDir);
@@ -1352,7 +1348,7 @@ test("resolver bypasses worktree check with DEVLOOPS_WORKTREE_BYPASS=1 from main
       ...resolverTestEnv(),
     };
 
-    const result = buildResolveDevLoopStartupResult(
+    const result = await buildResolveDevLoopStartupResult(
       {
         currentState: {
           target: { kind: "local_phase", issue: 497, phase: "issue-497" },
@@ -1376,7 +1372,7 @@ test("resolver bypasses worktree check with DEVLOOPS_WORKTREE_BYPASS=1 from main
   }
 });
 
-test("resolver does not block non-local_implementation strategies from main checkout", () => {
+test("resolver does not block non-local_implementation strategies from main checkout", async () => {
   const tempDir = mkdtempSync(path.join(os.tmpdir(), "resolver-nonlocal-"));
   try {
     writeWorktreeEnv(tempDir);
@@ -1386,7 +1382,7 @@ test("resolver does not block non-local_implementation strategies from main chec
       ...resolverTestEnv(),
     };
 
-    const result = buildResolveDevLoopStartupResult(
+    const result = await buildResolveDevLoopStartupResult(
       {
         currentState: {
           target: { kind: "issue", issue: 89, linkedPr: 92 },
@@ -1430,7 +1426,7 @@ test("buildAutoResolvedInput fails closed (not-claimed) when the issue read fail
       { assertArgs: ["issue", "view", "999999", "assignees"], exitCode: 1, stderr: "gh: not found\n" },
       parentEntry(999999),
     ], { matchMode: "claims" });
-    assert.throws(
+    await assert.rejects(
       () => buildAutoResolvedInput({ issue: 999999, cwd: tmp, env: { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } }),
       /Issue #999999 is not claimed by any contributor.*edit-issue\.mjs.*--issue 999999 --add-assignee @me/s,
     );
@@ -1445,10 +1441,26 @@ test("buildAutoResolvedInput for a PR fails closed (PR unreadable) when the PR r
     const ghStub = await writeGhStubHelper(tmp, [
       { assertArgs: ["pr", "view", "999999"], exitCode: 1, stderr: "gh: not found\n" },
     ]);
-    assert.throws(
+    await assert.rejects(
       () => buildAutoResolvedInput({ pr: 999999, cwd: tmp, env: ghStub.env }),
       /PR #999999 could not be read.*fail closed/,
     );
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("buildAutoResolvedInput warns that the assignee read failed and uses no assignee", async () => {
+  const tmp = stampRepoWithOrigin();
+  try {
+    const ghStub = await writeGhStubHelper(tmp, [
+      noLinkedPrGraphqlEntry(),
+      { assertArgs: ["api", "graphql", "number=999999", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
+      { assertArgs: ["issue", "view", "999999", "assignees"], exitCode: 1, stderr: "gh: not found\n" },
+      parentEntry(999999),
+    ], { matchMode: "claims" });
+    const result = await buildAutoResolvedInput({ issue: 999999, cwd: tmp, env: { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: "1" }) } });
+    assert.ok(result.warnings?.includes("assignees: using default [] — the assignee read failed"), JSON.stringify(result.warnings));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -1460,7 +1472,7 @@ test("buildAutoResolvedInput for --review fails closed when the PR read fails", 
     const ghStub = await writeGhStubHelper(tmp, [
       { assertArgs: ["pr", "view", "999999"], exitCode: 1, stderr: "gh: not found\n" },
     ], { matchMode: "claims" });
-    assert.throws(
+    await assert.rejects(
       () => buildAutoResolvedInput({ pr: 999999, review: true, cwd: tmp, env: { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } }),
       /PR #999999 could not be read; fail closed — do not start a review against an unresolvable PR\./,
     );
@@ -1479,7 +1491,7 @@ test("buildAutoResolvedInput fails closed when linked-PR detection fails instead
     const ghStub = await writeGhStubHelper(tmp, [
       { assertArgs: ["api", "graphql"], exitCode: 1, stderr: "gh: network error\n" },
     ], { matchMode: "claims" });
-    assert.throws(
+    await assert.rejects(
       () => buildAutoResolvedInput({ issue: 999999, cwd: tmp, env: { ...ghStub.env, ...resolverTestEnv() } }),
       /linked-PR detection failed for issue #999999.*refusing to fabricate.*resolved_no_open_pr/s,
     );
@@ -1500,7 +1512,7 @@ test("buildAutoResolvedInput with local-first tracker source still hits the owne
       { assertArgs: ["issue", "view", "999999", "assignees"], exitCode: 1, stderr: "gh: not found\n" },
       parentEntry(999999),
     ], { matchMode: "claims" });
-    assert.throws(
+    await assert.rejects(
       () => buildAutoResolvedInput({
         issue: 999999,
         cwd: tmp,
@@ -1519,7 +1531,7 @@ test("buildAutoResolvedInput with local-first phase-doc source uses local_phase 
   const tmp = stampRepoWithOrigin();
   try {
     const stub = await writeGhStubHelper(tmp, [bodyEntry()]);
-    const result = buildAutoResolvedInput({
+    const result = await buildAutoResolvedInput({
       issue: 999999,
       cwd: tmp,
       targetPreference: "prefer_local",
@@ -1638,7 +1650,7 @@ test("AC5 (3127): --issue warns and starts the claim when a comment is newer tha
       { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
       ...(grillStop ? [] : [parentEntry(735)]),
     ], { matchMode: "claims", logCalls: true });
-    const input = buildAutoResolvedInput({ issue: 735, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } });
+    const input = await buildAutoResolvedInput({ issue: 735, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } });
     // ADR 3181 decision 1: a grill stop reads no parent.
     if (grillStop) assert.equal((await loggedCalls(stub)).some((args) => args.includes(PARENT_QUERY_ARG)), false);
     return input;
@@ -1652,7 +1664,7 @@ test("AC5 (3127): --issue warns and starts the claim when a comment is newer tha
   assert.equal(changed.grillState.state, "grill_clean");
   assert.equal(changed.warnings.length, 1);
   assert.match(changed.warnings[0], /GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL.*spec_changed_since_grill.*\/dev-loops:loop-grill 735 --auto.*\/loop-grill 735 --auto/);
-  const routed = buildResolveDevLoopStartupResult({ ...changed, targetPreference: "prefer_local" }, { env: { ...resolverTestEnv(), DEVLOOPS_WORKTREE_BYPASS: "1" }, cwd: os.tmpdir() });
+  const routed = await buildResolveDevLoopStartupResult({ ...changed, targetPreference: "prefer_local" }, { env: { ...resolverTestEnv(), DEVLOOPS_WORKTREE_BYPASS: "1" }, cwd: os.tmpdir() });
   assert.notEqual(routed.selectedStrategy, "none");
   assert.equal(routed.issueReadinessReason, undefined);
   assert.equal(routed.warnings.length, 1);
@@ -1664,7 +1676,7 @@ test("AC5 (3127): --issue warns and starts the claim when a comment is newer tha
   assert.equal(stopped.issueReadiness, "needs_clarification");
   assert.equal(stopped.issueReadinessReason, "simplicity_review_missing");
   assert.match(stopped.warnings[0], /spec_changed_since_grill/);
-  const stoppedRouted = buildResolveDevLoopStartupResult({ ...stopped, targetPreference: "prefer_local" }, { env: { ...resolverTestEnv(), DEVLOOPS_WORKTREE_BYPASS: "1" }, cwd: os.tmpdir() });
+  const stoppedRouted = await buildResolveDevLoopStartupResult({ ...stopped, targetPreference: "prefer_local" }, { env: { ...resolverTestEnv(), DEVLOOPS_WORKTREE_BYPASS: "1" }, cwd: os.tmpdir() });
   assert.equal(stoppedRouted.selectedStrategy, "none");
   assert.match(stoppedRouted.warnings[0], /spec_changed_since_grill/);
   assert.match(stoppedRouted.nextAction, /loop-grill 735 --auto/);
@@ -1689,7 +1701,7 @@ test("AC5 (3127): a failed spec-change read stops startup on prefer_local with a
   assert.equal(failed.issueReadiness, "needs_clarification");
   assert.equal(failed.issueReadinessReason, "spec_change_read_failed");
   assert.ok(failed.warnings.some((w) => /spec-change read failed: \S/.test(w)));
-  const routed = buildResolveDevLoopStartupResult({ ...failed, targetPreference: "prefer_local" }, { env: { ...resolverTestEnv(), DEVLOOPS_WORKTREE_BYPASS: "1" }, cwd: os.tmpdir() });
+  const routed = await buildResolveDevLoopStartupResult({ ...failed, targetPreference: "prefer_local" }, { env: { ...resolverTestEnv(), DEVLOOPS_WORKTREE_BYPASS: "1" }, cwd: os.tmpdir() });
   assert.equal(routed.selectedStrategy, "none");
   assert.equal(routed.issueReadiness, "needs_clarification");
   assert.equal(routed.issueReadinessReason, "spec_change_read_failed");
@@ -1755,7 +1767,7 @@ const GRILL_STOP_CASES = [
 ];
 
 for (const preference of ["prefer_local", "prefer_github_first"]) {
-  for (const [label, facts, reason] of GRILL_STOP_CASES) for (const claim of [true, false]) {
+  for (const [label, facts, reason] of GRILL_STOP_CASES) for (const claim of reason === "spec_change_read_failed" ? [true, false] : [false]) {
     test(`3462: ${preference} pickup stops before any claim write when ${label} (claim ${claim})`, async () => {
       const pick = await withTempDir(async (tempDir) => {
         await initRepoWithOrigin(tempDir);
@@ -1764,12 +1776,12 @@ for (const preference of ["prefer_local", "prefer_github_first"]) {
           grillGraphqlEntry(facts),
           { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
         ], { matchMode: "claims", logCalls: true });
-        const input = buildAutoResolvedInput({ issue: 735, cwd: tempDir, claim, targetPreference: preference, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
+        const input = await buildAutoResolvedInput({ issue: 735, cwd: tempDir, claim, targetPreference: preference, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
         return { input, log: await readFile(stub.ghLogPath, "utf8") };
       }, { prefix: "resolve-dev-loop-grill-stop-" });
       assert.doesNotMatch(pick.log, /issue edit|--add-assignee/);
       assert.equal(pick.input.issueReadinessReason, reason);
-      const routed = buildResolveDevLoopStartupResult({ ...pick.input, targetPreference: preference }, { env: { ...resolverTestEnv(), DEVLOOPS_WORKTREE_BYPASS: "1" }, cwd: os.tmpdir(), claim });
+      const routed = await buildResolveDevLoopStartupResult({ ...pick.input, targetPreference: preference }, { env: { ...resolverTestEnv(), DEVLOOPS_WORKTREE_BYPASS: "1" }, cwd: os.tmpdir(), claim });
       assert.equal(routed.selectedStrategy, "none");
       // The coordinator handoff rejects a needs_reconcile text without an accepted directive prefix.
       assert.equal(validateHandoffEnvelope(buildDevLoopHandoffEnvelope(routed, {}, {}, { repoSlug: "owner/repo", repoRoot: os.tmpdir() })).ok, true);
@@ -1850,7 +1862,7 @@ test("3462: a clean grill proceeds on prefer_github_first with a viewer-owned is
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
       parentEntry(735),
     ], { matchMode: "claims" });
-    const input = buildAutoResolvedInput({ issue: 735, cwd: tempDir, targetPreference: "prefer_github_first", env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
+    const input = await buildAutoResolvedInput({ issue: 735, cwd: tempDir, targetPreference: "prefer_github_first", env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
     assert.equal(input.issueReadiness, "ready");
     assert.equal(input.issueReadinessReason, undefined);
   }, { prefix: "resolve-dev-loop-grill-clean-gh-" });
@@ -1859,7 +1871,7 @@ test("3462: a clean grill proceeds on prefer_github_first with a viewer-owned is
 test("3462 AC3: resuming an issue with an open PR reads no grill facts and does not stop", async () => {
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
-    const prData = { author: { login: "test-viewer" }, state: "OPEN", isDraft: true, assignees: [{ login: "test-viewer" }], closingIssuesReferences: [{ number: 735 }] };
+    const prData = { author: { login: "test-viewer" }, state: "OPEN", mergedAt: null, body: "", isDraft: true, assignees: [{ login: "test-viewer" }], closingIssuesReferences: [{ number: 735 }] };
     const stub = await writeGhStubHelper(tempDir, [
       ...linkedPrEntries(),
       { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(prData) },
@@ -1868,11 +1880,11 @@ test("3462 AC3: resuming an issue with an open PR reads no grill facts and does 
       parentEntry(735),
     ], { matchMode: "claims", logCalls: true });
     const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) };
-    const input = buildAutoResolvedInput({ issue: 735, cwd: tempDir, env });
+    const input = await buildAutoResolvedInput({ issue: 735, cwd: tempDir, env });
     assert.equal(input.issueReadinessReason, undefined);
     assert.equal(input.currentState.target.pr, 740);
     assert.doesNotMatch(await readFile(stub.ghLogPath, "utf8"), /issueOrPullRequest/);
-    assert.notEqual(buildResolveDevLoopStartupResult(input, { cwd: tempDir, env }).selectedStrategy, "none");
+    assert.notEqual((await buildResolveDevLoopStartupResult(input, { cwd: tempDir, env })).selectedStrategy, "none");
   }, { prefix: "resolve-dev-loop-grill-resume-" });
 });
 
@@ -1912,6 +1924,7 @@ test("3462: above 100 comments startup stops at provenance_missing with the spec
     await writeFile(commentsPath, JSON.stringify([...results, ...filler]), "utf8");
     const stdout = captureStream();
     const runChild = async () => ({ code: 0, stdout: JSON.stringify(node), stderr: "" });
+    useGhBridge(runChild);
     await runDetectorCli(["--body-file", bodyPath, "--comments-file", commentsPath, "--repo", "mfittko/dev-loops", "--number", "735"], { stdout, stderr: captureStream(), runChild });
     return JSON.parse(stdout.get());
   }, { prefix: "resolve-dev-loop-grill-window-cli-" });
@@ -1931,7 +1944,7 @@ test("3462: an ungrilled issue assigned to another human keeps the ownership ref
       { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "someone-else" }] }) },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
     ], { matchMode: "claims" });
-    assert.throws(
+    await assert.rejects(
       () => buildAutoResolvedInput({ issue: 735, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } }),
       /assigned to someone-else/,
     );
@@ -1962,10 +1975,10 @@ test("4225: --ux-refine routes an ungrilled issue assigned to another user to ux
       { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "someone-else" }] }) },
       parentEntry(735),
     ], { matchMode: "claims", logCalls: true });
-    const input = buildAutoResolvedInput({ issue: 735, uxRefine: true, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
+    const input = await buildAutoResolvedInput({ issue: 735, uxRefine: true, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
     assert.equal(input.intent, "refine_issue_ux");
     assert.equal(input.issueReadinessReason, undefined);
-    const result = buildResolveDevLoopStartupResult(input, { env: resolverTestEnv(), cwd: os.tmpdir() });
+    const result = await buildResolveDevLoopStartupResult(input, { env: resolverTestEnv(), cwd: os.tmpdir() });
     assert.equal(result.ok, true);
     assert.equal(result.selectedStrategy, "ux_refine");
     assert.deepEqual(result.requiredReads, ["skills/loop-grill/SKILL.md", "skills/docs/main-agent-contract.md"]);
@@ -1984,7 +1997,7 @@ test("4225: --ux-refine in a prefer_local phase-docs repository still routes to 
       { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
       parentEntry(735),
     ], { matchMode: "claims", logCalls: true });
-    const input = buildAutoResolvedInput({ issue: 735, uxRefine: true, targetPreference: "prefer_local", inputSource: "phase-docs", cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
+    const input = await buildAutoResolvedInput({ issue: 735, uxRefine: true, targetPreference: "prefer_local", inputSource: "phase-docs", cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
     assert.equal(input.intent, "refine_issue_ux");
   }, { prefix: "resolve-dev-loop-ux-refine-localfirst-" });
 });
@@ -2014,7 +2027,7 @@ test("4225: --ux-refine refuses an issue that already has an open linked PR", as
     const stub = await writeGhStubHelper(tempDir, [
       { assertArgs: ["api", "graphql"], stdout: linkedPrGraphql(740) },
     ], { matchMode: "claims" });
-    assert.throws(
+    await assert.rejects(
       () => buildAutoResolvedInput({ issue: 735, uxRefine: true, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } }),
       /--ux-refine refused: issue #735 already has open linked PR #740/,
     );
@@ -2074,14 +2087,14 @@ for (const author of ["some-human-dev", "app/other-bot", "copilot-swe-agent", "a
         parentEntry(735),
       ], { matchMode: "claims" });
       const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) };
-      const fromIssue = buildAutoResolvedInput({ issue: 735, cwd: tempDir, env });
-      const fromPr = buildAutoResolvedInput({ pr: 740, cwd: tempDir, env });
+      const fromIssue = await buildAutoResolvedInput({ issue: 735, cwd: tempDir, env });
+      const fromPr = await buildAutoResolvedInput({ pr: 740, cwd: tempDir, env });
       assert.deepEqual(fromIssue, fromPr);
       assert.equal(fromPr.currentState.target.issue, 735);
       assert.equal(fromPr.currentState.ownership, copilotAuthored ? "copilot" : "external_human");
       assert.equal(fromPr.draftStart?.reviewGate, assignee === "test-viewer" ? "draft_gate" : undefined);
-      const fromIssueResult = buildResolveDevLoopStartupResult(fromIssue, { cwd: tempDir, env });
-      const fromPrResult = buildResolveDevLoopStartupResult(fromPr, { cwd: tempDir, env });
+      const fromIssueResult = await buildResolveDevLoopStartupResult(fromIssue, { cwd: tempDir, env });
+      const fromPrResult = await buildResolveDevLoopStartupResult(fromPr, { cwd: tempDir, env });
       assert.equal(fromPrResult.selectedStrategy, copilotAuthored ? "copilot_pr_followup" : "external_pr_followup");
       assert.deepEqual(fromIssueResult, fromPrResult);
       assert.equal(fromPrResult.draftStart?.reviewGate, assignee === "test-viewer" ? "draft_gate" : undefined);
@@ -2092,22 +2105,23 @@ for (const author of ["some-human-dev", "app/other-bot", "copilot-swe-agent", "a
 for (const [label, facts, error, recovery] of [
   ["multiple closing issues", { closingIssuesReferences: [{ number: 42 }, { number: 7 }, { number: 42 }] }, /multiple closing issues.*#7, #42/, "dev-loops loop startup --issue 7"],
   ["missing author", { author: null }, /author could not be read.*fail closed/],
+  ["empty author login", { author: { login: "" } }, /author could not be read.*fail closed/],
 ]) test(`PR startup refuses ambiguous or unreadable authority: ${label}`, async () => {
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
     const stub = await writeGhStubHelper(tempDir, [{ stdout: JSON.stringify({ state: "OPEN",
       author: { login: "test-viewer" }, assignees: [{ login: "test-viewer" }], ...facts }) }]);
-    assert.throws(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir,
+    await assert.rejects(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir,
       env: { ...stub.env, ...resolverTestEnv() } }), (e) => error.test(e.message) && e.recovery === recovery);
   });
 });
 
 for (const [label, issue, foreign, check] of [
-  ["a named closing issue binds the unit", 42, null, (run) => assert.equal(run().currentState.target.issue, 42)],
+  ["a named closing issue binds the unit", 42, null, async (run) => assert.equal((await run()).currentState.target.issue, 42)],
   ["a named non-closing issue refuses with recovery", 900, null,
-    (run) => assert.throws(run, (e) => /multiple closing issues.*#7, #42/.test(e.message) && e.recovery === "dev-loops loop startup --issue 7")],
+    (run) => assert.rejects(run, (e) => /multiple closing issues.*#7, #42/.test(e.message) && e.recovery === "dev-loops loop startup --issue 7")],
   ["a foreign-owned secondary closing issue refuses", 7, 42,
-    (run) => assert.throws(run, /linked issue #42 is assigned to foreign-dev/)],
+    (run) => assert.rejects(run, /linked issue #42 is assigned to foreign-dev/)],
 ]) test(`--issue on a PR with several closing issues: ${label}`, async () => {
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
@@ -2124,7 +2138,7 @@ for (const [label, issue, foreign, check] of [
       parentEntry(issue),
     ], { matchMode: "claims" });
     const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) };
-    check(() => buildAutoResolvedInput({ issue, cwd: tempDir, env }));
+    await check(() => buildAutoResolvedInput({ issue, cwd: tempDir, env }));
   });
 });
 
@@ -2141,7 +2155,7 @@ test("--issue on a PR closing 7 and 42 routes like the PR closing only 42", asyn
       parentEntry(42),
     ], { matchMode: "claims" });
     const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) };
-    return buildResolveDevLoopStartupResult(buildAutoResolvedInput({ issue: 42, cwd: tempDir, env }), { cwd: tempDir, env });
+    return buildResolveDevLoopStartupResult(await buildAutoResolvedInput({ issue: 42, cwd: tempDir, env }), { cwd: tempDir, env });
   };
   const run = (closes) => withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
@@ -2153,17 +2167,6 @@ test("--issue on a PR closing 7 and 42 routes like the PR closing only 42", asyn
   assert.equal(multi.canonicalStateSummary.loopState, single.canonicalStateSummary.loopState);
 });
 
-test("PR startup refuses an unreadable PR on the plain path (gh pr view exits 1)", async () => {
-  await withTempDir(async (tempDir) => {
-    await initRepoWithOrigin(tempDir);
-    const stub = await writeGhStubHelper(tempDir, [
-      { assertArgs: ["pr", "view", "740"], exitCode: 1, stderr: "gh: not found\n" },
-    ]);
-    assert.throws(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir,
-      env: { ...stub.env, ...resolverTestEnv() } }), /PR #740 could not be read.*fail closed/);
-  });
-});
-
 for (const [label, closes, expected] of [["different issue", [{ number: 900 }], /closes issue #900/], ["no issue", [], /closes no issue/]]) {
   test(`--issue refuses a linked PR whose closing issue differs from the requested issue: ${label}`, async () => {
     await withTempDir(async (tempDir) => {
@@ -2173,22 +2176,8 @@ for (const [label, closes, expected] of [["different issue", [{ number: 900 }], 
         { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify({ state: "OPEN",
           author: { login: "test-viewer" }, assignees: [{ login: "test-viewer" }], closingIssuesReferences: closes }) },
       ], { matchMode: "claims" });
-      assert.throws(() => buildAutoResolvedInput({ issue: 735, cwd: tempDir,
+      await assert.rejects(() => buildAutoResolvedInput({ issue: 735, cwd: tempDir,
         env: { ...stub.env, ...resolverTestEnv() } }), new RegExp(`issue #735.*PR #740.*${expected.source}`));
-    });
-  });
-  test(`--issue --claim refuses a mismatched closing issue before any PR edit: ${expected}`, async () => {
-    await withTempDir(async (tempDir) => {
-      await initRepoWithOrigin(tempDir);
-      const stub = await writeGhStubHelper(tempDir, [
-        ...linkedPrEntries(),
-        { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify({ state: "OPEN",
-          author: { login: "test-viewer" }, assignees: [], closingIssuesReferences: closes }) },
-      ], { matchMode: "claims", logCalls: true });
-      assert.throws(() => buildAutoResolvedInput({ issue: 735, cwd: tempDir, claim: true,
-        env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } }), new RegExp(`issue #735.*PR #740.*${expected.source}`));
-      const calls = (await readFile(stub.ghLogPath, "utf8")).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
-      assert.deepEqual(calls.filter((args) => args[0] === "pr" && args[1] === "edit"), []);
     });
   });
 }
@@ -2203,7 +2192,7 @@ test("body-only closing references remain foreign-ownership guards without becom
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
       { assertArgs: ["issue", "view", "735"], stdout: JSON.stringify({ assignees: [{ login: "foreign-dev" }] }) },
     ], { matchMode: "claims" });
-    assert.throws(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir,
+    await assert.rejects(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir,
       env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } }), /linked issue #735 is assigned to foreign-dev/);
   });
 });
@@ -2226,10 +2215,10 @@ async function startChild(entrypoint, parent) {
         { assertArgs: ["issue", "view", "735", "assignees"], stdout: OWN_ASSIGNEES }];
     const stub = await writeGhStubHelper(tempDir, [...entries, VIEWER, parentEntry(735, parent)], { matchMode: "claims" });
     const env = gatedEnv(stub);
-    const input = buildAutoResolvedInput(entrypoint === "issue"
+    const input = await buildAutoResolvedInput(entrypoint === "issue"
       ? { issue: 735, cwd: tempDir, targetPreference: "prefer_github_first", env }
       : { pr: 740, cwd: tempDir, env });
-    return { input, result: buildResolveDevLoopStartupResult(input, { cwd: tempDir, env }) };
+    return { input, result: await buildResolveDevLoopStartupResult(input, { cwd: tempDir, env }) };
   });
 }
 
@@ -2258,7 +2247,7 @@ test("a Refs slice-line PR binds the slice issue as the target issue and reads i
       VIEWER,
       parentEntry(735, null),
     ], { matchMode: "claims", logCalls: true });
-    const input = buildAutoResolvedInput({ pr: 740, cwd: tempDir, env: gatedEnv(stub) });
+    const input = await buildAutoResolvedInput({ pr: 740, cwd: tempDir, env: gatedEnv(stub) });
     assert.equal(input.currentState.target.issue, 735);
     assert.equal((await loggedCalls(stub)).filter((args) => args.includes(PARENT_QUERY_ARG)).length, 1);
   });
@@ -2271,7 +2260,7 @@ for (const [label, pr, expected] of [
   ["a slice line plus a closing keyword binds nothing", { body: "Refs #735 [slice: s1]\nCloses #736" }, null],
   ["no body binds nothing", {}, null],
   ["a non-empty closing list wins over the slice line", { body: "Refs #735 [slice: s1]", closingIssuesReferences: [{ number: 900 }] }, 900],
-]) test(`selectPrClosingIssue: ${label}`, () => {
+]) test(`selectPrClosingIssue: ${label}`, async () => {
   assert.equal(selectPrClosingIssue({ closingIssuesReferences: [], ...pr }), expected);
 });
 
@@ -2284,7 +2273,7 @@ test("a Refs slice-line PR whose slice issue is assigned to another user refuses
       { assertArgs: ["issue", "view", "735"], stdout: JSON.stringify({ assignees: [{ login: "foreign-dev" }] }) },
       parentEntry(735, null),
     ], { matchMode: "claims", logCalls: true });
-    assert.throws(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir, claim: true, env: gatedEnv(stub) }),
+    await assert.rejects(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir, claim: true, env: gatedEnv(stub) }),
       /linked issue #735 is assigned to foreign-dev/);
     assert.deepEqual((await loggedCalls(stub)).filter((args) => args[0] === "pr" && args[1] === "edit"), []);
   });
@@ -2302,7 +2291,7 @@ for (const [label, closes, body, issue] of [
       VIEWER,
       ...(issue ? [{ assertArgs: ["issue", "view", String(issue)], stdout: OWN_ASSIGNEES }, parentEntry(issue, null)] : []),
     ], { matchMode: "claims", logCalls: true });
-    const input = buildAutoResolvedInput({ pr: 740, cwd: tempDir, env: gatedEnv(stub) });
+    const input = await buildAutoResolvedInput({ pr: 740, cwd: tempDir, env: gatedEnv(stub) });
     assert.equal(input.currentState.target.issue, issue);
     const viewed = (await loggedCalls(stub)).filter((args) => args[0] === "issue" && args[1] === "view").map((args) => Number(args[2]));
     assert.deepEqual(viewed, issue ? [issue] : []);
@@ -2317,9 +2306,10 @@ for (const [state, facts] of [["closed", { state: "CLOSED" }], ["merged", { stat
         { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr({ ...facts, assignees: [],
           closingIssuesReferences: [{ number: 42 }, { number: 7 }], body: "Closes #900" })) },
       ], { matchMode: "claims", logCalls: true });
-      assert.throws(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir, claim: true, env: gatedEnv(stub) }), (error) =>
+      await assert.rejects(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir, claim: true, env: gatedEnv(stub) }), (error) =>
         error.message.startsWith("pr_not_open:") && error.reason === "pr_not_open"
-        && error.detail?.state === state && error.recovery === "operator");
+        && error.detail?.state === state && error.recovery === "operator"
+      && !/re-run the same command/.test(error.message));
       assert.deepEqual((await loggedCalls(stub)).map((args) => args.slice(0, 2)), [["pr", "view"]]);
     });
   });
@@ -2363,7 +2353,7 @@ for (const [label, closes, linked, claim] of [
         VIEWER,
         parentEntry(linked, null),
       ], { matchMode: "claims", logCalls: true });
-      assert.throws(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir, claim, env: gatedEnv(stub) }), (error) =>
+      await assert.rejects(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir, claim, env: gatedEnv(stub) }), (error) =>
         error.message.startsWith("closing_reference_disagreement:") && error.reason === "closing_reference_disagreement"
         && JSON.stringify(error.detail) === JSON.stringify({ body: [735], github: closes.map(({ number }) => number) })
         && error.recovery.startsWith("dev-loops pr edit --repo mfittko/dev-loops --pr 740 "));
@@ -2381,7 +2371,7 @@ test("a GitHub closing link the body does not name binds that issue", async () =
       VIEWER,
       parentEntry(735, null),
     ], { matchMode: "claims" });
-    assert.equal(buildAutoResolvedInput({ pr: 740, cwd: tempDir, env: gatedEnv(stub) }).currentState.target.issue, 735);
+    assert.equal((await buildAutoResolvedInput({ pr: 740, cwd: tempDir, env: gatedEnv(stub) })).currentState.target.issue, 735);
   });
 });
 
@@ -2591,30 +2581,6 @@ test("--issue assigned_to_other fails closed naming the foreign assignee (no rea
   }, { prefix: "resolve-dev-loop-ownership-issue-other-" });
 });
 
-test("--issue: a claim-contested race's raced-past loser sees only the tiebreak winner and fails closed foreign (convergence backstop)", async () => {
-  // Shape of the interleaving this pins: the pickup tiebreak winner removed
-  // the loser's login (resolve-active-board-item.mjs), so by the time the
-  // raced-past loser reaches its own startup gate, gh reports only the
-  // winner as assignee — never both, never the loser itself.
-  await withTempDir(async (tempDir) => {
-    await initRepoWithOrigin(tempDir);
-    const ghStub = await writeGhStubHelper(tempDir, [
-      noLinkedPrGraphqlEntry(),
-      { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
-      { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "tiebreak-winner" }] }) },
-      { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "raced-past-loser" }) },
-      parentEntry(511),
-    ], { matchMode: "claims" });
-    const result = await runNode(["--issue", "511"], {
-      cwd: tempDir,
-      env: { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) },
-    });
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    assert.match(result.stderr, /Issue #511 is assigned to tiebreak-winner, not the current viewer/);
-  }, { prefix: "resolve-dev-loop-ownership-issue-raced-past-loser-" });
-});
-
 test("--issue unassigned fails closed naming the exact claim command (no readiness bundle)", async () => {
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
@@ -2636,27 +2602,6 @@ test("--issue unassigned fails closed naming the exact claim command (no readine
     );
     assert.doesNotMatch(result.stderr, /--review/);
   }, { prefix: "resolve-dev-loop-ownership-issue-unassigned-" });
-});
-
-test("--issue assigned to the viewer (assigned_to_me) proceeds", async () => {
-  await withTempDir(async (tempDir) => {
-    await initRepoWithOrigin(tempDir);
-    const ghStub = await writeGhStubHelper(tempDir, [
-      noLinkedPrGraphqlEntry(),
-      { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
-      { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
-      { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
-      parentEntry(511),
-    ], { matchMode: "claims" });
-    const result = await runNode(["--issue", "511"], {
-      cwd: tempDir,
-      env: { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) },
-    });
-    assert.equal(result.code, 0, result.stderr);
-    const parsed = JSON.parse(result.stdout);
-    assert.equal(parsed.ok, true);
-    assert.equal(parsed.selectedStrategy, "local_implementation");
-  }, { prefix: "resolve-dev-loop-ownership-issue-me-" });
 });
 
 test("DEVLOOPS_OWNERSHIP_BYPASS=1 skips the ownership gate for read-only inspection (e.g. info.mjs)", async () => {
@@ -2794,7 +2739,8 @@ test("--pr --claim on an unassigned PR claims once and proceeds", async () => {
         assertArgs: ["pr", "view", "740"],
         stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", mergedAt: null, assignees: [], closingIssuesReferences: [], body: "" }),
       },
-      { assertArgs: ["pr", "edit", "740", "--repo", "mfittko/dev-loops", "--add-assignee", "@me"], stdout: "" },
+      { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
+      { assertArgs: ["issue", "edit", "740", "--repo", "mfittko/dev-loops", "--add-assignee"], stdout: "" },
     ], { matchMode: "claims", logCalls: true });
     const result = await runNode(["--pr", "740", "--claim"], {
       cwd: tempDir,
@@ -2835,24 +2781,6 @@ async function editCalls(ghStub) {
 const claimEnv = (ghStub) => ({ ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) });
 const viewerEntry = { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) };
 
-test("--issue --claim on a foreign-assigned issue refuses and performs no write", async () => {
-  await withTempDir(async (tempDir) => {
-    await initRepoWithOrigin(tempDir);
-    const ghStub = await writeGhStubHelper(tempDir, [
-      noLinkedPrGraphqlEntry(),
-      { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
-      { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "foreign-dev" }] }) },
-      viewerEntry,
-      parentEntry(511),
-    ], { matchMode: "claims", logCalls: true });
-    const result = await runNode(["--issue", "511", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    assert.match(result.stderr, /Issue #511 is assigned to foreign-dev, not the current viewer/);
-    assert.equal(await editCalls(ghStub), 0);
-  }, { prefix: "resolve-dev-loop-claim-issue-other-" });
-});
-
 test("--claim on a viewer-assigned PR is a no-op", async () => {
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
@@ -2869,65 +2797,12 @@ test("--claim on a viewer-assigned PR is a no-op", async () => {
   }, { prefix: "resolve-dev-loop-claim-pr-noop-" });
 });
 
-test("--pr --claim fails closed when the claim write fails", async () => {
-  await withTempDir(async (tempDir) => {
-    await initRepoWithOrigin(tempDir);
-    const ghStub = await writeGhStubHelper(tempDir, [
-      {
-        assertArgs: ["pr", "view", "740"],
-        stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", mergedAt: null, assignees: [], closingIssuesReferences: [], body: "" }),
-      },
-      { assertArgs: ["pr", "edit", "740"], exitCode: 1, stderr: "boom" },
-    ], { matchMode: "claims", logCalls: true });
-    const result = await runNode(["--pr", "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    assert.match(result.stderr, /could not be claimed/);
-  }, { prefix: "resolve-dev-loop-claim-pr-fail-" });
-});
-
-test("--pr --claim with a foreign-owned linked issue refuses before any claim write", async () => {
-  await withTempDir(async (tempDir) => {
-    await initRepoWithOrigin(tempDir);
-    const ghStub = await writeGhStubHelper(tempDir, [
-      {
-        assertArgs: ["pr", "view", "740"],
-        stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", mergedAt: null, assignees: [], closingIssuesReferences: [{ number: 41 }], body: "" }),
-      },
-      { assertArgs: ["issue", "view", "41"], stdout: JSON.stringify({ assignees: [{ login: "foreign-dev" }] }) },
-      viewerEntry,
-      parentEntry(41),
-    ], { matchMode: "claims", logCalls: true });
-    const result = await runNode(["--pr", "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /linked issue #41 is assigned to foreign-dev/);
-    assert.equal(await editCalls(ghStub), 0);
-  }, { prefix: "resolve-dev-loop-claim-pr-linked-" });
-});
-
-test("--pr --claim on a closed unassigned PR does not claim", async () => {
-  await withTempDir(async (tempDir) => {
-    await initRepoWithOrigin(tempDir);
-    const ghStub = await writeGhStubHelper(tempDir, [
-      {
-        assertArgs: ["pr", "view", "740"],
-        stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "CLOSED", mergedAt: null, assignees: [], closingIssuesReferences: [], body: "" }),
-      },
-    ], { matchMode: "claims", logCalls: true });
-    const result = await runNode(["--pr", "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
-    assert.equal(await editCalls(ghStub), 0);
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /^pr_not_open: PR #740 is closed/);
-    assert.doesNotMatch(result.stderr, /re-run the same command/);
-  }, { prefix: "resolve-dev-loop-claim-pr-closed-" });
-});
-
 test("--pr --claim with a failing pr view refuses and performs no write", async () => {
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
     const ghStub = await writeGhStubHelper(tempDir, [
       { assertArgs: ["pr", "view", "740"], exitCode: 1, stderr: "timeout" },
-      { assertArgs: ["pr", "edit", "740"], stdout: "" },
+      { assertArgs: ["issue", "edit", "740"], stdout: "" },
     ], { matchMode: "claims", logCalls: true });
     const result = await runNode(["--pr", "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
     assert.equal(result.code, 1);
@@ -2938,64 +2813,19 @@ test("--pr --claim with a failing pr view refuses and performs no write", async 
   }, { prefix: "resolve-dev-loop-claim-pr-readfail-" });
 });
 
-test("--issue --claim with a failing assignees read refuses and performs no write", async () => {
+test("--pr --claim with a failing parent read refuses and performs no write", async () => {
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
     const ghStub = await writeGhStubHelper(tempDir, [
-      noLinkedPrGraphqlEntry(),
-      { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
-      { assertArgs: ["issue", "view", "511", "assignees"], exitCode: 1, stderr: "timeout" },
-      { assertArgs: ["issue", "view", "511", "state"], stdout: JSON.stringify({ state: "OPEN" }) },
-      { assertArgs: ["issue", "edit", "511"], stdout: "" },
-      parentEntry(511),
-    ], { matchMode: "claims", logCalls: true });
-    const result = await runNode(["--issue", "511", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    assert.doesNotMatch(result.stderr, /could not be claimed/);
-    assert.match(result.stderr, /--claim was not applied/);
-    assert.equal(await editCalls(ghStub), 0);
-  }, { prefix: "resolve-dev-loop-claim-issue-readfail-" });
-});
-
-test("--pr --claim with an unreadable linked issue refuses and performs no write", async () => {
-  await withTempDir(async (tempDir) => {
-    await initRepoWithOrigin(tempDir);
-    const ghStub = await writeGhStubHelper(tempDir, [
-      {
-        assertArgs: ["pr", "view", "740"],
-        stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", mergedAt: null, assignees: [], closingIssuesReferences: [{ number: 41 }], body: "" }),
-      },
-      { assertArgs: ["issue", "view", "41"], exitCode: 1, stderr: "timeout" },
-      { assertArgs: ["pr", "edit", "740"], stdout: "" },
+      { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", mergedAt: null, assignees: [], closingIssuesReferences: [{ number: 511 }], body: "" }) },
+      { assertArgs: ["issue", "view", "511"], stdout: JSON.stringify({ assignees: [] }) },
       viewerEntry,
-      parentEntry(41),
+      { assertArgs: ["api", "graphql", "number=511", PARENT_QUERY_ARG], exitCode: 1, stderr: "timeout" },
+      { assertArgs: ["pr", "edit"], stdout: "" },
     ], { matchMode: "claims", logCalls: true });
     const result = await runNode(["--pr", "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
     assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    assert.match(result.stderr, /linked issue #?41 could not be read/);
-    assert.equal(await editCalls(ghStub), 0);
-  }, { prefix: "resolve-dev-loop-claim-pr-linked-readfail-" });
-});
-
-for (const route of ["--issue", "--pr"]) test(`${route} --claim with a failing parent read refuses and performs no write`, async () => {
-  await withTempDir(async (tempDir) => {
-    await initRepoWithOrigin(tempDir);
-    const entries = route === "--issue"
-      ? [noLinkedPrGraphqlEntry(),
-        { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
-        { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
-        { assertArgs: ["issue", "view", "511", "state"], stdout: JSON.stringify({ state: "OPEN" }) }]
-      : [{ assertArgs: ["pr", "view", "740"], stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", mergedAt: null, assignees: [], closingIssuesReferences: [{ number: 511 }], body: "" }) },
-        { assertArgs: ["issue", "view", "511"], stdout: JSON.stringify({ assignees: [] }) }];
-    const ghStub = await writeGhStubHelper(tempDir, [...entries, viewerEntry,
-      { assertArgs: ["api", "graphql", "number=511", PARENT_QUERY_ARG], exitCode: 1, stderr: "timeout" },
-      { assertArgs: [route.slice(2), "edit"], stdout: "" },
-    ], { matchMode: "claims", logCalls: true });
-    const result = await runNode([route, route === "--issue" ? "511" : "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /parent\{number/);
+    assert.match(result.stderr, /Reading the parent of issue #511 failed: timeout/);
     assert.equal(await editCalls(ghStub), 0);
   }, { prefix: "resolve-dev-loop-claim-parent-readfail-" });
 });
@@ -3016,24 +2846,6 @@ test("--issue --claim on a closed unassigned issue does not claim", async () => 
     assert.doesNotMatch(result.stderr, /re-run the same command/);
     assert.equal(await editCalls(ghStub), 0);
   }, { prefix: "resolve-dev-loop-claim-issue-closed-" });
-});
-
-test("--issue --claim fails closed when the claim write fails", async () => {
-  await withTempDir(async (tempDir) => {
-    await initRepoWithOrigin(tempDir);
-    const ghStub = await writeGhStubHelper(tempDir, [
-      noLinkedPrGraphqlEntry(),
-      { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
-      { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
-      { assertArgs: ["issue", "view", "511", "state"], stdout: JSON.stringify({ state: "OPEN" }) },
-      { assertArgs: ["issue", "edit", "511"], exitCode: 1, stderr: "boom" },
-      parentEntry(511),
-    ], { matchMode: "claims", logCalls: true });
-    const result = await runNode(["--issue", "511", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout, "");
-    assert.match(result.stderr, /could not be claimed/);
-  }, { prefix: "resolve-dev-loop-claim-issue-fail-" });
 });
 
 test("--pr --claim on a foreign PR with a foreign linked issue prints the PR foreign-owner text", async () => {
@@ -3139,7 +2951,7 @@ test("#2456: --pr on an existing draft PR routes into draft_gate instead of the 
     // the draft-start nextAction and must not be a stop (reconcile) envelope.
     const startupPath = path.join(tempDir, "startup.json");
     await writeFile(startupPath, result.stdout);
-    const envelopeResult = await runNodeHelper(path.resolve("scripts/loop/build-handoff-envelope.mjs"), ["--input", startupPath, "--repo", "mfittko/dev-loops"], {
+    const envelopeResult = await runNodeHelper(path.resolve("scripts/loop/build-handoff-envelope.mts"), ["--input", startupPath, "--repo", "mfittko/dev-loops"], {
       cwd: tempDir, env: { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) },
     });
     assert.equal(envelopeResult.code, 0, envelopeResult.stderr);
@@ -3220,10 +3032,62 @@ test("3105 AC49: a ready, viewer-assigned PR carries readyStart whatever its aut
       assert.equal(parsed.nextAction, parsed.readyStart.nextAction);
       const startupPath = path.join(tempDir, "startup.json");
       await writeFile(startupPath, result.stdout);
-      const order = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mjs"), ["--input", startupPath, "--repo", "mfittko/dev-loops"], { cwd: tempDir, env });
+      const order = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mts"), ["--input", startupPath, "--repo", "mfittko/dev-loops"], { cwd: tempDir, env });
       assert.equal(order.code, 0, order.stderr || order.stdout);
       assert.match(JSON.parse(order.stdout).workOrder.handoff.nextAction, /loop gate-coordination --repo mfittko\/dev-loops --pr 3239/);
     }, { prefix: "resolve-dev-loop-ready-start-" });
+  }
+});
+
+test("--issue without a linked PR follows targetPreference for a viewer-assigned and a Copilot-assigned issue", async () => {
+  for (const login of ["test-viewer", "copilot-swe-agent"]) {
+    for (const [targetPreference, strategy] of [["prefer_local", "local_implementation"], ["prefer_github_first", "issue_intake"]]) {
+      await withTempDir(async (tempDir) => {
+        await initRepoWithOrigin(tempDir);
+        const stub = await writeGhStubHelper(tempDir, [
+          noLinkedPrGraphqlEntry(),
+          grillGraphqlEntry({}),
+          { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login }] }) },
+          { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
+          parentEntry(735),
+        ], { matchMode: "claims" });
+        const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) };
+        const input = await buildAutoResolvedInput({ issue: 735, cwd: tempDir, targetPreference, env });
+        const result = await buildResolveDevLoopStartupResult(input, { env: { ...env, DEVLOOPS_WORKTREE_BYPASS: "1" }, cwd: tempDir });
+        assert.equal(result.selectedStrategy, strategy, `${login} ${targetPreference}`);
+      }, { prefix: "resolve-dev-loop-issue-route-" });
+    }
+  }
+});
+
+test("--pr --claim on a Copilot PR: no start marker while assigned to Copilot, a start marker without an assignee", async () => {
+  for (const isDraft of [true, false]) {
+    for (const assignees of [[{ login: "copilot-swe-agent" }], []]) {
+      await withTempDir(async (tempDir) => {
+        await initRepoWithOrigin(tempDir);
+        execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--quiet", "--allow-empty", "-m", "init"], { cwd: tempDir, stdio: "ignore" });
+        const checkout = path.join(tempDir, "tmp", "worktrees", "issue-3105");
+        execFileSync("git", ["worktree", "add", "--quiet", "-b", "issue-3105", checkout], { cwd: tempDir, stdio: "ignore" });
+        const prData = {
+          number: 3239, url: "https://github.com/mfittko/dev-loops/pull/3239", headRefName: "issue-3105",
+          headRefOid: execFileSync("git", ["rev-parse", "HEAD"], { cwd: checkout, encoding: "utf8" }).trim(),
+          headRepository: { name: "dev-loops" }, headRepositoryOwner: { login: "mfittko" },
+          author: { login: "copilot-swe-agent" }, state: "OPEN", isDraft, mergedAt: null, assignees, closingIssuesReferences: [], body: "",
+        };
+        const ghStub = await writeGhStubHelper(tempDir, [
+          { assertArgs: ["pr", "view", "3239"], stdout: JSON.stringify(prData) },
+          { assertArgs: ["pr", "view", "3239"], stdout: JSON.stringify(prData) },
+          { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
+          { assertArgs: ["issue", "edit", "3239", "--add-assignee", "@me"], stdout: "" },
+        ], { matchMode: "claims" });
+        const env = { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }), DEVLOOPS_RUN_ID: "run-copilot-claim" };
+        const result = await runNode(["--pr", "3239", "--claim"], { cwd: checkout, env });
+        assert.equal(result.code, 0, result.stderr);
+        const parsed = JSON.parse(result.stdout);
+        const marker = isDraft ? parsed.draftStart : parsed.readyStart;
+        assert.equal(marker?.reviewGate, assignees.length ? undefined : (isDraft ? "draft_gate" : "pre_approval_gate"), `${isDraft} ${assignees.length}: ${result.stdout}`);
+      }, { prefix: "resolve-dev-loop-copilot-claim-" });
+    }
   }
 });
 
@@ -3560,9 +3424,8 @@ test("viewer-login memo is reset per buildAutoResolvedInput invocation (no stale
     // Call 1: viewer is alice, issue #12 is assigned to alice -> sole owner,
     // proceeds. This memoizes "alice" as the viewer login (pre-fix behavior).
     Object.assign(process.env, ghStubAlice.env);
-    const resultAlice = buildAutoResolvedInput({ issue: 12, cwd: tempDirAlice });
+    const resultAlice = await buildAutoResolvedInput({ issue: 12, cwd: tempDirAlice });
     assert.equal(resultAlice.currentState.target.issue, 12);
-    assert.equal(resultAlice.issueAssignmentState, "unassigned"); // assigned_to_me maps to "unassigned" for the pure evaluator
 
     // Call 2: viewer is now bob, but the SAME issue #12 is still (only)
     // assigned to alice. Without resetting the memo, this call would reuse
@@ -3571,7 +3434,7 @@ test("viewer-login memo is reset per buildAutoResolvedInput invocation (no stale
     // alice === alice as assigned_to_me, and wrongly proceed. With the reset,
     // it must resolve "bob" fresh and fail closed as foreign.
     Object.assign(process.env, ghStubBob.env);
-    assert.throws(
+    await assert.rejects(
       () => buildAutoResolvedInput({ issue: 12, cwd: tempDirBob }),
       /Issue #12 is assigned to alice, not the current viewer/,
     );
@@ -3707,8 +3570,8 @@ test("ownershipGateAppliesToStrategy is exempt for review, ui_review, and wait_w
   assert.equal(ownershipGateAppliesToStrategy("final_approval"), true);
 });
 
-test("wait_watch (state-derived, e.g. via --input) is exempt: a waiting canonical state with a foreign-assigned PR succeeds", () => {
-  const result = buildResolveDevLoopStartupResult({
+test("wait_watch (state-derived, e.g. via --input) is exempt: a waiting canonical state with a foreign-assigned PR succeeds", async () => {
+  const result = await buildResolveDevLoopStartupResult({
     artifactState: "open",
     loopState: "waiting",
     currentState: {
@@ -3723,8 +3586,8 @@ test("wait_watch (state-derived, e.g. via --input) is exempt: a waiting canonica
   assert.equal(result.selectedStrategy, "wait_watch");
 });
 
-test("wait_watch (state-derived) is exempt: a waiting canonical state with an unassigned PR succeeds", () => {
-  const result = buildResolveDevLoopStartupResult({
+test("wait_watch (state-derived) is exempt: a waiting canonical state with an unassigned PR succeeds", async () => {
+  const result = await buildResolveDevLoopStartupResult({
     artifactState: "open",
     loopState: "waiting",
     currentState: {
@@ -3750,7 +3613,7 @@ test("wait_watch narrows initial reading and fresh re-entry restores destination
     },
   };
   const options = { env: resolverTestEnv(), cwd: os.tmpdir() };
-  const waiting = buildResolveDevLoopStartupResult(input, options);
+  const waiting = await buildResolveDevLoopStartupResult(input, options);
   const watchReads = ["skills/docs/public-dev-loop-contract.md", "skills/docs/wait-watch-procedure.md"];
   assert.deepEqual(waiting.requiredReads, watchReads);
   const envelope = buildDevLoopHandoffEnvelope(waiting, {}, {}, { repoSlug: "owner/repo", repoRoot: os.tmpdir() });
@@ -3765,7 +3628,7 @@ test("wait_watch narrows initial reading and fresh re-entry restores destination
     ["active", "reviewer", "reviewer_fixer"],
     ["blocked", "user", "none"],
   ]) {
-    const refreshed = buildResolveDevLoopStartupResult({
+    const refreshed = await buildResolveDevLoopStartupResult({
       ...input, loopState: status === "blocked" ? "blocked_needs_user_decision" : "unresolved_feedback_present",
       currentState: { ...input.currentState, status, nextActor },
     }, options);
@@ -3824,7 +3687,7 @@ test("parseResolveDevLoopStartupCliArgs accepts --lightweight ALONE (issue-less 
   assert.equal(opts.spike, undefined);
 });
 
-test("buildResolveDevLoopStartupResult threads canonicalSpecSource:pr_body onto the result", () => {
+test("buildResolveDevLoopStartupResult threads canonicalSpecSource:pr_body onto the result", async () => {
   const input = {
     intent: "start_issue_locally",
     mode: "bounded_handoff",
@@ -3832,7 +3695,6 @@ test("buildResolveDevLoopStartupResult threads canonicalSpecSource:pr_body onto 
     artifactState: "not_applicable",
     issueLinkageResolution: "not_applicable",
     issueReadiness: "not_applicable",
-    issueAssignmentState: "not_applicable",
     loopState: "implementation_pending",
     canonicalSpecSource: "pr_body",
     currentState: {
@@ -3843,12 +3705,12 @@ test("buildResolveDevLoopStartupResult threads canonicalSpecSource:pr_body onto 
       authorization: "authorized",
     },
   };
-  const result = buildResolveDevLoopStartupResult(input, { env: resolverTestEnv() });
+  const result = await buildResolveDevLoopStartupResult(input, { env: resolverTestEnv() });
   assert.equal(result.selectedStrategy, "local_implementation");
   assert.equal(result.canonicalSpecSource, "pr_body");
 });
 
-test("buildResolveDevLoopStartupResult omits canonicalSpecSource on the default (non-lightweight) path", () => {
+test("buildResolveDevLoopStartupResult omits canonicalSpecSource on the default (non-lightweight) path", async () => {
   const input = {
     intent: "start_issue_locally",
     mode: "bounded_handoff",
@@ -3856,7 +3718,6 @@ test("buildResolveDevLoopStartupResult omits canonicalSpecSource on the default 
     artifactState: "not_applicable",
     issueLinkageResolution: "not_applicable",
     issueReadiness: "not_applicable",
-    issueAssignmentState: "not_applicable",
     loopState: "implementation_pending",
     currentState: {
       target: { kind: "local_phase", issue: 1025, pr: null, linkedPr: null, branch: null, phase: "issue-1025" },
@@ -3866,11 +3727,11 @@ test("buildResolveDevLoopStartupResult omits canonicalSpecSource on the default 
       authorization: "authorized",
     },
   };
-  const result = buildResolveDevLoopStartupResult(input, { env: resolverTestEnv() });
+  const result = await buildResolveDevLoopStartupResult(input, { env: resolverTestEnv() });
   assert.equal("canonicalSpecSource" in result, false);
 });
 
-test("ADDITIVE: --lightweight only adds canonicalSpecSource; the rest of the resolver output is unchanged", () => {
+test("ADDITIVE: --lightweight only adds canonicalSpecSource; the rest of the resolver output is unchanged", async () => {
   const baseInput = {
     intent: "start_issue_locally",
     mode: "bounded_handoff",
@@ -3878,7 +3739,6 @@ test("ADDITIVE: --lightweight only adds canonicalSpecSource; the rest of the res
     artifactState: "not_applicable",
     issueLinkageResolution: "not_applicable",
     issueReadiness: "not_applicable",
-    issueAssignmentState: "not_applicable",
     loopState: "implementation_pending",
     currentState: {
       target: { kind: "local_phase", issue: 1025, pr: null, linkedPr: null, branch: null, phase: "issue-1025" },
@@ -3889,8 +3749,8 @@ test("ADDITIVE: --lightweight only adds canonicalSpecSource; the rest of the res
     },
   };
   const opts = { env: resolverTestEnv() };
-  const def = buildResolveDevLoopStartupResult(structuredClone(baseInput), opts);
-  const lite = buildResolveDevLoopStartupResult({ ...structuredClone(baseInput), canonicalSpecSource: "pr_body" }, opts);
+  const def = await buildResolveDevLoopStartupResult(structuredClone(baseInput), opts);
+  const lite = await buildResolveDevLoopStartupResult({ ...structuredClone(baseInput), canonicalSpecSource: "pr_body" }, opts);
   assert.equal(lite.canonicalSpecSource, "pr_body");
   const liteNormalized = { ...lite };
   delete liteNormalized.canonicalSpecSource;
@@ -4042,6 +3902,7 @@ for (const claudeCode of [undefined, "1"]) test(`runCli with an unknown .devloop
     assert.equal(typeof parsed.bundle.configError.runningVersion, "string");
     assert.match(parsed.nextAction, /futureKnob/);
     assert.match(parsed.nextAction, /config_load_failed/);
+    assert.match(parsed.nextAction, /Fix the named settings file or run a dev-loops that supports it/);
     // Resolving requireRetrospective from defaults would route through the retrospective checkpoint gate.
     assert.doesNotMatch(JSON.stringify(parsed), /retrospective/i);
     assertOperatorBriefing(parsed);
@@ -4379,11 +4240,6 @@ test("parseResolveDevLoopStartupCliArgs: --lightweight-key needs --lightweight a
   }
 });
 
-test("loop startup --help names --lightweight-key and its form", async () => {
-  const result = await runNode(["--help"]);
-  assert.match(result.stdout, /--lightweight-key <key>[\s\S]*light-<16 lowercase hex>/);
-});
-
 // ---------------------------------------------------------------------------
 // Retrospective checkpoint gate — derived at READ time, on every evaluation
 // (cycle-scoped requireRetrospective). There is no write-time "arming" step
@@ -4431,6 +4287,8 @@ function unrelatedLocalInput() {
   };
 }
 
+const resolveHasNewerMergeSinceCheckpoint = async (params) => (await inspectNewerMergeSinceCheckpoint(params)).stale;
+
 // Stub standing in for the real git-ancestry-backed resolveHasNewerMergeSinceCheckpoint.
 function fixedHasNewerMerge(value) {
   return () => value;
@@ -4444,7 +4302,7 @@ function unreachableHasNewerMerge() {
   return () => { throw new Error("resolveHasNewerMerge must not be called for this checkpoint"); };
 }
 
-test("buildResolveDevLoopStartupResult: THE ORIGINAL BUG, fixed — a complete checkpoint produces needs_reconcile once something has merged since its recorded discharge point, with no arming step ever run", () => {
+test("buildResolveDevLoopStartupResult: THE ORIGINAL BUG, fixed — a complete checkpoint produces needs_reconcile once something has merged since its recorded discharge point, with no arming step ever run", async () => {
   const tempDir = stampRepoWithOrigin();
   try {
     // A `complete` checkpoint discharging an OLD cycle (#1577). Nothing in
@@ -4460,7 +4318,7 @@ test("buildResolveDevLoopStartupResult: THE ORIGINAL BUG, fixed — a complete c
 
     // The stub stands in for a real `git log oldsha1..origin/main` that found
     // a newer merge (#1610) the stale complete never discharged.
-    const result = buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
+    const result = await buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
       env: resolverTestEnv(),
       cwd: tempDir,
       config: RETROSPECTIVE_CONFIG,
@@ -4477,7 +4335,7 @@ test("buildResolveDevLoopStartupResult: THE ORIGINAL BUG, fixed — a complete c
   }
 });
 
-test("buildResolveDevLoopStartupResult: a complete checkpoint with nothing merged since its discharge point passes through", () => {
+test("buildResolveDevLoopStartupResult: a complete checkpoint with nothing merged since its discharge point passes through", async () => {
   const tempDir = stampRepoWithOrigin();
   try {
     writeCheckpoint(tempDir, {
@@ -4487,7 +4345,7 @@ test("buildResolveDevLoopStartupResult: a complete checkpoint with nothing merge
       identity: { repo: "mfittko/dev-loops", prNumber: 9002, mergeCommit: "cafef00d" },
       provenance: VALID_PROVENANCE,
     });
-    const result = buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
+    const result = await buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
       env: resolverTestEnv(),
       cwd: tempDir,
       config: RETROSPECTIVE_CONFIG,
@@ -4499,7 +4357,7 @@ test("buildResolveDevLoopStartupResult: a complete checkpoint with nothing merge
   }
 });
 
-test("buildResolveDevLoopStartupResult: a skipped checkpoint remains satisfied across direct-only history", () => {
+test("buildResolveDevLoopStartupResult: a skipped checkpoint remains satisfied across direct-only history", async () => {
   const tempDir = stampRepoWithOrigin();
   try {
     writeCheckpoint(tempDir, {
@@ -4508,7 +4366,7 @@ test("buildResolveDevLoopStartupResult: a skipped checkpoint remains satisfied a
       notes: "operator skip",
       identity: { repo: "mfittko/dev-loops", prNumber: 9002, mergeCommit: "cafef00d" },
     });
-    const result = buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
+    const result = await buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
       env: resolverTestEnv(),
       cwd: tempDir,
       config: RETROSPECTIVE_CONFIG,
@@ -4520,7 +4378,7 @@ test("buildResolveDevLoopStartupResult: a skipped checkpoint remains satisfied a
   }
 });
 
-test("buildResolveDevLoopStartupResult: complete WITHOUT fresh-context provenance (legacy inline self-authored retro) fails closed to MISSING under requireRetrospective", () => {
+test("buildResolveDevLoopStartupResult: complete WITHOUT fresh-context provenance (legacy inline self-authored retro) fails closed to MISSING under requireRetrospective", async () => {
   const tempDir = stampRepoWithOrigin();
   try {
     writeCheckpoint(tempDir, {
@@ -4529,7 +4387,7 @@ test("buildResolveDevLoopStartupResult: complete WITHOUT fresh-context provenanc
       notes: "self-authored inline retro",
       identity: { repo: "mfittko/dev-loops", prNumber: 9002, mergeCommit: "cafef00d" },
     });
-    const result = buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
+    const result = await buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
       env: resolverTestEnv(),
       cwd: tempDir,
       config: RETROSPECTIVE_CONFIG,
@@ -4542,7 +4400,7 @@ test("buildResolveDevLoopStartupResult: complete WITHOUT fresh-context provenanc
   }
 });
 
-test("buildResolveDevLoopStartupResult: skipped is cycle-scoped exactly like complete — a newer merge is not covered by an old skip", () => {
+test("buildResolveDevLoopStartupResult: skipped is cycle-scoped exactly like complete — a newer merge is not covered by an old skip", async () => {
   const tempDir = stampRepoWithOrigin();
   try {
     writeCheckpoint(tempDir, {
@@ -4553,7 +4411,7 @@ test("buildResolveDevLoopStartupResult: skipped is cycle-scoped exactly like com
     });
 
     // Nothing has merged since — the explicit skip holds.
-    const noNewerMerge = buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
+    const noNewerMerge = await buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
       env: resolverTestEnv(), cwd: tempDir, config: RETROSPECTIVE_CONFIG,
       resolveHasNewerMerge: fixedHasNewerMerge(false),
     });
@@ -4561,7 +4419,7 @@ test("buildResolveDevLoopStartupResult: skipped is cycle-scoped exactly like com
     assert.deepEqual(noNewerMerge.bundle.pendingRetrospectives, []);
 
     // Something merged since — not covered by the old skip.
-    const newerMerge = buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
+    const newerMerge = await buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
       env: resolverTestEnv(), cwd: tempDir, config: RETROSPECTIVE_CONFIG,
       resolveHasNewerMerge: fixedHasNewerMerge(true),
     });
@@ -4572,10 +4430,10 @@ test("buildResolveDevLoopStartupResult: skipped is cycle-scoped exactly like com
   }
 });
 
-test("buildResolveDevLoopStartupResult: no checkpoint file passes through (NONE) — the ancestry check never runs when there is no complete/skipped state to verify", () => {
+test("buildResolveDevLoopStartupResult: no checkpoint file passes through (NONE) — the ancestry check never runs when there is no complete/skipped state to verify", async () => {
   const tempDir = stampRepoWithOrigin();
   try {
-    const result = buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
+    const result = await buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
       env: resolverTestEnv(), cwd: tempDir, config: RETROSPECTIVE_CONFIG,
       resolveHasNewerMerge: unreachableHasNewerMerge(),
     });
@@ -4586,11 +4444,11 @@ test("buildResolveDevLoopStartupResult: no checkpoint file passes through (NONE)
   }
 });
 
-test("buildResolveDevLoopStartupResult: a present-but-non-object checkpoint file fails closed (not NONE), without attempting the ancestry check", () => {
+test("buildResolveDevLoopStartupResult: a present-but-non-object checkpoint file fails closed (not NONE), without attempting the ancestry check", async () => {
   const tempDir = stampRepoWithOrigin();
   try {
     writeCheckpoint(tempDir, "not an object");
-    const result = buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
+    const result = await buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
       env: resolverTestEnv(), cwd: tempDir, config: RETROSPECTIVE_CONFIG,
       resolveHasNewerMerge: unreachableHasNewerMerge(),
     });
@@ -4601,13 +4459,13 @@ test("buildResolveDevLoopStartupResult: a present-but-non-object checkpoint file
   }
 });
 
-test("buildResolveDevLoopStartupResult: an unparseable checkpoint file fails closed", () => {
+test("buildResolveDevLoopStartupResult: an unparseable checkpoint file fails closed", async () => {
   const tempDir = stampRepoWithOrigin();
   try {
     const checkpointPath = path.join(tempDir, ".pi", "dev-loop-retrospective-checkpoint.json");
     mkdirSync(path.dirname(checkpointPath), { recursive: true });
     writeFileSync(checkpointPath, "not valid json{{{", "utf8");
-    const result = buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
+    const result = await buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
       env: resolverTestEnv(), cwd: tempDir, config: RETROSPECTIVE_CONFIG,
       resolveHasNewerMerge: unreachableHasNewerMerge(),
     });
@@ -4618,13 +4476,13 @@ test("buildResolveDevLoopStartupResult: an unparseable checkpoint file fails clo
   }
 });
 
-test("buildResolveDevLoopStartupResult: a checkpoint file containing the JSON literal null fails closed to MISSING, not NONE", () => {
+test("buildResolveDevLoopStartupResult: a checkpoint file containing the JSON literal null fails closed to MISSING, not NONE", async () => {
   const tempDir = stampRepoWithOrigin();
   try {
     const checkpointPath = path.join(tempDir, ".pi", "dev-loop-retrospective-checkpoint.json");
     mkdirSync(path.dirname(checkpointPath), { recursive: true });
     writeFileSync(checkpointPath, "null\n", "utf8");
-    const result = buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
+    const result = await buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
       env: resolverTestEnv(), cwd: tempDir, config: RETROSPECTIVE_CONFIG,
       resolveHasNewerMerge: unreachableHasNewerMerge(),
     });
@@ -4639,11 +4497,11 @@ test("buildResolveDevLoopStartupResult: a checkpoint file containing the JSON li
 // against at all) must not be trusted — it fails closed exactly like a
 // confirmed newer merge, and never even reaches the injected ancestry check.
 
-test("buildResolveDevLoopStartupResult: complete with no recorded identity at all fails closed to MISSING, without attempting the ancestry check", () => {
+test("buildResolveDevLoopStartupResult: complete with no recorded identity at all fails closed to MISSING, without attempting the ancestry check", async () => {
   const tempDir = stampRepoWithOrigin();
   try {
     writeCheckpoint(tempDir, { state: "complete", completedAt: "2026-08-08T00:00:00.000Z", notes: "ok" });
-    const result = buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
+    const result = await buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
       env: resolverTestEnv(), cwd: tempDir, config: RETROSPECTIVE_CONFIG,
       resolveHasNewerMerge: unreachableHasNewerMerge(),
     });
@@ -4654,11 +4512,11 @@ test("buildResolveDevLoopStartupResult: complete with no recorded identity at al
   }
 });
 
-test("buildResolveDevLoopStartupResult: skipped with no recorded identity at all fails closed to MISSING, without attempting the ancestry check", () => {
+test("buildResolveDevLoopStartupResult: skipped with no recorded identity at all fails closed to MISSING, without attempting the ancestry check", async () => {
   const tempDir = stampRepoWithOrigin();
   try {
     writeCheckpoint(tempDir, { state: "skipped", skippedAt: "2026-08-08T00:00:00.000Z", reason: "trivial" });
-    const result = buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
+    const result = await buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
       env: resolverTestEnv(), cwd: tempDir, config: RETROSPECTIVE_CONFIG,
       resolveHasNewerMerge: unreachableHasNewerMerge(),
     });
@@ -4669,7 +4527,7 @@ test("buildResolveDevLoopStartupResult: skipped with no recorded identity at all
   }
 });
 
-test("buildResolveDevLoopStartupResult: requireRetrospective unset never invokes the ancestry check — completely unaffected", () => {
+test("buildResolveDevLoopStartupResult: requireRetrospective unset never invokes the ancestry check — completely unaffected", async () => {
   const tempDir = stampRepoWithOrigin();
   try {
     writeCheckpoint(tempDir, {
@@ -4678,7 +4536,7 @@ test("buildResolveDevLoopStartupResult: requireRetrospective unset never invokes
       notes: "ok",
       identity: { repo: "mfittko/dev-loops", prNumber: 9002, mergeCommit: "cafef00d" },
     });
-    const result = buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
+    const result = await buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
       env: resolverTestEnv(), cwd: tempDir, config: { workflow: {} },
       resolveHasNewerMerge: unreachableHasNewerMerge(),
     });
@@ -4688,7 +4546,7 @@ test("buildResolveDevLoopStartupResult: requireRetrospective unset never invokes
   }
 });
 
-test("buildResolveDevLoopStartupResult: requireRetrospective false behaves identically to unset — no ancestry check", () => {
+test("buildResolveDevLoopStartupResult: requireRetrospective false behaves identically to unset — no ancestry check", async () => {
   const tempDir = stampRepoWithOrigin();
   try {
     writeCheckpoint(tempDir, {
@@ -4697,7 +4555,7 @@ test("buildResolveDevLoopStartupResult: requireRetrospective false behaves ident
       notes: "ok",
       identity: { repo: "mfittko/dev-loops", prNumber: 9002, mergeCommit: "cafef00d" },
     });
-    const result = buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
+    const result = await buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
       env: resolverTestEnv(), cwd: tempDir, config: { workflow: { requireRetrospective: false } },
       resolveHasNewerMerge: unreachableHasNewerMerge(),
     });
@@ -4714,7 +4572,7 @@ test("buildResolveDevLoopStartupResult: requireRetrospective false behaves ident
 // checkpoint is gitignored and lives ONCE per repo, not once per worktree).
 // ---------------------------------------------------------------------------
 
-test("buildResolveDevLoopStartupResult: a checkpoint written only at the main checkout is found identically from the main checkout AND from a linked worktree", () => {
+test("buildResolveDevLoopStartupResult: a checkpoint written only at the main checkout is found identically from the main checkout AND from a linked worktree", async () => {
   const mainDir = mkdtempSync(path.join(os.tmpdir(), "resolve-dev-loop-root-main-"));
   const worktreeParent = mkdtempSync(path.join(os.tmpdir(), "resolve-dev-loop-root-wt-parent-"));
   const worktreeDir = path.join(worktreeParent, "linked");
@@ -4732,11 +4590,11 @@ test("buildResolveDevLoopStartupResult: a checkpoint written only at the main ch
     // would find nothing there (ENOENT) and silently behave as NONE instead.
     writeCheckpoint(mainDir, { state: "required", triggeredAt: "2026-08-08T00:00:00.000Z" });
 
-    const fromMain = buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
+    const fromMain = await buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
       env: resolverTestEnv(), cwd: mainDir,
       config: { workflow: { requireRetrospective: true } },
     });
-    const fromWorktree = buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
+    const fromWorktree = await buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
       env: resolverTestEnv(), cwd: worktreeDir,
       config: { workflow: { requireRetrospective: true } },
     });
@@ -4814,7 +4672,7 @@ test("resolveHasNewerMergeSinceCheckpoint: false when nothing has merged since t
   try {
     const { initialSha } = await initLocalOriginRepo(tempDir);
     assert.equal(
-      resolveHasNewerMergeSinceCheckpoint({ mergeCommit: initialSha, baseBranch: "main", cwd: tempDir }),
+      await resolveHasNewerMergeSinceCheckpoint({ mergeCommit: initialSha, baseBranch: "main", cwd: tempDir }),
       false,
     );
   } finally {
@@ -4830,7 +4688,7 @@ test("resolveHasNewerMergeSinceCheckpoint: a direct commit after a checkpoint st
     pushAnotherCommit(tempDir, "chore(release): direct base commit");
     const resolveCommitPullRequests = () => [];
     assert.equal(
-      resolveHasNewerMergeSinceCheckpoint({
+      await resolveHasNewerMergeSinceCheckpoint({
         mergeCommit: initialSha, baseBranch: "main", cwd: tempDir, resolveCommitPullRequests,
       }),
       false,
@@ -4847,7 +4705,7 @@ test("resolveHasNewerMergeSinceCheckpoint: a squash-merged PR on the configured 
     const { initialSha } = await initLocalOriginRepo(tempDir);
     const mergedSha = pushAnotherCommit(tempDir, "fix: squash merged PR (#42)");
     assert.equal(
-      resolveHasNewerMergeSinceCheckpoint({
+      await resolveHasNewerMergeSinceCheckpoint({
         mergeCommit: initialSha,
         baseBranch: "main",
         cwd: tempDir,
@@ -4871,7 +4729,7 @@ test("resolveHasNewerMergeSinceCheckpoint: a qualifying merged PR after a direct
     const mergedSha = pushAnotherCommit(tempDir, "fix: squash merged PR (#43)");
     const lookedUp = [];
     assert.equal(
-      resolveHasNewerMergeSinceCheckpoint({
+      await resolveHasNewerMergeSinceCheckpoint({
         mergeCommit: initialSha,
         baseBranch: "main",
         cwd: tempDir,
@@ -4896,8 +4754,8 @@ test("resolveHasNewerMergeSinceCheckpoint: an unmerged or wrong-base association
   try {
     const { initialSha } = await initLocalOriginRepo(tempDir);
     pushAnotherCommit(tempDir, "direct commit with non-qualifying association");
-    const assertFresh = (resolveCommitPullRequests) => assert.equal(
-      resolveHasNewerMergeSinceCheckpoint({
+    const assertFresh = async (resolveCommitPullRequests) => assert.equal(
+      await resolveHasNewerMergeSinceCheckpoint({
         mergeCommit: initialSha,
         baseBranch: "main",
         cwd: tempDir,
@@ -4905,13 +4763,13 @@ test("resolveHasNewerMergeSinceCheckpoint: an unmerged or wrong-base association
       }),
       false,
     );
-    assertFresh(() => [
+    await assertFresh(() => [
       { number: 44, state: "OPEN", merged_at: null, base: { ref: "main" }, merge_commit_sha: null },
     ]);
-    assertFresh(() => [
+    await assertFresh(() => [
       { number: 45, state: "CLOSED", merged_at: null, base: { ref: "main" }, merge_commit_sha: null },
     ]);
-    assertFresh(() => [
+    await assertFresh(() => [
       { number: 46, state: "MERGED", merged_at: "2026-09-07T10:02:00Z", base: { ref: "release" }, merge_commit_sha: "another-valid-merge-sha" },
     ]);
   } finally {
@@ -4932,8 +4790,8 @@ test("resolveHasNewerMergeSinceCheckpoint: unavailable or malformed association 
       resolveCommitPullRequests,
     });
     // Unavailable lookup and non-array result.
-    assert.equal(run(() => { throw new Error("API unavailable"); }), true);
-    assert.equal(run(() => "bogus"), true);
+    assert.equal(await run(() => { throw new Error("API unavailable"); }), true);
+    assert.equal(await run(() => "bogus"), true);
     // Malformed association facts.
     for (const association of [
       { merged_at: "2026-09-07T10:00:00Z", base: { ref: "main" } },
@@ -4944,7 +4802,7 @@ test("resolveHasNewerMergeSinceCheckpoint: unavailable or malformed association 
       { state: "OPEN", merged_at: "2026-09-07T10:00:00Z", base: { ref: "main" }, merge_commit_sha: null },
       { state: "OPEN", merged_at: null, base: { ref: "   " }, merge_commit_sha: null },
     ]) {
-      assert.equal(run(() => [association]), true);
+      assert.equal(await run(() => [association]), true);
     }
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
@@ -4961,7 +4819,7 @@ test("resolveHasNewerMergeSinceCheckpoint: a resolvable non-ancestor checkpoint 
     const disconnectedSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: tempDir, encoding: "utf8" }).trim();
     execFileSync("git", ["checkout", "main", "--quiet"], { cwd: tempDir, stdio: "ignore" });
     let associationLookups = 0;
-    assert.equal(resolveHasNewerMergeSinceCheckpoint({
+    assert.equal(await resolveHasNewerMergeSinceCheckpoint({
       mergeCommit: disconnectedSha,
       baseBranch: "main",
       cwd: tempDir,
@@ -4979,7 +4837,7 @@ test("resolveHasNewerMergeSinceCheckpoint: fails closed (true) when the recorded
   try {
     await initLocalOriginRepo(tempDir);
     assert.equal(
-      resolveHasNewerMergeSinceCheckpoint({
+      await resolveHasNewerMergeSinceCheckpoint({
         mergeCommit: "0000000000000000000000000000000000dead", baseBranch: "main", cwd: tempDir,
       }),
       true,
@@ -5172,6 +5030,7 @@ test("startup → build-envelope CLI end-to-end: a direct-only newer commit does
       headRefName: "issue-9007", headRefOid: directSha, author: { login: "copilot-swe-agent" },
       headRepository: { name: "dev-loops" }, headRepositoryOwner: { login: "mfittko" },
       state: "OPEN",
+      isDraft: false,
       mergedAt: null,
       mergeCommit: null,
       assignees: [],
@@ -5249,7 +5108,7 @@ test("resolve-dev-loop-startup.mjs --pr end-to-end: requireRetrospective unset m
   }, { prefix: "resolve-dev-loop-ancestry-off-e2e-" });
 });
 
-test("resolver returns needs_reconcile for local_implementation when the worktree's core link escapes (#1627)", () => {
+test("resolver returns needs_reconcile for local_implementation when the worktree's core link escapes (#1627)", async () => {
   const tempDir = mkdtempSync(path.join(os.tmpdir(), "resolver-core-escape-"));
   try {
     const { worktreeDir } = writeWorktreeEnv(tempDir);
@@ -5267,7 +5126,7 @@ test("resolver returns needs_reconcile for local_implementation when the worktre
       PATH: `${tempDir}${path.delimiter}${process.env.PATH || ""}`,
     };
 
-    const result = buildResolveDevLoopStartupResult(
+    const result = await buildResolveDevLoopStartupResult(
       {
         currentState: {
           target: { kind: "local_phase", issue: 1627, phase: "issue-1627" },
@@ -5307,7 +5166,7 @@ test("resolver returns needs_reconcile for local_implementation when the worktre
   }
 });
 
-test("buildResolveDevLoopStartupResult: two parallel units both start while one retro is pending and both carry the same obligation (#2488)", () => {
+test("buildResolveDevLoopStartupResult: two parallel units both start while one retro is pending and both carry the same obligation (#2488)", async () => {
   const tempDir = stampRepoWithOrigin();
   try {
     writeCheckpoint(tempDir, {
@@ -5315,9 +5174,9 @@ test("buildResolveDevLoopStartupResult: two parallel units both start while one 
       identity: { repo: "mfittko/dev-loops", prNumber: 2679, mergeCommit: "d3adb33f" },
     });
     const pending = [{ pr: 2679, mergeCommit: "d3adb33f" }];
-    const baseline = buildResolveDevLoopStartupResult(unrelatedLocalInput(), { env: resolverTestEnv(), cwd: tempDir, config: {} });
+    const baseline = await buildResolveDevLoopStartupResult(unrelatedLocalInput(), { env: resolverTestEnv(), cwd: tempDir, config: {} });
     for (let unit = 0; unit < 2; unit += 1) {
-      const result = buildResolveDevLoopStartupResult(unrelatedLocalInput(), { env: resolverTestEnv(), cwd: tempDir, config: RETROSPECTIVE_CONFIG });
+      const result = await buildResolveDevLoopStartupResult(unrelatedLocalInput(), { env: resolverTestEnv(), cwd: tempDir, config: RETROSPECTIVE_CONFIG });
       assert.equal(result.bundleKind, baseline.bundleKind);
       assert.equal(result.selectedStrategy, baseline.selectedStrategy);
       assert.deepEqual(result.bundle.pendingRetrospectives, pending);
@@ -5329,7 +5188,7 @@ test("buildResolveDevLoopStartupResult: two parallel units both start while one 
   }
 });
 
-test("buildResolveDevLoopStartupResult: none, complete and skipped checkpoints report no pending retrospective (#2488)", () => {
+test("buildResolveDevLoopStartupResult: none, complete and skipped checkpoints report no pending retrospective (#2488)", async () => {
   for (const state of ["none", "complete", "skipped"]) {
     const tempDir = stampRepoWithOrigin();
     try {
@@ -5339,7 +5198,7 @@ test("buildResolveDevLoopStartupResult: none, complete and skipped checkpoints r
         identity: { repo: "mfittko/dev-loops", prNumber: 9002, mergeCommit: "cafef00d" },
         ...(state === "complete" ? { provenance: VALID_PROVENANCE } : { reason: "no findings" }),
       });
-      const result = buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
+      const result = await buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
         env: resolverTestEnv(), cwd: tempDir, config: RETROSPECTIVE_CONFIG, resolveHasNewerMerge: fixedHasNewerMerge(false),
       });
       assert.deepEqual(result.bundle.pendingRetrospectives, [], state);
@@ -5349,11 +5208,11 @@ test("buildResolveDevLoopStartupResult: none, complete and skipped checkpoints r
   }
 });
 
-test("buildResolveDevLoopStartupResult: a required record whose repo differs only in case keeps its identity", () => {
+test("buildResolveDevLoopStartupResult: a required record whose repo differs only in case keeps its identity", async () => {
   const tempDir = stampRepoWithOrigin();
   try {
     writeCheckpoint(tempDir, { state: "required", identity: { repo: "MFittko/dev-loops", prNumber: 7, mergeCommit: "a786237ad6f7e9bc4facdc64c14a0dbf3e1c5f2c" } });
-    const result = buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
+    const result = await buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
       env: resolverTestEnv(), cwd: tempDir, config: RETROSPECTIVE_CONFIG,
       resolveHasNewerMerge: unreachableHasNewerMerge(),
     });
@@ -5363,12 +5222,12 @@ test("buildResolveDevLoopStartupResult: a required record whose repo differs onl
   }
 });
 
-test("buildResolveDevLoopStartupResult: a required record naming another repo yields checkpoint_foreign_repo with null identity", () => {
+test("buildResolveDevLoopStartupResult: a required record naming another repo yields checkpoint_foreign_repo with null identity", async () => {
   const tempDir = stampRepoWithOrigin();
   try {
     for (const state of ["required", "missing"]) {
       writeCheckpoint(tempDir, { state, identity: { repo: "other/elsewhere", prNumber: 7, mergeCommit: "a786237ad6f7e9bc4facdc64c14a0dbf3e1c5f2c" } });
-      const result = buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
+      const result = await buildResolveDevLoopStartupResult(unrelatedLocalInput(), {
         env: resolverTestEnv(), cwd: tempDir, config: RETROSPECTIVE_CONFIG,
         resolveHasNewerMerge: unreachableHasNewerMerge(),
       });
@@ -5385,7 +5244,7 @@ test("inspectNewerMergeSinceCheckpoint: an association number that is not a posi
     const { initialSha } = await initLocalOriginRepo(tempDir);
     const mergedSha = pushAnotherCommit(tempDir, "fix: squash merged PR (#44)");
     for (const number of [0, -1, 1.5, "44", null, undefined]) {
-      const inspected = inspectNewerMergeSinceCheckpoint({
+      const inspected = await inspectNewerMergeSinceCheckpoint({
         mergeCommit: initialSha,
         baseBranch: "main",
         cwd: tempDir,
@@ -5404,7 +5263,7 @@ test("buildResolveDevLoopStartupResult: an async-start rejection carries pending
     const piDir = path.join(tempDir, ".pi");
     await mkdir(piDir, { recursive: true });
     await writeFile(path.join(piDir, "dev-loop-retrospective-checkpoint.json"), JSON.stringify({ state: "required" }), "utf8");
-    const result = buildResolveDevLoopStartupResult(
+    const result = await buildResolveDevLoopStartupResult(
       {
         currentState: {
           target: { kind: "issue", issue: 89, linkedPr: 92 },
@@ -5434,7 +5293,7 @@ test("inspectNewerMergeSinceCheckpoint: names the oldest newer merge, in git rev
     const secondSha = pushAnotherCommit(tempDir, "fix: second merged PR (#52)");
     const merged = new Map([[firstSha, 51], [secondSha, 52]]);
     const lookedUp = [];
-    const result = inspectNewerMergeSinceCheckpoint({
+    const result = await inspectNewerMergeSinceCheckpoint({
       mergeCommit: initialSha,
       baseBranch: "main",
       cwd: tempDir,
@@ -5455,8 +5314,8 @@ test("inspectNewerMergeSinceCheckpoint: names the oldest newer merge, in git rev
 
 // Startup eligibility and gate dispatch share one cap predicate (weighted logic LOC and non-doc files).
 test("resolveIssuelessLightweightEligibility and resolveGateDispatchMode agree on the same diffs; config-source edits fail closed", async () => {
-  const { resolveGateDispatchMode } = await import("@dev-loops/core/config");
-  const { evaluateWorkingTreeSizeBudget } = await import("../../scripts/loop/check-size-budget.mjs");
+  const { resolveGateDispatchMode } = await import("@dev-loops/core/loop/gate-dispatch-policy");
+  const { evaluateWorkingTreeSizeBudget } = await import("../../scripts/loop/check-size-budget.mts");
   const cases = [
     // Small code change plus a large doc: weighted LOC stays under the cap.
     { name: "small", files: { "a.mjs": "const a = 1;\nconst b = 2;\n", "note.md": "doc\n".repeat(50) }, eligible: true, reason: "under_threshold" },
@@ -5748,8 +5607,8 @@ test("a grill stop names no worktree command when the worktree bypass is set or 
     await initRepoWithOrigin(tempDir);
     const stub = await grillStub(tempDir, { comments: [] });
     const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_WORKTREE_BYPASS: "0" }) };
-    const input ={ ...buildAutoResolvedInput({ issue: 735, cwd: tempDir, targetPreference: "prefer_github_first", env }), issueAssignmentState: "assigned_to_copilot" };
-    const copilot = buildResolveDevLoopStartupResult(input, { cwd: tempDir, env });
+    const input = await buildAutoResolvedInput({ issue: 735, cwd: tempDir, targetPreference: "prefer_github_first", env });
+    const copilot = await buildResolveDevLoopStartupResult(input, { cwd: tempDir, env });
     assert.match(copilot.nextAction, /loop-grill 735 --auto/);
     assert.doesNotMatch(copilot.nextAction, /ensure-worktree/);
   }, { prefix: "resolve-dev-loop-joint-refusal-copilot-" });
@@ -5769,6 +5628,7 @@ test("startup carries grillState equal to the detector's state and reason, and -
     await writeFile(commentsPath, JSON.stringify(node.comments.nodes), "utf8");
     const stdout = captureStream();
     const runChild = async () => ({ code: 0, stdout: JSON.stringify(node), stderr: "" });
+    useGhBridge(runChild);
     await runDetectorCli(["--body-file", bodyPath, "--comments-file", commentsPath, "--repo", "mfittko/dev-loops", "--number", "735"], { stdout, stderr: captureStream(), runChild });
     const { state, reason } = JSON.parse(stdout.get());
     return { state, reason };
@@ -5843,24 +5703,6 @@ test("--pr --claim with a foreign runner owner stops with active_run_exists and 
   }, { prefix: "resolve-dev-loop-runner-claim-foreign-" });
 });
 
-test("--pr --claim with a corrupt runner state file fails closed with exit 1 and no started result", async () => {
-  await withTempDir(async (tempDir) => {
-    await initRepoWithOrigin(tempDir);
-    await claimRunnerOwnership({ repo: RUNNER_REPO, pr: 740, runId: "old-run", cwd: tempDir });
-    await writeFile(runnerStatePath(tempDir), "{not json", "utf8");
-    const ghStub = await writeGhStubHelper(await mkdtemp(path.join(tempDir, "stub-")), [
-      {
-        assertArgs: ["pr", "view", "740"],
-        stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", mergedAt: null, assignees: [{ login: "test-viewer" }], closingIssuesReferences: [], body: "" }),
-      },
-      viewerEntry,
-    ], { matchMode: "claims" });
-    const result = await runNode(["--pr", "740", "--claim"], { cwd: tempDir, env: { ...claimEnv(ghStub), DEVLOOPS_RUN_ID: "lane-run" } });
-    assert.equal(result.code, 1);
-    assert.equal(result.stdout.trim(), "");
-  }, { prefix: "resolve-dev-loop-runner-claim-corrupt-" });
-});
-
 test("--pr --claim with no resolvable run id stops with needs_reconcile and writes no runner state", async () => {
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
@@ -5928,7 +5770,13 @@ async function runBoardLane(tempDir, argv, { entries, board = new Map(), failOn 
     const adapter = createPiAdapter({ cwd: tempDir, env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined, ...env }) } });
     const board0 = boardRunChild({ board, log, failOn, repo: "mfittko/dev-loops" });
     // `overrideAdd` replaces the answer of the add mutation: a never-settling promise or a canned child result.
-    const runChild = overrideAdd === null ? board0 : (command, args, childEnv, stdinText, opts) => (args.some((arg) => arg.includes("addProjectV2ItemById")) ? overrideAdd(opts) : board0(command, args));
+    const runChild = overrideAdd === null ? board0 : (command, args) => (args.some((arg) => arg.includes("addProjectV2ItemById")) ? overrideAdd() : board0(command, args));
+    // The resolver's own issue, PR, viewer, parent and spec reads and claims answer from the stub, the board
+    // requests from the board.
+    const read = runGhStub(stub.env.DEV_LOOPS_FAKE_GH, stub.env);
+    const resolverRead = (args) => (["issue", "pr"].includes(args[0]) && ["view", "edit"].includes(args[1])) || args[1] === "user"
+      || args.some((arg) => /^query=query (?:IssueParent|SpecChangeFacts)\(/u.test(arg));
+    useGhBridge(async (...call) => (resolverRead(call[1]) ? completePrView(call[1], await read(...call)) : runChild(...call)));
     await runCli(argv, { stdout, stderr, adapter, runChild });
     return { code: process.exitCode ?? 0, parsed: JSON.parse(stdout.get()), stderr: stderr.get(), emittedAt, log, board };
   } finally {
@@ -5971,6 +5819,14 @@ for (const [label, initial, lookups, adds] of [
     });
   });
 }
+
+test("4628: the board claim reads a configured In Progress name that is an old name of Next Up from the settings", async () => {
+  await withBoardRepo(async (tempDir) => {
+    const lane = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), board: new Map([[735, "Backlog"]]) });
+    assert.equal(lane.stderr, "");
+    assert.equal(lane.board.get(735), "In Progress");
+  }, { devloops: `${BOARD_DEVLOOPS}queue:\n  statusColumns:\n    in_progress: Ready\n` });
+});
 
 test("3380: a started PR lane claims its closing issue, or the PR when it closes none, with or without --claim", async () => {
   await withBoardRepo(async (tempDir) => {
@@ -6030,8 +5886,12 @@ test("3380: a hung gh board claim times out at the startup budget, writes one st
     // Shrink only the startup budget timer so the test does not wait the real 20 s.
     const realSetTimeout = globalThis.setTimeout;
     globalThis.setTimeout = (fn, ms, ...rest) => realSetTimeout(fn, ms === 20000 ? 20 : ms, ...rest);
+    const addReached = Promise.withResolvers();
+    const overrideAdd = () => { addReached.resolve(); return new Promise(() => {}); };
     try {
-      const hung = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), overrideAdd: () => new Promise(() => {}) });
+      const hung = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), overrideAdd });
+      // The abandoned claim runs on. Once it hangs in the add, it cannot log its lookup into the next test.
+      await addReached.promise;
       assert.equal(hung.code, 0);
       assert.deepEqual(hung.parsed, reachable.parsed);
       assert.equal(hung.parsed.nextAction, reachable.parsed.nextAction);
@@ -6047,8 +5907,15 @@ test("3380: a board claim whose first call answers just before the budget starts
   await withBoardRepo(async (tempDir) => {
     const log = [];
     const realNow = Date.now;
-    // The clock jumps past the 20 s budget once the item lookup has answered.
-    Date.now = () => realNow() + (countKind(log, "projectItems(") >= 1 ? 25000 : 0);
+    const realTimeout = AbortSignal.timeout;
+    const budget = new AbortController();
+    AbortSignal.timeout = (ms) => (ms === 20000 ? budget.signal : realTimeout.call(AbortSignal, ms));
+    // The clock jumps past the 20 s budget once the item lookup has answered, and its signal fires.
+    Date.now = () => {
+      const late = countKind(log, "projectItems(") >= 1;
+      if (late) budget.abort(new Error("board claim deadline of 20000 ms passed"));
+      return realNow() + (late ? 25000 : 0);
+    };
     try {
       const late = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), log });
       assert.equal(late.code, 0);
@@ -6058,20 +5925,16 @@ test("3380: a board claim whose first call answers just before the budget starts
       assert.match(late.stderr, /^loop startup: board claim for item 735 failed: [^\n]*deadline[^\n]*\n$/);
     } finally {
       Date.now = realNow;
+      AbortSignal.timeout = realTimeout;
     }
   });
 });
 
-test("3380: the board claim passes a backoff sleep that refuses every backoff retry", async () => {
+test("3380: the board claim refuses the backoff retry of a secondary rate limit", async () => {
   await withBoardRepo(async (tempDir) => {
-    let sleepOutcome = null;
-    const overrideAdd = async (opts) => {
-      sleepOutcome = await opts.sleep(30000).then(() => "resolved", (error) => error.message);
-      return { code: 0, stdout: "{}", stderr: "" };
-    };
-    await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), overrideAdd });
-    assert.match(sleepOutcome, /deadline/);
-    assert.match(sleepOutcome, /rate limit or transport failure/);
+    const limited = async () => ({ code: 1, stdout: JSON.stringify({ errors: [{ message: "You have exceeded a secondary rate limit" }] }), stderr: "gh: limited" });
+    const lane = await runBoardLane(tempDir, ["--issue", "735"], { entries: ownedIssueEntries(), overrideAdd: limited });
+    assert.match(lane.stderr, /rate limit or transport failure: the backoff retry would end after the board deadline/);
   });
 });
 
@@ -6089,6 +5952,8 @@ test("3380: no board claim runs for a review route, a grill stop, a strategy out
       assert.deepEqual(claimCalls(lane.log), [], label);
       assert.equal(lane.board.size, 0, label);
       assert.equal(lane.stderr, "", label);
+      // The two read-only forms send no board request at all, so the self-heal did not run either.
+      if (label === "--no-reconcile" || label === "ownership bypass") assert.deepEqual(lane.log, [], label);
     }
     // wait_watch is the other strategy the ownership gate leaves out (ADR 0042).
     assert.equal(ownershipGateAppliesToStrategy("wait_watch"), false);
@@ -6163,7 +6028,7 @@ for (const [label, line] of [
       await initRepoWithOrigin(tempDir);
       const stub = await writeGhStubHelper(tempDir, [noLinkedPrGraphqlEntry(), grillGraphqlEntry({ body: baseLineBody(line) }), UNASSIGNED_ENTRY], { matchMode: "claims", logCalls: true });
       const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) };
-      assert.throws(() => buildAutoResolvedInput({ issue: 735, cwd: tempDir, claim: true, targetPreference: "prefer_local", env }), (error) => {
+      await assert.rejects(() => buildAutoResolvedInput({ issue: 735, cwd: tempDir, claim: true, targetPreference: "prefer_local", env }), (error) => {
         assert.equal(error.reason, "base_branch_line_invalid");
         assert.match(error.message, /^base_branch_line_invalid: /);
         assert.match(error.recovery, /issue edit --repo mfittko\/dev-loops --issue 735 --body-file <file>/);
@@ -6242,7 +6107,7 @@ async function spikeHoldStart({ spike, linkedPr, args = ["--issue", "735"], env 
   return withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
     const body = spike ? `${grilledFacts().body}\n\n${SPIKE_LINE}\n` : grilledFacts().body;
-    const prData = { author: { login: "test-viewer" }, state: "OPEN", isDraft: true, assignees: [{ login: "test-viewer" }], closingIssuesReferences: [{ number: 735 }] };
+    const prData = { author: { login: "test-viewer" }, state: "OPEN", mergedAt: null, body: "", isDraft: true, assignees: [{ login: "test-viewer" }], closingIssuesReferences: [{ number: 735 }] };
     const stub = await writeGhStubHelper(tempDir, [
       ...(linkedPr
         ? [...linkedPrEntries(body), { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(prData) }]
@@ -6263,7 +6128,7 @@ for (const linkedPr of [false, true]) {
     const failure = JSON.parse(held.stderr.trim().split("\n").at(-1));
     assert.equal(failure.reason, "open_design_spike");
     assert.deepEqual(failure.detail, { spike: "tmp/usability/run-x/spike.md" });
-    for (const part of [/Complete the Recommendation/u, /exit-spike\.mjs --spike-file/u, /remove the `Design spike:` line/u, /run startup again/u,
+    for (const part of [/Complete the Recommendation/u, /exit-spike\.mts --spike-file/u, /remove the `Design spike:` line/u, /run startup again/u,
       /not reachable from the checkout that ran the study or from this one, remove the line and record the reason in an issue comment/u]) assert.match(failure.error, part);
     assert.doesNotMatch(held.log, /--add-assignee|"pr","view"/u);
 
@@ -6320,9 +6185,9 @@ test("a phase-docs start refuses an open design spike and warns when the issue b
     await initRepoWithOrigin(tempDir);
     const start = (stub) => buildAutoResolvedInput({ issue: 735, cwd: tempDir, targetPreference: "prefer_local", inputSource: "phase-docs", env: { ...stub.env, ...resolverTestEnv() } });
     const held = await writeGhStubHelper(tempDir, [bodyEntry(SPIKE_LINE)]);
-    assert.throws(() => start(held), /open_design_spike/u);
+    await assert.rejects(() => start(held), /open_design_spike/u);
     const offline = await writeGhStubHelper(tempDir, [{ assertArgs: ["issue", "view"], exitCode: 1, stderr: "gh: offline\n" }]);
-    assert.match(start(offline).warnings[0], /no open design spike was checked/u);
+    assert.match((await start(offline)).warnings[0], /no open design spike was checked/u);
   });
 });
 

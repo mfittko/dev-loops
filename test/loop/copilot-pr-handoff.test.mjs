@@ -5,20 +5,23 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
-import { makeGhMock as makeGhMockRaw, runIdFreeEnv, withLaneRunContext, runNode as runNodeHelper, trustGhEntries, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { makeGhMock as makeGhMockRaw, runIdFreeEnv, withLaneRunContext, runMain, runNode as runNodeHelper, trustGhEntries, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper, withReviewRequestDefaults, useGhBridge } from "../_helpers.mjs";
 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
 
-import { formatCliError } from "../../scripts/_core-helpers.mjs";
-import { detectRecentHumanComments, isBehindBaseMergeState, isConflictingMergeState, parseHandoffCliArgs, runBasePickupPreflight, runHandoff } from "../../scripts/loop/copilot-pr-handoff.mjs";
-import { STATE } from "../../packages/core/src/loop/copilot-loop-state.mjs";
-import { renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mjs";
-import { claimRunnerOwnership, loadRunnerCoordinationState, recordExitSignalForRunner } from "../../scripts/loop/_pr-runner-coordination.mjs";
-import { STALE_RUNNER_DEFAULT_MAX_AGE_MS } from "../../scripts/loop/_stale-runner-detection.mjs";
-import { EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY } from "../../packages/core/src/loop/timeout-policy.mjs";
+import { FAKE_GITHUB_ENV, installGhBridge, removeGhBridge } from "../_github-fake.mjs";
+import { detectRecentHumanComments,isBehindBaseMergeState, isConflictingMergeState, parseHandoffCliArgs, runBasePickupPreflight, runCli, runHandoff } from "../../scripts/loop/copilot-pr-handoff.mts";
+import { STATE } from "../../packages/core/src/loop/copilot-loop-state.mts";
+import { evaluateMergePreconditions } from "../../packages/core/src/loop/merge-approval.mts";
+import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "../../packages/core/src/loop/pr-gate-coordination.mts";
+import { formatPrSummary } from "../../scripts/loop/info.mts";
+import { renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mts";
+import { claimRunnerOwnership, loadRunnerCoordinationState, recordExitSignalForRunner } from "../../scripts/loop/_pr-runner-coordination.mts";
+import { STALE_RUNNER_DEFAULT_MAX_AGE_MS } from "../../scripts/loop/_stale-runner-detection.mts";
+import { EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY } from "../../packages/core/src/loop/timeout-policy.mts";
 
-const scriptPath = path.resolve("scripts/loop/copilot-pr-handoff.mjs");
+const scriptPath = path.resolve("scripts/loop/copilot-pr-handoff.mts");
 
 // No-op `git` stub used ONLY while the in-process runHandoff executes, so the
 // coordination git-common-dir read (execFileSync, which bypasses the injected
@@ -49,13 +52,10 @@ after(async () => {
 // so runNode replays them in-process (no gh/CLI subprocess) via makeGhMock.
 const GH_MOCK_ENTRIES = Symbol.for("dev-loops.ghMockEntries");
 
-// Run the CLI in-process when gh entries are stashed on the env, mirroring
-// runCli()'s output contract so the existing { code, stdout, stderr } assertions
-// keep working: stdout is the emitResult JSON line, exit code follows result.ok,
-// stderr carries anything the entry fn wrote. Falls back to a real CLI spawn when
-// no entries are stashed (parse-error / removed-flag smokes with no env and the
-// claims/log-mode boundary tests that build env via writeGhStubHelper). The git
-// stub is scoped around the runHandoff call only.
+// Run the real runCli() in-process when gh entries are stashed on the env. Falls back to a
+// real CLI spawn when no entries are stashed (parse-error / removed-flag smokes with no env
+// and the claims/log-mode boundary tests that build env via writeGhStubHelper). The git
+// stub is scoped around the runCli call only.
 const runNode = async (args = [], options = {}) => {
   const entries = options.env?.[GH_MOCK_ENTRIES];
   if (!entries) {
@@ -72,48 +72,28 @@ const runNode = async (args = [], options = {}) => {
     });
   }
   const { runChild, calls } = makeGhMock(entries);
-  let parsed;
-  try {
-    parsed = parseHandoffCliArgs(args);
-  } catch (error) {
-    return { code: 1, stdout: "", stderr: `${formatCliError(error)}\n` };
-  }
-  if (parsed.help) {
-    return { code: 0, stdout: "", stderr: "" };
-  }
   const env = runIdFreeEnv({ ...options.env, DEVLOOPS_RUN_ID: options.env?.DEVLOOPS_RUN_ID ?? "" });
   delete env[GH_MOCK_ENTRIES];
   const repoRoot = options.cwd ?? capFixtureRepoRoot;
-  const stderrChunks = [];
-  const originalWrite = process.stderr.write.bind(process.stderr);
-  process.stderr.write = (chunk, encoding, cb) => {
-    stderrChunks.push(String(chunk));
-    const done = typeof encoding === "function" ? encoding : cb;
-    if (typeof done === "function") done();
-    return true;
-  };
   const originalPath = process.env.PATH;
   process.env.PATH = [gitStubDir, originalPath ?? ""].filter(Boolean).join(path.delimiter);
   try {
-    const result = await runHandoff(parsed, { env, ghCommand: "gh", runChild, repoRoot });
-    return { code: result?.ok === false ? 1 : 0, stdout: `${JSON.stringify(result)}\n`, stderr: stderrChunks.join(""), calls };
-  } catch (error) {
-    return { code: 1, stdout: "", stderr: `${stderrChunks.join("")}${formatCliError(error)}\n` };
+    // The bridge answers the paged file read from the same entries.
+    return { ...(await runMain(runCli, args, { env, ghCommand: "gh", runChild: useGhBridge(withReviewRequestDefaults(entries, runChild)), repoRoot, loadTrustConfig: () => ({}) })), calls };
   } finally {
-    process.stderr.write = originalWrite;
     process.env.PATH = originalPath;
   }
 };
 
+// The internal-only detection read and the PR comment check of a review request.
+const NO_CHANGED_FILES = { assertArgs: ["pr", "diff", "--name-only"], stdout: "" };
+const NO_PR_COMMENTS = { assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"], stdout: "" };
+
 // In-process gh stub: stash entries on the returned env under GH_MOCK_ENTRIES so
 // runNode replays them via makeGhMock. No PATH gh-stub files are written — the
 // CLI logic runs in-process and every gh call is answered from `entries`.
-// GH_SEQUENCE_PATH is set to a sentinel (never read as a file in-process) so the
-// stub-mode guards the cascade keys off it (e.g. performCopilotReviewRequest's
-// `if (!env.GH_SEQUENCE_PATH)` skip of the real-world copilot-comment check) fire
-// exactly as they did under the former PATH gh-stub.
 function ghMockEnv(entries) {
-  return { DEVLOOPS_RUN_ID: "", GH_SEQUENCE_PATH: "in-process-mock", [GH_MOCK_ENTRIES]: entries };
+  return { DEVLOOPS_RUN_ID: "", [GH_MOCK_ENTRIES]: entries };
 }
 
 const EMPTY_THREADS = JSON.stringify({
@@ -156,21 +136,6 @@ test("parseHandoffCliArgs defaults --lightweight to false", () => {
   assert.equal(opts.lightweight, false);
 });
 
-test("copilot-pr-handoff --help prints usage and exits 0", async () => {
-  const helpLong = await runNode(["--help"]);
-  assert.equal(helpLong.code, 0);
-  assert.equal(helpLong.stderr, "");
-  assert(helpLong.stdout.includes("copilot-pr-handoff.mjs"), `expected script name in help, got: ${helpLong.stdout}`);
-  assert(helpLong.stdout.includes("--repo"), "expected --repo in help");
-  assert(helpLong.stdout.includes("--pr"), "expected --pr in help");
-  assert(helpLong.stdout.includes("watch"), "expected watch action in help");
-
-  const helpShort = await runNode(["-h"]);
-  assert.equal(helpShort.code, 0);
-  assert.equal(helpShort.stderr, "");
-  assert.equal(helpShort.stdout, helpLong.stdout);
-});
-
 test("copilot-pr-handoff --repo omitted outside git repo emits clear error", async () => {
   const fs = await import("node:fs");
   const os = await import("node:os");
@@ -207,13 +172,6 @@ test("copilot-pr-handoff rejects malformed arguments with usage guidance", async
   const noArgsErr = JSON.parse(noArgs.stderr);
   assert.equal(noArgsErr.ok, false);
   assert.equal(noArgsErr.hint, "run with --help for usage");
-
-  const unknown = await runNode(["--repo", "owner/repo", "--pr", "17", "--unexpected"]);
-  assert.equal(unknown.code, 1);
-  const unknownErr = JSON.parse(unknown.stderr);
-  assert.equal(unknownErr.ok, false);
-  assert.equal(unknownErr.error, "Unknown argument: --unexpected");
-  assert.equal(unknownErr.hint, "run with --help for usage");
 
   const badWatchStatus = await runNode(["--repo", "owner/repo", "--pr", "17", "--watch-status", "later"]);
   assert.equal(badWatchStatus.code, 1);
@@ -284,6 +242,8 @@ test("copilot-pr-handoff requests review and emits watch action for pr_ready_no_
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
         stdout: '{"reviews":[]}\n',
       },
+      NO_CHANGED_FILES,
+      NO_PR_COMMENTS,
       // request: add reviewer
       {
         assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"],
@@ -357,13 +317,13 @@ test("copilot-pr-handoff reports copilot_unavailable and stops when the request 
 });
 
 // ADR 0155: an incomplete tackled disposition places the request and the handoff output carries the warning.
-test("copilot-pr-handoff places the request and carries fixerDispositionWarning for an incomplete disposition", async () => {
+test("copilot-pr-handoff carries fixerDispositionWarning from its request and prints none when it does not call the requester", async () => {
   const head = "abc9988776";
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-handoff-fixer-warning-"));
   try {
     const { initGitFixture } = await import("../_helpers.mjs");
     const { mkdir } = await import("node:fs/promises");
-    const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mjs");
+    const { buildLogPath } = await import("../../scripts/github/write-gate-findings-log.mts");
     initGitFixture(repoRoot);
     await writeFile(path.join(repoRoot, ".devloops"), await readFile(path.join(capFixtureRepoRoot, ".devloops"), "utf8"), "utf8");
     const logPath = path.join(repoRoot, buildLogPath({ repo: "owner/repo", pr: 17, gate: "fixer-disposition", headSha: head, tmpRoot: "tmp" }));
@@ -372,7 +332,7 @@ test("copilot-pr-handoff places the request and carries fixerDispositionWarning 
     const prView = ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"];
     const requestedReviewers = ["api", "repos/owner/repo/pulls/17/requested_reviewers"];
     const threads = JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: [{ id: "PRRT_T1", isResolved: false, comments: { nodes: [] } }] } } } } });
-    const withHead =JSON.stringify({ headRefOid: head, reviews: [] });
+    const withHead = JSON.stringify({ headRefOid: head, reviews: [] });
     const { env } = await writeGhStubHelper(repoRoot, [
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo"], stdout: OPEN_PR + "\n" },
       { assertArgs: requestedReviewers, stdout: '{"users":[],"teams":[]}\n' },
@@ -381,6 +341,8 @@ test("copilot-pr-handoff places the request and carries fixerDispositionWarning 
       { assertArgs: prView, stdout: withHead + "\n" },
       { assertArgs: ["api", `repos/owner/repo/compare/fed9876543fed9876543fed9876543fed9876543...${head}`], stdout: '{"status":"diverged"}\n' },
       { assertArgs: ["api", "graphql"], stdout: threads + "\n" },
+      NO_CHANGED_FILES,
+      NO_PR_COMMENTS,
       { assertArgs: [...requestedReviewers, "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
       { assertArgs: requestedReviewers, stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
       { assertArgs: prView, stdout: withHead + "\n" },
@@ -391,6 +353,21 @@ test("copilot-pr-handoff places the request and carries fixerDispositionWarning 
     assert.equal(output.reviewRequestStatus, "requested");
     assert.equal(output.action, "watch");
     assert.equal(output.fixerDispositionWarning.incomplete[0].threadId, "PRRT_T1");
+
+    // Same disposition on disk, but an open thread means no request.
+    const stubDir = path.join(repoRoot, "no-request");
+    await mkdir(stubDir);
+    const { env: noRequestEnv } = await writeGhStubHelper(stubDir, [
+      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo"], stdout: JSON.stringify({ ...JSON.parse(OPEN_PR), headRefOid: head }) + "\n" },
+      { assertArgs: requestedReviewers, stdout: '{"users":[],"teams":[]}\n' },
+      { assertArgs: ["api", "graphql"], stdout: threads + "\n" },
+    ], { matchMode: "claims" });
+    const noRequest = await runNode(["--repo", "owner/repo", "--pr", "17"], { env: { ...noRequestEnv, DEVLOOPS_RUN_ID: "" }, cwd: repoRoot });
+    assert.equal(noRequest.stderr, "");
+    const withoutRequest = JSON.parse(noRequest.stdout);
+    assert.equal(withoutRequest.action, "fix");
+    assert.equal(withoutRequest.reviewRequestStatus, undefined);
+    assert.equal(withoutRequest.fixerDispositionWarning, undefined);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -840,23 +817,27 @@ for (const { name, reviews } of [
     const requestView = ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"];
     const entries = [
       { matchByClaims: true, assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json"], stdout: prView },
+      // The gate-evidence reads of the round reset.
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[[]]\n" },
       { assertArgs: requestedReviewers, stdout: '{"users":[],"teams":[]}\n' },
       { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/check-runs?per_page=100"], stdout: '{"check_runs":[{"status":"COMPLETED","conclusion":"SUCCESS"}]}\n' },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/status?per_page=100"], stdout: '{"statuses":[]}\n' },
-      { assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"], stdout: "" },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files"], stdout: "src/app.mjs\n" },
+      NO_PR_COMMENTS,
+      { assertArgs: ["pr", "diff", "17", "--repo", "owner/repo", "--name-only"], stdout: "src/app.mjs\n" },
       { assertArgs: requestedReviewers, stdout: '{"users":[],"teams":[]}\n' },
       { assertArgs: requestView, stdout: prView },
+      NO_PR_COMMENTS,
       { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[[]]\n" },
-      { assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"], stdout: "" },
+      NO_PR_COMMENTS,
       { assertArgs: [...requestedReviewers, "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
       { assertArgs: requestedReviewers, stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
       { assertArgs: requestView, stdout: prView },
     ];
-    const env = { ...ghMockEnv(entries), GH_STUB_MODE: "claims" };
+    const env = ghMockEnv(entries);
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
 
@@ -1206,8 +1187,10 @@ test("copilot-pr-handoff reopens the cycle at the cap when the compare call fail
         stdout: JSON.stringify({ headRefOid: "newsha", reviews: UNCONVERGED_CAP_REVIEWS, files: [{ path: "packages/core/src/loop/foo.mjs" }] }) + "\n",
       },
       { assertArgs: ["api", "repos/owner/repo/compare/oldsha-5...newsha"], stdout: "", stderr: "boom", exitCode: 1 },
+      NO_PR_COMMENTS,
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: prView },
+      NO_PR_COMMENTS,
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: prView },
@@ -1224,6 +1207,30 @@ test("copilot-pr-handoff reopens the cycle at the cap when the compare call fail
     const log = await readFile(logPath, "utf8");
     assert.ok(log.includes("compare/oldsha-5...newsha"), "the failing compare was attempted");
     assert.ok(log.split("\n").some(isCopilotRequestPost), "Copilot request placed");
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("copilot-pr-handoff fails at the cap when the reopen facts cannot be read", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-handoff-round-cap-facts-fail-"));
+  try {
+    const { env } = await writeGhStubHelper(tempDir, [
+      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo"], stdout: JSON.stringify({ headRefOid: "newsha", isDraft: false, state: "OPEN", number: 17, reviews: UNCONVERGED_CAP_REVIEWS, statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] }) + "\n" },
+      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
+      { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/check-runs?per_page=100"], stdout: '{"check_runs":[{"status":"COMPLETED","conclusion":"SUCCESS","name":"ci"}]}\n' },
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/status?per_page=100"], stdout: '{"statuses":[]}\n' },
+      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,reviews,files"], stdout: "", stderr: "boom", exitCode: 1 },
+      NO_PR_COMMENTS,
+    ], { matchMode: "claims" });
+    env.DEVLOOPS_RUN_ID = "";
+
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: capFixtureRepoRoot });
+
+    assert.equal(result.code, 1);
+    assert.equal(result.stdout, "");
+    assert.match(JSON.parse(result.stderr).error, /boom/);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -1522,31 +1529,6 @@ test("copilot-pr-handoff classifies watch timeout with refreshed unresolved thre
 });
 
 // ---------------------------------------------------------------------------
-// Handoff: no PR → stop
-// ---------------------------------------------------------------------------
-
-test("copilot-pr-handoff emits stop action when no PR exists", async () => {
-  const env = ghMockEnv([
-    {
-      assertArgs: ["pr", "view", "17", "--repo", "owner/repo"],
-      stderr: "no pull requests found for branch\n",
-      exitCode: 1,
-    },
-  ]);
-
-  const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
-
-  assert.equal(result.code, 0);
-  assert.equal(result.stderr, "");
-
-  const output = JSON.parse(result.stdout);
-  assert.equal(output.ok, true);
-  assert.equal(output.action, "stop");
-  assert.equal(output.state, "no_pr");
-  assert.equal(output.watchArgs, undefined);
-});
-
-// ---------------------------------------------------------------------------
 // Handoff: merged PR → stop
 // ---------------------------------------------------------------------------
 
@@ -1703,7 +1685,7 @@ test("copilot-pr-handoff supersedes a confirmed-dead run's claim and proceeds in
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo"], stdout: OPEN_PR + "\n" },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
       { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
-      { assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"], stdout: BOT_COMMENT + "\n" },
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: `[[${BOT_COMMENT}]]\n` },
     ]);
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], {
@@ -1744,10 +1726,11 @@ async function detect(comments, options = {}) {
   const calls = [];
   const runChild = async (_command, args) => {
     calls.push(args);
-    return { code: 0, stdout: comments.map((comment) => JSON.stringify(comment) + "\n").join(""), stderr: "" };
+    return { code: 0, stdout: JSON.stringify([comments]), stderr: "" };
   };
-  const result = await detectRecentHumanComments({ repo: "owner/repo", pr: 17, ...options }, { env: {}, runChild });
-  assert.deepEqual(calls, [["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"]]);
+  installGhBridge(runChild);
+  const result = await detectRecentHumanComments({ repo: "owner/repo", pr: 17, ...options }, { env: FAKE_GITHUB_ENV }).finally(removeGhBridge);
+  assert.deepEqual(calls, [["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"]]);
   return result;
 }
 
@@ -1949,6 +1932,8 @@ test("copilot-pr-handoff skips human comment check when DEVLOOPS_RUN_ID not set"
       assertArgs: ["api", "graphql"],
       stdout: EMPTY_THREADS + "\n",
     },
+    // Declared so the helper default cannot answer a comment read unseen.
+    { ...NO_PR_COMMENTS, exitCode: 1 },
   ]);
 
   // DEVLOOPS_RUN_ID is "" (empty/falsy) from ghMockEnv defaults
@@ -1956,6 +1941,7 @@ test("copilot-pr-handoff skips human comment check when DEVLOOPS_RUN_ID not set"
 
   assert.equal(result.code, 0);
   assert.equal(result.stderr, "");
+  assert.ok(!result.calls.some(({ args }) => args.includes("repos/owner/repo/issues/17/comments")), JSON.stringify(result.calls));
 
   const output = JSON.parse(result.stdout);
   assert.equal(output.ok, true);
@@ -2002,8 +1988,8 @@ test("copilot-pr-handoff runs human comment check when DEVLOOPS_RUN_ID is set", 
       },
       // human comment check
       {
-        assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"],
-        stdout: BOT_COMMENT + "\n" + HUMAN_COMMENT + "\n",
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"],
+        stdout: `[[${BOT_COMMENT},${HUMAN_COMMENT}]]\n`,
       },
     ]);
 
@@ -2061,8 +2047,8 @@ test("copilot-pr-handoff releases runner ownership at the terminal human-checkpo
         stdout: EMPTY_THREADS + "\n",
       },
       {
-        assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"],
-        stdout: BOT_COMMENT + "\n" + HUMAN_COMMENT + "\n",
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"],
+        stdout: `[[${BOT_COMMENT},${HUMAN_COMMENT}]]\n`,
       },
     ]);
 
@@ -2096,8 +2082,10 @@ test("copilot-pr-handoff terminal stop with no env run id carries the skipped re
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo"], stdout: OPEN_PR + "\n" },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
       { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
+      NO_CHANGED_FILES,
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
       { assertArgs: prView, stdout: '{"reviews":[]}\n' },
+      NO_PR_COMMENTS,
       {
         assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"],
         stderr: "gh: Reviews may only be requested from collaborators.\n",
@@ -2155,7 +2143,7 @@ test("copilot-pr-handoff stops when human comment check fails with non-zero exit
       },
       // human comment check: gh API fails
       {
-        assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"],
         stdout: "",
         stderr: "gh: API error",
         exitCode: 1,
@@ -2223,7 +2211,7 @@ test("copilot-pr-handoff stops when human comment check fails with invalid JSON"
       },
       // human comment check: returns invalid JSON
       {
-        assertArgs: ["api", "repos/owner/repo/issues/17/comments", "--paginate", "--jq", ".[]"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"],
         stdout: "not valid json { broken\n",
       },
       // performCopilotReviewRequest → fetchCopilotReviewIds
@@ -2261,7 +2249,7 @@ test("copilot-pr-handoff stops when human comment check fails with invalid JSON"
     assert.equal(output.terminal, true);
     assert.ok(output.humanCommentPause, "expected humanCommentPause field");
     assert.equal(output.humanCommentPause.reason, "human_comment_check_unavailable");
-    assert.equal(output.humanCommentPause.error, "comment_parse_failed");
+    assert.equal(output.humanCommentPause.error, "comment_fetch_failed");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -2281,8 +2269,8 @@ test("copilot-pr-handoff skips Copilot request for internal-only PR and emits fi
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
       // detect: graphql threads
       { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
-      // detect-internal-only-pr: gh pr view --json files --jq .files[].path
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files", "--jq", ".files[].path"], stdout: "scripts/foo.mjs\ntest/foo.test.mjs\n" },
+      // detect-internal-only-pr: the paged file read
+      { assertArgs: ["pr", "diff", "17", "--repo", "owner/repo", "--name-only"], stdout: "scripts/foo.mjs\ntest/foo.test.mjs\n" },
     ], { matchMode: "claims" });
     const env = { ...rawEnv, DEVLOOPS_RUN_ID: "" };
 
@@ -2362,7 +2350,7 @@ test("copilot-pr-handoff does not skip Copilot for consumer-facing PR", async ()
     // detect: graphql threads
     { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
     // internal-only detection: a consumer-facing path
-    { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files"], stdout: () => { filesClaimed = true; return "src/app.mjs\n"; } },
+    { assertArgs: ["pr", "diff", "17", "--repo", "owner/repo", "--name-only"], stdout: () => { filesClaimed = true; return "src/app.mjs\n"; } },
     // request: check requested_reviewers
     { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
     // request: check reviews
@@ -2374,41 +2362,15 @@ test("copilot-pr-handoff does not skip Copilot for consumer-facing PR", async ()
     { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: '{"reviews":[]}\n' },
   ]);
 
-  const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env: { ...env, GH_STUB_MODE: "claims" } });
+  const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
   assert.equal(result.code, 0);
-  assert.ok(filesClaimed, "internal-only detection must claim the `--json files` entry");
+  assert.ok(filesClaimed, "internal-only detection must claim the file-list entry");
   const output = JSON.parse(result.stdout);
   assert.equal(output.ok, true);
   assert.equal(output.action, "watch");
   assert.equal(output.state, "waiting_for_copilot_review");
   assert.equal(output.internalOnlySkipCopilot, undefined, "should not set internal skip for consumer-facing PR");
   assert.equal(output.reviewRequestStatus, "requested");
-});
-
-test("copilot-pr-handoff skips internal detection when GH_SEQUENCE_PATH is set (stub mode)", async () => {
-  const env = ghMockEnv([
-    // detect: pr view (autoDetectSnapshot first call)
-    { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json"], stdout: JSON.stringify({isDraft:false,state:"OPEN",number:17,headRefOid:"abc123",reviews:[],statusCheckRollup:[{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }]}) + "\n" },
-    // detect: requested_reviewers
-    { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
-    // detect: graphql threads
-    { assertArgs: ["api", "graphql"], stdout: EMPTY_THREADS + "\n" },
-    // request: normal flow continues because GH_SEQUENCE_PATH guard skips detection
-    { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
-    { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: '{"reviews":[]}\n' },
-    { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
-    { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
-    { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: '{"reviews":[]}\n' },
-  ]);
-
-  const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
-  assert.equal(result.code, 0);
-  const output = JSON.parse(result.stdout);
-  assert.equal(output.ok, true);
-  // In stub mode, internal detection is skipped → normal Copilot request flow
-  assert.equal(output.action, "watch");
-  assert.equal(output.state, "waiting_for_copilot_review");
-  assert.equal(output.internalOnlySkipCopilot, undefined);
 });
 
 // ---------------------------------------------------------------------------
@@ -2431,6 +2393,53 @@ test("isConflictingMergeState / isBehindBaseMergeState classify merge state", ()
   assert.equal(isConflictingMergeState({}), false);
   assert.equal(isBehindBaseMergeState({ mergeStateStatus: "BEHIND" }), true);
   assert.equal(isBehindBaseMergeState({ mergeStateStatus: "DIRTY" }), false);
+});
+
+// [mergeable, mergeStateStatus, gate, merge precondition refused, handoff [conflicting, behind], info line]
+// null = not read; UNKNOWN = GitHub did not compute the value yet.
+// The rows pin the answers each caller gave before the shared classifier.
+const MERGEABILITY_ROWS = [
+  [null, null, "proceed", true, [false, false], "unknown"],
+  ["UNKNOWN", "UNKNOWN", "hold", true, [false, false], "⏳ UNKNOWN"],
+  ["UNKNOWN", null, "hold", true, [false, false], "⏳ UNKNOWN"],
+  ["UNKNOWN", "DIRTY", "hold", true, [true, false], "❌ CONFLICTING (DIRTY)"],
+  ["MERGEABLE", "UNKNOWN", "proceed", true, [false, false], "✅ MERGEABLE (UNKNOWN)"],
+  [null, "UNKNOWN", "proceed", true, [false, false], "UNKNOWN"],
+  ["MERGEABLE", "CLEAN", "proceed", false, [false, false], "✅ MERGEABLE (CLEAN)"],
+  ["MERGEABLE", null, "proceed", false, [false, false], "✅ MERGEABLE"],
+  ["MERGEABLE", "HAS_HOOKS", "proceed", false, [false, false], "✅ MERGEABLE (HAS_HOOKS)"],
+  ["MERGEABLE", "DRAFT", "proceed", false, [false, false], "✅ MERGEABLE (DRAFT)"],
+  ["MERGEABLE", "UNSTABLE", "proceed", false, [false, false], "⚠️ UNSTABLE"],
+  ["MERGEABLE", "BLOCKED", "proceed", false, [false, false], "⏳ BLOCKED"],
+  ["MERGEABLE", "BEHIND", "resolve", false, [false, true], "⚠️ BEHIND"],
+  ["MERGEABLE", "DIRTY", "resolve", true, [true, false], "❌ CONFLICTING (DIRTY)"],
+  ["CONFLICTING", "DIRTY", "resolve", true, [true, false], "❌ CONFLICTING (DIRTY)"],
+  ["CONFLICTING", "BEHIND", "resolve", true, [true, true], "❌ CONFLICTING (BEHIND)"],
+  [null, "CONFLICTING", "resolve", true, [false, false], "❌ CONFLICTING (CONFLICTING)"],
+  ["conflicting", "dirty", "resolve", true, [false, false], "❌ CONFLICTING (DIRTY)"],
+  ["MERGEABLE", " DIRTY ", "resolve", false, [false, false], "✅ MERGEABLE ( DIRTY )"],
+];
+
+test("each mergeability caller keeps its answer for every value", () => {
+  for (const [mergeable, mergeStateStatus, gate, refused, handoff, line] of MERGEABILITY_ROWS) {
+    const label = `${mergeable}/${mergeStateStatus}`;
+    const facts = { mergeable, mergeStateStatus };
+
+    const coordination = evaluatePrGateCoordination({ ...facts, pr: 1, currentHeadSha: "deadbeef1234", prDraft: false, lifecycleState: STATE.PR_READY_NO_FEEDBACK });
+    const answer = /mergeable=UNKNOWN/.test(coordination.reason)
+      ? "hold"
+      : (coordination.nextAction === PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS ? "resolve" : "proceed");
+    assert.equal(answer, gate, label);
+
+    const merge = evaluateMergePreconditions(facts);
+    assert.equal(merge.failures.some((failure) => failure.precondition === "mergeable"), refused, label);
+
+    assert.deepEqual([isConflictingMergeState(facts), isBehindBaseMergeState(facts)], handoff, label);
+
+    const summary = formatPrSummary({ ...facts, number: 1, title: "t", state: "OPEN", statusCheckRollup: [] }, {});
+    const printed = summary.split("\n").find((text) => text.startsWith("  Mergeable: ")).slice("  Mergeable: ".length);
+    assert.equal(printed.split(" — ")[0], line, label);
+  }
 });
 
 test("runBasePickupPreflight is a no-op on a mergeable-clean branch", async () => {
@@ -2712,6 +2721,10 @@ test("copilot-pr-handoff in converged-once mode still reopens the cycle at the c
       },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: prView },
+      NO_CHANGED_FILES,
+      NO_PR_COMMENTS,
+      // The request's body-feedback read has the same arguments as its comment check.
+      NO_PR_COMMENTS,
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: prView },
@@ -2720,8 +2733,8 @@ test("copilot-pr-handoff in converged-once mode still reopens the cycle at the c
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: capFixtureRepoRoot });
 
-    assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
+    assert.equal(result.code, 0);
     const output = JSON.parse(result.stdout);
     assert.equal(output.action, "watch");
     assert.equal(output.state, "waiting_for_copilot_review");
@@ -2751,6 +2764,8 @@ test("copilot-pr-handoff in converged-once mode places no request below the cap 
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/check-runs?per_page=100"], stdout: '{"check_runs":[{"status":"COMPLETED","conclusion":"SUCCESS","name":"ci"}]}\n' },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/status?per_page=100"], stdout: '{"statuses":[]}\n' },
       // request-copilot-review: before-state, then the converged-once predicate's thread read.
+      NO_CHANGED_FILES,
+      NO_PR_COMMENTS,
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
       {
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
@@ -2782,7 +2797,7 @@ test("copilot-pr-handoff in converged-once mode places no request below the cap 
   }
 });
 
-async function runDraftGateResetScenario({ withDraftGate, factsFail = false, watchStatus }) {
+async function runDraftGateResetScenario({ withDraftGate, watchStatus }) {
   // Raw count 2 equals the cap 2 and the latest review has its own resolved thread, so a raw count carries.
   // A clean draft_gate on another head between the two reviews resets the count to 1, below the cap: the carry
   // refuses, as the detector and the request tool do, and the significance probe runs.
@@ -2803,7 +2818,8 @@ async function runDraftGateResetScenario({ withDraftGate, factsFail = false, wat
       { assertArgs: ["api", "graphql"], stdout: ownThread },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/check-runs?per_page=100"], stdout: '{"check_runs":[{"status":"COMPLETED","conclusion":"SUCCESS","name":"ci"}]}\n' },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/commits/newsha/status?per_page=100"], stdout: '{"statuses":[]}\n' },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,reviews,files"], ...(factsFail ? { stdout: "", stderr: "boom", exitCode: 1 } : { stdout: JSON.stringify({ headRefOid: "newsha", reviews, files: [{ path: "packages/core/src/loop/foo.mjs" }] }) + "\n" }) },
+      // The reopen facts are read only at the cap, so only without the reset.
+      ...(withDraftGate ? [] : [{ assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,reviews,files"], stdout: JSON.stringify({ headRefOid: "newsha", reviews, files: [{ path: "packages/core/src/loop/foo.mjs" }] }) + "\n" }]),
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: JSON.stringify([withDraftGate ? [draftGateComment] : []]) + "\n" },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[]\n" },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: JSON.stringify([withDraftGate ? [draftGateComment] : []]) + "\n" },
@@ -2812,6 +2828,7 @@ async function runDraftGateResetScenario({ withDraftGate, factsFail = false, wat
     if (withDraftGate && watchStatus === undefined) {
       // The reset count is below the cap, so the requester runs: reviewer-state reads, the POST, and verification.
       entries.push(
+        NO_PR_COMMENTS,
         { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
         { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: prView },
         { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
@@ -2846,14 +2863,6 @@ test("copilot-pr-handoff in converged-once mode feeds the draft-gate-adjusted ro
   // Control: with no draft_gate comment the raw count equals the cap and the carry converges without the probe.
   const control = await runDraftGateResetScenario({ withDraftGate: false });
   assert.ok(!control.log.includes("compare/oldsha-2...newsha"), "no reset: the raw count converges and the probe does not run");
-});
-
-test("copilot-pr-handoff keeps the raw round count when the reopen facts fetch fails at the cap", async () => {
-  const failed = await runDraftGateResetScenario({ withDraftGate: true, factsFail: true });
-  assert.equal(failed.run.code, 0, failed.run.stderr);
-  const output = JSON.parse(failed.run.stdout);
-  assert.equal(output.snapshot.copilotReviewRoundCount, 2, "unavailable facts never lower the count");
-  assert.notEqual(output.reviewRequestStatus, "requested", "no below-cap re-request on a transient read failure");
 });
 
 test("copilot-pr-handoff --watch-status idle applies the draft-gate reset below the cap", async () => {
@@ -2910,7 +2919,8 @@ test("runHandoff claims under the run id from the run-context file with no env v
   await withLaneRunContext(async ({ cwd, runId }) => {
     const target = { repo: "owner/repo", pr: 3224 };
     // The claim precedes every gh read, so a failing gh child still leaves the lane's claim behind.
-    await runHandoff(target, { env: runIdFreeEnv(), runChild: async () => ({ code: 1, stdout: "", stderr: "gh unavailable" }) }).catch(() => {});
+    const runChild = useGhBridge(async () => ({ code: 1, stdout: "", stderr: "gh unavailable" }));
+    await runHandoff(target, { env: runIdFreeEnv(), runChild }).catch(() => {});
     const { state } = await loadRunnerCoordinationState({ ...target, cwd });
     assert.equal(state.activeRun?.runId, runId);
   });

@@ -6,15 +6,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
-import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../scripts/loop/_repo-root-resolver.mjs";
-import { pullReceiptPath, templateReceiptPath } from "../scripts/github/_work-order-protocol.mjs";
-import { SUBCOMMAND_ROUTES } from "../cli/index.mjs";
-import { ARTIFACT_STALE_PENDING_REMEDY, ARTIFACT_STALE_REMEDY, ARTIFACT_TIMEOUT_REMEDY, DEAD_UNIT_REMEDY, main, parseWaitArgs, waitForUnits } from "../scripts/loop/wait-for-gate-units.mjs";
+import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../scripts/loop/_repo-root-resolver.mts";
+import { pullReceiptPath, templateReceiptPath } from "../scripts/github/_work-order-protocol.mts";
+import { SUBCOMMAND_ROUTES } from "../scripts/lib/command-routes.mts";
+import { ARTIFACT_STALE_PENDING_REMEDY, ARTIFACT_STALE_REMEDY, ARTIFACT_TIMEOUT_REMEDY, DEAD_UNIT_REMEDY, main, parseWaitArgs, waitForUnits } from "../scripts/loop/wait-for-gate-units.mts";
 import { withTempDir } from "./_helpers.mjs";
-import { claimRunnerOwnership } from "../scripts/loop/_pr-runner-coordination.mjs";
+import { claimRunnerOwnership } from "../scripts/loop/_pr-runner-coordination.mts";
 import { writeRunContext } from "@dev-loops/core/loop/run-context";
 
-const SCRIPT = fileURLToPath(new URL("../scripts/loop/wait-for-gate-units.mjs", import.meta.url));
+const SCRIPT = fileURLToPath(new URL("../scripts/loop/wait-for-gate-units.mts", import.meta.url));
 const HEAD = "a".repeat(40);
 const GATE = "pre_approval_gate";
 const withDir = (fn) => withTempDir(async (dir) => fn(await realpath(dir)), { prefix: "dev-loops-wait-units-" });
@@ -731,13 +731,20 @@ test("an empty, whitespace-only or padded --tmp-root is refused", () => {
 });
 
 const REPO = fileURLToPath(new URL("../", import.meta.url));
+const tmpRootRefusals = (root) => ["scripts/loop", "scripts/github"].flatMap((dir) => readdirSync(path.join(root, dir))
+  .filter((name) => /\.m[jt]s$/.test(name) && /--tmp-root is required/.test(readFileSync(path.join(root, dir, name), "utf8")))
+  .map((name) => `${dir}/${name}`));
+
 test("no script refuses a missing --tmp-root", () => {
-  for (const dir of ["scripts/loop", "scripts/github"]) {
-    for (const name of readdirSync(path.join(REPO, dir)).filter((n) => n.endsWith(".mjs"))) {
-      assert.doesNotMatch(readFileSync(path.join(REPO, dir, name), "utf8"), /--tmp-root is required/, `${dir}/${name}`);
-    }
-  }
+  assert.deepEqual(tmpRootRefusals(REPO), []);
 });
+
+test("a .mts script that refuses a missing --tmp-root is reported", () =>
+  withDir(async (root) => {
+    for (const dir of ["scripts/loop", "scripts/github"]) await mkdir(path.join(root, dir), { recursive: true });
+    await writeFile(path.join(root, "scripts/loop/x.mts"), "--tmp-root is required");
+    assert.deepEqual(tmpRootRefusals(root), ["scripts/loop/x.mts"]);
+  }));
 
 test("a standalone review-gate wait never heartbeats the runner claim (PR 3235)", async () => {
   await withDir(async (root) => {

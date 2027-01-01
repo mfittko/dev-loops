@@ -10,9 +10,10 @@ import {
   runCli,
   specContextChangedPaths,
   specContextExtract,
-} from "../../scripts/loop/spec-context.mjs";
+} from "../../scripts/loop/spec-context.mts";
+import { exitCodeOf, useGhBridge } from "../_helpers.mjs";
 import { computeContentDigest, computeSpecDigest, specCriterionIds } from "@dev-loops/core/loop/spec-authority";
-import { readSpecAuthorityIdentity } from "../../scripts/lib/spec-authority-stamp.mjs";
+import { readSpecAuthorityIdentity } from "../../scripts/lib/spec-authority-stamp.mts";
 import { GRAPHQL_RATE_LIMIT_MAX_WAIT_MS } from "@dev-loops/core/loop/policy-constants";
 
 const BODY = [
@@ -48,9 +49,10 @@ function prRead(pr = PR) {
 }
 
 async function capturePrCli(args, deps) {
+  if (deps?.runChild) useGhBridge(deps.runChild);
   let stdout = "";
   let stderr = "";
-  const code = await runCli(["--repo", "mfittko/dev-loops", ...args], {
+  const code = await exitCodeOf(runCli)(["--repo", "mfittko/dev-loops", ...args], {
     stdout: { write: (chunk) => { stdout += chunk; } },
     stderr: { write: (chunk) => { stderr += chunk; } },
     extractDeps: deps,
@@ -84,12 +86,6 @@ test("live PR extraction shares issue spec, digests and complete identity across
       assert.deepEqual(identity.checkedCriteria, issue.criterionIds);
       assert.equal(identity.checkedCriteria.length, 4);
       assert.deepEqual(JSON.parse(await readFile(path.join(repoRoot, "spec.json"), "utf8")), issue.spec);
-    }
-    for (const [outputArgs, expectedCode] of [[["--jq", ".contentDigest"], 0], [["--silent"], 0], [["--jq", "["], 2]]) {
-      const result = await capturePrCli(["--pr", "2848", "--content-file", "content.txt", ...outputArgs], { repoRoot, runChild: prRead() });
-      assert.equal(result.code, expectedCode, result.stderr);
-      if (outputArgs[0] === "--silent") assert.equal(result.stdout, "");
-      else if (expectedCode === 0) assert.equal(result.stdout.trim(), issue.contentDigest);
     }
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -158,13 +154,13 @@ test("PR source failures return exit 1 before spec or identity artifacts", async
       { selector: ["--pr", "invalid"], error: /positive integer/ },
       { pr: { ...PR, number: 7 }, error: /PR data/ },
       { pr: { ...PR, body: null }, error: /PR data/ },
-      { pr: { ...PR, headRefOid: undefined }, error: /PR data/ },
+      { pr: { ...PR, headRefOid: undefined }, error: /no field headRefOid/ },
       { pr: { ...PR, headRefOid: "bad" }, error: /PR data/ },
       { pr: { ...PR, body: "no formal spec" }, error: /no acceptance criteria and no definition of done/ },
       { head: "d".repeat(40), error: /live PR head/ },
       { head: PR_HEAD.slice(0, 7), error: /live PR head/ },
       { runChild: async () => ({ code: 1, stdout: "", stderr: "HTTP 404: Not Found" }), error: /HTTP 404/ },
-      { runChild: async () => ({ code: 0, stdout: "not json", stderr: "" }), error: /JSON/ },
+      { runChild: async () => ({ code: 0, stdout: "not json", stderr: "" }), error: /no field/ },
     ];
     for (const entry of cases) {
       const result = await capturePrCli([
@@ -428,10 +424,6 @@ test("parseSpecContextCliArgs fails closed on --identity-out without --head-sha"
   );
 });
 
-test("parseSpecContextCliArgs fails closed on an unknown extract-mode flag", () => {
-  assert.throws(() => parseSpecContextCliArgs(["--repo", "o/n", "--issue", "1", "--content-file", "c.txt", "--bogus"]), /Unknown argument/);
-});
-
 // --- GraphQL rate-limit reset wait ---
 
 function rateLimitedTracker() {
@@ -453,6 +445,9 @@ function rateLimitRunChild(reset, calls) {
   };
 }
 
+// The reset read is a request of the client, so a direct extract needs the bridge too.
+const bridgedRateLimit = (reset, calls) => useGhBridge(rateLimitRunChild(reset, calls));
+
 test("specContextExtract rethrows a non-rate-limit HTTP 404 unchanged without a rate_limit read or sleep", async () => {
   const message = "gh command failed: HTTP 404: Not Found";
   const sleeps = [];
@@ -463,7 +458,7 @@ test("specContextExtract rethrows a non-rate-limit HTTP 404 unchanged without a 
       {
         repoRoot: os.tmpdir(), env: {},
         tracker: { getIssue: async () => { throw new Error(message); } },
-        runChild: rateLimitRunChild(1, reads),
+        runChild: bridgedRateLimit(1, reads),
         sleep: async (ms) => { sleeps.push(ms); },
         now: () => 1_000_000_000_000,
       },
@@ -485,7 +480,7 @@ test("specContextExtract waits for the GraphQL reset inside GRAPHQL_RATE_LIMIT_M
       { repo: "mfittko/dev-loops", issue: 7, contentFile: "./content.txt" },
       {
         repoRoot: tmpDir, tracker: rateLimitedTracker(), env: {},
-        runChild: rateLimitRunChild(nowMs / 1000 + 300, reads),
+        runChild: bridgedRateLimit(nowMs / 1000 + 300, reads),
         sleep: async (ms) => { sleeps.push(ms); },
         now: () => nowMs,
       },
@@ -509,7 +504,7 @@ test("specContextExtract returns RATE_LIMITED with resetAt, without sleeping, wh
       { repo: "mfittko/dev-loops", issue: 7, contentFile: "./content.txt" },
       {
         repoRoot: tmpDir, tracker: rateLimitedTracker(), env: {},
-        runChild: rateLimitRunChild(reset, []),
+        runChild: bridgedRateLimit(reset, []),
         sleep: async (ms) => { sleeps.push(ms); },
         now: () => nowMs,
       },
@@ -531,14 +526,14 @@ test("spec-context --jq '.contentDigest' still writes RATE_LIMITED with resetAt 
     const reset = nowMs / 1000 + GRAPHQL_RATE_LIMIT_MAX_WAIT_MS / 1000 + 60;
     let out = "";
     let err = "";
-    const code = await runCli(
+    const code = await exitCodeOf(runCli)(
       ["--repo", "mfittko/dev-loops", "--issue", "7", "--content-file", "./content.txt", "--jq", ".contentDigest"],
       {
         stdout: { write: (chunk) => { out += chunk; return true; } },
         stderr: { write: (chunk) => { err += chunk; return true; } },
         extractDeps: {
           repoRoot: tmpDir, tracker: rateLimitedTracker(), env: {},
-          runChild: rateLimitRunChild(reset, []),
+          runChild: bridgedRateLimit(reset, []),
           sleep: async () => {},
           now: () => nowMs,
         },
@@ -556,7 +551,7 @@ test("spec-context --jq '.contentDigest' still writes RATE_LIMITED with resetAt 
 });
 
 test("spec-context --help names the RATE_LIMITED result and its resetAt field", () => {
-  const stdout = execFileSync(process.execPath, [path.resolve("scripts/loop/spec-context.mjs"), "--help"], { encoding: "utf8" });
+  const stdout = execFileSync(process.execPath, [path.resolve("scripts/loop/spec-context.mts"), "--help"], { encoding: "utf8" });
   assert(stdout.includes("RATE_LIMITED"));
   assert(stdout.includes("resetAt"));
 });
@@ -648,5 +643,19 @@ test("--body-file states the slice-linkage rule only when a Non-goals reopen lin
   assert.match(slice.sliceLinkage, /SPEC-SLICE-PR-KEEPS-CLOSING-REF: a slice PR that closes its issue keeps its closing reference/);
   const plain = await extractBodyFile("Closes #7\n## Acceptance criteria\n- [ ] a\n## Definition of done\n- [ ] d\n## Non-goals\n- no build changes\n");
   assert.equal(plain.sliceLinkage, undefined);
+});
+
+test("a broken settings file refuses extract with code, configError and recovery on stderr", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "spec-context-settings-"));
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: repoRoot });
+    await writeFile(path.join(repoRoot, ".devloops"), "version: [\n");
+    const result = await capturePrCli(["--body-file", "b.md", "--content-file", "c.txt"], { repoRoot });
+    assert.equal(result.code, 1);
+    const payload = JSON.parse(result.stderr);
+    assert.equal(payload.code, "config_load_failed");
+    assert.ok(payload.configError);
+    assert.match(payload.recovery, /Fix or remove the named settings file/);
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
 });
 

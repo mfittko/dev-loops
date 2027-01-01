@@ -7,10 +7,10 @@ import { fileURLToPath } from "node:url";
 import { afterEach, test } from "bun:test";
 
 import { detectAcDodMatrix } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { renderCommitMsgGuardHook } from "../../packages/core/src/loop/commit-msg-guard.mjs";
-import { runGitFixture, runNode } from "../_helpers.mjs";
-import { buildSourceTemplate } from "../../scripts/github/_role-template.mjs";
-import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mjs";
+import { renderCommitMsgGuardHook } from "../../packages/core/src/loop/commit-msg-guard.mts";
+import { commandName, isSourceModule, runGitFixture, runNode, withFiles } from "../_helpers.mjs";
+import { buildSourceTemplate } from "../../scripts/github/_role-template.mts";
+import { buildImplementationBrief } from "../../scripts/loop/implementation-brief.mts";
 
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 const tempDirs = [];
@@ -691,23 +691,23 @@ async function importGraph(entry) {
       const target = specifier.startsWith(".")
         ? path.resolve(path.dirname(file), specifier)
         : workspaceExportTarget(specifier, coreExports);
-      if (target && /\.m?js$/u.test(target)) queue.push(target);
+      if (target && /\.(?:m?js|mts)$/u.test(target)) queue.push(target);
     }
   }
   return { modules: [...seen].sort(), specifiers: [...specifiers].sort() };
 }
 
 test("the brief's import graph reaches no network module, so its offline claim is asserted", async () => {
-  const graph = await importGraph(path.join(repoRoot, "scripts", "loop", "implementation-brief.mjs"));
+  const graph = await importGraph(path.join(repoRoot, "scripts", "loop", "implementation-brief.mts"));
   assert.ok(graph.modules.length > 1, "the walk must follow relative imports");
   assert.ok(
-    graph.modules.includes(path.join(repoRoot, "scripts", "loop", "_repo-root-resolver.mjs")),
+    graph.modules.includes(path.join(repoRoot, "scripts", "loop", "_repo-root-resolver.mts")),
     "the walk must reach a transitive relative module",
   );
   // The brief imports @dev-loops/core subpaths, so an un-followed workspace
   // package would leave their transitive imports outside the guard.
   assert.ok(
-    graph.modules.includes(path.join(repoRoot, "packages", "core", "src", "loop", "issue-refinement-artifact.mjs")),
+    graph.modules.includes(path.join(repoRoot, "packages", "core", "src", "loop", "issue-refinement-artifact.mts")),
     "the walk must reach a package-resolved transitive module",
   );
   assert.deepEqual(graph.specifiers.filter((specifier) => NETWORK_MODULES.has(specifier)), []);
@@ -722,9 +722,9 @@ test("cli/index.mjs no longer routes the implementation-brief command", async ()
 });
 
 const BRIEF_MODULES = new Set([
-  path.join("scripts", "loop", "emit-worker-work-order.mjs"),
-  path.join("scripts", "loop", "implementation-brief.mjs"),
-]);
+  path.join("scripts", "loop", "emit-worker-work-order.mts"),
+  path.join("scripts", "loop", "implementation-brief.mts"),
+].map(commandName));
 
 async function collectSurface(dir, accept, { recursive = false } = {}) {
   const entries = await readdir(dir, { withFileTypes: true }).catch((error) => {
@@ -742,6 +742,11 @@ async function collectSurface(dir, accept, { recursive = false } = {}) {
   return files.sort();
 }
 
+test("the brief-consumer scan reaches a nested .mts module", () =>
+  withFiles({ "loop/x.mts": "" }, async (root) => {
+    assert.deepEqual(await collectSurface(root, isSourceModule, { recursive: true }), [path.join(root, "loop/x.mts")]);
+  }));
+
 test("no gate, judge or reviewer surface consumes the brief", async () => {
   // Scan every shipped module under scripts/, packages/core/src and cli instead
   // of admitting files by a gate|emit|dispatch|verify|judge|review filename
@@ -751,13 +756,14 @@ test("no gate, judge or reviewer surface consumes the brief", async () => {
   // registration surfaces are allowlisted, and they must still be covered.
   const scanned = [];
   for (const root of ["scripts", path.join("packages", "core", "src"), "cli"]) {
-    scanned.push(...(await collectSurface(path.join(repoRoot, root), (name) => name.endsWith(".mjs"), { recursive: true })));
+    scanned.push(...(await collectSurface(path.join(repoRoot, root), isSourceModule, { recursive: true })));
   }
+  const nameOf = (file) => commandName(path.relative(repoRoot, file));
   for (const relPath of BRIEF_MODULES) {
-    assert.ok(scanned.includes(path.join(repoRoot, relPath)), `the scan must cover the registration surface ${relPath}`);
+    assert.ok(scanned.map(nameOf).includes(relPath), `the scan must cover the registration surface ${relPath}`);
   }
   const surfaces = [
-    ...scanned.filter((file) => !BRIEF_MODULES.has(path.relative(repoRoot, file))),
+    ...scanned.filter((file) => !BRIEF_MODULES.has(nameOf(file))),
     ...(await collectSurface(path.join(repoRoot, "agents"), (name) => name.endsWith(".agent.md") )),
   ];
   assert.ok(surfaces.length > 100, `the scan must cover the shipped module surface, found ${surfaces.length}`);
@@ -770,25 +776,25 @@ test("no gate, judge or reviewer surface consumes the brief", async () => {
     "scripts/loop/emit-judge-work-order.mjs",
     "scripts/loop/resolve-gate-dispatch.mjs",
     "scripts/loop/validate-pr-body-spec.mjs",
-    "packages/core/src/loop/gate-fanin.mjs",
-    "packages/core/src/loop/review-dispatch-plan.mjs",
+    "packages/core/src/loop/gate-fanin.mts",
+    "packages/core/src/loop/review-dispatch-plan.mts",
     "agents/review.agent.md",
   ]) {
-    assert.ok(surfaces.includes(path.join(repoRoot, relPath)), `the scan must cover ${relPath}`);
+    assert.ok(surfaces.map(nameOf).includes(commandName(relPath)), `the scan must cover ${relPath}`);
   }
   // The rule-ownership validator lists agent docs as contract files to parse for
   // rule markers; it is the brief's own import and no gate input.
-  const BRIEF_NAMERS = new Set([path.join("scripts", "docs", "lint-command-usage.mjs")]);
-  const AGENT_DOC_LISTERS = new Set([path.join("scripts", "docs", "validate-rule-ownership.mjs")]);
+  const BRIEF_NAMERS = new Set([path.join("scripts", "docs", "lint-command-usage.mts")].map(commandName));
+  const AGENT_DOC_LISTERS = new Set([path.join("scripts", "docs", "validate-rule-ownership.mts")].map(commandName));
   for (const file of surfaces) {
     const content = await readFile(file, "utf8");
     // The help-safety lint only names the brief module as a non-CLI library to skip.
-    if (!BRIEF_NAMERS.has(path.relative(repoRoot, file))) {
+    if (!BRIEF_NAMERS.has(nameOf(file))) {
       assert.ok(!content.includes("implementation-brief"), `${path.relative(repoRoot, file)} must not consume the brief`);
     }
     // The brief's instruction lives in the developer agent doc, so a surface that
     // reads that doc also consumes the brief indirectly.
-    if (AGENT_DOC_LISTERS.has(path.relative(repoRoot, file))) continue;
+    if (AGENT_DOC_LISTERS.has(nameOf(file))) continue;
     assert.ok(!content.includes("developer.agent"), `${path.relative(repoRoot, file)} must not read the developer instruction`);
   }
 });
@@ -898,6 +904,13 @@ test("importers lists the sorted tracked files that import a touched module, and
     "src/a.mjs": { files: ["lib/b-user.mjs", "src/z-user.mjs"] },
     "src/lonely.mjs": { files: [] },
   });
+});
+
+test("importers resolve a specifier to a touched module that is not tracked yet", async () => {
+  const root = await trackedRepo({ "src/user.mjs": 'import "./new";\n' });
+  await writeFile(path.join(root, "src/new.mjs"), "export const n = 1;\n");
+  const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, paths: ["src/new.mjs"] });
+  assert.deepEqual(brief.importers, { "src/new.mjs": { files: ["src/user.mjs"] } });
 });
 
 test("a touched module that names its own repo-relative path is not its own importer", async () => {
@@ -1091,6 +1104,18 @@ test("importers list a registry that names the touched module path as a string a
   });
   const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, paths: ["scripts/x.mjs"] });
   assert.deepEqual(brief.importers, { "scripts/x.mjs": { files: ["cli/index.mjs"] } });
+});
+
+test("a .mts target lists the readers that name it as .mts or by its .mjs command name, and not a .mjs.bak name", async () => {
+  const root = await trackedRepo({
+    "scripts/x.mts": "export const x = 1;\n",
+    "cli/index.mjs": 'const registry = { x: "scripts/x.mjs" };\n',
+    "src/real.mjs": 'const p = "scripts/x.mts";\n',
+    "src/bak.mjs": 'const p = "scripts/x.mjs.bak";\n',
+    ".github/workflows/run.yml": "steps:\n  - run: node scripts/x.mjs\n",
+  });
+  const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, paths: ["scripts/x.mts"] });
+  assert.deepEqual(brief.importers, { "scripts/x.mts": { files: [".github/workflows/run.yml", "cli/index.mjs", "src/real.mjs"] } });
 });
 
 test("string-path readers bound the match: a longer path, a .bak and a .mjsx name do not claim the touched path, while quoted, ./, ../ and ${ROOT}/ forms do", async () => {

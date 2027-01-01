@@ -2,14 +2,15 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { buildCopilotDispositionComment } from "../../packages/core/src/github/ask-merge-approval.mjs";
-import { summarizeCopilotReviews } from "../../packages/core/src/github/copilot-helpers.mjs";
-import { buildJudgeFinding, copilotBodyJudgePath, resolveCopilotBodyDisposition, resolveCurrentHeadBodyFeedback } from "../../scripts/github/_copilot-body-disposition.mjs";
+import { summarizeCopilotReviews } from "../../packages/core/src/github/copilot-helpers.mts";
+import { buildJudgeFinding, copilotBodyJudgePath, resolveCopilotBodyDisposition, resolveCurrentHeadBodyFeedback } from "../../scripts/github/_copilot-body-disposition.mts";
+import { useGhBridge } from "../_helpers.mjs";
 
 const HEAD = "a".repeat(40);
 const NODE_ID = "PRR_kwDOAbc123";
 const marker = (review) => `<!-- dev-loops:copilot-body-disposition review=${review} head=${HEAD} operator -->`;
 const runtimeWith = (reviewId) => ({
-  runChild: async () => ({ code: 0, stderr: "", stdout: `${JSON.stringify({ id: 1, body: marker(reviewId), user: { login: "alice" }, author_association: "OWNER" })}\n` }),
+  runChild: useGhBridge(async () => ({ code: 0, stderr: "", stdout: `${JSON.stringify({ id: 1, body: marker(reviewId), user: { login: "alice" }, author_association: "OWNER" })}\n` })),
 });
 const review = { id: NODE_ID, state: "COMMENTED", author: { login: "copilot-pull-request-reviewer[bot]" }, commit: { oid: HEAD }, submittedAt: "2026-05-31T20:10:00Z", body: "### 🟡 Changes recommended\n\nFix the thing." };
 const reviewSummary = { hasBodyFindingOnCurrentHead: true, bodyFindingReviewId: NODE_ID, effectiveCopilotReviews: [review] };
@@ -43,7 +44,7 @@ test("an operator marker with the node id still clears and leaves no judge findi
 // ADR 3300: the comment the ask hook posts is the record the resolver reads.
 const resolveHookComment = (reviewId, headSha) => resolveCurrentHeadBodyFeedback(
   { repo: "o/r", pr: 1, headSha: HEAD, reviewSummary, reviewThreads: [] },
-  { runChild: async () => ({ code: 0, stderr: "", stdout: `${JSON.stringify({ id: 1, body: buildCopilotDispositionComment({ reviewId, headSha }), user: { login: "alice" }, author_association: "OWNER" })}\n` }) },
+  { runChild: useGhBridge(async () => ({ code: 0, stderr: "", stdout: `${JSON.stringify({ id: 1, body: buildCopilotDispositionComment({ reviewId, headSha }), user: { login: "alice" }, author_association: "OWNER" })}\n` })) },
 );
 
 test("the hook-posted comment clears a current-head body finding", async () => {
@@ -65,7 +66,7 @@ const zeroFileReview = { ...review, body: "Copilot wasn't able to review any fil
 const zeroFileSummary = summarizeCopilotReviews([zeroFileReview], { headSha: HEAD });
 const resolveZeroFile = (markerReviewId) => resolveCurrentHeadBodyFeedback(
   { repo: "o/r", pr: 1, headSha: HEAD, reviewSummary: zeroFileSummary, reviewThreads: [] },
-  markerReviewId === null ? { runChild: async () => ({ code: 0, stderr: "", stdout: "" }) } : runtimeWith(markerReviewId),
+  markerReviewId === null ? { runChild: useGhBridge(async () => ({ code: 0, stderr: "", stdout: "" })) } : runtimeWith(markerReviewId),
 );
 
 test("a current-head zero-file review is unresolved body feedback without an operator record", async () => {

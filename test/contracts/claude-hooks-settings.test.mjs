@@ -7,8 +7,8 @@ import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { ASYNC_CONTEXT_ENV_MARKERS } from "@dev-loops/core/loop/run-context";
 import { evaluateSubagentStop } from "../../.claude/hooks/subagent-stop-uncommitted-guard.mjs";
-import { buildDispatchPointer } from "../../scripts/github/_work-order-protocol.mjs";
-import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { buildDispatchPointer } from "../../scripts/github/_work-order-protocol.mts";
+import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mts";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
@@ -217,7 +217,7 @@ test("write-guard hook lets the judge write only its verdict files under a check
     assert.equal(decide({ file_path: path.join(root, rel, "spec-authority-verdict.json") }), "allow");
     assert.equal(decide({ file_path: `${rel}/spec-authority-verdict.json` }, "judge"), "allow", "relative path resolves against cwd");
     assert.equal(decide({ file_path: path.join(root, "wt", rel, "judge-verdict.json") }), "allow", "a linked worktree's tmp root is an emit root");
-    for (const tool_input of [{}, { file_path: "" }, { file_path: "package.json" }, { file_path: path.join(root, "scripts/github/pull-work-order.mjs") },
+    for (const tool_input of [{}, { file_path: "" }, { file_path: "package.json" }, { file_path: path.join(root, "scripts/github/pull-work-order.mts") },
       { file_path: `${rel}/../../../../../scripts/judge-verdict.json` }, { file_path: `${rel}/link/judge-verdict.json` }, { file_path: `${rel}/package.json` },
       { file_path: `${rel}/judge-verdict.json` }, { file_path: "tmp/gate-judge/o-r/dangling/judge-verdict.json" },
       { file_path: "tmp/gate-judge/o-r/dangling/tmp/gate-judge/a/b/c/d/judge-verdict.json" },
@@ -247,7 +247,7 @@ test("bash-gate hook denies an ungated gh pr ready in the target repo (e2e, stub
     assert.equal(code, 0);
     assert.ok(json, "expected a structured decision");
     assert.equal(json.hookSpecificOutput.permissionDecision, "deny");
-    assert.match(json.hookSpecificOutput.permissionDecisionReason, /draft_gate/);
+    assert.match(json.hookSpecificOutput.permissionDecisionReason, /the readiness checks did not pass for PR #999999/);
   } finally {
     fs.rmSync(stub, { force: true });
   }
@@ -298,7 +298,7 @@ test("bash-gate hook denies a raw gh pr create in the target repo (e2e)", () => 
   assert.equal(code, 0);
   assert.ok(json, "expected a structured decision");
   assert.equal(json.hookSpecificOutput.permissionDecision, "deny");
-  assert.match(json.hookSpecificOutput.permissionDecisionReason, /create-pr\.mjs/);
+  assert.match(json.hookSpecificOutput.permissionDecisionReason, /dev-loops-run --repo-root <checkout> cli\/index\.mjs pr create/);
 });
 
 test("bash-gate hook allows the create-pr.mjs wrapper (e2e)", () => {
@@ -351,7 +351,7 @@ function makeManagedConfigRepo(configFilename) {
 }
 
 test("bash-gate hook recognizes every .devloops config variant (bare/.yaml/.yml/.json) as a managed repo — denies git stash (e2e, config-variant fail-closed gap)", () => {
-  // Mirrors the config loader's own variant list (config.mjs's `["", ".yaml", ".yml", ".json"]`
+  // Mirrors the config loader's own variant list (config.mts's `["", ".yaml", ".yml", ".json"]`
   // loop). git stash is a clean signal here: `inManagedRepo` (and thus the deny) is gated purely
   // on `inManagedContext`, with no repoSlug/network dependency to stub.
   for (const ext of ["", ".yaml", ".yml", ".json"]) {

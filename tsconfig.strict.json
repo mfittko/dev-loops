@@ -1,0 +1,23 @@
+{
+  // The strict check of all .mts files; test/type-check-baseline.test.mjs runs it against docs/type-check-baseline.json.
+  "compilerOptions": {
+    // Imports of JavaScript files are `any`. With `allowJs`, inferred parameter types force casts on callers.
+    "allowJs": false,
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "target": "es2024",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "allowImportingTsExtensions": true,
+    // Node starts a checkout `.mts` file by stripping types, so only erasable syntax may pass.
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "noUncheckedSideEffectImports": true,
+    "types": ["node"]
+  },
+  // A `**` pattern skips dot folders, so the second pattern matches dot folders at the root only.
+  // The test reports a tracked `.mts` file that neither pattern matches.
+  "include": ["**/*.mts", ".*/**/*.mts"],
+  "exclude": ["**/node_modules", "tmp", "worktrees", ".claude/worktrees", ".tmp", ".pi-subagents", "**/dist"]
+}

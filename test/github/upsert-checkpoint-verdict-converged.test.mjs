@@ -4,14 +4,14 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { DEFAULT_TEST_PR_BODY, initGitFixture, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
-import { parseUpsertCheckpointVerdictCliArgs, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { buildGateArtifactPath, buildGateContextPath, prBodyReadSuffix } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { DEFAULT_TEST_PR_BODY, initGitFixture, runIdFreeEnv, useGhBridge, withTempDir } from "../_helpers.mjs";
+import { parseUpsertCheckpointVerdictCliArgs, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { buildGateArtifactPath, buildGateContextPath, prBodyReadSuffix } from "../../scripts/github/_gate-artifact-paths.mts";
 import { writeFixerDelivery } from "../_fixer-delivery.mjs";
-import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
-import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
-import { prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
-import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mts";
+import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
+import { prBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
 
 // The body-only converged post (GATE-EXEC-NO-DEAD-END): a draft_gate round whose act items are all PR-body items
 // updates the comment at A to clean with the Converged field while the PR head is the fixer commit. Everything
@@ -60,7 +60,8 @@ const existingBody = () => [
 ].join("\n");
 
 // Answers every gh call; the PR head is the fixer commit and the draft_gate review lives at A.
-function makeRunChild({ puts, existingReview = true, currentHead = FIX, body = existingBody(), prState = "OPEN", liveBody = DEFAULT_TEST_PR_BODY, ownShas = "", threadNodes = [] }) {
+const makeRunChild = (options) => useGhBridge(stubRunChild(options));
+function stubRunChild({ puts, existingReview = true, currentHead = FIX, body = existingBody(), prState = "OPEN", liveBody = DEFAULT_TEST_PR_BODY, ownShas = "", threadNodes = [] }) {
   const prJson = JSON.stringify({
     number: 17, state: prState, isDraft: true, headRefOid: currentHead, baseRefName: "main", body: liveBody,
     closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
@@ -94,7 +95,7 @@ function makeRunChild({ puts, existingReview = true, currentHead = FIX, body = e
   };
 }
 
-async function post(tempDir, { findings, converged, extraArgs = [], runChildOptions = {}, verdict, overallVerdict = "clean", root = repoRoot, ledgerPath = path.join(tempDir, "ledger.json"), checkBaseFreshness }) {
+async function post(tempDir, { findings, converged, extraArgs = [], runChildOptions = {}, verdict, overallVerdict = "clean", root = repoRoot, ledgerPath = path.join(tempDir, "ledger.json"), checkBaseFreshness = async () => ({ ok: true, status: "base_current" }) }) {
   await writeFile(ledgerPath, JSON.stringify({
     repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: A, verdict: "clean", overallVerdict,
     loggedAt: "2026-10-20T00:00:00.000Z", findings,
@@ -446,7 +447,7 @@ test("an inline converged post is refused when A qualifies for inline review but
     git("add", "."); git("commit", "-q", "-m", "A");
     const headA = git("rev-parse", "HEAD");
     await mkdir(path.join(gitRepo, "scripts", "loop"), { recursive: true });
-    await writeFile(path.join(gitRepo, "scripts", "loop", "check-size-budget.mjs"), "export {};\n", "utf8");
+    await writeFile(path.join(gitRepo, "scripts", "loop", "check-size-budget.mts"), "export {};\n", "utf8");
     git("add", "."); git("commit", "-q", "-m", "B");
     const headB = git("rev-parse", "HEAD");
     // The fan-out evidence stays required (the repo's own config), so the inline review is checked.

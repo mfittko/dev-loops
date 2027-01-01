@@ -6,9 +6,9 @@ import {
   parseGateReviewCommentMarkerBody,
   summarizeGateReviewCommentMarkers,
   summarizeGateReviewComments,
-} from "../src/github/copilot-helpers.mjs";
-import { DISPOSITION, STATE } from "../src/loop/copilot-loop-state.mjs";
-import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "../src/loop/pr-gate-coordination.mjs";
+} from "../src/github/gate-verdict-comment.mts";
+import { DISPOSITION, STATE } from "../src/loop/copilot-loop-state.mts";
+import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "../src/loop/pr-gate-coordination.mts";
 
 const A = "a".repeat(40);
 const FIX = "b".repeat(40);

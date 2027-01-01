@@ -75,7 +75,7 @@ sequenceDiagram
 
 Type: `flowchart`
 
-How the resolved angles become dispatch units and waves, and what a dispatch failure does. A transient error (429 or 5xx) retries the same unit first, and the halving signal turns on only at attempt index 2. A hard 4xx escalates at once. The unit split and the wave plan run in scripts. The retry and halving helpers are pure exports with no script caller: `grep -rln "planDispatchRetry\|backoffMaxConcurrent" scripts cli packages skills` finds only `gate-fanin.mjs`, its tests and the contract, so the coordinator applies `GATE-EXEC-DISPATCH-RETRY-BACKOFF` from contract prose. The defaults (5 angles per unit, 5 units per wave) were read with `grep -n "REVIEWER_UNIT_MAX_ANGLES =" packages/core/src/loop/reviewer-unit-bound.mjs` and `grep -n "maxConcurrent: z" packages/core/src/config/config.mjs`. Derived from `scheduleFanoutWaves`, `backoffMaxConcurrent` and `planDispatchRetry` in `packages/core/src/loop/gate-fanin.mjs` and the unit split in `scripts/github/emit-fanout-dispatch.mjs`.
+How the resolved angles become dispatch units and waves, and what a dispatch failure does. A transient error (429 or 5xx) retries the same unit first, and the halving signal turns on only at attempt index 2. A hard 4xx escalates at once. The unit split and the wave plan run in scripts. The retry and halving helpers are pure exports with no script caller: `grep -rln "planDispatchRetry\|backoffMaxConcurrent" scripts cli packages skills` finds only `gate-fanin.mts`, its tests and the contract, so the coordinator applies `GATE-EXEC-DISPATCH-RETRY-BACKOFF` from contract prose. The defaults (5 angles per unit, 5 units per wave) were read with `grep -n "REVIEWER_UNIT_MAX_ANGLES =" packages/core/src/loop/reviewer-unit-bound.mts` and `grep -n "maxConcurrent: z" packages/core/src/config/config.mts`. Derived from `scheduleFanoutWaves`, `backoffMaxConcurrent` and `planDispatchRetry` in `packages/core/src/loop/gate-fanin.mts` and the unit split in `scripts/github/emit-fanout-dispatch.mjs`.
 
 ```mermaid
 flowchart TD
@@ -104,7 +104,7 @@ flowchart TD
 
 Type: `xychart-beta`
 
-The retry delay that `planDispatchRetry` returns for each prior failed attempt on one unit. The delay holds at 120 s after the third attempt, and the batch-halving signal turns on at attempt index 2. The helper has no script caller (see the fan-out caption). The values are the frozen constant read with `grep -n "DISPATCH_RETRY_BACKOFF_SCHEDULE_MS = " packages/core/src/loop/gate-fanin.mjs`; attempts 3 and 4 show the hold. Derived from `packages/core/src/loop/gate-fanin.mjs`.
+The retry delay that `planDispatchRetry` returns for each prior failed attempt on one unit. The delay holds at 120 s after the third attempt, and the batch-halving signal turns on at attempt index 2. The helper has no script caller (see the fan-out caption). The values are the frozen constant read with `grep -n "DISPATCH_RETRY_BACKOFF_SCHEDULE_MS = " packages/core/src/loop/gate-fanin.mts`; attempts 3 and 4 show the hold. Derived from `packages/core/src/loop/gate-fanin.mts`.
 
 ```mermaid
 xychart-beta
@@ -136,7 +136,7 @@ xychart-beta
 
 Type: `flowchart`
 
-Fan-in decides a provisional verdict from severities only and leaves every finding `unjudged`. A per-angle artifact with verdict `blocked` fails `validateAngleResult`, which accepts only `clean` or `findings_present`, so it counts as malformed. Any malformed artifact gives the fan-in verdict `blocked`, and the CLI wrapper then exits 1. A duplicate angle name across artifact files is a separate CLI check that throws before consolidation. The posted verdict comes from the judge's act list on a fully judged round. A partly judged round keeps the fan-in verdict unless an act item is open, and `blocked` is never lowered. The default blocking severity set is `["high"]`. Derived from `consolidateFanin`, `validateAngleResult`, `isFullyJudged` and `composeReviewVerdict` in `packages/core/src/loop/gate-fanin.mjs` and the exit-code table in `scripts/loop/consolidate-fanin.mjs`.
+Fan-in decides a provisional verdict from severities only and leaves every finding `unjudged`. A per-angle artifact with verdict `blocked` fails `validateAngleResult`, which accepts only `clean` or `findings_present`, so it counts as malformed. Any malformed artifact gives the fan-in verdict `blocked`, and the CLI wrapper then exits 1. A duplicate angle name across artifact files is a separate CLI check that throws before consolidation. The posted verdict comes from the judge's act list on a fully judged round. A partly judged round keeps the fan-in verdict unless an act item is open, and `blocked` is never lowered. The default blocking severity set is `["high"]`. Derived from `consolidateFanin`, `validateAngleResult`, `isFullyJudged` and `composeReviewVerdict` in `packages/core/src/loop/gate-fanin.mts` and the exit-code table in `scripts/loop/consolidate-fanin.mjs`.
 
 ```mermaid
 flowchart TD
@@ -162,7 +162,7 @@ flowchart TD
 
 Type: `flowchart`
 
-What `applyJudgeDispositions` does with one cluster disposition before the fixer sees it. A `defer` on a cluster with a `high` or only `nit` members fails the judge pass closed. An `act` on an all-`question` cluster becomes `defer` (ADR 0345). An `act` on a low cluster is no longer coerced (ADR 4083), and an all-nit `act` outside draft round 1 rejects (`GATE-EXEC-LOW-ROUND-FLOOR`). A `defer` on a low cluster from draft round 2 rejects the same way unless the judge sets `lowException` or `failOpen`, and `failOpen` promotes a low to medium. Any undisposed cluster also fails closed. Derived from `applyJudgeDispositions`, `neverDeferredSeverity` and `validateJudgeVerdict` in `packages/core/src/loop/gate-fanin.mjs`, `scripts/github/write-gate-context.mjs` (`resolveDraftRoundCap`) and `scripts/loop/judge-pass.mjs`.
+What `applyJudgeDispositions` does with one cluster disposition before the fixer sees it. A `defer` on a cluster with a `high` or only `nit` members fails the judge pass closed. An `act` on an all-`question` cluster becomes `defer` (ADR 0345). An `act` on a low cluster is no longer coerced (ADR 4083), and an all-nit `act` outside draft round 1 rejects (`GATE-EXEC-LOW-ROUND-FLOOR`). A `defer` on a low cluster from draft round 2 rejects the same way unless the judge sets `lowException` or `failOpen`, and `failOpen` promotes a low to medium. Any undisposed cluster also fails closed. Derived from `applyJudgeDispositions`, `neverDeferredSeverity` and `validateJudgeVerdict` in `packages/core/src/loop/gate-fanin.mts`, `scripts/github/_gate-round-cap.mts` (`resolveDraftRoundCap`) and `scripts/loop/judge-pass.mjs`.
 
 ```mermaid
 flowchart TD
@@ -193,7 +193,7 @@ flowchart TD
 
 Type: `stateDiagram-v2`
 
-The frozen transition table for one fix sequence at a PR head. Every state reaches a terminal (`full_gate_round` or `stopped`), and any foreign commit moves the sequence to `head_moved`, which exits to a full round. `stopped` is reached from the operator stop flag, not from a table edge. Derived from `FIX_LOOP_TRANSITIONS` and `interpretFixLoopState` in `packages/core/src/loop/fix-loop-state.mjs`.
+The frozen transition table for one fix sequence at a PR head. Every state reaches a terminal (`full_gate_round` or `stopped`), and any foreign commit moves the sequence to `head_moved`, which exits to a full round. `stopped` is reached from the operator stop flag, not from a table edge. Derived from `FIX_LOOP_TRANSITIONS` and `interpretFixLoopState` in `packages/core/src/loop/fix-loop-state.mts`.
 
 ```mermaid
 stateDiagram-v2
@@ -228,7 +228,7 @@ stateDiagram-v2
 
 Type: `flowchart`
 
-How a `draft_gate` round ends under the round cap. Rounds 1 to the cap run and a clean round stops early. Rounds cap+1 and cap+2 are the scoped rounds of `GATE-EXEC-CAP-BRAKES`: their act list goes to the fixer with no operator question, and a clean scoped verdict is the draft exit. A round past cap+2 goes to the operator, and a direct operator focus file that decides each open act fingerprint allows exactly one more scoped round once; the round after it is refused again and the operator raises `maxReviewRounds` or retires the PR route. On a machine with the hook key the operator also grants any one round past cap+2 by answering the filled grant question the refusal prints; the signed ask record binds the repo, PR, gate, round and head and opens that one round in full (ADR 4213). Below the cap, act items go to the fixer and the next full round runs. A low-only round with a delivered fix takes the low-only converged post at any round number instead (`checkLowOnlyDraftExit` in `scripts/github/verify-fixer-disposition.mjs`). From the cap round on, only a named human decision blocks (`pastCapBlockers`), and past the cap round a `high` from `threat-model` or a security angle is one of them (the security floor); every other act list goes to the fixer. A body-only act list converges through the body-only post at every round up to the cap, and a blocker in it blocks at any round. A cap of 0 disables the cap, because `isRoundRefused` and `isCapRound` both require `cap > 0`. The growth stop (`growth_past_forecast`) is enforced: `resolveCapBrakes` reads the forecast and `decideCapRound` stops the lane. The orchestrator raises the forecast line of the linked issue to the `wholeLogicLoc` that the stop names once per PR when the forecast raise rule of `GATE-EXEC-CAP-BRAKES` holds, and asks the operator in every other case. After a raise the brake stops again only above twice the new value. Derived from `packages/core/src/loop/review-round-cap.mjs`, `pastCapBlockers` in `packages/core/src/loop/gate-fanin.mjs`, `composeBodyOnlyConvergedDraftGate` in `packages/core/src/loop/fixer-disposition.mjs`, and `countCompletedRounds` in `scripts/github/write-gate-context.mjs`.
+How a `draft_gate` round ends under the round cap. Rounds 1 to the cap run and a clean round stops early. Rounds cap+1 and cap+2 are the scoped rounds of `GATE-EXEC-CAP-BRAKES`: their act list goes to the fixer with no operator question, and a clean scoped verdict is the draft exit. A round past cap+2 goes to the operator, and a direct operator focus file that decides each open act fingerprint allows exactly one more scoped round once; the round after it is refused again and the operator raises `maxReviewRounds` or retires the PR route. On a machine with the hook key the operator also grants any one round past cap+2 by answering the filled grant question the refusal prints; the signed ask record binds the repo, PR, gate, round and head and opens that one round in full (ADR 4213). Below the cap, act items go to the fixer and the next full round runs. A low-only round with a delivered fix takes the low-only converged post at any round number instead (`checkLowOnlyDraftExit` in `scripts/github/verify-fixer-disposition.mjs`). From the cap round on, only a named human decision blocks (`pastCapBlockers`), and past the cap round a `high` from `threat-model` or a security angle is one of them (the security floor); every other act list goes to the fixer. A body-only act list converges through the body-only post at every round up to the cap, and a blocker in it blocks at any round. A cap of 0 disables the cap, because `isRoundRefused` and `isCapRound` both require `cap > 0`. The growth stop (`growth_past_forecast`) is enforced: `resolveCapBrakes` reads the forecast and `decideCapRound` stops the lane. The orchestrator raises the forecast line of the linked issue to the `wholeLogicLoc` that the stop names once per PR when the forecast raise rule of `GATE-EXEC-CAP-BRAKES` holds, and asks the operator in every other case. After a raise the brake stops again only above twice the new value. Derived from `packages/core/src/loop/review-round-cap.mts`, `pastCapBlockers` in `packages/core/src/loop/gate-fanin.mts`, `composeBodyOnlyConvergedDraftGate` in `packages/core/src/loop/fixer-disposition.mts`, and `countCompletedRounds` in `scripts/github/_gate-rounds.mts`.
 
 ```mermaid
 flowchart TD
@@ -267,7 +267,7 @@ flowchart TD
 
 Type: `flowchart`
 
-How `pastCapBlockers` classifies one ledger finding at or after the draft-gate cap round. Only a named human decision blocks, and each blocker carries the kind `round_cap_reached` with the reason `new_act`, `resurfaced` or `severity_disagreement`. A `high` act item blocks only past the cap round and only from `threat-model` or a security angle (the security floor); every other `high` goes to the fixer. Medium, low, nit and question act items never block. Derived from `pastCapBlockers`, `isOpenActItem` and `JUDGE_DISPOSITIONS` in `packages/core/src/loop/gate-fanin.mjs`.
+How `pastCapBlockers` classifies one ledger finding at or after the draft-gate cap round. Only a named human decision blocks, and each blocker carries the kind `round_cap_reached` with the reason `new_act`, `resurfaced` or `severity_disagreement`. A `high` act item blocks only past the cap round and only from `threat-model` or a security angle (the security floor); every other `high` goes to the fixer. Medium, low, nit and question act items never block. Derived from `pastCapBlockers`, `isOpenActItem` and `JUDGE_DISPOSITIONS` in `packages/core/src/loop/gate-fanin.mts`.
 
 ```mermaid
 flowchart TD
@@ -292,7 +292,7 @@ flowchart TD
 
 Type: `classDiagram`
 
-The data shapes passed between the steps of a round. Fan-in adds `angle` and the `unjudged` disposition; the judge keys dispositions by cluster id. The insight is that each seam has one validator that fails closed. Derived from the shape comments and validators in `packages/core/src/loop/gate-fanin.mjs` (`validateAngleResult`, `validateJudgeVerdict`) and `packages/core/src/loop/finding-cluster.mjs` (`computeRootCauseKey`).
+The data shapes passed between the steps of a round. Fan-in adds `angle` and the `unjudged` disposition; the judge keys dispositions by cluster id. The insight is that each seam has one validator that fails closed. Derived from the shape comments and validators in `packages/core/src/loop/gate-fanin.mts` (`validateAngleResult`, `validateJudgeVerdict`) and `packages/core/src/loop/finding-cluster.mts` (`computeRootCauseKey`).
 
 ```mermaid
 classDiagram

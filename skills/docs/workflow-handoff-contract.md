@@ -103,8 +103,8 @@ restate the boundary:
   each of those values the target sets, so a unit with more than one identity carries all of them,
   and the dominant issue-plus-linked-PR route in particular resumes with both `issue` and `pr` —
   the router re-targets that target to the PR route (`toRoutableCanonicalState` in
-  `packages/core/src/loop/public-dev-loop-routing.mjs`) and the envelope keeps the issue as that
-  unit's cross-link (`packages/core/src/loop/handoff-envelope.mjs`), while the validator requires
+  `packages/core/src/loop/public-dev-loop-routing.mts`) and the envelope keeps the issue as that
+  unit's cross-link (`packages/core/src/loop/handoff-envelope.mts`), while the validator requires
   a non-empty, well-typed identity set whose every named identity is one that target itself
   carries. A phase-only unit is the no-number case: its resume names `phase` and none of `issue`,
   `pr` or `branch`. `resume.phase` is that artifact identity,
@@ -149,7 +149,7 @@ A coordinator brief ends at `await_final_human_approval` with the merge-ready ev
 
 `acceptance.criteria`, `acceptance.evidence`, `acceptance.maxFinalizationTurns`,
 and `control.*` are derived from a static strategy+gate mapping table:
-`ACCEPTANCE_TEMPLATES` in `packages/core/src/loop/handoff-envelope.mjs` is the source.
+`ACCEPTANCE_TEMPLATES` in `packages/core/src/loop/handoff-envelope.mts` is the source.
 The terminal reconciliation tuple uses `RECONCILIATION_ACCEPTANCE_TEMPLATE` in the same file.
 
 Unknown strategy and gate combinations throw an explicit error listing known combos. A resolver result with `routeKind: "needs_reconcile"`, `selectedGate: "fail_closed_reconcile"`, and `selectedStrategy: null` is intentionally accepted as a terminal, actionable envelope; null remains invalid for routed work.
@@ -162,7 +162,7 @@ The terminal reconciliation tuple always uses `["reconcile"]`, plus `"merge"` on
 
 Otherwise stop rules are derived from `settings.autonomy.stopAt` when present.
 When absent, strategy defaults apply:
-`STRATEGY_DEFAULT_STOP_RULES` in `packages/core/src/loop/handoff-envelope.mjs` is the source.
+`STRATEGY_DEFAULT_STOP_RULES` in `packages/core/src/loop/handoff-envelope.mts` is the source.
 
 ## Envelope schema
 

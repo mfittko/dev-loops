@@ -6,10 +6,10 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { SUBCOMMAND_ROUTES } from "../../cli/index.mjs";
-import { CONTRACT_FILE, CONTRACT_PINS, GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
-import { buildSourceTemplate, ruleIdsIn as runbookRuleIds } from "../../scripts/github/_role-template.mjs";
-import { filterTemplateSections } from "../../scripts/github/_work-order-protocol.mjs";
+import { resolveScriptPath, SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mts";
+import { CONTRACT_FILE, CONTRACT_PINS, GATE_DOCS } from "../../scripts/loop/gate-runbook.mts";
+import { buildSourceTemplate, ruleIdsIn as runbookRuleIds } from "../../scripts/github/_role-template.mts";
+import { filterTemplateSections } from "../../scripts/github/_work-order-protocol.mts";
 import { decideAgentDispatch } from "../../packages/core/src/claude/hook-decisions.mjs";
 import { shellWriteTargets } from "../../packages/core/src/loop/bash-command-classify.mjs";
 import { ensureTrustConfigCheckout, initGitFixture } from "../_helpers.mjs";
@@ -17,7 +17,7 @@ import { ensureTrustConfigCheckout, initGitFixture } from "../_helpers.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const DOCS = path.join(ROOT, "skills/docs");
 const TEMPLATE_SOURCE = path.join(ROOT, "agents/templates/gate-coordinator.md");
-const EMIT = path.join(ROOT, "scripts/loop/emit-gate-coordinator-work-order.mjs");
+const EMIT = path.join(ROOT, "scripts/loop/emit-gate-coordinator-work-order.mts");
 const FANOUT_FILE = "gate-coordinator-fanout-contract.md";
 const contract = readFileSync(path.join(DOCS, CONTRACT_FILE), "utf8");
 const coordinatorRules = readFileSync(path.join(DOCS, "gate-coordinator-contract.md"), "utf8");
@@ -79,7 +79,7 @@ function runbookCommands(text = runbook.split("\n## Dispatch")[0]) {
 
 const commandOf = (name, predicate = () => true) => runbookCommands().find((c) => c.name === name && c.span.startsWith(LAUNCHER) && predicate(c.span));
 const usageOf = (script) => {
-  const result = spawnSync(process.execPath, [path.join(ROOT, script), "--help"], { encoding: "utf8" });
+  const result = spawnSync(process.execPath, [resolveScriptPath(script, ROOT), "--help"], { encoding: "utf8" });
   return { status: result.status, text: `${result.stdout}${result.stderr}` };
 };
 // Whether a shell line leaves an expansion outside double quotes, where a spaced path or a JSON array would split.
@@ -101,7 +101,7 @@ test("AC1: the runbook pins the exact command sequence and each contract-owned i
     "wait-pr-checks", "emit-fanout-dispatch", "emit-fanout-dispatch", "resolve-role", "resolve-role", "wait-for-units", "consolidate-fanin",
     "run-second-model-review", "wait-for-units", "emit-judge-work-order", "resolve-role", "wait-for-units", "spec-context", "judge-pass", "write-findings-log",
   ]);
-  for (const { name, script } of runbookCommands()) assert.ok(existsSync(path.join(ROOT, script)), `${name} runs no script: ${script}`);
+  for (const { name, script } of runbookCommands()) assert.ok(existsSync(resolveScriptPath(script, ROOT)), `${name} runs no script: ${script}`);
   for (const [contractText, runbookText] of CONTRACT_PINS) {
     assert.ok(docsText.includes(contractText), `the contract no longer holds: ${contractText}`);
     assert.ok(runbook.includes(runbookText), `the runbook no longer projects: ${runbookText}`);
@@ -261,8 +261,8 @@ test("AC3: every rule ID in the runbook resolves to a rule marker, and every coo
 });
 
 test("AC3: the runbook states the retry schedule, hard-4xx escalation, judge-pass rerun and approvals obligations", () => {
-  assert.match(runbook, /Retry the same unit on a transient 429 or 5xx after 30s, 60s and 120s \(`planDispatchRetry`\)/);
-  assert.match(runbook, /Never abort the round on a transient failure\. When `planDispatchRetry` returns `reduceConcurrency: true`, halve the concurrency through `backoffMaxConcurrent`, recompute the waves, then fall back to foreground one-at-a-time dispatch\. On a hard 4xx \(for example 402\) retry nothing and escalate to the supervisor at once/);
+  assert.match(runbook, /Retry the same unit on a transient 429 or 5xx after 30s, 60s and 120s, and after 120s for each later repeat\./);
+  assert.match(runbook, /Never abort the round on a transient failure\. After three failed attempts on a unit, halve the concurrency through `backoffMaxConcurrent`, recompute the waves, then fall back to foreground one-at-a-time dispatch\. On a hard 4xx \(for example 402\) retry nothing and escalate to the supervisor at once/);
   assert.doesNotMatch(runbook, /retry it once|fails after one retry|dispatch fails after/i);
   assert.match(runbook, /a dispatch fails with a hard 4xx/);
   assert.match(runbook, /On any other failure rerun steps 11 to 13 once at the same head[^.]*; stop on a second failure/);

@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { test } from "bun:test";
+import { afterEach, test } from "bun:test";
 
-import { resolveRepoCoordinationRoot } from "../../scripts/loop/_pr-runner-coordination.mjs";
-import { evaluateEarlySurface } from "../../scripts/loop/early-surface-checks.mjs";
-import { runCli } from "../../scripts/loop/loop-board.mjs";
+import { resolveRepoCoordinationRoot } from "../../scripts/loop/_pr-runner-coordination.mts";
+import { writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
+import { runCli } from "../../scripts/loop/loop-board.mts";
+import { installGhBridge, removeGhBridge } from "../_github-fake.mjs";
 import { runNode, withTempDir, writeGhStub } from "../_helpers.mjs";
 
-const scriptPath = fileURLToPath(new URL("../../scripts/loop/loop-board.mjs", import.meta.url));
+afterEach(removeGhBridge);
+
+const scriptPath = fileURLToPath(new URL("../../scripts/loop/loop-board.mts", import.meta.url));
 const sink = () => {
   const chunks = [];
   return { write: (chunk) => { chunks.push(String(chunk)); return true; }, text: () => chunks.join("") };
@@ -31,6 +34,7 @@ test("reads the coordination files, degrades a refused unit, exits 0 and runs th
     const stdout = sink();
     let runtime;
     process.exitCode = 0;
+    installGhBridge(openPrs(1, 2, 3));
     await runCli(["--repo", "o/r", "--json"], {
       stdout,
       cwd: dir,
@@ -42,7 +46,6 @@ test("reads the coordination files, degrades a refused unit, exits 0 and runs th
       },
       laneInfo: async () => null,
       countRounds: async () => 3,
-      runChild: openPrs(1, 2, 3),
     });
     assert.equal(process.exitCode, 0);
     const out = JSON.parse(stdout.text());
@@ -52,9 +55,11 @@ test("reads the coordination files, degrades a refused unit, exits 0 and runs th
     assert.deepEqual(runtime.env, { KEEP: "1" });
     assert.deepEqual(await runtime.releaseAsyncRunnerOwnershipImpl(), {});
     assert.equal(runtime.readOnly, true);
-    assert.equal(runtime.evaluateEarlySurface, evaluateEarlySurface);
     assert.equal(typeof runtime.checkBaseFreshness, "function");
     assert.equal(runtime.cwd, resolveRepoCoordinationRoot(dir));
+    // The board's own runner plus read-only: a load with this runtime persists no snapshot.
+    await writePrGateCoordinationSnapshot({ repo: "o/r", pr: 2 }, { ...runtime, coordinationSnapshotRoot: dir }, { currentHeadSha: "abc" });
+    await assert.rejects(access(path.join(dir, "gate-coordination")));
   });
 });
 
@@ -63,7 +68,8 @@ test("a coordination file that loads no state gives an error row", async () => {
     await writeState(dir, 1, "null");
     await symlink(path.join(dir, "gone"), path.join(dir, ".pi", "runner-coordination", "o", "r", "pr-2.json"));
     const stdout = sink();
-    await runCli(["--repo", "o/r"], { stdout, cwd: dir, env: {}, laneInfo: async () => null, runChild: openPrs(1, 2) });
+    installGhBridge(openPrs(1, 2));
+    await runCli(["--repo", "o/r"], { stdout, cwd: dir, env: {}, laneInfo: async () => null });
     const out = JSON.parse(stdout.text());
     assert.deepEqual(out.units.map((u) => [u.pr, /holds no state/.test(u.error)]), [[1, true], [2, true]]);
   });
@@ -72,25 +78,43 @@ test("a coordination file that loads no state gives an error row", async () => {
 test("an absent coordination directory gives an empty board", async () => {
   await withTempDir(async (dir) => {
     const stdout = sink();
-    await runCli(["--repo", "o/r"], { stdout, cwd: dir, env: {}, runChild: openPrs() });
+    installGhBridge(openPrs());
+    await runCli(["--repo", "o/r"], { stdout, cwd: dir, env: {} });
     const out = JSON.parse(stdout.text());
     assert.deepEqual([out.ok, out.units, out.operatorActions], [true, [], []]);
   });
 });
 
-test("lists the open PRs with one bounded gh call", async () => {
+test("lists the open PRs with one bounded read", async () => {
   await withTempDir(async (dir) => {
     const calls = [];
-    await runCli(["--repo", "o/r"], {
-      stdout: sink(),
-      cwd: dir,
-      env: {},
-      runChild: async (command, args, _env, _stdin, options) => {
-        calls.push({ command, args, timeoutMs: options.timeoutMs });
-        return openPrs()();
-      },
+    installGhBridge(async (command, args) => {
+      calls.push(args);
+      return openPrs()();
     });
-    assert.deepEqual(calls, [{ command: "gh", args: ["pr", "list", "--repo", "o/r", "--state", "open", "--limit", "1000", "--json", "number"], timeoutMs: 60_000 }]);
+    await runCli(["--repo", "o/r"], { stdout: sink(), cwd: dir, env: {} });
+    assert.deepEqual(calls, [["pr", "list", "--repo", "o/r", "--state", "open", "--limit", "100", "--json", "number"]]);
+  });
+});
+
+test("the deadline of the open PR list is 60 s and an expired one exits 1", async () => {
+  await withTempDir(async (dir) => {
+    installGhBridge(openPrs());
+    const { timeout } = AbortSignal;
+    const delays = [];
+    // The board asks for its signal first; the client then asks for one per request.
+    AbortSignal.timeout = (ms) => { delays.push(ms); return delays.length === 1 ? AbortSignal.abort() : timeout(ms); };
+    let text = "";
+    const previousExitCode = process.exitCode;
+    try {
+      await runCli(["--repo", "o/r"], { stdout: sink(), cwd: dir, env: {}, stderr: { write: (chunk) => { text += chunk; } } });
+      assert.equal(process.exitCode, 1);
+    } finally {
+      AbortSignal.timeout = timeout;
+      process.exitCode = previousExitCode ?? 0;
+    }
+    assert.equal(delays[0], 60000);
+    assert.match(text, /Listing the open PRs failed:/);
   });
 });
 
@@ -101,22 +125,28 @@ test("a failed open PR list prints a JSON error on stderr and exits 1", async ()
     assert.equal(result.code, 1, result.stderr);
     const error = JSON.parse(result.stderr.trim().split("\n").at(-1));
     assert.equal(error.ok, false);
-    assert.match(error.error, /gh pr list failed: gh: offline/);
+    assert.match(error.error, /Listing the open PRs failed: .*gh: offline/);
     assert.equal(result.stdout, "");
   });
 });
 
 test("a failed repo auto-detection names --repo", async () => {
   await withTempDir(async (dir) => {
-    await assert.rejects(runCli([], { cwd: dir, env: {} }), /Repo auto-detection failed\. Set origin remote or use --repo\./);
+    let text = "";
+    const previousExitCode = process.exitCode;
+    await runCli([], { cwd: dir, env: {}, stderr: { write: (chunk) => { text += chunk; } } });
+    const exitCode = process.exitCode;
+    process.exitCode = previousExitCode ?? 0;
+    assert.equal(exitCode, 1);
+    assert.match(text, /Repo auto-detection failed\. Set origin remote or use --repo\./);
   });
 });
 
-for (const args of [["--nope"],["extra"], ["--repo"], ["--repo", "../x"]]) {
-  test(`${args.join(" ")} prints a JSON error on stderr and exits 2`, async () => {
-    const result = await runNode(scriptPath, args);
-    assert.equal(result.code, 2, result.stderr);
-    assert.equal(JSON.parse(result.stderr.trim().split("\n").at(-1)).ok, false);
-    assert.equal(result.stdout, "");
-  });
-}
+test("--repo ../x prints a JSON error with the usage hint on stderr and exits 2", async () => {
+  const result = await runNode(scriptPath, ["--repo", "../x"]);
+  assert.equal(result.code, 2, result.stderr);
+  const error = JSON.parse(result.stderr.trim().split("\n").at(-1));
+  assert.equal(error.ok, false);
+  assert.equal(error.hint, "run with --help for usage");
+  assert.equal(result.stdout, "");
+});

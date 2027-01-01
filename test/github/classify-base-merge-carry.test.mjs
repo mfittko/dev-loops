@@ -6,7 +6,8 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { classifyBaseMergeCarry, validateBaseMergeCarryEvidence } from "@dev-loops/core/loop/base-merge-verdict-carry";
-import { buildBaseMergeCarryPath, computeBaseMergeCarry, main, runPinnedGit } from "../../scripts/github/classify-base-merge-carry.mjs";
+import { computeBaseMergeCarry, runPinnedGit } from "../../scripts/github/_base-merge-carry.mts";
+import { buildBaseMergeCarryPath, main } from "../../scripts/github/classify-base-merge-carry.mts";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -418,7 +419,7 @@ test("git: base-side conflict-resolved merge still carries", async () => {
 });
 
 test("git: every listed base move carries, a lockfile, test helper, gate script, judge agent or config included", async () => {
-  for (const p of ["package-lock.json", "test/helpers/x.mjs", "scripts/github/edit-pr.mjs", "agents/judge.agent.md", "skills/docs/gate-review-sub-loop-contract.md", "scripts/github/write-gate-context.mjs", "package.json", "packages/core/src/config/config.mjs", ".devloops"]) {
+  for (const p of ["package-lock.json", "test/helpers/x.mjs", "scripts/github/edit-pr.mjs", "agents/judge.agent.md", "skills/docs/gate-review-sub-loop-contract.md", "scripts/github/write-gate-context.mjs", "package.json", "packages/core/src/config/config.mts", ".devloops"]) {
     const ev = await advance(setup(), p);
     assert.equal(ev.decision, "carry_verdict", p);
     assert.equal(ev.reason, "PR blobs identical, no overlap", p);

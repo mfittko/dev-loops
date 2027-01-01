@@ -13,7 +13,7 @@ import { test } from "bun:test";
 import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 import { writeGitStub } from "./outer-loop-test-helpers.mjs";
 
-const scriptPath = path.resolve("scripts/loop/outer-loop.mjs");
+const scriptPath = path.resolve("scripts/loop/outer-loop.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 

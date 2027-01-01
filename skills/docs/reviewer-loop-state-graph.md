@@ -8,7 +8,7 @@ The reviewer loop maps one snapshot of observable PR/GitHub facts plus local rev
 
 Implementation:
 
-- Pure logic: `packages/core/src/loop/reviewer-loop-state.mjs`
+- Pure logic: `packages/core/src/loop/reviewer-loop-state.mts`
 - Detector CLI: `scripts/loop/detect-reviewer-loop-state.mjs`
 - Draft-review staging helper: `scripts/github/stage-reviewer-draft.mjs`
 
@@ -114,7 +114,7 @@ In `all_reviewers` scope, a submitted review by Copilot, a `COMMENTED` review wi
 `REVIEWER-STATE-GATE-ANGLE-MAPPING`: For `dev-loops`, the default pre-approval gate before calling a branch/PR
 review-complete, approval-ready, merge-ready, or ready for final handoff uses
 review angles resolved from config (`resolveGateAngles(config, "preApproval")`
-from `@dev-loops/core/config`). Default config ships the `gates.preApproval.angles` set in
+from `@dev-loops/core/loop/gate-dispatch-policy`). Default config ships the `gates.preApproval.angles` set in
 `packages/core/src/config/extension-defaults.yaml`, starting with `kiss`, `srp`, `soc`.
 These are workflow lenses that reviewer runs must cover for the change; they do
 not replace the review-angle taxonomy (`correctness`, `tests`,
@@ -149,7 +149,7 @@ review artifact/verdict.
 
 ## Detector CLI Contract
 
-`node scripts/loop/detect-reviewer-loop-state.mjs` supports:
+`node <dev-loops-package-root>/scripts/loop/detect-reviewer-loop-state.mjs` supports:
 
 - `--input <path>` (snapshot interpretation only)
 - `--repo <owner/name> --pr <number>` (auto-detect)

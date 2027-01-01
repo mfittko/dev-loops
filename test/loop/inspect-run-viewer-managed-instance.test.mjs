@@ -9,11 +9,11 @@ import {
   buildManagedServerInvocation,
   buildOpenBrowserInvocation,
   createInspectRunViewerLifecycleManager,
-} from '../../scripts/loop/inspect-run-viewer/managed-instance.mjs';
+} from '../../scripts/loop/inspect-run-viewer/managed-instance.mts';
 import {
   classifyInspectRunViewerCiChanges,
   runCli as runInspectRunViewerCiChangesCli,
-} from '../../scripts/loop/inspect-run-viewer-ci-changes.mjs';
+} from '../../scripts/loop/inspect-run-viewer-ci-changes.mts';
 
 // Every temp dir this suite creates is removed once the suite ends, pass or fail.
 const tempDirs = [];
@@ -34,7 +34,7 @@ test('managed viewer launches with the Node product runtime even when its caller
     {
       command: node,
       args: [
-        path.resolve('scripts/loop/inspect-run-viewer.mjs'),
+        path.resolve('scripts/loop/inspect-run-viewer.mts'),
         '--host',
         '127.0.0.1',
         '--port',
@@ -761,7 +761,7 @@ test('classifyInspectRunViewerCiChanges matches the bounded inspect-run viewer s
     '.github/actions/playwright-webkit/action.yml',
     'test/playwright/ui-review-drive.spec.mjs',
     'scripts/loop/ui-review-drive.mjs',
-    'packages/core/src/loop/ui-review-drive.mjs',
+    'packages/core/src/loop/ui-review-drive.mts',
   ];
   const irrelevant = [
     'package-lock.json',
@@ -806,7 +806,7 @@ test('runCli emits github output entries for inspect-run viewer smoke gating', a
       'test/playwright/harness/webkit-smoke-harness.mjs',
     ].join('\n'), 'utf8');
 
-    const result = await runInspectRunViewerCiChangesCli([
+    await runInspectRunViewerCiChangesCli([
       pathsFile,
     ], {
       env: {
@@ -820,12 +820,10 @@ test('runCli emits github output entries for inspect-run viewer smoke gating', a
       },
     });
 
-    assert.equal(result.shouldRun, true);
-    assert.deepEqual(result.relevantPaths, ['playwright.config.mjs', 'test/playwright/harness/webkit-smoke-harness.mjs']);
-
     const payload = JSON.parse(writes.join(''));
     assert.equal(payload.ok, true);
     assert.equal(payload.shouldRun, true);
+    assert.deepEqual(payload.relevantPaths, ['playwright.config.mjs', 'test/playwright/harness/webkit-smoke-harness.mjs']);
 
     const githubOutput = await readFile(githubOutputFile, 'utf8');
     assert.match(githubOutput, /^inspect_run_viewer=true$/m);

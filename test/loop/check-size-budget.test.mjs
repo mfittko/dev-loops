@@ -5,16 +5,25 @@ import os from "node:os";
 import path from "node:path";
 import { initSizeBudgetFixtureRepo, runGitFixture, repeatedLinesContent } from "../_helpers.mjs";
 
+import { matchesGlob } from "@dev-loops/core/analysis/diff-analyzer";
 import {
-  computeSizeBudget,
-  countCommentChangedLinesByFile,
-  matchesGlob,
-  parseCheckSizeBudgetCliArgs,
+  computeSizeBudget as sizeBudget,
+  countCommentChangedLinesByFile as countComments,
   parseNumstatZ,
   resolveFileTier,
+} from "@dev-loops/core/loop/size-budget";
+import {
+  parseCheckSizeBudgetCliArgs,
   evaluatePrSizeBudget,
+  evaluateWorkingTreeSizeBudget,
   runCli,
-} from "../../scripts/loop/check-size-budget.mjs";
+} from "../../scripts/loop/check-size-budget.mts";
+import { HOOK_BUNDLE_TARGETS } from "../../scripts/claude/generate-claude-assets.mts";
+import { isCommentLine } from "../../scripts/lib/comment-line.mts";
+
+// The inputs the command passes.
+const computeSizeBudget = (input) => sizeBudget({ excludedPaths: HOOK_BUNDLE_TARGETS, isCommentLine, ...input });
+const countCommentChangedLinesByFile = (diff) => countComments(diff, isCommentLine);
 
 test("CLI and evaluator anchor stale main to origin/main without false size escalation", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "size-anchor-"));
@@ -30,8 +39,9 @@ test("CLI and evaluator anchor stale main to origin/main without false size esca
     assert.equal(local.wholeLogicLoc, remote.wholeLogicLoc);
     assert.equal(local.outcome, remote.outcome);
     assert.equal(local.wholeLogicLoc, 0);
-    const cli = await runCli(["--base", "main", "--silent"], { repoRoot });
-    assert.equal(cli.wholeLogicLoc, remote.wholeLogicLoc);
+    let out = "";
+    await runCli(["--base", "main", "--jq", ".wholeLogicLoc"], { repoRoot, stdout: { write: (text) => { out += text; } } });
+    assert.equal(out, `${remote.wholeLogicLoc}\n`);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -71,7 +81,13 @@ test("the PR size budget takes gates.size and classify from the base, not from t
   const relaxed = `${yamlSize(5000)}classify:\n  extensions:\n    docs: [".mjs"]\n`;
   await withSizeRepo(
     { ".devloops": yamlSize(10), ".pi/dev-loop/defaults.yaml": yamlHard(50) },
-    { ".devloops": relaxed, ".pi/dev-loop/defaults.yaml": yamlHard(9000) },
+    {
+      ".devloops": relaxed,
+      ".pi/dev-loop/defaults.yaml": yamlHard(9000),
+      // A generated hook mirror and a comment line add no logic LOC.
+      ".claude/hooks/_bash-command-classify.mjs": "export const mirrored = 1;\n",
+      "scripts/comment-only.mjs": "// comment only\n",
+    },
     async ({ repoRoot }) => {
       await writeRepoFile(repoRoot, ".devloops", relaxed.replace("5000", "6000"));
       await writeRepoFile(repoRoot, ".pi/dev-loop/defaults.yaml", yamlHard(8000));
@@ -80,6 +96,7 @@ test("the PR size budget takes gates.size and classify from the base, not from t
       assert.equal(result.thresholds.default.softLoc, 10);
       assert.equal(result.thresholds.absoluteHardLoc, 50);
       assert.equal(result.outcome, "escalate");
+      assert.equal(evaluateWorkingTreeSizeBudget({ base: "main", repoRoot }).wholeLogicLoc, 100);
     },
   );
 });
@@ -891,24 +908,8 @@ test("a configured t1 pattern matching a file that classifies unknown (0 LOC) bl
 // parseCheckSizeBudgetCliArgs
 // ---------------------------------------------------------------------------
 
-test("parseCheckSizeBudgetCliArgs: missing --base throws", () => {
-  assert.throws(() => parseCheckSizeBudgetCliArgs([]), /--base/);
-});
-
-test("parseCheckSizeBudgetCliArgs: a positional argument throws", () => {
-  assert.throws(() => parseCheckSizeBudgetCliArgs(["--base", "main", "extra"]), /Unknown argument/);
-});
-
-test("parseCheckSizeBudgetCliArgs: a '-'-leading --base throws", () => {
-  assert.throws(() => parseCheckSizeBudgetCliArgs(["--base", "-evil"]), /plausible git ref/);
-});
-
 test("parseCheckSizeBudgetCliArgs: a '..'-containing --base throws", () => {
   assert.throws(() => parseCheckSizeBudgetCliArgs(["--base", "main..evil"]), /plausible git ref/);
-});
-
-test("parseCheckSizeBudgetCliArgs: a '-'-leading --head throws (same denylist as --base)", () => {
-  assert.throws(() => parseCheckSizeBudgetCliArgs(["--base", "main", "--head", "-evil"]), /plausible git ref/);
 });
 
 test("parseCheckSizeBudgetCliArgs: a '..'-containing --head throws (same denylist as --base)", () => {

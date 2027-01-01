@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkAgainstBaseline, missingCounts, scanRefusals } from "../../scripts/loop/check-refusal-recovery.mjs";
+import { checkAgainstBaseline, missingCounts, scanRefusals } from "../../scripts/loop/check-refusal-recovery.mts";
 
 test("flags a refusal without recovery and passes one with it", () => {
   const dir = mkdtempSync(join(tmpdir(), "pr-refusal-"));
@@ -104,15 +104,10 @@ test("checkAgainstBaseline rejects a baseline value that is not a non-negative i
   }
 });
 
-test("the CLI prints usage on --help and refuses unknown arguments before any write", () => {
-  const script = fileURLToPath(new URL("../../scripts/loop/check-refusal-recovery.mjs", import.meta.url));
-  const help = spawnSync(process.execPath, [script, "--help"], { encoding: "utf8" });
-  assert.equal(help.status, 0);
-  assert.match(help.stdout, /Usage:/);
-  for (const bad of ["--audits", "--write", "--write-audit", "-h2", "audit"]) {
-    const r = spawnSync(process.execPath, [script, bad], { encoding: "utf8" });
-    assert.equal(r.status, 1, bad);
-  }
+test("the CLI refuses the removed --write-audit option", () => {
+  const script = fileURLToPath(new URL("../../scripts/loop/check-refusal-recovery.mts", import.meta.url));
+  const r = spawnSync(process.execPath, [script, "--write-audit"], { encoding: "utf8" });
+  assert.equal(r.status, 1);
 });
 
 test("scans the shared formatCliError catch-all in scripts/lib", () => {

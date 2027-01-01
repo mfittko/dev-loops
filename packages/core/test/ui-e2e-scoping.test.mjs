@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { resolveTargetedValidation } from "../src/loop/validation-classify.mjs";
+import { fileURLToPath } from "node:url";
+import { readValidationPaths } from "../src/config/config.mts";
+import { resolveTargetedValidation } from "../src/loop/validation-classify.mts";
+
+const repoRules = readValidationPaths(fileURLToPath(new URL("../../../", import.meta.url)));
 
 import {
   evaluateUiE2eScoping,
   classifyRenderedArtifactPath,
-} from "../src/loop/ui-e2e-scoping.mjs";
+} from "../src/loop/ui-e2e-scoping.mts";
 
 test("classifies a presentation deck change as a registered rendered artifact (full path id)", () => {
   const d = classifyRenderedArtifactPath("docs/presentations/introducing-dev-loops.html");
@@ -47,7 +51,7 @@ test("an article path is not aliased onto a deck that shares its basename", () =
 });
 
 test("non-rendered and near-miss paths classify as null", () => {
-  assert.equal(classifyRenderedArtifactPath("packages/core/src/loop/copilot-loop-state.mjs"), null);
+  assert.equal(classifyRenderedArtifactPath("packages/core/src/loop/copilot-loop-state.mts"), null);
   assert.equal(classifyRenderedArtifactPath("docs/articles/foo.md"), null, ".md is not rendered");
   assert.equal(classifyRenderedArtifactPath("docs/articles/sub/nested.html"), null, "glob is single-segment");
   assert.equal(classifyRenderedArtifactPath("README.md"), null);
@@ -64,7 +68,7 @@ test("original Simulator views require registered automatic browser coverage", (
     assert.equal(evaluateUiE2eScoping([path]).required, true);
     assert.equal(evaluateUiE2eScoping([path]).satisfied, false);
     assert.equal(evaluateUiE2eScoping([path], { uiE2ePassed: true }).satisfied, true);
-    assert.deepEqual(resolveTargetedValidation([path]).gateSuites, suites);
+    assert.deepEqual(resolveTargetedValidation([path], repoRules).gateSuites, suites);
   }
 });
 

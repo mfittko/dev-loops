@@ -8,7 +8,7 @@ import {
   INTERNAL_DEV_LOOP_STRATEGY,
   DEV_LOOP_TARGET_KIND,
 } from "@dev-loops/core/loop/public-dev-loop-routing-contract";
-import { STRATEGY_OWNERSHIP_GATE } from "../../scripts/loop/resolve-dev-loop-startup.mjs";
+import { STRATEGY_OWNERSHIP_GATE } from "../../scripts/loop/resolve-dev-loop-startup.mts";
 
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 
@@ -47,7 +47,7 @@ test("hand-back: the successor brief derives only from authoritative state", () 
     /overrides are not a coordinator source/,
   );
   // Tooling emits the next brief: the boundary must survive into the EMITTED work order, not
-  // only into the envelope. `coordinator-work-order.mjs` builds `handoff` by rest-spreading the
+  // only into the envelope. `coordinator-work-order.mts` builds `handoff` by rest-spreading the
   // envelope minus `gateState`, so a future field allowlist would drop `unitBoundaries` while
   // every envelope-level assertion above stayed green.
   const { workOrder } = buildCoordinatorWorkOrder({ envelope });
@@ -243,9 +243,6 @@ test("2955: one canonical run-ending list in the shared prose, no harness-specif
     }
     assert.ok(!list.includes("SubagentHandback"), `${doc} shared paragraph must not name SubagentHandback`);
   }
-  const adr = squeeze(await readRepo("docs/decisions/0220-coordinator-report-points-replace-per-phase-handback.md"));
-  const adrList = between(adr, "The fresh-dispatch cases stay", "Rejected:");
-  for (const item of RUN_ENDING_CASES) assert.ok(adrList.includes(item), `ADR 0220 run-ending list: ${item}`);
 });
 
 test("2955: the replacement reason is read from the predecessor hand-back status, not an orchestrator note", async () => {
@@ -293,7 +290,7 @@ test("2955: envelope and work order are unchanged by unknown peak telemetry", ()
 
 test("2955: the issue-to-PR re-target caused by the unit's own draft PR is a continuation", async () => {
   const phrase = /issue-to-PR re-target caused by the unit's own draft PR is a continuation, not a changed route/;
-  for (const doc of ["skills/docs/main-agent-contract.md", ".claude/skills/docs/main-agent-contract.md", "agents/templates/coordinator.md", "docs/decisions/0220-coordinator-report-points-replace-per-phase-handback.md"]) {
+  for (const doc of ["skills/docs/main-agent-contract.md", ".claude/skills/docs/main-agent-contract.md", "agents/templates/coordinator.md"]) {
     assert.match(squeeze(await readRepo(doc)), phrase, doc);
   }
 });

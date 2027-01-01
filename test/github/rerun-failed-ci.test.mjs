@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { makeGhMock } from "../_helpers.mjs";
-import { DEFAULT_MAX_ATTEMPTS, isRerunnableAttempt, isSmokeOnly, isSmokeTimeoutOnlyRun, parseRerunFailedCiCliArgs, rerunFailedCi } from "../../scripts/github/rerun-failed-ci.mjs";
+import { DEFAULT_MAX_ATTEMPTS, isRerunnableAttempt, isSmokeOnly, isSmokeTimeoutOnlyRun, parseRerunFailedCiCliArgs, rerunFailedCi } from "../../scripts/github/rerun-failed-ci.mts";
 
 // Annotation texts GitHub writes on a real timeout (issue 3251): a job past timeout-minutes concludes `cancelled`,
 // a step past timeout-minutes fails the job with conclusion `failure`. GitHub never reports `timed_out` for a job.
@@ -208,7 +208,7 @@ test("all newest runs green resolves a green run, so run_succeeded is refused", 
   await assert.rejects(call(), (error) => /^run_succeeded/.test(error.message));
 });
 
-test("--run-id acts on the named run through gh run view", async () => {
+test("--run-id acts on the named run through the single run read", async () => {
   const { call, calls } = await run([{ assertArgs: ["view", "99"], stdout: JSON.stringify(wf(99, 1, "other-ci")) }, ...smokeCauses, rerun99], { runId: "99" });
   assert.equal((await call()).runId, 99);
   assert.ok(!JSON.stringify(calls).includes("--workflow"), "no workflow is hard-coded");

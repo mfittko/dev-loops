@@ -461,7 +461,7 @@ When dispatching a subagent for a routine role without a printed `dispatchPayloa
 and pass the printed `model` to the async dispatch **only when it is non-null**.
 Only exit 0 permits the dispatch; a refused or failed lookup stops it and is never read as `null`.
 A Pi subagent cannot call the JS API `resolveRoleModel(config, { role, harness: "pi" })` from
-`@dev-loops/core/config` (inline `node -e` is forbidden), so the CLI is the instruction.
+`@dev-loops/core/config/role-routing` (inline `node -e` is forbidden), so the CLI is the instruction.
 Use `--role <name>` for a routine role. For a **gate fan-out review angle** (e.g. `correctness`,
 `docs`, `acceptance-criteria`) use `gate resolve-role --gate <op> --angle <name> --harness pi`,
 which resolves the angle's own `model` or `tier` first, else the review (high) tier, and never the
@@ -492,7 +492,7 @@ Review roles stay on the high tier.
 
 | Operation | Verdict |
 |---|---|
-| `node scripts/github/create-issue.mjs ...` | Allowed: orchestrator-owned issue creation. It mutates GitHub, not files tracked by the repository. |
+| `node <dev-loops-package-root>/scripts/github/create-issue.mjs ...` | Allowed: orchestrator-owned issue creation. It mutates GitHub, not files tracked by the repository. |
 | Write to `/tmp/issue-body.md` | Allowed — outside the repo |
 | Write to `packages/core/src/foo.mjs` | **BREACH** — must delegate to `dev-loop` |
 | `git status` | Allowed — read-only |

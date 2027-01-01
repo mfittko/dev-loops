@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
+import { commandName, isSourceModule, withFiles } from "../_helpers.mjs";
+
 // ── Orphan-verifier ratchet (issue #1620) ────────────────────────────────────
 //
 // The dominant defect shape in the enforcement audit is the *orphan verifier*: a
@@ -58,20 +61,22 @@ import { test } from "bun:test";
 // the set from growing and to force each seeded decision.
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const SCRIPTS_DIR = path.join(REPO_ROOT, "scripts");
 const SKIP_DIR_NAMES = new Set(["node_modules", ".git", "vendor", "site", "tmp", "test", "worktrees"]);
 
 // Explicit current orphan inventory (scripts/): *path* -> one-line disposition.
 // Re-sync by running the test with a deliberately-added/removed entry, or by
 // wiring/deleting a script and removing its line here.
 const ORPHAN_ALLOWLIST = new Map([
-  ["scripts/loop/check-refusal-recovery.mjs", "standalone — RECOVERY-COMMAND-REQUIRED ratchet; its test runs it and a contributor runs it locally to lower the baseline"],
+  ["scripts/loop/check-adr-tripwire.mjs", "standalone — command form of the ADR tripwire, agent-invoked per skills/dev-loop/SKILL.md; code imports scripts/loop/_adr-tripwire.mts"],
+  ["scripts/loop/detect-internal-only-pr.mjs", "standalone — command form of the internal-only detector, documented only in the command catalog; no skill or code runs it; code imports scripts/loop/_internal-only.mts"],
+  ["scripts/loop/check-refusal-recovery.mjs","standalone — RECOVERY-COMMAND-REQUIRED ratchet; its test runs it and a contributor runs it locally to lower the baseline"],
   ["scripts/loop/detect-tracker-pr-state.mjs", "standalone — tracker-to-PR sync state detector, agent-invoked per skills/docs/tracker-first-loop-state.md"],
-  ["scripts/loop/ask-second-refiner.mjs", "standalone — second refiner call of the auto grill (GRILL-SECOND-REFINER in skills/loop-grill/SKILL.md)"],
-  ["scripts/loop/refresh-pr-base.mjs", "standalone — clean base refresh, run by the developer refresh order per agents/templates/developer.md"],
+  ["scripts/loop/ask-second-refiner.mjs", "standalone — second refiner call of challenge mode (GRILL-SECOND-REFINER in skills/loop-grill/SKILL.md)"],
   ["scripts/loop/verify-worker-handback.mjs", "standalone — the coordinator runs this verifier before accepting worker output per agents/templates/coordinator.md"],
   ["scripts/efficiency/lane-tokens.mjs", "standalone — one-line lane token report the orchestrator runs per MAIN-AGENT-STATUS-REPLY (issue #4172); a CLI subcommand is a non-goal"],
+  ["scripts/github/classify-base-merge-carry.mjs", "standalone — writes the base-merge carry evidence record of GATE-EXEC-BASE-MERGE-VERDICT-CARRY; the other readers recompute it through _base-merge-carry"],
   ["scripts/github/audit-gate-evidence.mjs", "standalone — post-drive gate-evidence audit step (issue #1729), agent-invoked to scan both verdict surfaces"],
+  ["scripts/github/audit-review-marker-presence.mjs", "standalone — advisory review-marker presence check, optionally agent-run per skills/review/SKILL.md"],
   ["scripts/github/emit-reviewer-blocked.mjs", "standalone — reviewer blocked-result emitter, agent-invoked from the review role template (ADR 2482)"],
   ["scripts/github/manage-sub-issues.mjs", "standalone — agent/operator sub-issue tree command (documented in scripts/README)"],
   ["scripts/github/withdraw-copilot-review-request.mjs", "standalone — Copilot review withdrawal step, agent-invoked"],
@@ -87,8 +92,20 @@ const ORPHAN_ALLOWLIST = new Map([
   ["scripts/loop/resolve-verdict-ledger-source.mjs", "standalone — verdict/ledger tooling source resolver (issue #1661), skill-agent-invoked to prefer worktree-source when installed CLI stale"],
   ["scripts/loop/run-refinement-audit.mjs", "standalone — refinement audit step (documented in scripts/README), agent-invoked"],
   ["scripts/loop/steer-loop.mjs", "standalone — mid-flight steering CLI (submit, status, promote), operator/agent-invoked and documented in scripts/README; it joins the sweep now that it declares its direct run through isDirectCliRun"],
+  ["scripts/loop/checkpoint-contract.mjs", "standalone — retrospective checkpoint write CLI, operator/skill-invoked per skills/docs/retrospective-checkpoint-contract.md"],
   ["scripts/loop/validate-pr-body-spec.mjs", "standalone — PR-body spec validator CLI run by skills/docs/acceptance-criteria-verification.md and skills/docs/merge-preconditions.md"],
   ["scripts/refine/refine-plan-file.mjs", "standalone — refine-flow phase-file step, agent-invoked"],
+  ["scripts/docs/validate-changelog-completeness.mjs", "standalone — single-check form of one `test:docs` validator, named in skills/docs/pr-lifecycle-contract.md; other code imports the check from scripts/lib"],
+  ["scripts/efficiency/audit.mjs", "standalone — offline token and denial totals, operator-run; lane-tokens imports the operation from scripts/lib"],
+  ["scripts/refine/prose-linkage-detector.mjs", "standalone — single-check form of one `refine verify` checker, documented only in scripts/README and the command catalog; no skill, command or code runs it"],
+  ["scripts/refine/scope-boundary-cross-checker.mjs", "standalone — single-check form of one `refine verify` checker, documented only in scripts/README and the command catalog; no skill, command or code runs it"],
+  ["scripts/refine/refinement-completeness-checker.mjs", "standalone — single-check form of one `refine verify` checker, named as the verifier in skills/docs/epic-tree-refinement-procedure.md; no code runs the command"],
+  ["scripts/refine/tree-integrity-validator.mjs", "standalone — single-check form of one `refine verify` checker, documented only in scripts/README and the command catalog; no skill, command or code runs it"],
+  ["scripts/refine/scaffold-spike-file.mjs", "standalone — spike scaffold step, run by commands/loop-start-spike.command.md and documented in skills/docs/spike-mode-contract.md"],
+  ["scripts/refine/validate-spike-file.mjs", "standalone — spike findings check, operator/agent-invoked per skills/docs/spike-mode-contract.md"],
+  ["scripts/loop/detect-tracker-first-loop-state.mjs", "standalone — directly invoked detector, documented in skills/docs/tracker-first-loop-state.md and skills/docs/entrypoint-strategies.md"],
+  ["scripts/loop/resolve-gate-dispatch.mjs", "standalone — gate coordinator dispatch step of the role template; copilot-pr-handoff.mjs also spawns it by a relative path this scan does not read"],
+  ["scripts/rename-to-ts.mjs", "standalone — temporary rename of the v2 TypeScript move, run by the rename slice's author and deleted at the v2 cutover"],
   ["scripts/release/bump-version.mjs", "standalone — sanctioned five-surface version bump, the only supported bump path per skills/docs/release-runbook.md; operator/runbook-invoked, deliberately not on the consumer CLI (maintainer-only) and bump-only so it does not run in release.yml"],
 ]);
 
@@ -113,13 +130,13 @@ const ORPHAN_ALLOWLIST = new Map([
 const PREDICATE_ORPHANS = new Map([
   [
     "scripts/loop/check-retro-tooling.mjs",
-    { export: "analyzeTranscript", disposition: "standalone — transcript analyzer called by run() in scripts/loop/check-retro-tooling.mjs" },
+    { export: "analyzeTranscript", disposition: "standalone — transcript analyzer called by operate() in scripts/loop/check-retro-tooling.mjs" },
   ],
 ]);
 
 // ── Filesystem helpers ──────────────────────────────────────────────────────
 
-async function walkMjs(dir, out = [], ext = [".mjs"]) {
+async function walkMjs(dir, out = [], ext = [".mjs", ".mts"]) {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const abs = path.join(dir, entry.name);
     if (entry.isDirectory()) {
@@ -164,13 +181,14 @@ function resolveRelativeImportTargets(code, fromFile) {
   for (const { spec } of importFromStatements(code)) {
     if (!spec.startsWith(".")) continue;
     const abs = path.resolve(path.dirname(fromFile), spec);
-    if (abs.endsWith(".mjs")) targets.push(abs);
+    if (isSourceModule(abs)) targets.push(abs);
   }
   return targets;
 }
 
 function hasSpawnOrPathRef(code, rel, base) {
-  if (code.includes(rel)) return true;
+  // A dynamic import names a moved script by its source name.
+  if (code.includes(rel) || code.includes(rel.replace(/\.mjs$/, ".mts"))) return true;
   return new RegExp(`node\\s+["']?\\S*${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(code);
 }
 
@@ -184,25 +202,34 @@ async function hasNonTestCaller(scriptAbs, scriptRel, base, sources, workflowTex
     }
     if (hasSpawnOrPathRef(code, scriptRel, base)) return true;
   }
-  if (pkgText.includes(base) || pkgText.includes(scriptRel)) return true;
-  for (const wf of workflowTexts) if (wf.includes(base) || wf.includes(scriptRel)) return true;
+  // A command file calls a moved script by its source name.
+  const names = [base, scriptRel, base.replace(/\.mjs$/, ".mts")];
+  if ([pkgText, ...workflowTexts].some((text) => names.some((name) => text.includes(name)))) return true;
   return false;
 }
 
 // ── Surface ──────────────────────────────────────────────────────────────────
 
 // "scripts/<...>/file.mjs" for every CLI entry point (uses isDirectCliRun).
-async function cliEntryPoints() {
-  const scripts = await walkMjs(SCRIPTS_DIR);
+async function cliEntryPoints(repoRoot = REPO_ROOT) {
+  const scripts = await walkMjs(path.join(repoRoot, "scripts"));
   const entry = [];
   for (const f of scripts) {
     const code = await read(f);
     if (/isDirectCliRun/.test(code)) {
-      entry.push({ abs: f, rel: path.relative(REPO_ROOT, f).split(path.sep).join("/"), base: path.basename(f) });
+      entry.push({ abs: f, rel: commandName(path.relative(repoRoot, f).split(path.sep).join("/")), base: commandName(path.basename(f)) });
     }
   }
   return entry;
 }
+
+test("a .mts entry point is listed under its .mjs name and needs a caller", () =>
+  withFiles({ "scripts/x.mts": "isDirectCliRun(import.meta.url);\n", "scripts/runner.mts": 'import "./x.mts";\nexport { a } from "./x.mts";\n' }, async (root) => {
+    const [entry] = await cliEntryPoints(root);
+    assert.equal(entry.rel, "scripts/x.mjs");
+    assert.equal(await hasNonTestCaller(entry.abs, entry.rel, entry.base, [], [], ""), false);
+    assert.equal(await hasNonTestCaller(entry.abs, entry.rel, entry.base, await nonTestSources(root), [], ""), true);
+  }));
 
 async function workflowTexts() {
   const workflowRoot = path.join(REPO_ROOT, ".github");
@@ -279,7 +306,7 @@ test("seeded predicate orphans still exist and still have no non-test code impor
 
   for (const [rel, { export: exportName, disposition }] of PREDICATE_ORPHANS) {
     assert.ok(disposition && disposition.trim().length > 0, `predicate entry ${rel} needs a one-line disposition`);
-    const script = path.join(REPO_ROOT, rel);
+    const script = resolveScriptPath(rel, REPO_ROOT);
     const code = await read(script);
     const exportStillExists = new RegExp(`export\\s+(?:async\\s+)?function\\s+${exportName}\\b`).test(code);
     const namedImportRe = new RegExp(`import\\s*\\{[^}]*\\b${exportName}\\b[^}]*}`);

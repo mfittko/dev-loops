@@ -4,7 +4,7 @@ import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { withTempDir, writeGhStub } from "../_helpers.mjs";
+import { withFiles, withTempDir, writeGhStub } from "../_helpers.mjs";
 
 // #774 (rescoped): the public `npx dev-loops` CLI must be harness-agnostic — it must run with
 // no `@earendil-works/pi-*` present, and must not show Pi-only install strings unconditionally.
@@ -13,7 +13,7 @@ const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)))
 const PI_IMPORT_RE = /\b(?:from|import)\s+['"]@earendil-works\/pi-[^'"]+['"]|\bimport\(\s*['"]@earendil-works\/pi-/;
 
 async function collectSourceFiles(dir) {
-  const abs = path.join(repoRoot, dir);
+  const abs = path.resolve(repoRoot, dir);
   const out = [];
   let entries;
   try {
@@ -24,10 +24,17 @@ async function collectSourceFiles(dir) {
   for (const entry of entries) {
     const rel = path.join(dir, entry.name);
     if (entry.isDirectory()) out.push(...(await collectSourceFiles(rel)));
-    else if (/\.(mjs|js|cjs)$/.test(entry.name)) out.push(rel);
+    else if (/\.(mjs|mts|js|cjs)$/.test(entry.name)) out.push(rel);
   }
   return out;
 }
+
+test("both source collectors read .mts files", () =>
+  withFiles({ "x.mts": "" }, async (root) => {
+    for (const collect of [collectSourceFiles, collectCodeFiles]) {
+      assert.equal((await collect(path.relative(repoRoot, root))).length, 1, collect.name);
+    }
+  }));
 
 test("the CLI/lib source imports no @earendil-works/pi-* (Pi SDK not required)", async () => {
   const files = (await Promise.all(["cli", "lib"].map(collectSourceFiles))).flat();
@@ -93,14 +100,12 @@ test("Pi packaging is preserved in package.json (dual-harness)", async () => {
 // (harness-agnosticism is a property of the code, not the docs).
 // ---------------------------------------------------------------------------
 
-const PI_ADAPTER = path.join("packages", "core", "src", "harness", "pi-adapter.mjs");
+const PI_ADAPTER = path.join("packages", "core", "src", "harness", "pi-adapter.mts");
 const PI_ADAPTER_TEST = path.join("packages", "core", "test", "harness.test.mjs");
 const COMMENT_ISSUE_TEST = path.join("test", "github", "comment-issue.test.mjs");
-const CONDUCTOR = path.join("scripts", "loop", "conductor-monitor.mjs");
-const CONDUCTOR_TEST = path.join("test", "loop", "conductor-monitor.test.mjs");
 const RUN_CONTEXT = path.join("packages", "core", "src", "loop", "run-context.mjs");
 const RUN_CONTEXT_TEST = path.join("packages", "core", "test", "run-context.test.mjs");
-const ASYNC_START = path.join("packages", "core", "src", "loop", "async-start-contract.mjs");
+const ASYNC_START = path.join("packages", "core", "src", "loop", "async-start-contract.mts");
 const ASYNC_START_TEST = path.join("packages", "core", "test", "async-start-contract.test.mjs");
 // CLI integration test injects native markers into a child to verify the public startup boundary.
 const STARTUP_CLI_TEST = path.join("test", "loop", "resolve-dev-loop-startup-cli-contract.test.mjs");
@@ -153,10 +158,6 @@ const HARNESS_RUNTIME_ENV = new Map([
   ["PI_CODING_AGENT", [PI_ADAPTER, PI_ADAPTER_TEST, COMMENT_ISSUE_TEST]], // inside-Pi detection
   ["PI_SUBAGENT_MAX_DEPTH", [path.join("extension", "index.ts"), path.join("test", "extension-agent-set-preflight.test.mjs")]],
   ["PI_CODING_AGENT_DIR", [path.join("extension", "index.ts"), path.join("test", "extension-agent-set-preflight.test.mjs")]],
-  ["PI_AGENT_SESSIONS_DIR", [CONDUCTOR, CONDUCTOR_TEST]], // Pi session dir
-  ["PI_SUBAGENT_SESSIONS_DIR", [CONDUCTOR, CONDUCTOR_TEST]], // Pi session dir
-  ["PI_SUBAGENT_ASYNC_RUNS_DIR", [CONDUCTOR, CONDUCTOR_TEST]], // Pi async-run dir
-  ["PI_SUBAGENT_ASYNC_RESULTS_DIR", [CONDUCTOR, CONDUCTOR_TEST]], // Pi async-result dir
 ]);
 
 /** Match any `PI_<UPPER_SNAKE>` token (candidate env-var name). */
@@ -177,7 +178,7 @@ async function collectCodeFiles(dir) {
     if (entry.isDirectory()) {
       if (entry.name === "node_modules") continue;
       out.push(...(await collectCodeFiles(rel)));
-    } else if (/\.(mjs|js|cjs|ts)$/.test(entry.name)) {
+    } else if (/\.(mjs|mts|js|cjs|ts)$/.test(entry.name)) {
       out.push(rel);
     }
   }

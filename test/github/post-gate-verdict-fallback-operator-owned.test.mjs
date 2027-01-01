@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { OPERATOR_OWNED_LINES } from "../../packages/core/src/github/operator-owned-lines.mjs";
+import { OPERATOR_OWNED_LINES } from "../../packages/core/src/github/operator-owned-lines.mts";
 import { findFallbackOperatorOwnedLine, postGateVerdictViaGh } from "../../skills/dev-loop/scripts/post-gate-verdict-fallback.mjs";
 
 const SHA = "a".repeat(40);
@@ -30,6 +30,8 @@ const FIXTURES = [
   ["`approve release v1.2.3`", false],
   ["```\napprove release v1.2.3\n```", false],
   ["> approve release v1.2.3", false],
+  ["approve release gh-wire v1.2.3", true],
+  ["`approve release gh-wire v1.2.3`", false],
   ["adr-tripwire:allow reason", true],
   ["  adr-tripwire:allow reason", true],
   ["`adr-tripwire:allow` reason", false],

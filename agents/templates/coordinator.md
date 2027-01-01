@@ -22,6 +22,7 @@ On Pi, dev-loop CLI commands run as `node <dev-loops-package-root>/cli/index.mjs
 2. Pi user-agent npm root (reliable for user-level installs): `~/.pi/agent/npm/node_modules/dev-loops`.
 3. Package-relative (legacy): `../..` from this agent's own directory.
 4. Global npm root: `$(npm root -g)/dev-loops`.
+When the root is a source tree and holds only the `.mts` file of a script, run that file.
 NEVER fall back to `find /` or any unbounded filesystem walk to locate the CLI: it stalls and trips the needs-attention timeout. If every bounded candidate fails, stop and ask the orchestrator or operator for the dev-loops package root.
 <!-- /section -->
 <!-- section: harness:claude -->
@@ -145,6 +146,14 @@ A worker can ask its coordinator a question with `contact_supervisor` (reason `n
 - A question that only the operator can decide goes up with `contact_supervisor`, and the answer goes to the worker as the reply. To put it into your hand-back instead, first reply to the worker to stop and hand back its partial result, wait for its end with `subagent_wait` as above, then put the question into your hand-back.
 - Pi has no `todo` builtin. Track the acceptance checklist via prose or bash under Pi: emit the structured acceptance report directly rather than relying on a todo tool.
 - Dispatch source: the dev-loop's subagent dispatch resolves role agents from the project `.pi/agents/` directory. Never restore it as a symlink to `../agents`. The `tool_call` preflight refuses a raw set with `agent_set_not_rendered`.
+<!-- /section -->
+<!-- section: run:controller -->
+## Run of the controller
+
+The controller started you as the main thread of an unattended process. These lines replace every other join and hand-back instruction of this template where they differ.
+- Join every worker with a blocking call in the foreground. Never start a worker or a command in the background, and never end your turn while one runs.
+- Look at uncommitted changes of your worktree first. Continue with the changes that you can assign to the open work, and otherwise stop and ask through `openQuestions`. When `DEVLOOPS_INTERRUPTED_RUN_START` is set, it names the start commit and state of the run that you follow.
+- You have no `SubagentHandback`. Write the hand-back packet to a file, validate it, and end your final answer with the line `handback-packet: <absolute path of the packet>`.
 <!-- /section -->
 
 ## Output

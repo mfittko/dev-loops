@@ -4,22 +4,30 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "bun:test";
-import { formatCliError } from "../../scripts/lib/format-cli-error.mjs";
+import { formatCliError } from "../../scripts/lib/format-cli-error.mts";
 import {
   JQ_OUTPUT_ERROR_ENVELOPE,
-  JqFilterError,
-  evaluateJqFilter,
-  assertJqFilterSyntax,
   preflightJqFilter,
   preflightFieldsSpec,
   emitResult,
   matchJqOutputToken,
-} from "../../scripts/lib/jq-output.mjs";
+  runCommandCli,
+} from "../../scripts/lib/jq-output.mts";
+import { JqFilterError, evaluateJqFilter, assertJqFilterSyntax } from "../../scripts/lib/jq-filter.mts";
 
 function sink() {
   let buf = "";
   return { write: (t) => { buf += t; }, get: () => buf };
 }
+
+test("runCommandCli: a render failure prints the error line and exits 1", async () => {
+  const stdout = sink();
+  const stderr = sink();
+  const code = await runCommandCli({ usage: "", parse: () => ({ help: false }), operate: () => ({ ok: true }), render: () => { throw new Error("boom"); } }, [], { stdout, stderr });
+  assert.equal(code, 1);
+  assert.equal(stdout.get(), "");
+  assert.deepEqual(JSON.parse(stderr.get()), { ok: false, error: "boom" });
+});
 
 const sample = {
   ok: true,

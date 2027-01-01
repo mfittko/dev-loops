@@ -5,7 +5,7 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { buildParseError, formatCliError } from "../../scripts/_core-helpers.mjs";
+import { buildParseError, formatCliError } from "../../scripts/_core-helpers.mts";
 import {
   parseCliTokens,
   parseIssueNumber,
@@ -19,7 +19,41 @@ import {
   booleanFlagValue,
   assertPlausibleRef,
   shellQuote,
-} from "../../scripts/_cli-primitives.mjs";
+  parseCommandArgs,
+} from "../../scripts/_cli-primitives.mts";
+import { COMMAND_OPTIONS } from "../../scripts/lib/jq-output.mts";
+import { parseCliArgs as parseQueueRemoveArgs } from "../../scripts/projects/remove-queue-item.mts";
+import { runNode } from "../_helpers.mjs";
+
+test("parseCommandArgs with COMMAND_OPTIONS refuses a wrong form of an option", () => {
+  const options = { ...COMMAND_OPTIONS, repo: { type: "string" } };
+  for (const [argv, message] of [
+    [["--help=x"], /^Unknown argument: --help=x$/],
+    [["stray"], /^Unexpected argument: stray$/],
+    [["--repo", "-x"], /^Missing value for --repo$/],
+    [["--repo", ""], /^Missing value for --repo$/],
+    [["--constructor=x"], /^Unknown argument: --constructor$/],
+  ]) assert.throws(() => parseCommandArgs(argv, options, null), { message }, argv.join(" "));
+  // `queue remove` reads `--help=<value>` as help.
+  assert.equal(parseQueueRemoveArgs(["--help=x"]).help, true);
+});
+
+test("--help=true is refused, so it does not drop the options after it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "primitives-help-"));
+  for (const name of ["emit-fanout-dispatch", "emit-reviewer-blocked", "verify-fresh-review-context", "verify-briefing-prefixes", "verify-dispatch-prompt-layout", "retire-gate-round"]) {
+    // The fan-out command checks its round key first, so the call carries one.
+    const roundKey = name === "emit-fanout-dispatch" ? ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "a".repeat(40), "--tmp-root", dir] : [];
+    const script = join(import.meta.dirname, "../../scripts/github", `${name}.mjs`);
+    const { code, stderr } = await runNode(script, [...roundKey, "--help=true"], { cwd: dir });
+    assert.equal(code, name === "retire-gate-round" ? 1 : 2, name);
+    assert.match(stderr, /Unknown argument: --help=true/, name);
+    // A grouped -hs ends the parsing too: it prints the usage and runs nothing.
+    const grouped = await runNode(script, [...roundKey, "-hs"], { cwd: dir });
+    assert.equal(grouped.code, 0, name);
+    assert.match(grouped.stdout, /^Usage: /, name);
+  }
+  await rm(dir, { recursive: true, force: true });
+});
 
 test("buildParseError attaches usage to returned errors", () => {
   const parseError = buildParseError("usage text");
@@ -127,6 +161,39 @@ test("parseCliTokens keeps positionals when allowed and rejects flag-like option
     () => parseCliTokens(["--repo", "--json"], options),
     (e) => e.message === "Missing value for --repo",
   );
+});
+
+test("parseCliTokens reads the option table: repeats, integers, slug, required, inline and blank values", () => {
+  const options = {
+    help: { type: "boolean", short: "h", inline: "refuse" },
+    repo: { type: "string", repo: true, required: true },
+    label: { type: "string", multiple: true },
+    limit: { type: "string", integer: 1 },
+    skip: { type: "string", integer: 0 },
+    quiet: { type: "boolean", inline: "ignore" },
+    item: { type: "string", blank: "omit" },
+  };
+  const parse = (...argv) => Object.fromEntries(parseCliTokens(argv, options).values);
+  assert.deepEqual(
+    parse("--repo", "o/r", "--label", "a", "--label=b", "--limit", "2", "--skip", "0", "--quiet=false", "--item", " "),
+    { repo: "o/r", label: ["a", "b"], limit: 2, skip: 0, quiet: true },
+  );
+  assert.deepEqual(parse("--repo", " o/r "), { repo: "o/r" });
+  // --help ends the parsing: the later words and the missing --repo are not read.
+  assert.deepEqual(parse("--help", "--bogus"), { help: true });
+  for (const [argv, message] of [
+    [[], "--repo is required"],
+    [["--repo", "o"], "--repo must match <owner/name>"],
+    [["--limit", "0"], '--limit must be a positive integer, got "0"'],
+    [["--skip", "-1"], '--skip must be a non-negative integer, got "-1"'],
+    [["--repo", "--quiet"], "Missing value for --repo"],
+    [["--skip=1.5"], '--skip must be a non-negative integer, got "1.5"'],
+    [["--help=false"], "Unknown argument: --help=false"],
+    [["--bogus", "--help"], "Unknown argument: --bogus"],
+  ]) {
+    assert.throws(() => parse(...argv), { message }, argv.join(" "));
+  }
+  assert.throws(() => parseCliTokens(["x"], options, null, { flagPattern: /^-/u, positionalLabel: "Unexpected argument" }), { message: "Unexpected argument: x" });
 });
 
 test("parsePositiveInteger validates positive integers with custom error", () => {

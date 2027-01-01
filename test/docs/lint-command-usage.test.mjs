@@ -5,9 +5,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, test } from "bun:test";
 
-import { SUBCOMMAND_ROUTES } from "../../cli/index.mjs";
-import { listHelpScripts, run } from "../../scripts/docs/lint-command-usage.mjs";
-import { initGitFixture, runGitFixture } from "../_helpers.mjs";
+import { SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mts";
+import { listHelpScripts, run } from "../../scripts/docs/lint-command-usage.mts";
+import { commandName, initGitFixture, runGitFixture } from "../_helpers.mjs";
 
 const GOOD = 'process.stdout.write("Usage: ok.mjs\\n");\n';
 const roots = [];
@@ -124,7 +124,7 @@ test("reports no undocumented flag for a script that calls parseArgs and then fa
 });
 
 test("the sweep runs every routed script", () => {
-  const swept = new Set(listHelpScripts({ root: fileURLToPath(new URL("../../", import.meta.url)) }));
+  const swept = new Set(listHelpScripts({ root: fileURLToPath(new URL("../../", import.meta.url)) }).map(commandName));
   const routed = Object.values(SUBCOMMAND_ROUTES).flatMap((subs) => Object.values(subs));
   assert.ok(routed.length > 0);
   assert.deepEqual(routed.filter((script) => !swept.has(script)), []);

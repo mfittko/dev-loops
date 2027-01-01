@@ -5,7 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, test } from "bun:test";
 
-import { collectCopilotClasses, collectFindingClasses, main } from "../../scripts/loop/gate-finding-classes.mjs";
+import { collectCopilotClasses, collectFindingClasses, runCli } from "../../scripts/loop/gate-finding-classes.mts";
+import { runForCode } from "../_helpers.mjs";
+
+const main = (argv, io) => runForCode(runCli, argv, io);
 
 const dirs = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -144,7 +147,7 @@ test("the CLI makes no gh invocation, with or without a Copilot export", () => {
   writeFileSync(path.join(bin, "gh"), `#!/bin/sh\ntouch "${marker}"\nexit 1\n`);
   chmodSync(path.join(bin, "gh"), 0o755);
   writeLog(root, 1, "aaaaaaa", "2026-01-01T00:00:00Z", [f("tests")]);
-  const cli = path.resolve(import.meta.dir, "../../scripts/loop/gate-finding-classes.mjs");
+  const cli = path.resolve(import.meta.dir, "../../scripts/loop/gate-finding-classes.mts");
   const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
   const run = () => spawnSync(process.execPath, [cli, "--repo", "o/r", "--tmp-root", root], { env, encoding: "utf8", cwd: root });
   const result = run();

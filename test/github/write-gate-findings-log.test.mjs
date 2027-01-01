@@ -13,18 +13,21 @@ import {
   parseWriteGateFindingsLogCliArgs,
   verifyEmitPlanProvenance,
   writeGateFindingsLog,
-} from "../../scripts/github/write-gate-findings-log.mjs";
-import { claimRetainedRound, readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { countCompletedRounds, resolveDraftRoundCap } from "../../scripts/github/write-gate-context.mjs";
-import { resolveDraftOpenActList } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
-import { buildGateArtifactPath, buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+} from "../../scripts/github/write-gate-findings-log.mts";
+import { claimRetainedRound, readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
+import { countCompletedRounds } from "../../scripts/github/_gate-rounds.mts";
+import { resolveDraftRoundCap } from "../../scripts/github/_gate-round-cap.mts";
+import { resolveDraftOpenActList } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
+import { buildGateArtifactPath, buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { existsSync } from "node:fs";
-import { findJudgeDispositionForFingerprint, fingerprintFinding, isFindingsLogName, readGateFindingsLedger, resolveGateRound } from "../../scripts/github/_gate-finding-surface.mjs";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
+import { isFindingsLogName, readGateFindingsLedger, resolveGateRound } from "../../scripts/github/_round-ledger.mts";
+import { findJudgeDispositionForFingerprint } from "../../scripts/github/_round-ledger.mts";
 import { QUESTION_DEFER_REASON, toFindingsLogShape } from "@dev-loops/core/loop/gate-fanin";
 import { initGitFixture, runGitFixture, runNode as runNodeHelper, seedFaninProvenance } from "../_helpers.mjs";
 
-const writeGateFindingsLogScript = path.resolve("scripts/github/write-gate-findings-log.mjs");
-const emitFanoutDispatchScript = path.resolve("scripts/github/emit-fanout-dispatch.mjs");
+const writeGateFindingsLogScript = path.resolve("scripts/github/write-gate-findings-log.mts");
+const emitFanoutDispatchScript = path.resolve("scripts/github/emit-fanout-dispatch.mts");
 
 // #1592: several fixtures below deliberately keep pre-rename severity
 // spellings ("must-fix"/"worth-fixing-now"/"nice-to-have") as INPUT — this is
@@ -290,22 +293,20 @@ test("parseWriteGateFindingsLogCliArgs accepts distinct custom ledger and contex
   assert.equal(result.contextTmpRoot, "custom-context-tmp");
 });
 
-test("parseWriteGateFindingsLogCliArgs rejects invalid gate", () => {
-  assert.throws(() => {
-    parseWriteGateFindingsLogCliArgs([
-      "--repo", "a/b", "--pr", "1", "--gate", "bad_gate",
-      "--head-sha", "abc1234500000000000000000000000000000000", "--verdict", "clean", "--findings", "[]",
-    ]);
-  }, /gate/);
-});
-
-test("parseWriteGateFindingsLogCliArgs rejects invalid verdict", () => {
-  assert.throws(() => {
-    parseWriteGateFindingsLogCliArgs([
-      "--repo", "a/b", "--pr", "1", "--gate", "draft_gate",
-      "--head-sha", "abc1234500000000000000000000000000000000", "--verdict", "invalid", "--findings", "[]",
-    ]);
-  }, /verdict/);
+test("parseWriteGateFindingsLogCliArgs refuses each malformed argv", () => {
+  const head = "abc1234500000000000000000000000000000000";
+  const argv = ({ gate = "draft_gate", sha = head, verdict = "clean", findings = ["--findings", "[]"] } = {}) =>
+    ["--repo", "a/b", "--pr", "1", "--gate", gate, "--head-sha", sha, "--verdict", verdict, ...findings];
+  for (const [name, args, message] of [
+    ["invalid gate", argv({ gate: "bad_gate" }), /gate/],
+    ["invalid verdict", argv({ verdict: "invalid" }), /verdict/],
+    ["invalid head SHA", argv({ sha: "short" }), /hex/],
+    ["missing required args", ["--repo", "a/b", "--pr", "1"], /Missing required/],
+    ["--findings with --findings-file", argv({ findings: ["--findings", "[]", "--findings-file", "/tmp/findings.json"] }), /mutually exclusive/],
+    ["no findings input", argv({ findings: [] }), /pass --findings <json> or --findings-file <path>/],
+  ]) {
+    assert.throws(() => parseWriteGateFindingsLogCliArgs(args), message, name);
+  }
 });
 
 test("writeGateFindingsLog records the context's pr-body digest in the ledger and omits it when no context exists", async () => {
@@ -320,41 +321,6 @@ test("writeGateFindingsLog records the context's pr-body digest in the ledger an
     await writeFile(path.join(contextDir, `draft_gate-${headSha}.json`), JSON.stringify({ requiredReads: [{ kind: "pr-body", sha256: digest }] }), "utf8");
     assert.equal((await writeGateFindingsLog(args, { repoRoot })).log.prBodySha256, digest);
   });
-});
-
-test("parseWriteGateFindingsLogCliArgs rejects invalid head SHA", () => {
-  assert.throws(() => {
-    parseWriteGateFindingsLogCliArgs([
-      "--repo", "a/b", "--pr", "1", "--gate", "draft_gate",
-      "--head-sha", "short", "--verdict", "clean", "--findings", "[]",
-    ]);
-  }, /hex/);
-});
-
-test("writeGateFindingsLog rejects non-array findings JSON", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: '{"not":"array"}',
-    });
-  }, /array/);
-});
-
-test("writeGateFindingsLog fails closed on a malformed fingerprint shape", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "findings_present",
-      findings: JSON.stringify([{ severity: "low", angle: "scope", summary: "x", fingerprint: "not-16-hex" }]),
-    });
-  }, /fingerprint must be a 16-char lowercase hex string/);
 });
 
 test("writeGateFindingsLog accepts a valid 16-hex fingerprint", async () => {
@@ -649,15 +615,6 @@ test("writeGateFindingsLog accepts a defer judgeDisposition carrying a followUpD
   }
 });
 
-test("parseWriteGateFindingsLogCliArgs rejects missing required args", () => {
-  assert.throws(() => {
-    parseWriteGateFindingsLogCliArgs([
-      "--repo", "a/b",
-      "--pr", "1",
-    ]);
-  }, /Missing required/);
-});
-
 test("parseWriteGateFindingsLogCliArgs accepts --findings-file", () => {
   const result = parseWriteGateFindingsLogCliArgs([
     "--repo", "owner/repo",
@@ -669,25 +626,6 @@ test("parseWriteGateFindingsLogCliArgs accepts --findings-file", () => {
   ]);
   assert.equal(result.findingsFile, "/tmp/findings.json");
   assert.equal(result.findings, undefined);
-});
-
-test("parseWriteGateFindingsLogCliArgs rejects --findings and --findings-file together", () => {
-  assert.throws(() => {
-    parseWriteGateFindingsLogCliArgs([
-      "--repo", "a/b", "--pr", "1", "--gate", "draft_gate",
-      "--head-sha", "abc1234500000000000000000000000000000000", "--verdict", "clean",
-      "--findings", "[]", "--findings-file", "/tmp/findings.json",
-    ]);
-  }, /mutually exclusive/);
-});
-
-test("parseWriteGateFindingsLogCliArgs rejects when neither --findings nor --findings-file is given", () => {
-  assert.throws(() => {
-    parseWriteGateFindingsLogCliArgs([
-      "--repo", "a/b", "--pr", "1", "--gate", "draft_gate",
-      "--head-sha", "abc1234500000000000000000000000000000000", "--verdict", "clean",
-    ]);
-  }, /pass --findings <json> or --findings-file <path>/);
 });
 
 test("writeGateFindingsLog writes valid JSON log", async () => {
@@ -752,45 +690,6 @@ test("writeGateFindingsLog handles empty findings array", async () => {
   }
 });
 
-test("writeGateFindingsLog rejects invalid severity", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: JSON.stringify([{ severity: "bad-sev", angle: "scope", summary: "x" }]),
-    });
-  }, /severity/);
-});
-
-test("writeGateFindingsLog rejects finding without angle", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: JSON.stringify([{ severity: "must-fix", summary: "x" }]),
-    });
-  }, /angle/);
-});
-
-test("writeGateFindingsLog rejects finding without summary", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: JSON.stringify([{ severity: "must-fix", angle: "scope" }]),
-    });
-  }, /summary/);
-});
-
 test("writeGateFindingsLog includes disposition when present", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-test-"));
   try {
@@ -817,19 +716,6 @@ test("writeGateFindingsLog includes disposition when present", async () => {
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
-});
-
-test("writeGateFindingsLog rejects invalid disposition", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: JSON.stringify([{ severity: "must-fix", angle: "scope", summary: "x", disposition: "bad" }]),
-    });
-  }, /disposition/);
 });
 
 // #1846: operatorVisible is the explicit operator-visibility signal a "low"
@@ -879,45 +765,6 @@ test("writeGateFindingsLog omits operatorVisible when absent from the input find
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
-});
-
-test("writeGateFindingsLog rejects a non-boolean operatorVisible", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: JSON.stringify([{ severity: "low", angle: "naming", summary: "x", operatorVisible: "true" }]),
-    });
-  }, /operatorVisible must be a boolean/);
-});
-
-test("writeGateFindingsLog fails closed on operatorVisible set for a non-'low' severity (accepted-but-ignored is loose; #1853 hygiene)", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "findings_present",
-      findings: JSON.stringify([{ severity: "medium", angle: "naming", summary: "x", operatorVisible: true }]),
-    });
-  }, /operatorVisible is only meaningful for a "low" finding/);
-});
-
-test("writeGateFindingsLog fails closed on operatorVisible: false for a non-'low' severity too (the key's mere presence is the signal, not just true)", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "findings_present",
-      findings: JSON.stringify([{ severity: "nit", angle: "naming", summary: "x", operatorVisible: false }]),
-    });
-  }, /operatorVisible is only meaningful for a "low" finding/);
 });
 
 test("writeGateFindingsLog rejects malformed repo format in buildLogPath", async () => {
@@ -1016,185 +863,48 @@ test("writeGateFindingsLog accepts operator_acknowledged disposition", async () 
     await rm(tmpDir, { recursive: true, force: true });
   }
 });
-test("writeGateFindingsLog rejects invalid resolvedIn (not a hex SHA)", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: JSON.stringify([{ severity: "must-fix", angle: "scope", summary: "x", resolvedIn: "not-a-sha" }]),
-    });
-  }, /resolvedIn must be a 7-64 char hex SHA/);
-});
+// A row is [name, options over `base`, expected message]. `one` is a single must-fix finding with extra fields.
+const one = (extra) => ({ findings: JSON.stringify([{ severity: "must-fix", angle: "scope", summary: "x", ...extra }]) });
+const draft = (followUpDraft) => one({ severity: "low", angle: "docs", followUpDraft });
+const DRAFT_SHAPE = /\[0\]\.followUpDraft must have a non-empty title and a body string/;
+const DRAFT_OBJECT = /\[0\]\.followUpDraft must be an object/;
+const HIDDEN = /operatorVisible is only meaningful for a "low" finding/;
+const BAD_LINE = /line must be a positive integer/;
+const WRITE_REFUSALS = [
+  ["non-array findings", { findings: '{"not":"array"}' }, /array/],
+  ["malformed fingerprint", { verdict: "findings_present", ...one({ severity: "low", fingerprint: "not-16-hex" }) }, /fingerprint must be a 16-char lowercase hex string/],
+  ["invalid severity", one({ severity: "bad-sev" }), /severity/],
+  ["finding without angle", { findings: JSON.stringify([{ severity: "must-fix", summary: "x" }]) }, /angle/],
+  ["finding without summary", { findings: JSON.stringify([{ severity: "must-fix", angle: "scope" }]) }, /summary/],
+  ["invalid disposition", one({ disposition: "bad" }), /disposition/],
+  ["empty disposition", one({ disposition: "" }), /disposition must be a non-empty string/],
+  ["non-boolean operatorVisible", one({ severity: "low", angle: "naming", operatorVisible: "true" }), /operatorVisible must be a boolean/],
+  ["operatorVisible on medium", { verdict: "findings_present", ...one({ severity: "medium", angle: "naming", operatorVisible: true }) }, HIDDEN],
+  ["operatorVisible false on nit", { verdict: "findings_present", ...one({ severity: "nit", angle: "naming", operatorVisible: false }) }, HIDDEN],
+  ["non-hex resolvedIn", one({ resolvedIn: "not-a-sha" }), /resolvedIn must be a 7-64 char hex SHA/],
+  ["empty resolvedIn", one({ resolvedIn: "" }), /resolvedIn must be a non-empty string/],
+  ["repo dot segment", { repo: "./repo" }, /is unsafe/],
+  ["repo double-dot segment", { repo: "owner/.." }, /is unsafe/],
+  ["repo whitespace segment", { repo: "owner/repo name" }, /is unsafe/],
+  ["repo backslash segment", { repo: "owner/re\\po" }, /is unsafe/],
+  ["followUpDraft empty title", draft({ title: "", body: "b" }), DRAFT_SHAPE],
+  ["followUpDraft non-string body", draft({ title: "t", body: 42 }), DRAFT_SHAPE],
+  ["followUpDraft missing title", draft({ body: "b" }), DRAFT_SHAPE],
+  ["followUpDraft whitespace title", draft({ title: "   ", body: "b" }), DRAFT_SHAPE],
+  ["followUpDraft string", draft("see the follow-up"), DRAFT_OBJECT],
+  ["followUpDraft array", draft(["t", "b"]), DRAFT_OBJECT],
+  ["non-integer line", one({ line: 1.5 }), BAD_LINE],
+  ["zero line", one({ line: 0 }), BAD_LINE],
+  ["negative line", one({ line: -1 }), BAD_LINE],
+  ["--findings with --findings-file", { findingsFile: "/tmp/does-not-matter.json" }, /mutually exclusive/],
+  ["missing --findings-file", { findings: undefined, findingsFile: "/nonexistent/gate-findings-file-does-not-exist.json" }, /Cannot read --findings-file/],
+];
 
-test("writeGateFindingsLog rejects repo with dot segment", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "./repo",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: "[]",
-    });
-  }, /is unsafe/);
-});
-
-test("writeGateFindingsLog rejects repo with double-dot segment", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "owner/..",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: "[]",
-    });
-  }, /is unsafe/);
-});
-
-test("writeGateFindingsLog rejects repo with whitespace in segment", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "owner/repo name",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: "[]",
-    });
-  }, /is unsafe/);
-});
-
-test("writeGateFindingsLog rejects repo with backslash in segment", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "owner/re\\po",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: "[]",
-    });
-  }, /is unsafe/);
-});
-
-test("writeGateFindingsLog rejects empty-string disposition", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: JSON.stringify([{ severity: "must-fix", angle: "scope", summary: "x", disposition: "" }]),
-    });
-  }, /disposition must be a non-empty string/);
-});
-
-test("writeGateFindingsLog rejects empty-string resolvedIn", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: JSON.stringify([{ severity: "must-fix", angle: "scope", summary: "x", resolvedIn: "" }]),
-    });
-  }, /resolvedIn must be a non-empty string/);
-});
-
-test("writeGateFindingsLog rejects a followUpDraft with an empty title", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: JSON.stringify([
-        { severity: "low", angle: "docs", summary: "x", followUpDraft: { title: "", body: "b" } },
-      ]),
-    });
-  }, /\[0\]\.followUpDraft must have a non-empty title and a body string/);
-});
-
-test("writeGateFindingsLog rejects a followUpDraft with a non-string body", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: JSON.stringify([
-        { severity: "low", angle: "docs", summary: "x", followUpDraft: { title: "t", body: 42 } },
-      ]),
-    });
-  }, /\[0\]\.followUpDraft must have a non-empty title and a body string/);
-});
-
-test("writeGateFindingsLog rejects a followUpDraft with a missing title", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: JSON.stringify([
-        { severity: "low", angle: "docs", summary: "x", followUpDraft: { body: "b" } },
-      ]),
-    });
-  }, /\[0\]\.followUpDraft must have a non-empty title and a body string/);
-});
-
-test("writeGateFindingsLog rejects a non-object (string) followUpDraft instead of silently dropping it", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: JSON.stringify([
-        { severity: "low", angle: "docs", summary: "x", followUpDraft: "see the follow-up" },
-      ]),
-    });
-  }, /\[0\]\.followUpDraft must be an object/);
-});
-
-test("writeGateFindingsLog rejects an array-wrapped followUpDraft instead of silently dropping it", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: JSON.stringify([
-        { severity: "low", angle: "docs", summary: "x", followUpDraft: ["t", "b"] },
-      ]),
-    });
-  }, /\[0\]\.followUpDraft must be an object/);
-});
-
-test("writeGateFindingsLog rejects a whitespace-only followUpDraft title", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: JSON.stringify([
-        { severity: "low", angle: "docs", summary: "x", followUpDraft: { title: "   ", body: "b" } },
-      ]),
-    });
-  }, /\[0\]\.followUpDraft must have a non-empty title and a body string/);
+test("writeGateFindingsLog refuses each malformed input", async () => {
+  const base = { repo: "a/b", pr: 1, gate: "draft_gate", headSha: "abc1234500000000000000000000000000000000", verdict: "clean", findings: "[]" };
+  for (const [name, overrides, message] of WRITE_REFUSALS) {
+    await assert.rejects(() => writeGateFindingsLog({ ...base, ...overrides }), message, name);
+  }
 });
 
 test("writeGateFindingsLog stores a padded followUpDraft title raw (validated trimmed, stored untrimmed)", async () => {
@@ -1263,45 +973,6 @@ test("writeGateFindingsLog includes an optional positive-integer line when prese
   }
 });
 
-test("writeGateFindingsLog rejects a non-integer line", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: JSON.stringify([{ severity: "must-fix", angle: "scope", summary: "x", line: 1.5 }]),
-    });
-  }, /line must be a positive integer/);
-});
-
-test("writeGateFindingsLog rejects a zero line", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: JSON.stringify([{ severity: "must-fix", angle: "scope", summary: "x", line: 0 }]),
-    });
-  }, /line must be a positive integer/);
-});
-
-test("writeGateFindingsLog rejects a negative line", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: JSON.stringify([{ severity: "must-fix", angle: "scope", summary: "x", line: -1 }]),
-    });
-  }, /line must be a positive integer/);
-});
-
 // --- --findings-file (mutually exclusive with --findings, identical validation) ---
 
 test("writeGateFindingsLog accepts findings from --findings-file", async () => {
@@ -1328,33 +999,6 @@ test("writeGateFindingsLog accepts findings from --findings-file", async () => {
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
-});
-
-test("writeGateFindingsLog rejects both --findings and --findings-file", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findings: "[]",
-      findingsFile: "/tmp/does-not-matter.json",
-    });
-  }, /mutually exclusive/);
-});
-
-test("writeGateFindingsLog rejects a missing --findings-file", async () => {
-  await assert.rejects(async () => {
-    await writeGateFindingsLog({
-      repo: "a/b",
-      pr: 1,
-      gate: "draft_gate",
-      headSha: "abc1234500000000000000000000000000000000",
-      verdict: "clean",
-      findingsFile: "/nonexistent/gate-findings-file-does-not-exist.json",
-    });
-  }, /Cannot read --findings-file/);
 });
 
 test("writeGateFindingsLog defaults a nice-to-have finding to unjudged with no explicit disposition", async () => {
@@ -1505,24 +1149,36 @@ test("parseProvenanceJson accepts and normalizes a carried-forward angle (carrie
   assert.deepEqual(prov.perAngle[0], { angle: "correctness", reviewer: "review-a", carriedFromHead: "abc1234" });
 });
 
-test("parseProvenanceJson rejects a malformed carriedFromHead (not a hex SHA)", () => {
-  assert.throws(
-    () => parseProvenanceJson(JSON.stringify({ distinctReviewers: 1, perAngle: [{ angle: "correctness", reviewer: "review-a", carriedFromHead: "zzz" }] })),
-    /carriedFromHead must be a 7-64 char hex SHA/,
-  );
-});
-
-// ADR 3959: only a clean angle carries, so carriedVerdict accepts "clean" and nothing else.
-test("parseProvenanceJson rejects a findings_present carried angle (carriedVerdict)", () => {
-  assert.throws(
-    () => parseProvenanceJson(JSON.stringify({
-      distinctReviewers: 1,
-      perAngle: [
-        { angle: "coverage", reviewer: "review-b", carriedFromHead: "ABC1234", carriedVerdict: "findings_present" },
-      ],
-    })),
-    /carriedVerdict must be "clean" \(only a clean angle carries forward\)/,
-  );
+test("parseProvenanceJson refuses each malformed or inconsistent provenance", () => {
+  const prov = (distinctReviewers, ...perAngle) => JSON.stringify({ distinctReviewers, perAngle });
+  const a = (angle, extra) => ({ angle, reviewer: "review-a", ...extra });
+  const ONE_PER_ANGLE = /Error: provenance\.perAngle fan-out provenance violates the one-scoped-reviewer-per-angle contract/;
+  for (const [name, raw, message] of [
+    ["non-hex carriedFromHead", prov(1, a("correctness", { carriedFromHead: "zzz" })), /carriedFromHead must be a 7-64 char hex SHA/],
+    // ADR 3959: only a clean angle carries, so carriedVerdict accepts "clean" and nothing else.
+    ["findings_present carriedVerdict", prov(1, { angle: "coverage", reviewer: "review-b", carriedFromHead: "ABC1234", carriedVerdict: "findings_present" }), /carriedVerdict must be "clean" \(only a clean angle carries forward\)/],
+    ["malformed carriedVerdict", prov(1, a("correctness", { carriedFromHead: "abc1234", carriedVerdict: "somehow-clean" })), /carriedVerdict must be "clean"/],
+    ["carriedVerdict on a fresh angle", prov(1, a("correctness", { carriedVerdict: "findings_present" })), /carriedVerdict requires carriedFromHead/],
+    ["invalid JSON", "{not json", /must be valid JSON/],
+    ["non-object", "[]", /must be a JSON object/],
+    ["no distinctReviewers", JSON.stringify({ perAngle: [] }), /distinctReviewers must be a non-negative integer/],
+    ["non-integer distinctReviewers", prov(1.5), /distinctReviewers must be a non-negative integer/],
+    ["no perAngle", JSON.stringify({ distinctReviewers: 2 }), /perAngle must be an array/],
+    ["entry without angle", prov(2, {}), /perAngle\[0\]\.angle is required/],
+    ["empty reviewer", prov(2, { angle: "scope", reviewer: "" }), /reviewer must be a non-empty string/],
+    ["null entry", prov(2, null), /perAngle\[0\] must be an object/],
+    ["reviewers with no dispatch record", prov(2), /perAngle must be non-empty when distinctReviewers > 0/],
+    ["more reviewers than identities", prov(2, a("scope")), /distinctReviewers \(2\) exceeds distinct recorded reviewer identities \(1\)/],
+    ["entry without identity", prov(1, { angle: "scope" }), /distinctReviewers \(1\) exceeds distinct recorded reviewer identities \(0\)/],
+    ["one reviewer on two fresh angles", prov(1, a("scope"), a("safety")), ONE_PER_ANGLE],
+    ["different declared groups", prov(1, a("docs", { group: "docs-surface" }), a("scope", { group: "process" })), ONE_PER_ANGLE],
+    ["only one entry declares a group", prov(1, a("docs", { group: "docs-surface" }), a("link-check")), ONE_PER_ANGLE],
+    ["non-string group", prov(1, a("docs", { group: 1 })), /perAngle\[0\]\.group must be a non-empty string/],
+  ]) {
+    assert.throws(() => parseProvenanceJson(raw), message, name);
+  }
+  // dispatchId also counts as an identity.
+  assert.equal(parseProvenanceJson(prov(2, { angle: "scope", dispatchId: "d1" }, { angle: "safety", dispatchId: "d2" })).distinctReviewers, 2);
 });
 
 test("parseProvenanceJson accepts and normalizes a clean carriedVerdict", () => {
@@ -1533,26 +1189,6 @@ test("parseProvenanceJson accepts and normalizes a clean carriedVerdict", () => 
     ],
   }));
   assert.equal(prov.perAngle[0].carriedVerdict, "clean");
-});
-
-test("parseProvenanceJson rejects a malformed carriedVerdict", () => {
-  assert.throws(
-    () => parseProvenanceJson(JSON.stringify({
-      distinctReviewers: 1,
-      perAngle: [{ angle: "correctness", reviewer: "review-a", carriedFromHead: "abc1234", carriedVerdict: "somehow-clean" }],
-    })),
-    /carriedVerdict must be "clean"/,
-  );
-});
-
-test("parseProvenanceJson rejects carriedVerdict on a FRESH (non-carried) angle", () => {
-  assert.throws(
-    () => parseProvenanceJson(JSON.stringify({
-      distinctReviewers: 1,
-      perAngle: [{ angle: "correctness", reviewer: "review-a", carriedVerdict: "findings_present" }],
-    })),
-    /carriedVerdict requires carriedFromHead/,
-  );
 });
 
 // End-to-end: the durable ledger records a clean carried angle's provenance next to a fresh angle's finding.
@@ -1588,52 +1224,7 @@ test("writeGateFindingsLog records a clean carried angle's provenance in a findi
   }
 });
 
-test("parseProvenanceJson rejects malformed provenance (invalid JSON, non-object, bad shape)", () => {
-  assert.throws(() => parseProvenanceJson("{not json"), /must be valid JSON/);
-  assert.throws(() => parseProvenanceJson("[]"), /must be a JSON object/);
-  assert.throws(() => parseProvenanceJson(JSON.stringify({ perAngle: [] })), /distinctReviewers must be a non-negative integer/);
-  assert.throws(() => parseProvenanceJson(JSON.stringify({ distinctReviewers: 1.5, perAngle: [] })), /distinctReviewers must be a non-negative integer/);
-  assert.throws(() => parseProvenanceJson(JSON.stringify({ distinctReviewers: 2 })), /perAngle must be an array/);
-  assert.throws(() => parseProvenanceJson(JSON.stringify({ distinctReviewers: 2, perAngle: [{}] })), /perAngle\[0\]\.angle is required/);
-  assert.throws(() => parseProvenanceJson(JSON.stringify({ distinctReviewers: 2, perAngle: [{ angle: "scope", reviewer: "" }] })), /reviewer must be a non-empty string/);
-  assert.throws(() => parseProvenanceJson(JSON.stringify({ distinctReviewers: 2, perAngle: [null] })), /perAngle\[0\] must be an object/);
-});
-
-test("parseProvenanceJson rejects INTERNALLY-INCONSISTENT provenance (closes the {n, perAngle:[]} loophole)", () => {
-  // The crux loophole: claim N reviewers with zero dispatch records.
-  assert.throws(
-    () => parseProvenanceJson(JSON.stringify({ distinctReviewers: 2, perAngle: [] })),
-    /perAngle must be non-empty when distinctReviewers > 0/,
-  );
-  // Claim more reviewers than distinct recorded identities.
-  assert.throws(
-    () => parseProvenanceJson(JSON.stringify({ distinctReviewers: 2, perAngle: [{ angle: "scope", reviewer: "review-a" }] })),
-    /distinctReviewers \(2\) exceeds distinct recorded reviewer identities \(1\)/,
-  );
-  // A perAngle entry with no reviewer/dispatchId is not a countable reviewer.
-  assert.throws(
-    () => parseProvenanceJson(JSON.stringify({ distinctReviewers: 1, perAngle: [{ angle: "scope" }] })),
-    /distinctReviewers \(1\) exceeds distinct recorded reviewer identities \(0\)/,
-  );
-  // dispatchId also counts as an identity; two distinct dispatchIds satisfy 2.
-  const ok = parseProvenanceJson(JSON.stringify({
-    distinctReviewers: 2,
-    perAngle: [{ angle: "scope", dispatchId: "d1" }, { angle: "safety", dispatchId: "d2" }],
-  }));
-  assert.equal(ok.distinctReviewers, 2);
-});
-
 // --- One-scoped-reviewer-per-fresh-angle floor (always-on write-time, #1431) ---
-
-test("parseProvenanceJson rejects one reviewer covering two fresh angles (under-provisioned ledger)", () => {
-  assert.throws(
-    () => parseProvenanceJson(JSON.stringify({
-      distinctReviewers: 1,
-      perAngle: [{ angle: "scope", reviewer: "review-a" }, { angle: "safety", reviewer: "review-a" }],
-    })),
-    /Error: provenance\.perAngle fan-out provenance violates the one-scoped-reviewer-per-angle contract/,
-  );
-});
 
 test("parseProvenanceJson accepts one distinct reviewer per fresh angle", () => {
   const prov = parseProvenanceJson(JSON.stringify({
@@ -1666,42 +1257,6 @@ test("parseProvenanceJson accepts two fresh angles sharing a reviewer under the 
   }));
   assert.equal(prov.perAngle.length, 2);
   assert.equal(prov.perAngle[0].group, "docs-surface");
-});
-
-test("parseProvenanceJson rejects two fresh angles sharing a reviewer under DIFFERENT declared groups", () => {
-  assert.throws(
-    () => parseProvenanceJson(JSON.stringify({
-      distinctReviewers: 1,
-      perAngle: [
-        { angle: "docs", reviewer: "review-a", group: "docs-surface" },
-        { angle: "scope", reviewer: "review-a", group: "process" },
-      ],
-    })),
-    /Error: provenance\.perAngle fan-out provenance violates the one-scoped-reviewer-per-angle contract/,
-  );
-});
-
-test("parseProvenanceJson rejects two fresh angles sharing a reviewer where only one entry declares a group", () => {
-  assert.throws(
-    () => parseProvenanceJson(JSON.stringify({
-      distinctReviewers: 1,
-      perAngle: [
-        { angle: "docs", reviewer: "review-a", group: "docs-surface" },
-        { angle: "link-check", reviewer: "review-a" },
-      ],
-    })),
-    /Error: provenance\.perAngle fan-out provenance violates the one-scoped-reviewer-per-angle contract/,
-  );
-});
-
-test("parseProvenanceJson rejects a non-string group value", () => {
-  assert.throws(
-    () => parseProvenanceJson(JSON.stringify({
-      distinctReviewers: 1,
-      perAngle: [{ angle: "docs", reviewer: "review-a", group: 1 }],
-    })),
-    /perAngle\[0\]\.group must be a non-empty string/,
-  );
 });
 
 test("writeGateFindingsLog rejects a 2-fresh-angle/1-reviewer ledger (write-time floor, always-on)", async () => {
@@ -4027,8 +3582,8 @@ test("writeGateFindingsLog records the operator disposition of a resurfaces repe
 test("writeGateFindingsLog keeps resurfaces of a low-floor wrapped operator defer and drops a forged operator reason (3577)", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-resurfaces-floor-"));
   try {
-    const { fingerprintFinding } = await import("../../scripts/github/_gate-finding-surface.mjs");
-    const { buildGateArtifactPath } = await import("../../scripts/github/_gate-artifact-paths.mjs");
+    const { fingerprintFinding } = await import("../../scripts/github/_gate-finding-text.mts");
+    const { buildGateArtifactPath } = await import("../../scripts/github/_gate-artifact-paths.mts");
     const prior = { severity: "low", angle: "correctness", summary: "guard missing", files: ["src/a.mjs"], line: 4, judgeDisposition: "act" };
     const decided = fingerprintFinding(prior);
     await writeCapPrior(tmpDir, { head: capPriorHeads[0], findings: [prior] });

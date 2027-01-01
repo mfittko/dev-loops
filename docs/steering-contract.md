@@ -20,7 +20,7 @@ can inspect the full history at any time.
 ## First proving target
 
 The first implementation of this contract covers the **async Copilot review/fix
-loop** (`copilot-loop-state.mjs`). The safe-point rules and integration below
+loop** (`copilot-loop-state.mts`). The safe-point rules and integration below
 are defined for that loop family. Other loop families will adopt the same contract
 in subsequent work.
 
@@ -28,7 +28,7 @@ in subsequent work.
 
 | Component | Location |
 |---|---|
-| Core steering module | `packages/core/src/loop/steering.mjs` |
+| Core steering module | `packages/core/src/loop/steering.mts` |
 | CLI entry-point | `scripts/loop/steer-loop.mjs` |
 | Core unit tests | `packages/core/test/steering.test.mjs` |
 | CLI integration tests | `test/loop/steer-loop.test.mjs` |
@@ -132,6 +132,8 @@ here is safe: no mutation is in progress.
 | `ready_to_rerequest_review` | Between review cycles — all threads resolved, waiting for next pass |
 | `waiting_for_copilot_review` | Waiting on external state (Copilot) |
 | `waiting_for_ci` | Waiting on external state (CI checks) |
+| `low_signal_converged`, `round_cap_clean_fallback`, `internal_tooling_direct_gate`, `copilot_unavailable` | Between steps — the Copilot loop goes on to `pre_approval_gate` |
+| `round_cap_reached` | Between steps — gate coordination picks the next step at the round cap |
 
 ### NEXT_POINT (queued for next safe point)
 
@@ -156,8 +158,6 @@ loop to steer.
 | `done` | `rejected_unsafe_now` — run already complete |
 | `review_request_unavailable` | `rejected_unsafe_now` — terminal error state |
 | `blocked_needs_user_decision` | `needs_human_decision` — human action required first |
-| `low_signal_converged`, `round_cap_reached`, `round_cap_clean_fallback`, `internal_tooling_direct_gate` | `rejected_unsafe_now` — the loop has reached a terminal outcome |
-
 ---
 
 ## Durable run state
@@ -231,10 +231,12 @@ the loop next reaches an IMMEDIATE safe point (e.g. `ready_to_rerequest_review`)
 
 ## Operator usage
 
+Resolve `<dev-loops-package-root>` in the script commands below per the CLI invocation section of [dev-loop SKILL](../skills/dev-loop/SKILL.md).
+
 ### Submitting a directive
 
 ```sh
-node scripts/loop/steer-loop.mjs submit \
+node <dev-loops-package-root>/scripts/loop/steer-loop.mjs submit \
   --repo <owner/name> \
   --pr <number> \
   --kind stop_at_next_safe_gate \
@@ -299,7 +301,7 @@ persisted contents.
 ### Inspecting steering state
 
 ```sh
-node scripts/loop/steer-loop.mjs status \
+node <dev-loops-package-root>/scripts/loop/steer-loop.mjs status \
   --repo <owner/name> \
   --pr <number> \
   [--state-file .pi/steering/<owner>/<repo>/pr-<n>.json]
@@ -339,14 +341,14 @@ overlay. It re-interprets the Copilot snapshot with the persisted steering state
 and reports the result in its steering layer. `detect-copilot-loop-state.mjs`
 takes no steering flag. Steering persistence and queued-promotion ownership live
 under `scripts/loop/steer-loop.mjs`. The overlay does not promote queued steering.
-Call `node scripts/loop/steer-loop.mjs promote ... --loop-state <state>` when the
+Call `node <dev-loops-package-root>/scripts/loop/steer-loop.mjs promote ... --loop-state <state>` when the
 steering owner needs to reconcile queued steering at a known loop state.
 
 ### End-to-end workflow
 
 ```sh
 # 1. Submit steering mid-flight (loop is waiting for Copilot review)
-node scripts/loop/steer-loop.mjs submit \
+node <dev-loops-package-root>/scripts/loop/steer-loop.mjs submit \
   --repo owner/repo \
   --pr 42 \
   --kind stop_at_next_safe_gate \
@@ -356,14 +358,14 @@ node scripts/loop/steer-loop.mjs submit \
 
 # 2. When the steering owner knows the loop is at a safe point, explicitly
 #    promote queued steering (if any)
-node scripts/loop/steer-loop.mjs promote \
+node <dev-loops-package-root>/scripts/loop/steer-loop.mjs promote \
   --repo owner/repo \
   --pr 42 \
   --loop-state ready_to_rerequest_review \
   --state-file .pi/steering/owner/repo/pr-42.json
 
 # 3. Inspect the run with the steering file (read-only overlay)
-node scripts/loop/inspect-run.mjs \
+node <dev-loops-package-root>/scripts/loop/inspect-run.mjs \
   --repo owner/repo \
   --pr 42 \
   --steering-state-file .pi/steering/owner/repo/pr-42.json
@@ -392,7 +394,7 @@ import {
   getEffectiveConstraints,
   resolveEffectiveLoopState,
   getSteeringStatus,
-} from "./packages/core/src/loop/steering.mjs";
+} from "./packages/core/src/loop/steering.mts";
 ```
 
 ### Integrating with the copilot loop

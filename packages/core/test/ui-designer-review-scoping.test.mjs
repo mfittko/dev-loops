@@ -5,7 +5,7 @@ import {
   evaluateUiDesignerReviewScoping,
   normalizeDesignerReviewEvidence,
   DESIGNER_REVIEW_SATISFIED_OUTCOME,
-} from "../src/loop/ui-designer-review-scoping.mjs";
+} from "../src/loop/ui-designer-review-scoping.mts";
 
 test("evidence shape reuses the loop's existing outcome + bundle (no new schema)", () => {
   const record = { artifact: "docs/presentations/introducing-dev-loops.html", outcome: DESIGNER_REVIEW_SATISFIED_OUTCOME };

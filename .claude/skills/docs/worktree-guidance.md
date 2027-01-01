@@ -18,7 +18,7 @@ recomputable from the issue/PR number alone. Work with no issue or PR uses
 `tmp/worktrees/dev-loops/<slug>`, where the slug matches
 `^[A-Za-z0-9][A-Za-z0-9._-]*$`. `resolveWorktreePath({ repoRoot, kind,
 number })` or `resolveWorktreePath({ repoRoot, slug })` in
-`packages/core/src/loop/handoff-envelope.mjs` is the sole resolver for
+`packages/core/src/loop/handoff-envelope.mts` is the sole resolver for
 create, provision, and cleanup.
 
 This acquisition naming rule does not rename an existing PR checkout. Handoff
@@ -56,13 +56,13 @@ different branch at the path is reported as a conflict, never clobbered), then
 provisions it (below) in the same step:
 
 ```sh
-node scripts/loop/ensure-worktree.mjs --repo-root <p> (--issue <n> | --pr <n> | --slug <name>) \
+dev-loops-run scripts/loop/ensure-worktree.mjs --repo-root <p> (--issue <n> | --pr <n> | --slug <name>) \
   [--branch <name>] [--base <ref, default the repo's auto-detected default branch>]
 ```
 
 Use `--slug <name>` for work with no issue or PR. The default branch is `<name>`.
 
-With `--pr <n>` and no `--branch`, the CLI reads the PR head branch with `gh` and
+With `--pr <n>` and no `--branch`, the CLI reads the PR head branch from GitHub and
 uses it as the branch. A lookup failure (including an origin that names no GitHub
 repository) exits 1 and names the recovery, `--branch <head branch>`. The library
 `ensureWorktree({ pr })` keeps its `pr-<n>` default. A worktree that an earlier run
@@ -92,7 +92,7 @@ behind the resolved base and has no commits of its own is fast-forwarded to the 
 and `baseSync: { base, behind, ahead, fastForwarded: true }` reports it. A branch with
 commits of its own, a branch whose same-named remote branch has commits the base lacks,
 or a refused fast-forward stays unchanged and reports `fastForwarded: false`. `baseSync`
-is absent when the branch is not behind the base, or when the base cannot be compared (one WARN line). Provisioning is fail-soft; a `git worktree add` failure is
+is absent when the branch is not behind the base, or when the base cannot be compared (one WARN line). A broken settings file of the main checkout is a hard error that ends the command before the worktree exists. Provisioning is fail-soft; a `git worktree add` failure is
 a hard error. When a `bun.lock` or `pnpm-lock.yaml` exists, a newly created worktree first runs a frozen install inside it (`WORKTREE-DEPS-ISOLATED`) and reports `deps: { ok, ran, reason?, exitCode?, stampWritten? }`; this install runs no lifecycle script of PR content on the operator's machine. A failed install never fails the worktree (`WORKTREE-DEPS-ISOLATED`). A reused worktree reruns the install when the fingerprint of the lockfile (`bun.lock`, else `pnpm-lock.yaml`), the root `package.json` and `packages/*/package.json` differs from `node_modules/.dev-loops-deps-stamp`, and reports `deps` only when the install ran. `resolve-pr-conflicts` applies the same check after a base merge and reports `deps` on its result when the install ran. `stampWritten: false` means the stamp could not be written. `warning: { code: "dirty_after_provision", paths }` appears when `git status --porcelain` is non-empty after provisioning, which on reuse includes pre-existing uncommitted changes; list those paths before starting work.
 
 `guard` is the default-branch guard's install result for the primary checkout
@@ -134,7 +134,7 @@ worktree:
   resolve **inside** the main checkout or it is rejected with a log line
   (path-traversal guard).
 - **Fail-soft:** a missing source or an empty glob logs one warning and continues
-  — provisioning never aborts init. Idempotent on worktree reuse.
+  — a bad entry never aborts init. A broken settings file of the main checkout refuses before any copy or link. Idempotent on worktree reuse.
 - **Opt-in:** empty/absent by default; no baked-in file list.
 - In a dev-loops checkout (`package.json` name `dev-loops` plus `agents/`), provisioning also renders `.pi/agents` from the worktree's own `agents/` and reports a `mode: "render"` action that the summary does not count. It skips the render, with a `mode: "skip"` action, when the branch still tracks `.pi/agents` (decision record 0173).
 - **Not for `node_modules`:** `ensure-worktree` installs them from `bun.lock` or `pnpm-lock.yaml` in a newly created worktree, and in a reused worktree when the dependency fingerprint changed (`WORKTREE-DEPS-ISOLATED`).
@@ -142,7 +142,7 @@ worktree:
 Run manually with:
 
 ```sh
-node scripts/loop/provision-worktree.mjs --worktree-path <p> --repo-root <p>
+dev-loops-run scripts/loop/provision-worktree.mjs --worktree-path <p> --repo-root <p>
 ```
 
 ### Default-branch guard
@@ -219,7 +219,7 @@ contract at commit time instead of leaving it to agent discipline:
 Same refusal/degraded-coverage shape as the default-branch guard (a
 pre-existing `commit-msg` hook is never clobbered; `core.hooksPath` pointing
 elsewhere refuses the install) — see `installCommitMsgGuard` in
-`packages/core/src/loop/commit-msg-guard.mjs`.
+`packages/core/src/loop/commit-msg-guard.mts`.
 
 ### Wrong-checkout file-mutation guard
 
@@ -259,7 +259,7 @@ The `--issue`, `--pr` and `--path` selectors run `git worktree remove --force`. 
 locked worktree and the cleanup reports a skip:
 
 ```sh
-node scripts/loop/cleanup-worktree.mjs --repo-root <p> (--issue <n> | --pr <n> | --path <p> | --branch <name> [--head-sha <sha>])
+dev-loops-run scripts/loop/cleanup-worktree.mjs --repo-root <p> (--issue <n> | --pr <n> | --path <p> | --branch <name> [--head-sha <sha>])
 ```
 
 Git errors are logged but never fatal, so cleanup can't break a
@@ -331,6 +331,8 @@ directory option of its package manager in the `=` form, for example
 script if your order covers `package.json`. Otherwise name the missing entry in
 your report and continue.
 
+A command keeps its `.mjs` name. A source tree may hold the file of a script as `.mts`, and `cli/index.mjs` then runs that file. Contributors use Node 24.3 or later, because Node 24.0 to 24.2 print a warning on stderr for a `.mts` command.
+
 ## Create or reuse flow
 
 **Default:** run `ensure-worktree.mjs` (`WORKTREE-CREATE-PROVISION`, above),
@@ -338,7 +340,7 @@ then do the local editing, validation, commit, and PR follow-up work from that
 worktree:
 
 ```sh
-node scripts/loop/ensure-worktree.mjs --repo-root <p> --issue <n>
+dev-loops-run scripts/loop/ensure-worktree.mjs --repo-root <p> --issue <n>
 ```
 
 **Underlying mechanism** (use directly only when the entrypoint is
@@ -365,9 +367,9 @@ Bun 1.4.1 command `bun install --frozen-lockfile --ignore-scripts`. With a `pnpm
 `bun.lock` it is `CI=true COREPACK_ENV_FILE=0 pnpm install --frozen-lockfile --prefer-offline --ignore-scripts --ignore-pnpmfile`,
 plus `--ignore-workspace` when the worktree has no `pnpm-workspace.yaml` of its own. `ensure-worktree` does this for a newly created worktree and for a reused worktree whose dependency fingerprint changed, and `resolve-pr-conflicts` does it after a base merge, all fail-soft and reported as `deps`. The install passes `--ignore-scripts` (and for pnpm `--ignore-pnpmfile`), so this install runs no lifecycle script or `.pnpmfile.cjs` of PR content on the operator's machine. A repository that needs its `.pnpmfile.cjs` or a workspace build has a manual step: the lane runs it in the worktree after `ensure-worktree`. If the frozen install reports manifest/lockfile drift,
 fix and commit the lockfile deliberately rather than weakening the frozen mode.
-`scripts/run-bun-test.mjs` refuses to start a test run when `@dev-loops/core` does not
-resolve to that checkout's own `packages/core` (walking up from the checkout root like
-node): `worktree_core_unresolved` when nothing resolves and `worktree_core_escapes` when it
+`scripts/run-bun-test.mjs` refuses to start a test run when `@dev-loops/core` or `@dev-loops/gh-wire` does not
+resolve to that checkout's own `packages/core` or `packages/gh-wire` (walking up from the checkout root like
+node, and for `@dev-loops/gh-wire` also from `packages/core`): `worktree_core_unresolved` when nothing resolves and `worktree_core_escapes` when it
 resolves elsewhere, typically the main checkout's copy. Fix with
 `bun install --frozen-lockfile --ignore-scripts` in the worktree.
 
@@ -430,7 +432,7 @@ Run `dev-loops-run --repo-root <worktree> scripts/loop/pre-write-remote-freshnes
 before a `pre_approval_gate` validation and before a `pre_approval_gate` dispatch. A `draft_gate` round needs no base merge. The guard script exits nonzero with
 `base_stale_integrate_first`, the newer commits and any `foreignFiles` (files that differ from
 `origin/<base>` only because the base moved), with `base_fetch_failed` when the fetch fails or times
-out, or with `base_not_origin_branch` for a SHA, revision expression or non-origin remote ref. `loop validation-record` still refuses at a stale head.
+out, or with `base_not_origin_branch` for a SHA, revision expression or non-origin remote ref.
 Every `write-gate-context.mjs` run, with or without `--base`, checks the reviewed PR head against `origin/<PR base>`. A `pre_approval_gate` run refuses with `base_stale_integrate_first`, `base_fetch_failed` or `base_head_unresolved`, writing no artifact. A `draft_gate` run refuses with `base_fetch_failed` or `base_head_unresolved` and records `base_stale_integrate_first` in `baseFreshness` and continues. A `review` run records any non-current status in `baseFreshness` and continues. An unreadable PR base (`base_unresolved`) refuses on every gate.
 
 ## Lanes on a base branch other than the default branch

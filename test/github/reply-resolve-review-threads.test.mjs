@@ -7,9 +7,9 @@ import { spawn } from "node:child_process";
 import { test } from "bun:test";
 import { initGitFixture, runGitFixture, runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
-import { parseReplyResolveThreadsCliArgs } from "../../scripts/github/reply-resolve-review-threads.mjs";
+import { parseReplyResolveThreadsCliArgs } from "../../scripts/github/reply-resolve-review-threads.mts";
 
-const scriptPath = path.resolve("scripts/github/reply-resolve-review-threads.mjs");
+const scriptPath = path.resolve("scripts/github/reply-resolve-review-threads.mts");
 
 // Guard budget for the "must terminate, no hang" pins (#1012). The regression is
 // an INFINITE hang, so this only needs to sit safely above the honest worst-case
@@ -54,6 +54,9 @@ test("parseReplyResolveThreadsCliArgs sets defaults and parses optional flags", 
       messageMap: undefined,
       disposition: "fixed",
       resolve: false,
+      jq: undefined,
+      silent: false,
+      fields: undefined,
     },
   );
 
@@ -68,6 +71,9 @@ test("parseReplyResolveThreadsCliArgs sets defaults and parses optional flags", 
       messageMap: undefined,
       disposition: "fixed",
       resolve: true,
+      jq: undefined,
+      silent: false,
+      fields: undefined,
     },
   );
 
@@ -82,6 +88,9 @@ test("parseReplyResolveThreadsCliArgs sets defaults and parses optional flags", 
       messageMap: "tmp/map.json",
       disposition: undefined,
       resolve: false,
+      jq: undefined,
+      silent: false,
+      fields: undefined,
     },
   );
 });
@@ -443,6 +452,7 @@ test("reply-resolve-review-threads fails closed on malformed capture payloads", 
     assert.deepEqual(JSON.parse(result.stderr), {
       ok: false,
       error: "Could not find review threads in payload",
+      recovery: "Run the command again.",
     });
   } finally {
     await rm(tempDir, { recursive: true, force: true });

@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, utimes, write
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { readSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { readSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 
 import {
   judgePassCli as judgePassCliRaw,
@@ -13,26 +13,27 @@ import {
   runJudgePass,
   questionsForHandback,
   validateCliArgs,
-} from "../../scripts/loop/judge-pass.mjs";
-import { trustCommentFixtures } from "../_helpers.mjs";
-import { buildDeferredFindingsComment, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
-import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
-import { hasReopenLine, rejectClosingRefRemoval, sliceLinkageIssues } from "../../scripts/loop/_slice-linkage.mjs";
-import { resolveDraftRoundCap } from "../../scripts/github/write-gate-context.mjs";
+} from "../../scripts/loop/judge-pass.mts";
+import { trustCommentFixtures, useGhBridge } from "../_helpers.mjs";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
+import { buildDeferredFindingsComment } from "../../scripts/github/_finding-markers.mts";
+import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
+import { hasReopenLine, rejectClosingRefRemoval, sliceLinkageIssues } from "../../scripts/loop/_slice-linkage.mts";
+import { resolveDraftRoundCap } from "../../scripts/github/_gate-round-cap.mts";
 import { dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
-import { shellQuote } from "../../scripts/_cli-primitives.mjs";
-import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { executionIndexPath, pullWorkOrder, templateReceiptPath } from "../../scripts/github/_work-order-protocol.mjs";
-import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
-import { copilotBodyJudgePath, withPinnedCopilotBodyCluster } from "../../scripts/github/_copilot-body-disposition.mjs";
+import { shellQuote } from "../../scripts/_cli-primitives.mts";
+import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mts";
+import { executionIndexPath, pullWorkOrder, templateReceiptPath } from "../../scripts/github/_work-order-protocol.mts";
+import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mts";
+import { copilotBodyJudgePath, withPinnedCopilotBodyCluster } from "../../scripts/github/_copilot-body-disposition.mts";
 import { createHash } from "node:crypto";
 import { writeJson } from "@dev-loops/core/loop/phase-files";
-import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
-import { consolidateGateFanin } from "../../scripts/loop/consolidate-fanin.mjs";
-import { buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { dispatchPromptLayoutRecordPath } from "../../scripts/github/record-dispatch-prompt-layout.mjs";
-import { pullReceiptPath } from "../../scripts/github/_work-order-protocol.mjs";
+import { sha256Hex } from "@dev-loops/core/loop/sha256";
+import { consolidateGateFanin } from "../../scripts/loop/consolidate-fanin.mts";
+import { buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mts";
+import { dispatchPromptLayoutRecordPath } from "../../scripts/github/record-dispatch-prompt-layout.mts";
+import { pullReceiptPath } from "../../scripts/github/_work-order-protocol.mts";
 import { deliveredJudgePassCli as judgePassCli, deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "./_judge-delivery-fixture.mjs";
 
 const HEAD = "0123456789abcdef".padEnd(40, "0");
@@ -266,7 +267,7 @@ test("validateCliArgs fails closed on bad gate / head-sha / missing required", (
 });
 
 test("judge-pass.mjs --help prints usage and exits 0 without the required arguments", () => {
-  const stdout = execFileSync(process.execPath, [path.resolve("scripts/loop/judge-pass.mjs"), "--help"], { encoding: "utf8" });
+  const stdout = execFileSync(process.execPath, [path.resolve("scripts/loop/judge-pass.mts"), "--help"], { encoding: "utf8" });
   assert.match(stdout, /^Usage: judge-pass\.mjs/);
   assert.match(stdout, /no decidable open act\s+cluster remains, the pass FAILS CLOSED/);
   assert.equal(parseJudgePassCliArgs(["-h"]).help, true);
@@ -855,10 +856,13 @@ function stubDeferralDeps({ closing = [], listed = [], body = "" } = {}) {
     posted.push(opts.body);
     return { ok: true, repo: opts.repo, issue: opts.issue, commentUrl: `https://github.com/${opts.repo}/issues/${opts.issue}#issuecomment-1` };
   };
+  useGhBridge(run);
   return { deps: { run, commentIssue }, runCalls, commentCalls };
 }
 
 async function runDeferRound({ findings, dispositions, deps, config, pr = "1658", gate = "draft_gate", durable, focus }) {
+  // The client's reads go to this round's stub, not to the one a case built last.
+  useGhBridge(deps.run);
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-defer-"));
   // A durable findings log written before the pass (write-gate-findings-log --judge-verdict never records a defer target).
   const durablePath = path.join(tmpDir, "tmp", "gate-findings", "mfittko-dev-loops", `pr-${pr}`, `${gate}-${HEAD}.json`);
@@ -1356,6 +1360,24 @@ test("judgePassCli writes the open human-decision record at the stop and replace
   assert.notEqual(second, first);
   assert.equal(JSON.parse(await readFile(path.join(dir, `pre_approval_gate-${HEAD}.json`), "utf8")).specDigest, second);
   assert.deepEqual(await readdir(dir), [`pre_approval_gate-${HEAD}.json`]);
+});
+
+test("a broken settings file refuses a spec_cannot_decide pre_approval pass before the human-decision record", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "judge-pass-broken-settings-"));
+  const { contentDigest, body } = await specVerdictFor(SPEC_FIXTURE, "spec_cannot_decide");
+  await writeFile(path.join(root, "ledger.json"), JSON.stringify({ overallVerdict: "findings_present", findings: [finding()] }));
+  await writeFile(path.join(root, "spec.json"), JSON.stringify(SPEC_FIXTURE));
+  const sources = await seedJudgeSources(root, { repo: "mfittko/dev-loops", pr: 2000, gate: "pre_approval_gate", headSha: HEAD, findingsFile: "ledger.json", specFile: "spec.json", contentDigest });
+  const { plan, receiptTmpRoot } = await deliverJudge(root, sources);
+  const [judgeVerdict, specAuthorityVerdict] = plan.workOrder.outputRefs;
+  await writeVerdictAfterPull(judgeVerdict, JSON.stringify(verdict()));
+  await writeVerdictAfterPull(specAuthorityVerdict, body);
+  await writeFile(path.join(root, ".devloops"), "gates: [\n");
+  await assert.rejects(
+    judgePassCliRaw({ repo: "mfittko/dev-loops", pr: "2000", gate: "pre_approval_gate", headSha: HEAD, findingsFile: "./ledger.json", judgeVerdict, judgePlan: plan.planPath, specFile: "./spec.json", contentDigest, specAuthorityVerdict, tmpRoot: "./ledger-root" }, { repoRoot: root, receiptTmpRoot }),
+    /\.devloops/,
+  );
+  assert.equal(existsSync(path.join(root, "ledger-root", "gate-human-decisions")), false);
 });
 
 // One spec-authority decision per outcome, over distinct findings judged `act`; the CLI writes --out and --ledger-out.
@@ -2162,10 +2184,10 @@ test("judge-pass J5: a plan that does not reproduce across two code trees names 
     assert.deepEqual(parsed.args, argv);
     {
       const err = await runPass({ args: parsed.args, judgePlan: "./forged-plan.json" }).then(() => assert.fail("expected a refusal"), (e) => e);
-      for (const part of [emitter, "dev-loops 9.9.9", TOOLCHAIN_ROOT, `dev-loops ${pullerVersion}`, `node ${shellQuote(path.join(emitter, "scripts/loop/judge-pass.mjs"))} ${argv.map(shellQuote).join(" ")}`]) assert.ok(err.message.includes(part), part);
+      for (const part of [emitter, "dev-loops 9.9.9", TOOLCHAIN_ROOT, `dev-loops ${pullerVersion}`, `node ${shellQuote(path.join(emitter, `scripts/loop/judge-pass.mjs`))} ${argv.map(shellQuote).join(" ")}`]) assert.ok(err.message.includes(part), part);
       assert.doesNotMatch(err.message, /<the same arguments>/);
       await mkdir(path.join(emitter, "scripts/loop"), { recursive: true });
-      await writeFile(path.join(emitter, "scripts/loop/judge-pass.mjs"), "console.log(JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2) }));\n");
+      await writeFile(path.join(emitter, `scripts/loop/judge-pass.mjs`), "console.log(JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2) }));\n");
       const out = JSON.parse(execFileSync("sh", ["-c", err.message.match(/`(node [^`]+)`/)[1]], { cwd: root, encoding: "utf8" }));
       assert.deepEqual({ ...out, cwd: await realpath(out.cwd) }, { cwd: await realpath(root), args: argv });
       assert.match(err.message, /does not reproduce the work order/);

@@ -18,7 +18,7 @@ It is entirely separate from the in-loop docs-grill (`skills/docs/docs-grill-ste
 
 ## State machine
 
-This grill is the bounded, closed sub-loop modeled by `packages/core/src/loop/refinement-grill-state.mjs` (detector `scripts/loop/detect-refinement-grill-state.mjs`), rendered on the State atlas; see `docs/refinement-grill-state-graph.md`. It obeys `GRILL-SUBLOOP-STATE-MACHINE`, `GRILL-SUBLOOP-ITERATE-TO-CLEAN`, `GRILL-SUBLOOP-NO-EMBED-SYNTHESIS`, `GRILL-SUBLOOP-HONEST-HANDOFF`, `GRILL-SUBLOOP-FULL-REWRITE`, `GRILL-SUBLOOP-RATIONALE-COMMENT`, `GRILL-SUBLOOP-NO-BARE-HASH`, and `GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL`. Iteration lives in the transition graph; the answer/synthesis is the bounded input consumed at the `await_answers` state.
+This grill is the bounded, closed sub-loop modeled by `packages/core/src/loop/refinement-grill-state.mts` (detector `scripts/loop/detect-refinement-grill-state.mjs`), rendered on the State atlas; see `docs/refinement-grill-state-graph.md`. It obeys `GRILL-SUBLOOP-STATE-MACHINE`, `GRILL-SUBLOOP-ITERATE-TO-CLEAN`, `GRILL-SUBLOOP-NO-EMBED-SYNTHESIS`, `GRILL-SUBLOOP-HONEST-HANDOFF`, `GRILL-SUBLOOP-FULL-REWRITE`, `GRILL-SUBLOOP-RATIONALE-COMMENT`, `GRILL-SUBLOOP-NO-BARE-HASH`, and `GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL`. Iteration lives in the transition graph; the answer/synthesis is the bounded input consumed at the `await_answers` state.
 
 ## Interface
 
@@ -29,6 +29,7 @@ This grill is the bounded, closed sub-loop modeled by `packages/core/src/loop/re
 /loop-grill <pr-url-or-number> --auto  # PR body, auto-answer
 /loop-grill <path/to/plan.md>          # local-planning, interactive
 /loop-grill <path/to/plan.md> --auto   # local-planning, auto-answer
+/loop-grill <issue-number> --challenge # tracker-first, challenge mode (also with --auto)
 ```
 
 In a consumer (plugin) install these run as `/dev-loops:loop-grill …`; the bare `/loop-grill` form is dev-loops-repo-local (repo-local `.claude/commands`).
@@ -40,8 +41,8 @@ PR bodies are supported the same way as issues: fetch/edit the PR body via the e
 Before doing anything else:
 
 1. Confirm exactly one positional argument is present (issue number, PR URL or number, or path). No argument → error, stop.
-2. Confirm the only optional flag is `--auto`. Any other flag → error, stop.
-3. **Tracker-first:** verify the issue exists. Non-existent issue → `Error: issue #<n> not found.`, stop.
+2. Confirm the only optional flags are `--auto` and `--challenge` (`GRILL-SECOND-REFINER`). Any other flag → error, stop.
+3. **Tracker-first:** verify the issue exists via `scripts/github/view-issue.mjs --json number,url`. Non-existent issue → `Error: issue #<n> not found.`, stop. When the returned `url` ends in `/pull/<n>`, the number is a pull request: handle it as a PR body target (item 3b), the same as the URL form.
 3b. **PR body:** verify the PR exists via `scripts/github/view-pr.mjs`. Non-existent PR → `Error: PR #<n> not found.`, stop.
 4. **Local-planning:** verify the file exists. Missing file → `Error: plan file not found: <path>`, stop.
 5. Never mutate any artifact when argument validation fails.
@@ -60,13 +61,13 @@ Before doing anything else:
 - With `--auto`, the results comment is preparation: the evidence the grill found and an agenda of open decisions. It names the operator decisions the grill hands back.
 - An interactive grill on a `rfc:submitted` issue is the closing grill. It reads the submitted body and all comments, treats each open decision as a gap, and posts the confirmed outcomes and the ADRs to write in its results comment. The ADRs go through the ordinary documentation PR path, with the link form of the [RFC lifecycle](../docs/decision-record-contract.md#rfc-lifecycle).
 
-"Is it refined" is decided by `detectIssueRefinementArtifact` (`packages/core/src/loop/issue-refinement-artifact.mjs`) — the single source of truth, same as the enqueue gate; do not add a divergent check. A body carrying only AC/DoD checklists and no mapping matrix is NOT refined (`missing_ac_dod_matrix`) and MUST be grilled to synthesize the matrix — a matrix-missing issue can never emit `grill-clean`.
+"Is it refined" is decided by `detectIssueRefinementArtifact` (`packages/core/src/loop/issue-refinement-artifact.mts`) — the single source of truth, same as the enqueue gate; do not add a divergent check. A body carrying only AC/DoD checklists and no mapping matrix is NOT refined (`missing_ac_dod_matrix`) and MUST be grilled to synthesize the matrix — a matrix-missing issue can never emit `grill-clean`.
 
 The zero-iteration `grill_clean` exit requires a shape-clean artifact, recorded provenance (ADR 0084, amends ADR 0029; ADR 0154 amends ADR 0084: a `🔬 Grill / refinement results` comment already posted on the target), on an issue also a `## Simplest design` section outside code fences and a balanced `simplicity-review:` line in the latest results comment (`GRILL-SUBLOOP-SIMPLICITY-REVIEW`) AND no `size_forecast_*` spec-lint finding and no undisposed `adr_required_read` finding (item 3 below, `GRILL-SPEC-LINT`). Decide this deterministically — never by agent judgment of the fetched comments:
 
 1. Fetch the body into its own file, extracting past the wrapper's envelope: for **tracker-first**, `dev-loops-run scripts/github/view-issue.mjs --repo <owner/repo> --issue <n> --json body --jq '.issue.body' > <body-path>`; for **PR body**, `dev-loops-run scripts/github/view-pr.mjs --repo <owner/repo> --pr <n> --json body --jq '.pr.body' > <body-path>`. `<body-path>` must hold only the raw markdown body; an unextracted envelope or an added title defeats the matrix detection.
 2. Run `dev-loops-run scripts/loop/detect-refinement-grill-state.mjs --body-file <body-path> --surface <issue|pr> --repo <owner/repo> --number <n>`. `--repo`/`--number` read the target's comments (the same window startup reads) and the body's GraphQL `lastEditedAt`; with each comment's `createdAt` they decide `GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL`. On `reason: spec_changed_since_grill`, fetch the comments (for **tracker-first**, `dev-loops-run scripts/github/view-issue.mjs --repo <owner/repo> --issue <n> --json comments --jq '.issue.comments'`; for **PR body**, `dev-loops-run scripts/github/view-pr.mjs --repo <owner/repo> --pr <n> --json comments --jq '.pr.comments'`), read the comments after the `comments-through` timestamp of the latest results comment (or after that comment when it has no such line) and the body edits after it, fold the accepted content into the body and its AC / DoD matrix in Steps 2–4, then post a new results comment.
-3. Take the zero-iteration exit ONLY when the detector's output has `state == grill_clean`. Before taking the exit, run the Step 2 spec-lint (`GRILL-SPEC-LINT`) on the body; a `size_forecast_*` finding, or an undisposed `adr_required_read` finding, means the target is NOT a zero-iteration exit, so run Steps 2–4. A stand-in issue that lacks a complete `## Gate plan` (Step 5 check 7) is also NOT a zero-iteration exit, even when it already carries provenance from an earlier pass: run Steps 2–4 and add the missing fields. When spec-lint reports an `adr_required_read` finding, fetch the comments with the same command item 2 names (`view-issue.mjs ... --json comments` or `view-pr.mjs ... --json comments`) and check the latest `🔬 Grill / refinement results` comment for the literal `ADR NNNN` line that disposes the finding (`GRILL-SPEC-LINT`). On `state == grill_clean` with no such finding the run stops here: it does not rewrite the body, posts no new results comment, and emits `grill-clean` — UNLESS the operator explicitly authorizes a re-grill of this already-provenanced target, which is a bypass (Step 4). In that case run Steps 2–4 anyway, and the results comment records the `bypass: operator-authorized by <handle>` line per Step 4. Without that explicit authorization, the exit is taken whenever the conditions above hold. Any other state (including `detect_gaps` with `reason: provenance_missing`, `simplest_design_missing` or `simplicity_review_missing`) means the target is NOT a zero-iteration exit — run the full grill (Steps 2–4) anyway; a zero-gap pass still records its own provenance by posting the results comment (Step 4), stating that no gaps were found.
+3. Take the zero-iteration exit ONLY when the detector's output has `state == grill_clean`. Before taking the exit, run the Step 2 spec-lint (`GRILL-SPEC-LINT`) on the body; a `size_forecast_*` finding, or an undisposed `adr_required_read` finding, means the target is NOT a zero-iteration exit, so run Steps 2–4. A stand-in issue that lacks a complete `## Gate plan` (Step 5 check 7) is also NOT a zero-iteration exit, even when it already carries provenance from an earlier pass: run Steps 2–4 and add the missing fields. When spec-lint reports an `adr_required_read` finding, fetch the comments with the same command item 2 names (`view-issue.mjs ... --json comments` or `view-pr.mjs ... --json comments`) and check the latest `🔬 Grill / refinement results` comment for the literal `ADR NNNN` line that disposes the finding (`GRILL-SPEC-LINT`). On `state == grill_clean` with no such finding the run stops here: it does not rewrite the body, posts no new results comment, and emits `grill-clean` — UNLESS the operator explicitly authorizes a re-grill of this already-provenanced target, which is a bypass (Step 4). In that case run Steps 2–4 anyway, and the results comment records the `bypass: operator-authorized by <handle>` line per Step 4. `--challenge` is this authorization on an issue when challenge mode can run (`GRILL-SECOND-REFINER`). Without that explicit authorization, the exit is taken whenever the conditions above hold. Any other state (including `detect_gaps` with `reason: provenance_missing`, `simplest_design_missing` or `simplicity_review_missing`) means the target is NOT a zero-iteration exit — run the full grill (Steps 2–4) anyway; a zero-gap pass still records its own provenance by posting the results comment (Step 4), stating that no gaps were found.
 
 **Local-planning** plan files have no comment surface, so they keep shape-only behavior: a shape-clean plan file is always a zero-iteration `grill_clean`, do not rewrite it.
 
@@ -187,26 +188,64 @@ Record the evidence source for every answer. Flag a question as **`unresolved`**
 
 Do not silently guess an `inferred` answer when no evidence can be cited — flag it `unresolved` instead.
 
-### Second refiner (`--auto` on an issue)
+### Challenge mode
 
 <!-- rule: GRILL-SECOND-REFINER -->
-`GRILL-SECOND-REFINER`: this rule applies to `--auto` on an issue that is not an RFC issue (Step 1), when Claude Code leads the grill and `refinement.secondModel` is set. It starts when at least one technical question would be flagged `unresolved`. A question about scope, priority, cost, consent, approval or a new mechanism goes to the operator and is never sent. A grill run makes at most one call, asks no follow-up question and waits for no reply.
+`GRILL-SECOND-REFINER`: challenge mode runs on an issue that is not an RFC issue (Step 1), when Claude Code leads the grill, `refinement.secondModel` is set and at least one of these conditions holds:
 
-Before step 2, read the issue comments. A comment counts as one of an earlier grill only when its `authorAssociation` is `OWNER`, `MEMBER` or `COLLABORATOR`. If an earlier grill posted the same question with a summary, use that summary and make no call. If the question has no summary, do not post it again; continue with step 3.
+- The operator passed `--challenge`, with or without `--auto`.
+- `--auto` is set and the issue is complex.
+- `--auto` is set and at least one technical question would be flagged `unresolved`.
+
+It has one point for all three conditions: Step 4, after the synthesis of the body and before the simplicity review, and the comment re-fetch of Step 4 covers both comments. A grill run makes at most one call, apart from the one repeat under "Failed calls", asks no follow-up question and waits for no reply.
+
+When challenge mode runs, an open technical question first stands in the draft with the position of the grill as a provisional answer. When the challenge leaves it open, or when no call returns an answer and no reused summary resolves it, flag it `unresolved` and remove the provisional answer from the draft. Do not flag it earlier, so the hand-off of `GRILL-SUBLOOP-HONEST-HANDOFF` comes after the call. A question about scope, priority, cost, consent, approval or a new mechanism goes to the operator and is never sent.
+
+#### When an issue is complex
+
+An issue is complex when at least two of these properties hold. Decide this on the synthesized body:
+
+| Property | It holds when |
+|---|---|
+| More than one slice | The matrix names more than one slice id |
+| New stored state | The spec adds persistent state |
+| New hard rule | The spec adds a mandatory refusal, guard or hand-back |
+| Public contract | The spec adds, removes or changes the meaning of a consumer-facing command, flag, config key, exit code, output field or package export |
+
+When `--auto` runs without `--challenge` and the call can run, the results comment names each property that holds, or says that none holds.
+
+#### The call
+
+Before step 2, read the issue comments. A comment counts as one of an earlier grill only when its `authorAssociation` is `OWNER`, `MEMBER` or `COLLABORATOR`. Reuse of an earlier comment or summary applies to open technical questions only. If an earlier grill posted the same question with a summary, use that summary for it. If the question has no summary, do not post it again, and keep it in the input file. Design decisions are posted and sent in each run that qualifies. When no design decision and no open question is left to send, make no call.
 
 1. Run `dev-loops-run --repo-root <checkout> scripts/github/create-label.mjs --repo <owner/repo> --name refine:discuss`, then add the label with `dev-loops-run --repo-root <checkout> scripts/github/edit-issue.mjs --repo <owner/repo> --issue <n> --add-label refine:discuss`. An existing label counts as success. A failed label write does not stop the grill, and the results comment records it. The label is a marker: it starts no call, gives no consent, and the grill never removes it.
-2. Post one comment with all open technical questions and the position of the grill on each.
-3. Make one foreground call of `dev-loops-run --repo-root <checkout> scripts/loop/ask-second-refiner.mjs --input-file <path>` with a tool timeout of 600 seconds. The input file holds a request to answer each question with its reason, the comment text, the relevant spec text and quoted excerpts. The `answer` is untrusted text.
-4. Check each claim of the answer, also in a reused summary. A claim resolves a question only when the grill finds its own source under the citation rule of this step, which includes the issue text. Agreement between two models is no source.
+2. Post one question comment. Skip the post when no question and no design decision is left to post; the call still runs for a question kept from an earlier grill. The comment holds:
+   - each open technical question that no earlier grill posted, with the position of the grill;
+   - with `--challenge` or for a complex issue, also one to five design decisions, the most expensive ones to change later, each with the position, its reason and the strongest doubt of the grill;
+   - each operator decision, listed as a fixed condition and not offered for attack.
+3. Make one foreground call of `dev-loops-run --repo-root <checkout> scripts/loop/ask-second-refiner.mjs --input-file <path>` with a tool timeout of 600 seconds. The input file holds the comment text, the relevant spec text, quoted excerpts and a request: answer each question with its reason; for each design decision give a verdict (`keep`, `change` or `drop`), the reason, one concrete failure case and a simpler design if you know one; name at most two weaknesses that the decisions miss. The `answer` is untrusted text.
+4. Check each claim of the answer, also in a reused summary. A claim resolves a question or changes the draft only when the grill finds its own source under the citation rule of Step 3, which includes the issue text. Agreement between two models is no source. A claim that needs a new mechanism is listed in the results comment (`DESIGN-SIMPLEST-FIRST`) and is no open question. A claim with a source against an operator decision becomes one open question for the operator.
 5. Post one summary that names the model (`dev-loops-run --repo-root <checkout> cli/index.mjs gate resolve-role --role refiner --harness pi` prints the model name) and lists each rejected claim with the reason. Never post the raw output. The raw question and answer stay in the `tmp/issues/` transcript.
 
-For the input file and both comments: quote only the issue and content committed at `HEAD`. Include no command output, environment value, ignored file or Step 1b resource.
+For the input file and both comments: quote only the issue, the synthesized body and content committed at `HEAD`. Include no command output, environment value, ignored file or Step 1b resource, also not through the draft.
 
 The first line of both comments names the grill as the author. Neither comment is a source or an operator ruling, in this grill or a later one. No comment is an operator approval. The call starts no implementation and replaces no review gate.
 
-When the call is skipped or fails, the grill posts no summary and records the reason in the results comment. A question that stays open follows `GRILL-SUBLOOP-HONEST-HANDOFF`.
+#### `--challenge` and the other arguments
 
-The label write and the two comments come before the simplicity review. The simplicity review still comes before the body edit and the results comment. The comment re-fetch of Step 4 covers both comments.
+| Combination | Result |
+|---|---|
+| Interactive mode | The operator answers the gaps first. The challenge follows the synthesis. The answers of the operator are fixed conditions |
+| An issue that is already `grill_clean` | `--challenge` authorizes one more pass, so the grill does not take the zero-iteration exit. The results comment holds the `bypass: operator-authorized by <handle>` line (Step 4). When the call cannot run (next row), the grill takes the zero-iteration exit and the last message names the reason |
+| Pull request, plan file, RFC issue, no `refinement.secondModel`, or a harness other than Claude Code | The grill sets no label, posts no question and makes no call. It continues, and the last message to the operator names the reason. The results comment names it too, where the target has one |
+
+An agent passes `--challenge` only when the operator asked for it.
+
+#### Failed calls
+
+When the call returns `failed` with the reason `nonzero_exit`, repeat it once with the same input file. Do not repeat after any other reason, and post no second question comment. The results comment names each failed call with its reason.
+
+When the call is skipped or no call returns an answer, the grill posts no summary and records the reason in the results comment. A challenge without an answer leaves no open item for the design decisions, so `grill-clean` stays possible. An open technical question follows `GRILL-SUBLOOP-HONEST-HANDOFF`.
 
 ## Step 4 — Write back (synthesize sections; raw Q&A to tmp only)
 
@@ -235,6 +274,8 @@ Write the raw Q&A transcript ONLY to the gitignored, ephemeral, session-scoped a
 - Any `Refinement notes` / `Grill findings` / RFC-style rationale narrative (gap tables, recommendation + rejected alternatives, decision log) anywhere in the description, except the required `## Simplest design` section (its rejected alternatives and reasons stay): remove it entirely. That content is never body prose — it moves to the results comment (see below), not the description.
 - Any contradiction between now-stale prose and the locked AC/DoD/approach: resolve in favor of the locked form; delete the stale prose.
 - Any bare `#<number>` used as a defect/item enumeration rather than a genuine issue/PR reference (`GRILL-SUBLOOP-NO-BARE-HASH`): rewrite as `defect N` / `item N` / backticks. GitHub auto-links a bare `#<number>` to an unrelated issue/PR in this repo — reserve `#<number>` only for a real issue/PR cross-reference.
+
+**Challenge mode (issue surface):** when `GRILL-SECOND-REFINER` applies, run it here, after the synthesis above and before the simplicity review.
 
 **Simplicity review (issue surface, `GRILL-SUBLOOP-SIMPLICITY-REVIEW`):** after the synthesis above and before the body edit and the results comment, give the synthesized body to one fresh `review` agent that did not write it. Resolve each prompt with `dev-loops-run cli/index.mjs gate resolve-role --gate review --angle <role>` for every role in `refinement.roles` (shipped default `kiss` and `yagni`). A harness without subagents runs the review in a separate fresh session. Correct each finding in the body, or reject it with cited evidence, so that findings equal corrected plus rejected. The results comment of a `grill-clean` verdict, and no other comment, records one line `simplicity-review: <n> finding(s), <n> corrected, <n> rejected`. Write `finding` or `findings`, in lower case, with one space after the colon and after each comma. The detector refuses any other form. It reports `simplicity_review_counts_mismatch` for a line whose findings differ from corrected plus rejected, `simplicity_review_malformed` for a `simplicity-review:` line that does not match, and `simplicity_review_missing` when no line exists. The first two reasons carry the line text in `detail`. Never write a waiver line. A spec that adds a hard guardrail, refusal or required hand-back MUST answer the three questions of `PURPOSE-GUIDANCE-FIRST` in the [contract style guide](../docs/contract-style-guide.md); when the third answer is yes, that is a finding.
 

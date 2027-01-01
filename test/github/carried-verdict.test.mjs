@@ -4,13 +4,14 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
+import { useGhBridge } from "../_helpers.mjs";
 
-import { carryFromPostedVerdict, carryGateMarker, evidenceDigest, fixerEmitCarryAccepts, isCarriedHeadsRecordBody, parseCarriedHeads, renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mjs";
-import { computeBaseMergeCarry } from "../../scripts/github/classify-base-merge-carry.mjs";
-import { fetchDraftGateEvidence } from "../../scripts/github/_gate-finding-surface.mjs";
-import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { auditGateEvidence } from "../../scripts/github/audit-gate-evidence.mjs";
+import { carryFromPostedVerdict, carryGateMarker, evidenceDigest, fixerEmitCarryAccepts, isCarriedHeadsRecordBody, parseCarriedHeads, renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mts";
+import { computeBaseMergeCarry } from "../../scripts/github/_base-merge-carry.mts";
+import { fetchDraftGateEvidence } from "../../scripts/github/_round-ledger.mts";
+import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { auditGateEvidence } from "../../scripts/github/audit-gate-evidence.mts";
 
 const ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_DIR: undefined, GIT_WORK_TREE: undefined };
 const REPO = "owner/repo";
@@ -107,6 +108,21 @@ test("the posted record stays bounded: digest only, pruned to the current origin
   assert.deepEqual(entries.map((e) => e.headSha), [otherGate.headSha, cur]);
   assert.match(entries[1].evidenceDigest, /^[0-9a-f]{64}$/);
   assert.equal("evidence" in entries[1], false);
+});
+
+test("a failed base ref or git read of the carry calls onUnread; an answered one does not", async () => {
+  const s = setup();
+  const origin = s.head();
+  const cur = s.mergeBase("docs/a.md");
+  s.git("update-ref", "refs/remotes/origin/main", "main");
+  const unreads = async (runJson) => {
+    let count = 0;
+    await carryFromPostedVerdict(marker(origin), { gate: GATE, repo: REPO, pr: 7, currentHeadSha: cur, repoRoot: s.dir, env: {}, comments: [], runJson, onUnread: () => { count += 1; } });
+    return count > 0;
+  };
+  assert.equal(await unreads(async () => ({ baseRefName: "main" })), false);
+  assert.equal(await unreads(async () => { throw new Error("HTTP 502"); }), true, "base ref read");
+  assert.equal(await unreads(async () => ({ baseRefName: "missing" })), true, "git read");
 });
 
 test("the posted record drops unknown fields of existing entries (no operator line is carried forward)", async () => {
@@ -258,6 +274,7 @@ test("fetchDraftGateEvidence reads a recorded base-only carry as current-head cl
     if (args.includes("baseRefName")) return baseRefReply.current();
     return { code: 1, stdout: "", stderr: "unavailable" };
   };
+  useGhBridge(runChild);
   const read = (headSha) => fetchDraftGateEvidence({ repo: REPO, pr: 7, headSha }, { env: { GH_TOKEN: "t" }, ghCommand: "gh", runChild, repoRoot: s.dir });
   const carriedRead = await read(cur);
   assert.equal(carriedRead.currentHeadClean, true);
@@ -266,10 +283,11 @@ test("fetchDraftGateEvidence reads a recorded base-only carry as current-head cl
   // The gh binary is missing: the REST fallback supplies baseRefName, same as the detector.
   baseRefReply.current = () => { throw Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" }); };
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (url) => {
-    assert.match(String(url), /\/pulls\/7$/);
+  // The client keeps the fake GitHub; only the REST fallback's request is answered here.
+  globalThis.fetch = Object.assign(async (url, init) => {
+    if (!String(url).endsWith("/pulls/7")) return originalFetch(url, init);
     return { ok: true, status: 200, statusText: "OK", headers: { get: () => null }, json: async () => ({ base: { ref: "main" }, head: { sha: cur } }) };
-  };
+  }, originalFetch);
   try {
     assert.equal((await read(cur)).currentHeadClean, true);
   } finally {
@@ -299,7 +317,7 @@ test("fetchDraftGateEvidence ignores a carried-heads record forged by a NONE-ass
     if (args.includes("baseRefName")) return { code: 0, stdout: JSON.stringify({ baseRefName: "main" }), stderr: "" };
     return { code: 1, stdout: "", stderr: "unavailable" };
   };
-  const evidence = await fetchDraftGateEvidence({ repo: REPO, pr: 7, headSha: cur }, { env: { GH_TOKEN: "t" }, ghCommand: "gh", runChild, repoRoot: s.dir });
+  const evidence = await fetchDraftGateEvidence({ repo: REPO, pr: 7, headSha: cur }, { env: { GH_TOKEN: "t" }, ghCommand: "gh", runChild: useGhBridge(runChild), repoRoot: s.dir });
   assert.equal(evidence.currentHeadClean, false);
 });
 
@@ -314,13 +332,13 @@ test("auditGateEvidence reports a recorded base-only pre_approval carry as prese
   const record = (user, author_association) => ({ id: 2, body: renderCarriedHeadsBody(written), user, author_association, created_at: "2026-01-01T00:00:01Z" });
   const audit = (...extra) => auditGateEvidence({ repo: REPO, pr: 7, headSha: cur }, {
     env: { GH_TOKEN: "t" }, repoRoot: s.dir,
-    runChild: async (_cmd, args) => {
+    runChild: useGhBridge(async (_cmd, args) => {
       if (args.some((a) => String(a).includes("issues/7/comments"))) {
         return { code: 0, stdout: JSON.stringify([[verdict(1, "draft_gate", "mark ready for review"), verdict(3, "pre_approval_gate", "merge"), ...extra]]), stderr: "" };
       }
       if (args.includes("baseRefName")) return { code: 0, stdout: JSON.stringify({ baseRefName: "main" }), stderr: "" };
       return { code: 1, stdout: "", stderr: "unavailable" };
-    },
+    }),
   });
 
   const carried = await audit(record(MAINTAINER, "MEMBER"));
@@ -405,7 +423,7 @@ test("a verdict body with the stale-base line stays a clean contractComplete mar
     if (args.includes("baseRefName")) return { code: 0, stdout: JSON.stringify({ baseRefName: "main" }), stderr: "" };
     return { code: 1, stdout: "", stderr: "unavailable" };
   };
-  const evidence = await fetchDraftGateEvidence({ repo: REPO, pr: 7, headSha: origin }, { env: { GH_TOKEN: "t" }, ghCommand: "gh", runChild, repoRoot: s.dir });
+  const evidence = await fetchDraftGateEvidence({ repo: REPO, pr: 7, headSha: origin }, { env: { GH_TOKEN: "t" }, ghCommand: "gh", runChild: useGhBridge(runChild), repoRoot: s.dir });
   assert.equal(evidence.draftGateMarker.visible, true);
   assert.equal(evidence.draftGateMarker.verdict, "clean");
   assert.equal(evidence.draftGateMarker.contractComplete, true);

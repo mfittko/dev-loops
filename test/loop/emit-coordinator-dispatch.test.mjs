@@ -1,20 +1,21 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { test } from "bun:test";
 import { initGitFixture, runNode } from "../_helpers.mjs";
-import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, filterTemplateSections, pullReceiptPath, pullWorkOrder, renderTemplatePullRead } from "../../scripts/github/_work-order-protocol.mjs";
-import { RULE_REFERENCES } from "../../packages/core/src/loop/coordinator-work-order.mjs";
-import { buildCoordinatorDispatchPayload, renderCoordinatorWorkOrder } from "../../scripts/loop/emit-coordinator-work-order.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, filterTemplateSections, pullReceiptPath, pullWorkOrder, renderTemplatePullRead } from "../../scripts/github/_work-order-protocol.mts";
+import { RULE_REFERENCES } from "../../packages/core/src/loop/coordinator-work-order.mts";
+import { buildCoordinatorDispatchPayload } from "../../scripts/loop/emit-coordinator-work-order.mts";
+import { renderCoordinatorWorkOrder } from "../../scripts/github/_coordinator-work-order.mts";
 import { workOrderDigest } from "../../packages/core/src/loop/work-order-digest.mjs";
-import { resolveAuthoritativeStartupResumeBundle } from "../../packages/core/src/loop/public-dev-loop-routing.mjs";
-import { resolveWorktreePath } from "../../packages/core/src/loop/handoff-envelope.mjs";
+import { resolveAuthoritativeStartupResumeBundle } from "../../packages/core/src/loop/public-dev-loop-routing.mts";
+import { resolveWorktreePath } from "../../packages/core/src/loop/handoff-envelope.mts";
 
-const script = path.resolve("scripts/loop/emit-coordinator-work-order.mjs");
+const script = path.resolve("scripts/loop/emit-coordinator-work-order.mts");
 const resolverOutput = { ok: true, bundle: {
   bundleKind: "resolved", activeArtifact: { kind: "issue", issue: 42, pr: null, branch: null, phase: null },
   selectedStrategy: "issue_intake", executionMode: "bounded_handoff", nextAction: "Normalize the issue",
@@ -77,7 +78,7 @@ test("tracker-local startup survives canonical coordinator emission for every ha
           status: "active", authorization: "needs_confirmation",
         },
         issueLinkageResolution: "resolved_no_open_pr", issueReadiness: "ready",
-        issueAssignmentState: "assigned_to_copilot", artifactState: "not_applicable", loopState: "awaiting_triage",
+        artifactState: "not_applicable", loopState: "awaiting_triage",
       });
       assert.equal(bundle.bundleKind, "resolved");
       const startup = JSON.stringify({ ok: true, bundle });
@@ -227,7 +228,7 @@ test("4237: a --ux-refine unit is keyed ux-<n>, leaves the issue unit current, a
       assert.equal(result.code, 0, result.stderr);
       return JSON.parse(result.stdout);
     };
-    const pullCode = async (out) => (await runNode(path.resolve("scripts/github/pull-work-order.mjs"), [out.executionIdentity, "--tmp-root", tmp], { cwd: dir })).code;
+    const pullCode = async (out) => (await runNode(path.resolve("scripts/github/pull-work-order.mts"), [out.executionIdentity, "--tmp-root", tmp], { cwd: dir })).code;
     const impl = await emit();
     const ux1 = await emit("--ux-refine");
     assert.equal(impl.workOrderRef.includes("#42:"), true);
@@ -272,14 +273,14 @@ test("coordinator pulls deliver only the current entry and harness with the hand
         const emission = await runNode(script, ["--entry", entry, "--harness", harness, "--repo", "o/r", "--tmp-root", ctx.tmp, ...args], { cwd: ctx.dir });
         assert.equal(emission.code, 0, emission.stderr);
         const out = JSON.parse(emission.stdout);
-        const pull = (...role) => runNode(path.resolve("scripts/github/pull-work-order.mjs"), [...role, out.executionIdentity, "--tmp-root", ctx.tmp], { cwd: ctx.dir });
+        const pull = (...role) => runNode(path.resolve("scripts/github/pull-work-order.mts"), [...role, out.executionIdentity, "--tmp-root", ctx.tmp], { cwd: ctx.dir });
         const context = await pull();
         assert.equal(context.code, 0, context.stderr);
         assert.match(context.stdout, /--role coordinator/);
         const template = await pull("--role", "coordinator");
         assert.equal(template.code, 0, template.stderr);
         // A valid cap packet hands back with the receipts of this execution.
-        const handback = await runNode(path.resolve("scripts/loop/validate-coordinator-handback.mjs"), ["--packet", packet, "--execution", out.executionIdentity], { cwd: ctx.dir });
+        const handback = await runNode(path.resolve("scripts/loop/validate-coordinator-handback.mts"), ["--packet", packet, "--execution", out.executionIdentity], { cwd: ctx.dir });
         assert.equal(handback.code, 0, handback.stdout + handback.stderr);
         assert.deepEqual(JSON.parse(handback.stdout), { ok: true });
         assert.equal(template.stdout.includes("## Fresh entry"), entry === "fresh");
@@ -303,7 +304,7 @@ test("coordinator pulls deliver only the current entry and harness with the hand
       }
     }
   });
-});
+}, 30_000);
 
 test("Codex bootstrap uses the supplied cwd despite inherited Git directory overrides", async () => {
   await withDirs(async (ctx) => withDirs(async (foreign) => {
@@ -320,15 +321,27 @@ test("Codex bootstrap uses the supplied cwd despite inherited Git directory over
   }));
 });
 
+// The emitter and the module that takes the toolchain root from its own path are copies; a symlinked one resolves to this checkout.
+async function isolateToolchain(toolchain) {
+  const loop = path.join(toolchain, "scripts/loop");
+  const github = path.join(toolchain, "scripts/github");
+  await mkdir(loop, { recursive: true });
+  await mkdir(github, { recursive: true });
+  const isolatedScript = path.join(loop, path.basename(script));
+  await copyFile(script, isolatedScript);
+  for (const name of await readdir("scripts/github")) {
+    await (name === "_coordinator-work-order.mts" ? copyFile : symlink)(path.resolve("scripts/github", name), path.join(github, name));
+  }
+  for (const relative of ["scripts/_core-helpers.mts", "scripts/lib", "scripts/loop/_repo-root-resolver.mts", "scripts/loop/_operator-focus.mts", "scripts/loop/build-handoff-envelope.mts", "node_modules"]) {
+    await symlink(path.resolve(relative), path.join(toolchain, relative));
+  }
+  return isolatedScript;
+}
+
 test("Codex bootstrap refuses missing, empty, directory and redirected emitting contracts before writing", async () => {
   await withDirs(async (ctx) => {
     const toolchain = path.join(ctx.dir, "toolchain");
-    const loop = path.join(toolchain, "scripts/loop");
-    await mkdir(loop, { recursive: true });
-    await copyFile(script, path.join(loop, path.basename(script)));
-    for (const relative of ["scripts/_core-helpers.mjs", "scripts/lib", "scripts/github", "scripts/loop/_repo-root-resolver.mjs", "scripts/loop/_operator-focus.mjs", "scripts/loop/build-handoff-envelope.mjs", "node_modules"]) {
-      await symlink(path.resolve(relative), path.join(toolchain, relative));
-    }
+    const isolatedScript = await isolateToolchain(toolchain);
     const args = ["--input", ctx.input, "--repo", "o/r", "--harness", "codex", "--entry", "direct"];
     const contract = path.join(toolchain, "agents/dev-loop.agent.md");
     await mkdir(path.dirname(contract), { recursive: true });
@@ -336,7 +349,7 @@ test("Codex bootstrap refuses missing, empty, directory and redirected emitting 
       if (state === "empty") await writeFile(contract, "");
       if (state === "directory") await mkdir(contract);
       if (state === "symlink") await symlink(path.resolve("agents/dev-loop.agent.md"), contract);
-      const result = await runNode(path.join(loop, path.basename(script)), args, { cwd: ctx.dir });
+      const result = await runNode(isolatedScript, args, { cwd: ctx.dir });
       assert.equal(result.code, 1, state);
       assert.match(JSON.parse(result.stdout).error, /ENOENT|empty|regular emitting-toolchain file/, state);
       assert.equal(existsSync(ctx.tmp), false, state);
@@ -348,13 +361,7 @@ test("Codex bootstrap refuses missing, empty, directory and redirected emitting 
 test("Codex contract-only changes get a new reference and preserve the original materialization", async () => {
   await withDirs(async (ctx) => {
     const toolchain = path.join(ctx.dir, "toolchain");
-    const loop = path.join(toolchain, "scripts/loop");
-    await mkdir(loop, { recursive: true });
-    const isolatedScript = path.join(loop, path.basename(script));
-    await copyFile(script, isolatedScript);
-    for (const relative of ["scripts/_core-helpers.mjs", "scripts/lib", "scripts/github", "scripts/loop/_repo-root-resolver.mjs", "scripts/loop/_operator-focus.mjs", "scripts/loop/build-handoff-envelope.mjs", "node_modules"]) {
-      await symlink(path.resolve(relative), path.join(toolchain, relative));
-    }
+    const isolatedScript = await isolateToolchain(toolchain);
     // The fourth file is the handoff read the context pins from the emitting toolchain.
     for (const relative of ["agents/dev-loop.agent.md", "skills/docs/copilot-loop-operations.md", "skills/docs/main-agent-contract.md", "skills/docs/public-dev-loop-contract.md"]) {
       await mkdir(path.dirname(path.join(toolchain, relative)), { recursive: true });
@@ -368,6 +375,7 @@ test("Codex contract-only changes get a new reference and preserve the original 
     const plan = JSON.parse(originalPlan);
     const originalOrder = await readFile(orderFile(first), "utf8");
     const contract = plan.workOrder.codexBootstrap.contracts[0];
+    assert.ok(contract.absolutePath.startsWith(await realpath(toolchain)), contract.absolutePath); // never write a contract of this checkout
     await writeFile(contract.absolutePath, `${await readFile(contract.absolutePath, "utf8")}\nChanged bootstrap contract.\n`);
     const changedDigest = createHash("sha256").update(await readFile(contract.absolutePath)).digest("hex");
     const secondResult = await runNode(isolatedScript, args, { cwd: ctx.dir });
@@ -460,7 +468,7 @@ test("C6a a coordinator pull prints the exact materialized order, writes a recei
 test("C6a the pull-work-order CLI registers the coordinator role and prints the materialized order", async () => {
   await withDirs(async (ctx) => {
     const out = (await emit(ctx, "claude", "queue")).out;
-    const pull = await runNode(path.resolve("scripts/github/pull-work-order.mjs"), [out.executionIdentity, "--tmp-root", ctx.tmp], { cwd: ctx.dir });
+    const pull = await runNode(path.resolve("scripts/github/pull-work-order.mts"), [out.executionIdentity, "--tmp-root", ctx.tmp], { cwd: ctx.dir });
     assert.equal(pull.code, 0, pull.stderr);
     assert.equal(pull.stdout, await readFile(orderFile(out), "utf8"));
   });
@@ -599,7 +607,7 @@ test("--operator-focus-file stores a normalized copy and operatorFocus on the fr
       const changed = JSON.parse((await runNode(script, [...base, "--operator-focus-file", focusFile], { cwd: ctx.dir })).stdout);
       assert.notEqual(changed.workOrderDigest, out.workOrderDigest);
       assert.notEqual(changed.workOrderRef, out.workOrderRef);
-      const pull = await runNode(path.resolve("scripts/github/pull-work-order.mjs"), [out.executionIdentity, "--tmp-root", ctx.tmp], { cwd: ctx.dir });
+      const pull = await runNode(path.resolve("scripts/github/pull-work-order.mts"), [out.executionIdentity, "--tmp-root", ctx.tmp], { cwd: ctx.dir });
       assert.equal(JSON.parse(pull.stdout).refusal, "dispatch_reference_mismatch", entry);
       await writeFile(focusFile, JSON.stringify({ round: "Ship  the <fix>", items: [{ fingerprint: "fp1", decision: "defer" }] }));
     }

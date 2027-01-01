@@ -4,7 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { collectGeneratedAssets } from "../../scripts/claude/generate-claude-assets.mjs";
+import { collectGeneratedAssets } from "../../scripts/claude/generate-claude-assets.mts";
+import { withFiles } from "../_helpers.mjs";
 
 // #801 + #833: the Pi runtime sources invoke the CLI as the package-local
 // `node <dev-loops-package-root>/cli/index.mjs` form (resolves unambiguously from the installed
@@ -81,31 +82,37 @@ test("generated Claude skill/agent render `dev-loops-run cli/index.mjs`, never a
 // also pin `npx dev-loops@<version>` — never the bare, ambiguous `npx dev-loops` that resolves
 // a possibly-stale global/cached copy. `<version>` is the documented placeholder; concrete
 // majors stay enforced by docs-identity-contract.
-function collectFiles(dir, exts) {
+function collectFiles(dir, exts, root = repoRoot) {
   const out = [];
-  const abs = path.join(repoRoot, dir);
+  const abs = path.join(root, dir);
   if (!fs.existsSync(abs)) return out;
   for (const entry of fs.readdirSync(abs, { withFileTypes: true })) {
     const rel = path.posix.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...collectFiles(rel, exts));
+    if (entry.isDirectory()) out.push(...collectFiles(rel, exts, root));
     else if (exts.some((ext) => entry.name.endsWith(ext))) out.push(rel);
   }
   return out;
 }
 
+const npxSurface = (root = repoRoot) => [
+  "README.md",
+  ...collectFiles("docs", [".md"], root),
+  ...collectFiles("extension", [".md"], root),
+  ...collectFiles("cli", [".mjs", ".mts"], root),
+  ...collectFiles("scripts", [".mjs", ".mts"], root),
+];
+
+test("the npx scan lists .mts sources", () =>
+  withFiles({ "scripts/x.mts": "" }, (root) => {
+    assert.deepEqual(npxSurface(root), ["README.md", "scripts/x.mts"]);
+  }));
+
 test("no unversioned `npx dev-loops` in the consumer-facing docs/CLI/tooling surface (#1036)", () => {
   // Glob the whole doc + CLI + script tree instead of hardcoding files, so a bare
   // `npx dev-loops` added anywhere later is caught. Internal tooling should invoke
   // the package-local `node .../cli/index.mjs` form, never bare npx.
-  const surface = [
-    "README.md",
-    ...collectFiles("docs", [".md"]),
-    ...collectFiles("extension", [".md"]),
-    ...collectFiles("cli", [".mjs"]),
-    ...collectFiles("scripts", [".mjs"]),
-  ];
   const offenders = [];
-  for (const rel of surface) {
+  for (const rel of npxSurface()) {
     const raw = fs.readFileSync(path.join(repoRoot, rel), "utf8");
     if ((raw.match(UNVERSIONED_NPX) ?? []).length > 0) offenders.push(rel);
   }

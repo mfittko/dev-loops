@@ -27,8 +27,8 @@ A helper belongs in `packages/core/` when:
 - it is consumed (or could be consumed) by more than one caller across `scripts/`, `lib/`, or external packages
 
 Current exports live under `packages/core/src/`:
-- `analysis/`, `claude/`, `cli/`, `config/`, `debt/`, `github/`, `harness/`, `loop/`, `projects/`, `security/` and `tracker/`: one directory per area (`github/` holds the GitHub data helpers, `loop/` the loop state machines and deterministic logic)
-- `bash-exit-one.mjs`: a single top-level module
+- `analysis/`, `claude/`, `cli/`, `config/`, `github/`, `harness/`, `loop/`, `projects/`, `security/` and `tracker/`: one directory per area (`github/` holds the GitHub data helpers, `loop/` the loop state machines and deterministic logic)
+- `bash-exit-one.mts`: a single top-level module
 
 ## lib/
 
@@ -47,7 +47,7 @@ A helper belongs in `lib/` when:
 `scripts/_core-helpers.mjs` is a **thin re-export shim** and home for script-runtime utilities:
 
 - It re-exports deterministic helpers from `packages/core/` so scripts can import from one local path.
-- It re-exports `isDirectCliRun`, which lives in `packages/core/src/cli/helpers.mjs`. Scripts that run before `npm ci` (the release workflow family) use the `node:`-builtins-only copy in `scripts/lib/direct-run.mjs` instead.
+- It re-exports `isDirectCliRun`, which lives in `packages/core/src/cli/helpers.mts`. Scripts that run before `npm ci` (the release workflow family) use the `node:`-builtins-only copy in `scripts/lib/direct-run.mjs` instead.
 
 Do **not** add new deterministic parsing or aggregation logic here. Add it to `packages/core/src/github/` or `packages/core/src/loop/` and re-export from this shim if needed by scripts.
 

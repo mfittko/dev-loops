@@ -9,14 +9,14 @@ import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 import { commandContainsInlineInterpreter } from "@dev-loops/core/loop/bash-command-classify";
-import { analyzeTranscript, run } from "../../scripts/loop/check-retro-tooling.mjs";
+import { analyzeTranscript, runCli as runRetro } from "../../scripts/loop/check-retro-tooling.mts";
 
 test("retro node verdict matches the shared classifier (#2943)", () => {
   for (const [cmd, bad] of [["node --input-type=module - <<EOF", true], ["node -p 1", true], ["node --require x.js - <<EOF", true], ["node scripts/x.mjs", false]]) {
     assert.equal(analyzeTranscript(cmd).violations.length > 0, bad, cmd);
     assert.equal(commandContainsInlineInterpreter(cmd), bad, cmd);
   }
-  const src = readFileSync(fileURLToPath(new URL("../../scripts/loop/check-retro-tooling.mjs", import.meta.url)), "utf8");
+  const src = readFileSync(fileURLToPath(new URL("../../scripts/loop/check-retro-tooling.mts", import.meta.url)), "utf8");
   assert.match(src, /from "@dev-loops\/core\/loop\/bash-command-classify"/);
   // The Bash-gate consumer moved to the shared module (issue 3032); the invariant is that the
   // hook's Bash-gate decisions still come from the one shared classifier, never a second copy.
@@ -181,7 +181,7 @@ test("comments and blank lines are ignored", () => {
   assert.deepEqual(violations, []);
 });
 
-const SCRIPT = fileURLToPath(new URL("../../scripts/loop/check-retro-tooling.mjs", import.meta.url));
+const SCRIPT = fileURLToPath(new URL("../../scripts/loop/check-retro-tooling.mts", import.meta.url));
 
 function runCli(args, stdinText) {
   return new Promise((resolve, reject) => {
@@ -225,13 +225,25 @@ test("piped stdin over 64KB matches --transcript output", async () => {
   assert.equal(JSON.parse(viaPipe.stdout).rawCallViolations.length, 6000);
 });
 
-test("stdin read error rejects naming stdin and the cause, with no output", async () => {
+// Runs the command in the process and gives its exit code.
+async function retroExit(args, io) {
+  const saved = process.exitCode;
+  try {
+    await runRetro(args, io);
+    return process.exitCode;
+  } finally {
+    process.exitCode = saved ?? 0;
+  }
+}
+
+test("a stdin read error exits 2 naming stdin and the cause, with no output", async () => {
   const stdin = new PassThrough();
   const out = [];
-  const sink = { write: (s) => out.push(s) };
-  const pending = run(["--json"], { stdout: sink, stderr: sink, stdin });
+  const err = [];
+  const pending = retroExit(["--json"], { stdout: { write: (s) => out.push(s) }, stderr: { write: (s) => err.push(s) }, stdin });
   stdin.destroy(new Error("boom"));
-  await assert.rejects(pending, /stdin.*boom/);
+  assert.equal(await pending, 2);
+  assert.match(err.join(""), /stdin.*boom/);
   assert.deepEqual(out, []);
 });
 
@@ -285,7 +297,7 @@ test("wrapper and substitution forms get one verdict from hook and retro paths; 
     assert.equal(commandContainsInlineInterpreter(cmd), bad, `hook ${cmd}`);
     if (!/python/.test(cmd) && !cmd.includes("\n") && !/gh pr comment/.test(cmd)) assert.equal(analyzeTranscript(cmd).violations.length > 0, bad, `retro ${cmd}`);
   }
-  const src = readFileSync(fileURLToPath(new URL("../../scripts/loop/check-retro-tooling.mjs", import.meta.url)), "utf8");
+  const src = readFileSync(fileURLToPath(new URL("../../scripts/loop/check-retro-tooling.mts", import.meta.url)), "utf8");
   assert.match(analyzeTranscript("X=$(python3 -c x)").violations[0], /^python3\b/);
   assert.match(src, /stripLeadingWrappers, tokenizeShellCommand \} from "@dev-loops\/core\/loop\/bash-command-classify"/);
   // a separator inside a quoted argument does not start a segment (#2442 slice 2), and the hook agrees
@@ -326,7 +338,7 @@ test("--transcript accepts several Claude Code session transcripts and extracts 
   const out = new PassThrough();
   let text = "";
   out.on("data", (chunk) => { text += chunk; });
-  const code = await run(["--transcript", a, "--transcript", b, "--json"], { stdout: out, stderr: new PassThrough() });
+  const code = await retroExit(["--transcript", a, "--transcript", b, "--json"], { stdout: out, stderr: new PassThrough() });
   assert.equal(code, 1);
   assert.deepEqual(JSON.parse(text).rawCallViolations, ["gh: gh api repos/o/r"]);
 });

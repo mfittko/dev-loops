@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { createExtensionHarnessAdapter } from "../src/harness/index.mjs";
+import { createExtensionHarnessAdapter } from "../src/harness/index.mts";
 
 test("createExtensionHarnessAdapter validates required methods", () => {
   assert.throws(

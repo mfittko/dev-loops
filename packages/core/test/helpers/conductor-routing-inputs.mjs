@@ -1,6 +1,6 @@
 // Shared input product for the conductor routing golden and statechart tests.
-import { STATE } from "../../src/loop/copilot-loop-state.mjs";
-import { REVIEWER_STATE } from "../../src/loop/reviewer-loop-state.mjs";
+import { STATE } from "../../src/loop/copilot-loop-state.mts";
+import { REVIEWER_STATE } from "../../src/loop/reviewer-loop-state.mts";
 
 export const ABSENT = Symbol("absent");
 

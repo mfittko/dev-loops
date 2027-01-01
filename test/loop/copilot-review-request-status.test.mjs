@@ -1,8 +1,9 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 
-import { fetchCopilotRequested, resolveCopilotReviewRequestStatus } from "../../scripts/loop/_copilot-review-request-status.mjs";
-import { summarizeCopilotReviews } from "../../packages/core/src/github/copilot-helpers.mjs";
+import { fetchCopilotRequested, resolveCopilotReviewRequestStatus } from "../../scripts/loop/_copilot-review-request-status.mts";
+import { summarizeCopilotReviews } from "../../packages/core/src/github/copilot-helpers.mts";
+import { useGhBridge } from "../_helpers.mjs";
 
 // Build a fake runChild that serves canned { code, stdout, stderr } based on
 // which `gh api` endpoint the module requested. The module's two callers are:
@@ -10,7 +11,7 @@ import { summarizeCopilotReviews } from "../../packages/core/src/github/copilot-
 //   - timeline:            `repos/${repo}/issues/${pr}/timeline` (--jq projection)
 // The timeline endpoint emits newline-delimited JSON objects {login, created_at}.
 function makeRunChild({ requestedReviewersPayload, timelineLines = [] }) {
-  return async (command, args) => {
+  return useGhBridge(async (command, args) => {
     const argStr = args.join(" ");
     if (argStr.includes("/requested_reviewers")) {
       return { code: 0, stdout: JSON.stringify(requestedReviewersPayload), stderr: "" };
@@ -19,7 +20,7 @@ function makeRunChild({ requestedReviewersPayload, timelineLines = [] }) {
       return { code: 0, stdout: timelineLines.join("\n"), stderr: "" };
     }
     return { code: 1, stdout: "", stderr: `unexpected gh call: ${argStr}` };
-  };
+  });
 }
 
 const CTX = { repo: "owner/name", pr: 42 };
@@ -93,13 +94,13 @@ test("newer request (request after latest submitted review) -> requested", async
 
 test("unknown request timestamp (timeline unavailable) fails closed -> requested", async () => {
   // timeline endpoint returns non-zero exit -> fetchLatestCopilotReviewRequestAt returns null
-  const runChild = async (command, args) => {
+  const runChild = useGhBridge(async (command, args) => {
     const argStr = args.join(" ");
     if (argStr.includes("/requested_reviewers")) {
       return { code: 0, stdout: JSON.stringify(reviewers(COPILOT_LOGIN)), stderr: "" };
     }
     return { code: 1, stdout: "", stderr: "boom" };
-  };
+  });
   const status = await resolveCopilotReviewRequestStatus(
     {
       ...CTX,

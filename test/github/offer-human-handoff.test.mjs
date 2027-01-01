@@ -5,13 +5,16 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
-import { gitEnvNoDirOverrides } from "../../packages/core/src/loop/git-env.mjs";
+import { gitEnvNoDirOverrides } from "../../packages/core/src/loop/git-env.mts";
 
 import {
   parseOfferCliArgs,
   applyHandoff,
-  main,
-} from "../../scripts/github/offer-human-handoff.mjs";
+  runCli,
+} from "../../scripts/github/offer-human-handoff.mts";
+import { exitCodeOf } from "../_helpers.mjs";
+
+const main = exitCodeOf(runCli);
 
 test("parseOfferCliArgs: parses repeated --assign / --request-review", () => {
   const out = parseOfferCliArgs([
@@ -108,24 +111,6 @@ test("main apply mode: operator confirmation routes via gh pr edit", async () =>
   assert.deepEqual(out.assigned, ["alice"]);
 });
 
-test("main offer mode: a resolver error is a formatCliError envelope with exit 1", async () => {
-  const errChunks = [];
-  const origWrite = process.stderr.write;
-  process.stderr.write = (s) => { errChunks.push(s); return true; };
-  let code;
-  try {
-    code = await main(["--repo", "o/n", "--pr", "1"], {
-      config: { get approval() { throw new Error("resolver boom"); } },
-    });
-  } finally {
-    process.stderr.write = origWrite;
-  }
-  assert.equal(code, 1);
-  const err = JSON.parse(errChunks.join(""));
-  assert.equal(err.ok, false);
-  assert.match(err.error, /resolver boom/);
-});
-
 test("offer mode reads recent committers from the named checkout despite an inherited GIT_DIR", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "handoff-git-env-"));
   try {
@@ -142,7 +127,7 @@ test("offer mode reads recent committers from the named checkout despite an inhe
     const other = repo("other-author");
     writeFileSync(path.join(named, ".devloops"), "version: 1\napproval:\n  enabled: true\n  candidatesFrom: [recent-committers]\n");
     const out = execFileSync(process.execPath, [
-      fileURLToPath(new URL("../../scripts/github/offer-human-handoff.mjs", import.meta.url)),
+      fileURLToPath(new URL("../../scripts/github/offer-human-handoff.mts", import.meta.url)),
       "--repo", "o/n", "--pr", "1", "--changed-files", "a.txt", "--pr-author", "someone",
     ], { cwd: named, env: { ...gitEnvNoDirOverrides(), GIT_DIR: path.join(other, ".git") }, encoding: "utf8" });
     assert.match(out, /named-author/);

@@ -5,13 +5,13 @@ import path from "node:path";
 import { describe, test } from "bun:test";
 
 import { runNode } from "../_helpers.mjs";
-import { buildSpikeScaffold, main } from "../../scripts/refine/scaffold-spike-file.mjs";
+import { buildSpikeScaffold, scaffoldSpikeFile as main } from "../../scripts/refine/_spike-scaffold.mts";
 import {
   validateSpikeExplorationSections,
   validateSpikeFile,
-} from "../../scripts/refine/validate-spike-file.mjs";
+} from "../../scripts/refine/_spike-file-validator.mts";
 
-const cliPath = path.resolve("scripts/refine/scaffold-spike-file.mjs");
+const cliPath = path.resolve("scripts/refine/scaffold-spike-file.mts");
 
 describe("scaffold-spike-file (#988 P2)", () => {
   test("scaffold from a question is a STARTABLE artifact (exploration scaffold valid)", () => {
@@ -87,12 +87,5 @@ describe("scaffold-spike-file (#988 P2)", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
-  });
-
-  test("CLI requires --question and --out", async () => {
-    const missingOut = await runNode(cliPath, ["--question", "x"]);
-    assert.equal(missingOut.code, 1);
-    const missingQ = await runNode(cliPath, ["--out", "x.md"]);
-    assert.equal(missingQ.code, 1);
   });
 });

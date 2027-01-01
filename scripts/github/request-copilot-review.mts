@@ -1,0 +1,803 @@
+#!/usr/bin/env node
+import { setTimeout as delay } from "node:timers/promises";
+import {
+  containsBareCopilotSummon,
+  isDirectCliRun,
+  parseReviewThreads,
+  resolveCopilotReviewPresence,
+  summarizeCopilotReviews,
+} from "../_core-helpers.mts";
+import { parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, type OptionSpec } from "@dev-loops/core/cli/primitives";
+import { readIssueCommentRows, readPrGateFacts } from "@dev-loops/core/github/pr-reads";
+import { requestReviewers } from "@dev-loops/core/github/pr-writes";
+import { resolveFixerDispositionInput } from "../loop/detect-pr-gate-coordination-state.mts";
+import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
+import { resolveDraftGateResetMs } from "./_round-ledger.mts";
+import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
+import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { buildSnapshotFromPrFacts, interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
+import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveRefinement } from "@dev-loops/core/config";
+import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+import { COPILOT_REVIEWER_BOT_LOGIN, fetchCopilotRequested, readCopilotReviewObservable, resolveCopilotReviewRequestStatus, withdrawCopilotRequest, type GhRuntime } from "../loop/_copilot-review-request-status.mts";
+import { REQUEST_NOT_OBSERVABLE_THRESHOLD, recordUnobservableRequest } from "../loop/_unobservable-review-request-record.mts";
+import { getLastCopilotReviewHeadSha, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../loop/_copilot-convergence-carry.mts";
+import { readCopilotFacts } from "../loop/_copilot-loop-snapshot.mts";
+import { detectInternalOnly } from "../loop/_internal-only.mts";
+import { loadCommentTrustConfig, TRUST_REFUSAL }from "./_comment-trust-config.mts";
+import { scriptCommand } from "../lib/timeout-flag.mts";
+const BLOCKED_BY_COPILOT_COMMENT_STATUS = "blocked_by_copilot_comment";
+const SUPPRESSED_SAME_HEAD_CLEAN_STATUS = "suppressed_same_head_clean";
+const ROUND_CAP_REACHED_STATUS = "round_cap_reached";
+const NO_CHANGES_SINCE_LAST_REVIEW_STATUS = "no_changes_since_last_review";
+const SUPPRESSED_POST_CONVERGENCE_STATUS = "suppressed_post_convergence";
+const SUPPRESSED_DRAFT_STATUS = "suppressed_draft";
+const SUPPRESSED_INTERNAL_ONLY_STATUS = "suppressed_internal_only";
+// The requested-reviewer / review-list reads that verify a review request
+// landed are eventually consistent: an immediate read can still see stale
+// (empty) state even though the request already succeeded. Re-read on this
+// fixed backoff before declaring failure — bounded, not open-ended, so a
+// genuine failure (Copilot truly unavailable on the repo) still fails closed
+// after ~30s total instead of hanging indefinitely.
+const VERIFICATION_RETRY_DELAYS_MS = [5000, 10000, 15000];
+const USAGE = `Usage: request-copilot-review.mjs --repo <owner/name> --pr <number>
+Request Copilot as a reviewer on a GitHub pull request.
+Required:
+  --repo <owner/name>   Repository slug (e.g. owner/repo)
+  --pr <number>         Pull request number
+Optional:
+  --force-rerequest-review  Bypass the round cap when new commits exist since
+                            the last Copilot review. Refused when the PR head
+                            has not changed since the last review.
+  --lightweight             This PR is light-dispatched (#1210): enforce the
+                            composed round cap min(localImplementation.lightMode.
+                            maxCopilotRounds ?? 1, refinement.maxCopilotRounds)
+                            instead of refinement.maxCopilotRounds alone.
+Verification:
+  After requesting Copilot as a reviewer, the requested-reviewer/review-list
+  read is retried on a fixed backoff (~30s total) before declaring failure,
+  because that read is eventually consistent and can briefly still show stale
+  (empty) state right after a genuinely successful request. The request
+  itself is issued exactly once and never re-issued per probe. A GraphQL
+  cross-check (reviewRequests + review nodes, any state incl. PENDING) is
+  additionally consulted, since it observes an active request/in-progress
+  Copilot review that the REST reads above can miss (#1980). If the POST
+  succeeded (exit 0) but nothing is observable via either surface within the
+  window, this reports "requested" with an eventually-consistent detail
+  below 2 unobservable requests on the head and "copilot_unavailable" at 2 or
+  more (gate coordination then continues to pre_approval_gate without Copilot)
+  instead of failing — a genuine 422 (Copilot truly unavailable) still fails
+  as "unavailable".
+Debug:
+  DEVLOOPS_DEBUG=1      Emit stderr traces when best-effort same-head clean
+                            convergence detection falls back to unsuppressed behavior
+Output (stdout, JSON):
+  { "ok": true, "status": "requested"|"already-requested"|"unavailable"|"copilot_unavailable"|"suppressed_same_head_clean"|"blocked_by_copilot_comment"|"round_cap_reached"|"no_changes_since_last_review"|"suppressed_post_convergence"|"suppressed_draft"|"suppressed_internal_only",
+    "repo": "...", "pr": N, "reviewer": "Copilot", "detail"?: "...",
+    "warning"?: "<why the unobservable request could not be recorded; the request itself succeeded>",
+    "sameHeadCleanConverged"?: true, "violationCommentIds"?: [N], "completedRounds"?: N, "maxRounds"?: N,
+    "fixerDispositionWarning"?: { "warning": "...", "incomplete": [{ "threadId": "...", "failedStep": "..." }] } }
+Request statuses:
+  (any status but suppressed_draft and blocked_by_copilot_comment, which return before the
+   disposition read) An incomplete fixer disposition never blocks a request; it adds fixerDispositionWarning
+                                (GATE-EXEC-FIXER-DISPOSITION-BOUNDARY is advisory, ADR 0155)
+  requested                     Copilot review was successfully requested
+  already-requested             Copilot review was already observably in progress; no new request needed
+  unavailable                   Copilot review is not enabled/requestable and no in-progress evidence was found
+  copilot_unavailable           2 requests on this head were accepted but never observable (request_not_observable); continue to pre_approval_gate without Copilot
+  suppressed_same_head_clean    Current head is already clean-converged; no new request is made
+  blocked_by_copilot_comment    A non-Copilot PR comment contains @copilot or /copilot; delete the comment(s) first
+  round_cap_reached             Maximum Copilot review rounds reached; no further re-requests will be made
+  no_changes_since_last_review  --force-rerequest-review used but PR head has not changed since the last review
+  suppressed_post_convergence   Converged-once (ADR 0090), at or below the round cap and under --force-rerequest-review. Returned
+                                when no request is outstanding, zero review threads are unresolved, and the latest
+                                submitted Copilot review sits on an earlier head and converged: its body is clean,
+                                headerless, or needs-a-closer-look, or it is changes-recommended/unrecognized and it
+                                opened a thread of its own or a trusted copilot-body-disposition record names it.
+                                A review with a thread of its own, whatever its body, or a fix-form record converges
+                                only at the round cap or after a pre_approval_gate marker exists on the PR for any
+                                head. Below the cap and before that marker, any review with a thread of its own
+                                (clean, headerless, needs-a-closer-look or otherwise) or a fix-form record does
+                                not converge, an operator record does not converge a review with a thread of its
+                                own, and only an operator record on a body-only review converges;
+                                the tool requests Copilot instead (COPILOT-STATE-CONVERGED-BELOW-CAP).
+                                The delta since that head is not checked; pre_approval_gate reviews the current head.
+                                The gate coordination detector reports the same carried convergence
+                                (carriedConvergence.source "converged_once"). This tool never
+                                re-requests on a head the detector reports as carried, and the detector never
+                                reports carried on a head where this tool would re-request. Any unresolved
+                                thread re-opens the round. The round-cap
+                                return carries completedRounds/maxRounds; the below-cap return omits them. An
+                                operator suppression marker written by withdraw-copilot-review-request.mjs for this
+                                exact head also returns this status, under the same thread checks and a provably
+                                docs-only or integrate-only delta; any further push invalidates it.
+  suppressed_draft              PR is in draft state; review requests are blocked until the PR is marked ready for review
+  suppressed_internal_only      Every changed file matches internalPathPatterns; no request is made. Run pre_approval_gate.
+                                --force-rerequest-review still requests
+Error output (stderr, JSON):
+  Argument/usage errors:
+    { "ok": false, "error": "...", "usage": "..." }
+  gh/runtime failures:
+    { "ok": false, "error": "...", "recovery"?: "..." }
+${JQ_OUTPUT_USAGE}
+Status contract: "ok": true means the helper ran without error, NOT that a
+review was placed. Callers MUST branch on "status", never on "ok" truthiness
+alone — every non-"requested" status (including blocked_by_copilot_comment)
+is a caller-must-branch outcome, not a silent success.
+--silent exit code: 0 only when status is "requested" (a new request was just
+placed this run); non-zero for every other status, including
+already-requested/copilot_unavailable/suppressed_same_head_clean/unavailable/blocked_by_copilot_comment/
+round_cap_reached/no_changes_since_last_review/suppressed_post_convergence/
+suppressed_draft/suppressed_internal_only. Without
+--silent the JSON body always prints regardless of status. --jq combined with
+--silent keeps the shared jq-stream truthiness semantics (exit reflects the
+filtered value) and is exempt from the status-based rule above.
+Exit codes:
+  0  Success (including unavailable); with --silent, only when status is "requested"
+  1  Argument error, GitHub failure, or (--silent) any non-"requested" status
+  2  Invalid --jq filter
+  3  Comment trust config refused (stderr JSON with a state field)`.trim();
+const parseError = (message: string) => Object.assign(new Error(message), { usage: USAGE });
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  "force-rerequest-review": { type: "boolean", inline: "ignore" },
+  lightweight: { type: "boolean", inline: "ignore" },
+  repo: { type: "string" },
+  pr: { type: "string" },
+};
+
+interface PrTarget { repo: string; pr: number }
+interface RequestOptions extends OutputOptions, PrTarget {
+  forceRerequestReview: boolean;
+  lightweight: boolean;
+  checkpointDir?: string;
+  sameHeadCleanConverged?: boolean;
+  /** The internal-only verdict that the caller already read. */
+  internalOnly?: boolean;
+}
+interface Seams { delayImpl?: (ms: number) => Promise<unknown>; repoRoot?: string; runChild?: typeof defaultRunChild }
+interface Runtime { env: NodeJS.ProcessEnv; ghCommand: string; runChild: typeof defaultRunChild; checkpointDir?: string }
+
+export function parseRequestCliArgs(argv: string[]): RequestOptions {
+  const args = parseCommandArgs<OutputOptions & { repo?: string; pr?: string }>(argv, OPTIONS, parseError, { positionalLabel: null });
+  const repo = args.repo?.trim();
+  const pr = args.pr === undefined ? undefined : parsePrNumber(args.pr, parseError);
+  const options = { help: false, forceRerequestReview: false, lightweight: false, ...args, repo, pr };
+  // cast: a help run reads no repository and no PR number; every other run has both after the checks below.
+  if (options.help) return options as RequestOptions;
+  if (repo === undefined || pr === undefined) {
+    throw parseError("Requesting Copilot review requires both --repo <owner/name> and --pr <number>");
+  }
+  try {
+    parseRepoSlug(repo);
+  } catch (error) {
+    throw parseError(error instanceof Error ? error.message : String(error));
+  }
+  return { ...options, repo, pr };
+}
+function parseReviewsPayload(payload: any, { draftGateResetAtMs = null }: { draftGateResetAtMs?: number | null } = {}) {
+  const headSha = typeof payload?.headRefOid === "string" && payload.headRefOid.trim().length > 0
+    ? payload.headRefOid.trim()
+    : null;
+  // Apply the draft-gate round reset so the completed round count matches what
+  // detect-pr-gate-coordination-state computes: when the draft gate has
+  // re-passed clean on an earlier head, only reviews after the boundary that
+  // resolveDraftGateRoundResetMs returns count.
+  const reviewSummary = summarizeCopilotReviews(payload?.reviews, { headSha, draftGateResetAtMs });
+  return {
+    prData: payload,
+    headSha,
+    copilotReviewIds: reviewSummary.copilotReviewIds,
+    hasPendingReviewOnCurrentHead: reviewSummary.hasPendingReviewOnCurrentHead,
+    hasSubmittedReviewOnCurrentHead: reviewSummary.hasSubmittedReviewOnCurrentHead,
+    completedCopilotReviewRounds: reviewSummary.completedCopilotReviewRounds,
+    reviewSummary,
+  };
+}
+async function fetchCopilotReviewIds({ repo, pr }: PrTarget, { env = process.env, runChild }: Partial<Runtime> = {}) {
+  const fields = ["headRefOid", "isDraft", "state", "number", "reviews", "statusCheckRollup"];
+  return parseReviewsPayload(await readPrGateFacts({ repo, pr, fields }, { env, runChild }));
+}
+
+// Review-surface presence: Copilot is present when it is a requested reviewer
+// OR has submitted any review on this PR — never decided by assignee
+// membership. A reviewer-configured repo (`copilot-pull-request-reviewer[bot]`)
+// auto-reviews without appearing in requested_reviewers and `@copilot` can be a
+// silent no-op, so prior submitted reviews prove presence and must not be
+// misreported as "Copilot absent / not enabled".
+function isReviewNowObservablyInProgress(before: ReviewState, after: ReviewState) {
+  const reviewCountIncreased = after.copilotReviewIds.length > before.copilotReviewIds.length;
+  const reviewPresence = resolveCopilotReviewPresence({
+    requested: after.requested,
+    reviews: after.prData?.reviews ?? [],
+  });
+  return after.requested
+    || after.hasPendingReviewOnCurrentHead
+    || reviewCountIncreased
+    || reviewPresence.present;
+}
+// Shared verification-read step: re-fetch review state and check presence in
+// one call, so the initial post-request read and every in-loop retry read below
+// share one implementation instead of two copies that could drift.
+async function checkReviewObservablyInProgress(options: PrTarget, runtime: Runtime, before: ReviewState) {
+  const after = await fetchCopilotReviewState(options, runtime);
+  return isReviewNowObservablyInProgress(before, after);
+}
+
+// Fail-soft boolean form for the request verification, where this signal only ever ADDS a success path.
+export async function isCopilotReviewObservableViaGraphql(target: PrTarget & { headSha?: string | null }, runtime: GhRuntime) {
+  return (await readCopilotReviewObservable(target, runtime)).answer === "yes";
+}
+
+async function fetchCopilotReviewState(options: PrTarget, runtime: Runtime) {
+  const requested = await fetchCopilotRequested(options, runtime);
+  const reviews = await fetchCopilotReviewIds(options, runtime);
+  return { requested, ...reviews };
+}
+type ReviewState = Awaited<ReturnType<typeof fetchCopilotReviewState>>;
+type RefinementConfig = ReturnType<typeof resolveRefinement>;
+/** The draft-gate round reset of this request, read at most once so that its decisions agree. `null` is no reset. */
+type DraftGateReset = () => Promise<number | null>;
+// The loop interpretation both convergence detectors read: live threads and the reconciled request status, folded into one snapshot.
+async function interpretCurrentHead(options: PrTarget, runtime: Runtime, draftGateReset: DraftGateReset, priorReviewState: Partial<ReviewState>, refinementConfig: RefinementConfig | {}) {
+  const { requested = false, prData = null } = priorReviewState;
+  const parsedThreads = parseReviewThreads(await fetchGithubReviewThreadsPayload(
+    { repo: options.repo, pr: options.pr },
+    runtime,
+  ));
+  const { facts } = await readCopilotFacts(
+    { repo: options.repo, pr: options.pr, prData, parsedThreads, copilotRequested: requested, draftGateResetAtMs: await draftGateReset() },
+    { currentHeadCi: "keep_rollup" },
+    runtime,
+  );
+  return interpretLoopState(buildSnapshotFromPrFacts(facts), refinementConfig);
+}
+async function detectSameHeadCleanConvergence(options: RequestInput, runtime: Runtime, draftGateReset: DraftGateReset, priorReviewState:Partial<ReviewState> = {}, refinementConfig: RefinementConfig | {} = {}) {
+  const {
+    prData = null,
+    hasPendingReviewOnCurrentHead = false,
+    hasSubmittedReviewOnCurrentHead = false,
+  } = priorReviewState;
+  if (typeof options.sameHeadCleanConverged === "boolean") {
+    return options.sameHeadCleanConverged;
+  }
+  if (hasPendingReviewOnCurrentHead || !hasSubmittedReviewOnCurrentHead || prData === null) {
+    return false;
+  }
+  try {
+    return (await interpretCurrentHead(options, runtime, draftGateReset, priorReviewState, refinementConfig)).sameHeadCleanConverged;
+  } catch (error) {
+    if (runtime?.env?.DEVLOOPS_DEBUG === "1") {
+      const detail = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`[request-copilot-review] same-head clean-convergence detection unavailable: ${detail}\n`);
+    }
+    return false;
+  }
+}
+async function detectRoundCapAutoRerequestEligibility(options: PrTarget, runtime: Runtime, draftGateReset: DraftGateReset, priorReviewState:Partial<ReviewState> = {}, refinementConfig: RefinementConfig | {} = {}) {
+  if ((priorReviewState.prData ?? null) === null) {
+    return false;
+  }
+  try {
+    const interpretation = await interpretCurrentHead(options, runtime, draftGateReset, priorReviewState, refinementConfig);
+    return interpretation.state === "ready_to_rerequest_review" && interpretation.autoRerequestEligible === true;
+  } catch (error) {
+    if (runtime?.env?.DEVLOOPS_DEBUG === "1") {
+      const detail = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`[request-copilot-review] round-cap auto-rerequest detection unavailable: ${detail}\n`);
+    }
+    return false;
+  }
+}
+async function requestCopilotReview({ repo, pr, headSha }: PrTarget & { headSha: string | null }, { env, runChild }: Runtime) {
+  // REST requested_reviewers with the app-style `[bot]`-suffixed login:
+  // `gh pr edit --add-reviewer @copilot` / the GraphQL requestReviews
+  // mutation silently register no reviewer on repos whose Copilot reviewer is
+  // the bot, and the plain (non-`[bot]`) login 422s. A genuine 422 (Copilot
+  // truly unavailable) is still classified `unavailable` below.
+  try {
+    await requestReviewers({ repo, pr, reviewers: [COPILOT_REVIEWER_BOT_LOGIN] }, { env, runChild });
+  } catch (error) {
+    const { writeReason, cause } = error as { writeReason?: string; cause?: Error };
+    // A lost answer: the read-back decides a request that is listed or observable (a started review leaves
+    // the list); otherwise it stays unknown.
+    if (writeReason === "unknown" && (await fetchCopilotRequested({ repo, pr }, { env, runChild }).catch(() => false)
+      || await isCopilotReviewObservableViaGraphql({ repo, pr, headSha }, { env, runChild }))) {
+      return { ok: true, status: "requested", repo, pr, reviewer: "Copilot" };
+    }
+    if (writeReason === "not requestable") {
+      const detail = cause!.message;
+      let existing;
+      try {
+        existing = await fetchCopilotReviewIds({ repo, pr }, { env, runChild });
+      } catch {
+        // Best-effort: if the pull request read fails transiently (rate limit, network, auth),
+        // return unavailable rather than throwing — the 422 failure is already stable.
+        return {
+          ok: true,
+          status: "unavailable",
+          repo,
+          pr,
+          reviewer: "Copilot",
+          detail,
+        };
+      }
+      if (existing.hasPendingReviewOnCurrentHead || existing.hasSubmittedReviewOnCurrentHead) {
+        return {
+          ok: true,
+          status: "already-requested",
+          repo,
+          pr,
+          reviewer: "Copilot",
+        };
+      }
+      return {
+        ok: true,
+        status: "unavailable",
+        repo,
+        pr,
+        reviewer: "Copilot",
+        detail,
+      };
+    }
+    throw error;
+  }
+  return {
+    ok: true,
+    status: "requested",
+    repo,
+    pr,
+    reviewer: "Copilot",
+  };
+}
+export async function checkForCopilotComments({ repo, pr }: PrTarget, { env = process.env, runChild = defaultRunChild }: Partial<Runtime> = {}) {
+  const comments = await readIssueCommentRows({ repo, pr }, { env, runChild });
+  const violationCommentIds = [];
+  for (const comment of comments) {
+    const author = comment?.user?.login ?? "";
+    const body = comment?.body ?? "";
+    if (isSanctionedCopilotReviewerLogin(author)) {
+      continue;
+    }
+    // Exempt bare-text occurrences inside inline code spans/fenced blocks: a
+    // gate-evidence comment legitimately quotes the anti-summon rule itself.
+    if (containsBareCopilotSummon(body)) {
+      violationCommentIds.push(comment.id);
+    }
+  }
+  return {
+    blocked: violationCommentIds.length > 0,
+    violationCommentIds,
+  };
+}
+/** The options a caller gives; the two flags default to false. */
+type RequestInput = PrTarget & Partial<RequestOptions>;
+type RequestDeps = Partial<Runtime> & Seams;
+interface Advisory { fixerDispositionWarning?: { warning: unknown; incomplete: unknown } }
+
+export async function performCopilotReviewRequest(options: RequestInput, deps: RequestDeps = {}) {
+  const advisory: Advisory = {};
+  const result: RequestResult = await performRequest(options, deps, advisory);
+  return { ...result, ...advisory };
+}
+
+interface RequestResult {
+  ok: boolean;
+  status: string;
+  repo: string;
+  pr: number;
+  reviewer: string;
+  detail?: string;
+  warning?: string;
+  sameHeadCleanConverged?: boolean;
+  violationCommentIds?: unknown[];
+  completedRounds?: number;
+  maxRounds?: number;
+}
+
+async function performRequest(
+  options: RequestInput,
+  {
+    env = process.env,
+    ghCommand = "gh",
+    runChild = defaultRunChild,
+    delayImpl = delay,
+    repoRoot = process.cwd(),
+    checkpointDir = undefined,
+  }: RequestDeps,
+  advisory: Advisory,
+): Promise<RequestResult> {
+  const runtime = { env, ghCommand, runChild, checkpointDir };
+  const before = await fetchCopilotReviewState(options, runtime);
+  if (before.prData?.isDraft) {
+    return {
+      ok: true,
+      status: SUPPRESSED_DRAFT_STATUS,
+      repo: options.repo,
+      pr: options.pr,
+      reviewer: "Copilot",
+      detail: "PR is in draft state; review requests are blocked until the PR is marked ready for review.",
+    };
+  }
+  const copilotCommentCheck = await checkForCopilotComments(options, runtime);
+  if (copilotCommentCheck.blocked) {
+    return {
+      ok: true,
+      status: BLOCKED_BY_COPILOT_COMMENT_STATUS,
+      repo: options.repo,
+      pr: options.pr,
+      reviewer: "Copilot",
+      detail: "Non-Copilot PR comment(s) detected containing @copilot or /copilot. Delete the violating comment(s) and re-run this helper instead.",
+      violationCommentIds: copilotCommentCheck.violationCommentIds,
+    };
+  }
+  // The one config load of this request; a config load error throws config_load_failed
+  // and the round cap never falls back to a default.
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
+  // Operator-marker suppression, checked BEFORE the round-cap logic so a
+  // below-cap re-request cannot immediately re-strand the withdrawn head. The
+  // shared resolver is the one the gate coordination detector calls; it
+  // refuses on any unresolved thread and re-verifies the delta live.
+  const currentHeadSha = typeof before.prData?.headRefOid === "string" && before.prData.headRefOid.trim().length > 0
+    ? before.prData.headRefOid.trim()
+    : null;
+  let resetRead: ReturnType<DraftGateReset> | undefined;
+  const draftGateReset: DraftGateReset = () => (resetRead ??= resolveDraftGateResetMs({ repo: options.repo, pr: options.pr, currentHeadSha }, runtime));
+  // GATE-EXEC-FIXER-DISPOSITION-BOUNDARY: the same shared input the gate coordination detector reads.
+  // Live thread reads are deferred until an applicable full plan or checkpoint needs evidence.
+  const fixerDisposition = currentHeadSha
+    ? await resolveFixerDispositionInput(
+      {
+        repo: options.repo, pr: options.pr, currentHeadSha,
+        parsedThreads: async () => parseReviewThreads(await fetchGithubReviewThreadsPayload(options, runtime)),
+      },
+      { ...runtime, repoRoot },
+    )
+    : null;
+  // ADR 0155: an incomplete disposition is advisory; the warning rides on the final result.
+  if (fixerDisposition && "warning" in fixerDisposition && fixerDisposition.warning) advisory.fixerDispositionWarning = { warning: fixerDisposition.warning, incomplete: fixerDisposition.incomplete };
+  if (currentHeadSha && !before.requested && !before.hasPendingReviewOnCurrentHead && !before.hasSubmittedReviewOnCurrentHead) {
+    const markerCarry = await resolvePostConvergenceReviewSuppressed(
+      { repo: options.repo, pr: options.pr, currentHeadSha, prData: before.prData, copilotReviewRequestStatus: "none", rules: resolveClassifyRules(config) },
+      { ...runtime, checkpointDir: options.checkpointDir },
+    );
+    if (markerCarry.carried) {
+      return {
+        ok: true,
+        status: SUPPRESSED_POST_CONVERGENCE_STATUS,
+        repo: options.repo,
+        pr: options.pr,
+        reviewer: "Copilot",
+        detail: "An operator explicitly withdrew a stranded Copilot review request for this exact head; no review thread is unresolved and the delta since Copilot's last submitted review is still provably docs-only or integrate-only, so no fresh Copilot round is forced. The prior converged Copilot review still stands — proceed to the gate.",
+      };
+    }
+  }
+  // The carried-convergence sites below run only when no request is
+  // outstanding (the cap site and the below-cap site both sit behind
+  // !requested && !pending), so the shared predicate sees status "none".
+  // Memoized: the cap site and the below-cap site share one evaluation.
+  let carriedConvergence = null;
+  const resolveCarried = async () => {
+    carriedConvergence ??= await resolveCarriedConvergence(
+      { repo: options.repo, pr: options.pr, currentHeadSha, prData: before.prData, copilotReviewRequestStatus: "none", copilotReviewRoundCount: completedRounds, effectiveCap: maxRounds },
+      runtime,
+    );
+    return carriedConvergence;
+  };
+  // A carried convergence suppresses the request (converged-once, any delta).
+  const carriedStatus = (convergence: Awaited<ReturnType<typeof resolveCarriedConvergence>>) => ({
+    status: SUPPRESSED_POST_CONVERGENCE_STATUS,
+    detail: `The latest Copilot review converged on an earlier head (${convergence.reason}); no fresh Copilot round is opened. Proceed to the gate: pre_approval_gate reviews the current head.`,
+  });
+  let refinementConfig = resolveRefinement(config);
+  let maxRounds = 5; // Built-in default; overridden by config when it carries a valid cap
+  // Light-dispatched PRs enforce the COMPOSED cap —
+  // min(lightMode.maxCopilotRounds ?? 1, refinement.maxCopilotRounds) — so
+  // this enforcement backstop cannot permit rounds beyond the lightweight cap.
+  const effectiveCap = options.lightweight
+    ? resolveEffectiveCopilotRoundCap(config, { lightweight: true })
+    : refinementConfig.maxCopilotRounds;
+  // >= 0 (not > 0): maxCopilotRounds: 0 is documented as "disable Copilot
+  // rounds"; it must be honored as an immediate refusal, not silently
+  // ignored in favor of the built-in default of 5.
+  if (Number.isFinite(effectiveCap) && effectiveCap >= 0) {
+    maxRounds = effectiveCap;
+  }
+  if (options.lightweight) {
+    refinementConfig = { ...refinementConfig, maxCopilotRounds: effectiveCap };
+  }
+  // Reconcile the completed-round count with detect-pr-gate-coordination-state:
+  // when the raw count has reached the cap, re-derive it with the draft-gate round
+  // reset applied. A clean draft_gate re-pass on an earlier head resets the count, so
+  // a post-reset PR that detect reports as under-cap must NOT be refused here as
+  // cap-reached.
+  // A requested_reviewers entry can linger after Copilot answered with an error
+  // review (ADR 0114). Settle it before the cap checks so the same-head retry
+  // stays inside the round cap.
+  const requestSettledByErrorReview = before.requested
+    && !before.hasPendingReviewOnCurrentHead
+    && !before.hasSubmittedReviewOnCurrentHead
+    && (before.reviewSummary?.errorReviewCountOnCurrentHead ?? 0) > 0
+    && await resolveCopilotReviewRequestStatus(
+      { repo: options.repo, pr: options.pr, reviewSummary: before.reviewSummary, copilotRequested: true },
+      runtime,
+    ) === "none";
+  const requestOutstanding = before.requested && !requestSettledByErrorReview;
+  let completedRounds = before.completedCopilotReviewRounds ?? 0;
+  if (completedRounds >= maxRounds
+      && !requestOutstanding
+      && !before.hasPendingReviewOnCurrentHead) {
+    const draftGateResetAtMs = await draftGateReset();
+    if (draftGateResetAtMs !== null) {
+      completedRounds = summarizeCopilotReviews(before.prData?.reviews ?? [], { headSha: currentHeadSha, draftGateResetAtMs }).completedCopilotReviewRounds;
+    }
+  }
+  if (completedRounds >= maxRounds
+      && !requestOutstanding
+      && !before.hasPendingReviewOnCurrentHead) {
+    // Converged-once: a converged latest review stands for the current
+    // head, so neither the automatic re-request nor --force-rerequest-review
+    // opens a new Copilot cycle at the cap.
+    const convergence = await resolveCarried();
+    if (convergence.carried) {
+      return ({
+        ok: true,
+        ...carriedStatus(convergence),
+        repo: options.repo,
+        pr: options.pr,
+        reviewer: "Copilot",
+        completedRounds,
+        maxRounds,
+      });
+    }
+    if (!options.forceRerequestReview) {
+      const roundCapAutoRerequest = await detectRoundCapAutoRerequestEligibility(
+        options,
+        runtime,
+        draftGateReset,
+        before,
+        refinementConfig,
+      );
+      if (!roundCapAutoRerequest) {
+        return ({
+          ok: true,
+          status: ROUND_CAP_REACHED_STATUS,
+          repo: options.repo,
+          pr: options.pr,
+          reviewer: "Copilot",
+          completedRounds,
+          maxRounds,
+          detail: `Round cap of ${maxRounds} reached with ${completedRounds} completed rounds. No further re-requests will be made.`,
+        });
+      }
+    }
+    // --force-rerequest-review: only bypass when there are new commits since the last review
+    const lastReviewSha = getLastCopilotReviewHeadSha(before.prData);
+    const canCompare = currentHeadSha !== null && lastReviewSha !== null;
+    const hasNewCommits = canCompare && currentHeadSha !== lastReviewSha;
+    if (!canCompare) {
+      return ({
+        ok: true,
+        status: ROUND_CAP_REACHED_STATUS,
+        repo: options.repo,
+        pr: options.pr,
+        reviewer: "Copilot",
+        detail: `Round cap of ${maxRounds} reached with ${completedRounds} completed rounds. --force-rerequest-review was supplied but commit SHA data is unavailable, so change-since-last-review could not be evaluated.`,
+        completedRounds,
+        maxRounds,
+      });
+    }
+    if (!hasNewCommits) {
+      return ({
+        ok: true,
+        status: NO_CHANGES_SINCE_LAST_REVIEW_STATUS,
+        repo: options.repo,
+        pr: options.pr,
+        reviewer: "Copilot",
+        detail: "No changes since last Copilot review. --force-rerequest-review requires new commits on the PR head.",
+        completedRounds,
+        maxRounds,
+      });
+    }
+    // Has new (review-relevant) commits — bypass the round cap and proceed with the request
+  }
+  const sameHeadCleanConverged = await detectSameHeadCleanConvergence(
+    options,
+    runtime,
+    draftGateReset,
+    before,
+    refinementConfig,
+  );
+  if (sameHeadCleanConverged) {
+    return ({
+      ok: true,
+      status: SUPPRESSED_SAME_HEAD_CLEAN_STATUS,
+      repo: options.repo,
+      pr: options.pr,
+      reviewer: "Copilot",
+      sameHeadCleanConverged: true,
+      detail: "Current head already has a clean submitted Copilot review; same-head clean-convergence suppression holds while the current-head CI is green.",
+    });
+  }
+  if (requestOutstanding || before.hasPendingReviewOnCurrentHead) {
+    return ({
+      ok: true,
+      status: "already-requested",
+      repo: options.repo,
+      pr: options.pr,
+      reviewer: "Copilot",
+    });
+  }
+  // Below the round cap, --force-rerequest-review still requires new commits
+  // since the last Copilot review: the flag's only purpose is bypassing the
+  // round cap, never bypassing "nothing changed" (DoD4, PR 2808 shape). The
+  // at-cap branch above already refuses this case before reaching here; this
+  // mirrors it for the below-cap path, where the latest review already sits
+  // on the current head (so resolveCarried() below would see no earlier-head
+  // review to carry and fall through to a redundant real request).
+  if (options.forceRerequestReview) {
+    const lastReviewSha = getLastCopilotReviewHeadSha(before.prData);
+    if (currentHeadSha !== null && lastReviewSha !== null && currentHeadSha === lastReviewSha) {
+      return ({
+        ok: true,
+        status: NO_CHANGES_SINCE_LAST_REVIEW_STATUS,
+        repo: options.repo,
+        pr: options.pr,
+        reviewer: "Copilot",
+        detail: "No changes since last Copilot review. --force-rerequest-review requires new commits on the PR head.",
+        completedRounds,
+        maxRounds,
+      });
+    }
+  }
+  // Below the round cap, a carried convergence must NOT force a redundant
+  // Copilot round — consume the same shared predicate the cap path uses (memoized).
+  // With no prior submitted review / no head advance it does not carry (fail-safe:
+  // a genuine PR-own change or a first review still requests).
+  const convergence = await resolveCarried();
+  if (convergence.carried) {
+    return ({
+      ok: true,
+      ...carriedStatus(convergence),
+      repo: options.repo,
+      pr: options.pr,
+      reviewer: "Copilot",
+    });
+  }
+  // Internal-only files need no Copilot review, as in the hand-off. --force-rerequest-review still requests.
+  // A failed file read requests, as in the hand-off.
+  if (!options.forceRerequestReview
+    && (options.internalOnly ?? (await detectInternalOnly(options, { env }).catch(() => null))?.internalOnly) === true) {
+    return ({
+      ok: true,
+      status: SUPPRESSED_INTERNAL_ONLY_STATUS,
+      repo: options.repo,
+      pr: options.pr,
+      reviewer: "Copilot",
+      detail: "Every changed file matches internalPathPatterns, so no Copilot review is requested.",
+    });
+  }
+  // A POST over a still-listed reviewer can be a no-op that leaves the request settled by the error review.
+  if (requestSettledByErrorReview) {
+    const flags = [...(options.lightweight ? ["--lightweight"] : []), ...(options.forceRerequestReview ? ["--force-rerequest-review"] : [])];
+    await withdrawCopilotRequest(options, { ...runtime, delayImpl, rerun: [scriptCommand(import.meta.url), "--repo", options.repo, "--pr", options.pr, ...flags].join(" ") });
+  }
+  // A review that was on the head before the request is no proof of the request.
+  const headSha = before.hasSubmittedReviewOnCurrentHead || (before.reviewSummary?.errorReviewCountOnCurrentHead ?? 0) > 0
+    ? null
+    : currentHeadSha;
+  const requestResult = await requestCopilotReview({ ...options, headSha }, runtime);
+  if (requestResult.status === "unavailable") {
+    const after = await fetchCopilotReviewState(options, runtime);
+    if (after.requested || after.hasPendingReviewOnCurrentHead || after.hasSubmittedReviewOnCurrentHead) {
+      return ({
+        ok: true,
+        status: "already-requested",
+        repo: options.repo,
+        pr: options.pr,
+        reviewer: "Copilot",
+      });
+    }
+    return ({
+      ...requestResult,
+    });
+  }
+  if (requestResult.status === "already-requested") {
+    return (requestResult);
+  }
+  // Bounded retry against the read-after-write race documented above: only the
+  // verification READ repeats here, never the requested_reviewers POST itself. A
+  // transient throw from ANY verification read — the initial post-request read
+  // included — consumes the next scheduled delay and re-probes instead of
+  // aborting immediately; the error only propagates if the final attempt in
+  // the window also throws, in which case that last error is what the caller
+  // sees (not the generic empty-result message below, which is reserved for
+  // the case where every read succeeds but the review never shows up).
+  let reviewNowObservablyInProgress = false;
+  let lastReadError = null;
+  try {
+    reviewNowObservablyInProgress = await checkReviewObservablyInProgress(options, runtime, before);
+  } catch (error) {
+    lastReadError = error;
+  }
+  // ponytail: GraphQL cross-check queried once here, not re-queried per retry
+  // attempt below — GraphQL's reviewRequests/reviews state doesn't flicker
+  // the way the REST eventual-consistency race the retry loop exists for
+  // does, so one cross-check is enough; add per-retry querying only if that
+  // assumption proves wrong in practice. Skipped when the REST read itself
+  // threw (a real error, not a benign "not yet observable" gap) so the
+  // existing error-propagation branch below stays untouched.
+  if (!reviewNowObservablyInProgress && !lastReadError) {
+    reviewNowObservablyInProgress = await isCopilotReviewObservableViaGraphql(
+      { repo: options.repo, pr: options.pr, headSha: currentHeadSha },
+      runtime,
+    );
+  }
+  for (let attempt = 0; !reviewNowObservablyInProgress && attempt < VERIFICATION_RETRY_DELAYS_MS.length; attempt += 1) {
+    await delayImpl(VERIFICATION_RETRY_DELAYS_MS[attempt]);
+    try {
+      reviewNowObservablyInProgress = await checkReviewObservablyInProgress(options, runtime, before);
+      lastReadError = null;
+    } catch (error) {
+      lastReadError = error;
+    }
+  }
+  if (!reviewNowObservablyInProgress) {
+    if (lastReadError) {
+      throw lastReadError;
+    }
+    // Fallback: the requested_reviewers POST already returned exit 0
+    // — the request is genuinely real — but neither REST nor the GraphQL
+    // cross-check above observed it within the bounded verification window.
+    // Treat this as eventually consistent instead of a hard failure; a truly
+    // unavailable Copilot reviewer is already classified `unavailable` above
+    // via the 422 path and never reaches here. The durable count lets the loop
+    // report Copilot unavailable after repeated unobservable requests.
+    // The POST already succeeded, so a failed record write is a warning, not a failure.
+    let recordWarning = null;
+    let unobservableRequests = 0;
+    try {
+      const record = await recordUnobservableRequest(
+        { repo: options.repo, pr: options.pr, headSha: currentHeadSha },
+        { checkpointDir: runtime.checkpointDir },
+      );
+      unobservableRequests = record?.unobservableRequests ?? 0;
+    } catch (error) {
+      recordWarning = `could not record the unobservable request: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    if (unobservableRequests >= REQUEST_NOT_OBSERVABLE_THRESHOLD) {
+      return ({
+        ...requestResult,
+        status: "copilot_unavailable",
+        detail: `request_not_observable: ${unobservableRequests} Copilot review requests on this head were accepted but never observable; gate coordination continues to pre_approval_gate without Copilot.`,
+      });
+    }
+    return ({
+      ...requestResult,
+      ...(recordWarning ? { warning: recordWarning } : {}),
+      detail: "Copilot review request POST succeeded but was not yet observable via requested_reviewers/reviews or GraphQL within the verification window; treating as eventually consistent rather than failing.",
+    });
+  }
+  return ({
+    ...requestResult,
+  });
+}
+const SHELL: CommandShell<RequestOptions, RequestResult, Seams> = {
+  ...TRUST_REFUSAL,
+  loadTrust: () => loadCommentTrustConfig(),
+  usage: `${USAGE}\n`,
+  parse: parseRequestCliArgs,
+  operate: (options, { env, ghCommand, runChild, delayImpl, repoRoot }) =>
+    performCopilotReviewRequest(options, { env, ghCommand, runChild, delayImpl, repoRoot }),
+  strictPaths: false,
+  // --silent exit-code contract (see USAGE "Status contract" above): 0 only
+  // for status "requested", never derived from `ok`.
+  exitCode: (result, options, code) => (options.silent && options.jq === undefined ? (result.status === "requested" ? 0 : 1) : code),
+};
+
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

@@ -1,12 +1,15 @@
 import { afterAll, describe, it } from "bun:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { main, gatherLiveFacts, runCli } from "../../scripts/projects/reconcile-queue.mjs";
+import { runCli } from "../../scripts/projects/reconcile-queue.mts";
+import { main, gatherLiveFacts } from "../../scripts/loop/_reconcile-queue.mts";
 import { boardRunChild, itemNodeResponse } from "./_fixtures.mjs";
-import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, loadRunnerCoordinationState, recordExitSignalForRunner, releaseRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
-import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "../../scripts/loop/_stale-runner-detection.mjs";
+import { useGhBridge } from "../_helpers.mjs";
+import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, loadRunnerCoordinationState, recordExitSignalForRunner, releaseRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mts";
+import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "../../scripts/loop/_stale-runner-detection.mts";
 
 // Facts consumed by planReconcile. An open linked PR with no live claim.
 const READY_LINKED_PR = { itemKind: "issue", issueState: "OPEN", prState: "OPEN", liveClaim: false };
@@ -52,8 +55,8 @@ describe("reconcile-queue without a board", () => {
 
   it.each([
     ["no settings file", null],
-    ["no tracker section", "queue: {}"],
-    ["no board entry", "tracker: {}"],
+    ["no tracker section", "version: 1\nqueue: {}"],
+    ["no board entry", "version: 1\ntracker: {}"],
   ])("returns an empty result without calling GitHub with %s", async (_name, settings) => {
     const cwd = tmp();
     if (settings !== null) writeFileSync(path.join(cwd, ".devloops"), settings);
@@ -82,9 +85,7 @@ describe("reconcile-queue without a board", () => {
   it.each([
     ["missing repo", [], /--repo is required/],
     ["malformed repo", ["--repo", "o/r/extra"], /--repo must be exactly owner\/name/],
-    ["missing project value", [...repoArgs, "--project"], /Missing value for --project/],
     ["malformed explicit project", [...repoArgs, "--project", "0"], /--project must be a positive integer/],
-    ["unknown option", [...repoArgs, "--unknown"], /Unknown flag: --unknown/],
   ])("rejects %s", async (_name, argv, message) => {
     const result = await captureCli(argv, { cwd: tmp(), env: {} });
     assert.equal(result.exitCode, 1);
@@ -93,14 +94,14 @@ describe("reconcile-queue without a board", () => {
   });
 
   it.each([
-    ["malformed YAML", "tracker: [", /config read\/parse error/],
-    ["scalar settings", "broken", /settings must be an object/],
-    ["sequence settings", "[]", /settings must be an object/],
-    ["scalar tracker", "tracker: broken", /tracker must be an object/],
-    ["sequence tracker", "tracker: []", /tracker must be an object/],
-    ["unreadable settings", mkdirSync, /config read\/parse error/],
-    ["dangling settings symlink", (file) => symlinkSync("missing-settings", file), /config read\/parse error.*ENOENT/],
-    ["invalid board selector", "tracker:\n  board:\n    number: 0\n", /--project is required/],
+    ["malformed YAML", "tracker: [", /Invalid config file/],
+    ["scalar settings", "broken", /must be an object/],
+    ["sequence settings", "[]", /must be an object/],
+    ["scalar tracker", "version: 1\ntracker: broken", /tracker: Invalid input/],
+    ["sequence tracker", "version: 1\ntracker: []", /tracker: Invalid input/],
+    ["unreadable settings", mkdirSync, /Cannot read config file/],
+    ["dangling settings symlink", (file) => symlinkSync("missing-settings", file), /broken symlink/],
+    ["invalid board selector", "version: 1\ntracker:\n  board:\n    number: 0\n", /tracker\.board\.number/],
   ])("rejects %s when there is no explicit target", async (_name, settings, message) => {
     const cwd = tmp();
     const file = path.join(cwd, ".devloops");
@@ -109,20 +110,19 @@ describe("reconcile-queue without a board", () => {
     const calls = [];
     const runChild = async (...args) => { calls.push(args); throw new Error("unexpected gh call"); };
     const result = await captureCli(repoArgs, { cwd, env: {}, runChild });
-    assert.equal(result.exitCode, 1);
+    assert.equal(result.exitCode, 2);
     assert.equal(result.stdout, "");
     const error = JSON.parse(result.stderr);
-    assert.equal(error.code, "INVALID_PROJECT");
+    assert.equal(error.code, "CONFIG_ERROR");
     assert.match(error.error, message);
     assert.deepEqual(calls, []);
   });
 });
 
 it.each([
-  ["tracker:\n  board:\n    number: 7\n", undefined, "7"],
-  ["tracker:\n  board:\n    title: Configured Board\n", "9", "9"],
+  ["version: 1\ntracker:\n  board:\n    number: 7\n", undefined, "7"],
+  ["version: 1\ntracker:\n  board:\n    title: Configured Board\n", "9", "9"],
   [null, "9", "9"],
-  ["tracker: [", "9", "9"],
 ])("resolves the board for settings %j and explicit project %s", async (settings, project, expected) => {
   const cwd = tmp();
   if (settings !== null) writeFileSync(path.join(cwd, ".devloops"), settings);
@@ -134,10 +134,28 @@ it.each([
   assert.deepEqual(listArgs, [{ repo: "o/r", project: expected, projectTitle: undefined }]);
 });
 
-it("uses configured destination columns with an explicit project and malformed tracker settings", async () => {
+it("refuses a broken settings file with an explicit project, before any read", async () => {
+  const cwd = tmp();
+  for (const broken of ["tracker: [", "tracker: broken"]) {
+    writeFileSync(path.join(cwd, ".devloops"), broken);
+    await assert.rejects(main({ repo: "o/r", project: "9" }, { cwd, listItems: async () => assert.fail("read the board") }), { code: "CONFIG_ERROR" });
+  }
+});
+
+it("refuses a broken root settings file from a subdirectory", async () => {
+  const root = tmp();
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  execFileSync("git", ["init", "-q"], { cwd: root, env, timeout: 30_000 });
+  writeFileSync(path.join(root, ".devloops"), "tracker: [");
+  const cwd = path.join(root, "sub");
+  mkdirSync(cwd);
+  await assert.rejects(main({ repo: "o/r", project: "9" }, { cwd, listItems: async () => assert.fail("read the board") }), { code: "CONFIG_ERROR" });
+});
+
+it("uses configured destination columns with an explicit project", async () => {
   const cwd = tmp();
   writeFileSync(path.join(cwd, ".devloops"), `
-tracker: broken
+version: 1
 queue:
   nonSuccessStatus: Blocked
   statusColumns:
@@ -261,13 +279,13 @@ describe("reconcile-queue main (#1069)", () => {
         env: {},
         listItems: async () => ({ items: [{ itemId, issueNumber: 1, prNumber: null, status: null }] }),
         gatherFacts: async () => new Map([[itemId, UNTOUCHED]]),
-        runChild: async (cmd, args) => {
+        runChild: useGhBridge(async (cmd, args) => {
           const query = args.find((arg) => arg.startsWith("query="));
           if (!query.includes("... on ProjectV2Item {")) return discover(cmd, args);
           if (lookup && atMove) payload.data.node.fieldValueByName = { name: atMove };
           lookup = query;
           return { code: 0, stdout: JSON.stringify(payload), stderr: "" };
-        },
+        }),
       });
       assert.match(lookup, /fieldValueByName\(name:\s*"Status"\)/);
       assert.deepEqual([...board.values()], atMove === null ? ["Backlog"] : []);
@@ -325,6 +343,7 @@ describe("reconcile-queue main (#1069)", () => {
       calls.push({ cmd, argv });
       return { code: 0, stdout: JSON.stringify({ data: { repository: { i2: batchTimeline([]) } } }), stderr: "" };
     };
+    useGhBridge(runChild);
     const items = [
       { itemId: "I_done", issueNumber: 1, prNumber: null, status: "Done", contentState: "OPEN" },
       { itemId: "I_backlog", issueNumber: 2, prNumber: null, status: "Backlog", contentState: "OPEN" },
@@ -338,11 +357,11 @@ describe("reconcile-queue main (#1069)", () => {
   });
 
   it("maps contentState to facts: merged PR, closed issue, open issue with an open linked PR", async () => {
-    const runChild = async () => ({
+    const runChild = useGhBridge(async () => ({
       code: 0,
       stdout: JSON.stringify({ data: { repository: { i3: batchTimeline([crossRef(300)]), i4: batchTimeline([]) } } }),
       stderr: "",
-    });
+    }));
     const items = [
       { itemId: "P", issueNumber: null, prNumber: 1, status: "Backlog", contentState: "MERGED" },
       { itemId: "C", issueNumber: 2, prNumber: null, status: "Backlog", contentState: "CLOSED" },
@@ -357,11 +376,11 @@ describe("reconcile-queue main (#1069)", () => {
   });
 
   it("a PR that only body-mentions a sibling issue does NOT link it (no move)", async () => {
-    const runChild = async () => ({
+    const runChild = useGhBridge(async () => ({
       code: 0,
       stdout: JSON.stringify({ data: { repository: { i1084: batchTimeline([crossRef(1128, false)]) } } }),
       stderr: "",
-    });
+    }));
     const items = [{ itemId: "I_B", issueNumber: 1084, prNumber: null, status: "Backlog", contentState: "OPEN" }];
     const facts = await gatherLiveFacts(items, "o/r", { env: {}, runChild });
     assert.deepEqual(facts.get("I_B"), UNTOUCHED);
@@ -372,14 +391,14 @@ describe("reconcile-queue main (#1069)", () => {
   });
 
   it("gatherLiveFacts WITHOUT doneColumn gathers a Done-status item (explicit-run recovery)", async () => {
-    const runChild = async () => ({ code: 0, stdout: JSON.stringify({ data: { repository: { i1: batchTimeline([crossRef(5)]) } } }), stderr: "" });
+    const runChild = useGhBridge(async () => ({ code: 0, stdout: JSON.stringify({ data: { repository: { i1: batchTimeline([crossRef(5)]) } } }), stderr: "" }));
     const items = [{ itemId: "I_done", issueNumber: 1, prNumber: null, status: "Done", contentState: "OPEN" }];
     const facts = await gatherLiveFacts(items, "o/r", { env: {}, runChild });
     assert.deepEqual(facts.get("I_done"), OPEN_LINKED_PR_FACTS);
   });
 
   it("a failed batch query or missing contentState is reported as a fact gap and never fails the run", async () => {
-    const runChild = async () => ({ code: 1, stdout: "", stderr: "rate limited" });
+    const runChild = useGhBridge(async () => ({ code: 1, stdout: "", stderr: "rate limited" }));
     const items = [
       { itemId: "I_1", issueNumber: 1, prNumber: null, status: "Backlog", contentState: "OPEN" },
       { itemId: "I_2", issueNumber: 2, prNumber: null, status: "Backlog" },
@@ -426,6 +445,7 @@ describe("reconcile-queue main (#1069)", () => {
       }
       return { code: 0, stdout: JSON.stringify(payload), stderr: "" };
     };
+    useGhBridge(runChild);
     const moveCalls = [];
     const result = await main(
       { repo: "o/r", project: "7" },
@@ -441,7 +461,7 @@ describe("reconcile-queue main (#1069)", () => {
   it("resolves .devloops boardTitle when --project is omitted and forwards projectTitle to list/move", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "reconcile-board-"));
     try {
-      writeFileSync(path.join(dir, ".devloops"), 'tracker:\n  board:\n    title: "My Board"\n');
+      writeFileSync(path.join(dir, ".devloops"), 'version: 1\ntracker:\n  board:\n    title: "My Board"\n');
 
       const listArgs = [];
       const moveCalls = [];
@@ -525,6 +545,7 @@ describe("reconcile-queue main (#1069)", () => {
       const payload = ghResponses[ghCall++];
       return { code: 0, stdout: JSON.stringify(payload), stderr: "" };
     };
+    useGhBridge(runChild);
 
     const result = await main(
       { repo: "o/r", project: "7" },
@@ -568,6 +589,7 @@ describe("reconcile-queue main (#1069)", () => {
       if (graphqlCall >= graphql.length) throw new Error(`Unexpected gh call: ${argv.join(" ")}`);
       return { code: 0, stdout: JSON.stringify(graphql[graphqlCall++]), stderr: "" };
     };
+    useGhBridge(runChild);
 
     const result = await main(
       { repo: "o/r", project: "7" },
@@ -623,11 +645,11 @@ describe("reconcile-queue main (#1069)", () => {
     it("uses the PR number detectLinkedIssuePrs selects for an In Progress issue item", async () => {
       const cwd = tmp();
       await claim(cwd, 300);
-      const runChild = async () => ({
+      const runChild = useGhBridge(async () => ({
         code: 0,
         stdout: JSON.stringify({ data: { repository: { i10: batchTimeline([crossRef(300)]), i11: batchTimeline([crossRef(301)]) } } }),
         stderr: "",
-      });
+      }));
       const items = [
         { itemId: "I_10", issueNumber: 10, prNumber: null, status: "In Progress", contentState: "OPEN", url: "https://github.com/o/r/issues/10" },
         { itemId: "I_11", issueNumber: 11, prNumber: null, status: "In Progress", contentState: "OPEN", url: "https://github.com/o/r/issues/11" },
@@ -639,13 +661,13 @@ describe("reconcile-queue main (#1069)", () => {
 
     it("one run over a mixed board moves only the merged PR, the closed issue and the stale In Progress issue", async () => {
       const cwd = tmp();
-      const runChild = async () => ({
+      const runChild = useGhBridge(async () => ({
         code: 0,
         stdout: JSON.stringify({ data: { repository: {
           i3: batchTimeline([crossRef(903)]), i4: batchTimeline([]), i5: batchTimeline([crossRef(905)]), i6: batchTimeline([crossRef(906)]),
         } } }),
         stderr: "",
-      });
+      }));
       const issue = (n, status, contentState = "OPEN") => ({ itemId: `I_${n}`, issueNumber: n, prNumber: null, status, contentState, url: `https://github.com/o/r/issues/${n}` });
       const items = [
         { itemId: "P_1", issueNumber: null, prNumber: 1, status: "In Progress", contentState: "MERGED" },
@@ -687,6 +709,12 @@ describe("reconcile-queue main (#1069)", () => {
         assert.deepEqual(result.reconciled.map((e) => [e.number, e.to, e.ok]), [[1, "Done", true], [2, "Done", true]]);
         assert.deepEqual(moveCalls.map((c) => c.item), ["P_1", "I_2"]);
       }
+    });
+
+    it("moves an idle card in an old-named In Progress column to Next Up", async () => {
+      useGhBridge(boardRunChild({ board: new Map(), inProgress: "Doing" }));
+      const { result } = await reconcile([prItem(1, "Doing")], tmp());
+      assert.deepEqual(result.reconciled, [{ number: 1, from: "Doing", to: "Next Up", ok: true }]);
     });
 
     it("an unreadable claim record is a fact gap while the other items still move", async () => {

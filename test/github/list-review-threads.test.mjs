@@ -3,11 +3,14 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
+import { runNode as runNodeHelper, useGhBridge, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
+import { githubPreloadEnv } from "../_github-fake-preload.mjs";
+import { createGitHubState, installFakeGh } from "../_github-fake.mjs";
 
-import { fetchAllReviewThreads, filterThreads } from "../../scripts/github/list-review-threads.mjs";
+import { fetchAllReviewThreads } from "../../scripts/github/_review-threads-read.mts";
+import { filterThreads } from "../../scripts/github/list-review-threads.mts";
 
-const scriptPath = path.resolve("scripts/github/list-review-threads.mjs");
+const scriptPath = path.resolve("scripts/github/list-review-threads.mts");
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 const writeGhStub = (tempDir, entries) => writeGhStubHelper(tempDir, entries, { repeatLastOnOverflow: false });
 
@@ -286,12 +289,16 @@ test("list-review-threads rejects malformed arguments deterministically", async 
   assert.match(JSON.parse(missingPr.stderr).error, /requires both --repo/i);
 });
 
-test("list-review-threads --help prints usage and exits 0", async () => {
-  const result = await runNode(["--help"]);
-  assert.equal(result.code, 0);
-  assert.equal(result.stderr, "");
-  assert(result.stdout.includes("list-review-threads.mjs"));
-  assert(result.stdout.includes("--unresolved-only"));
+test("list-review-threads refuses a page without nodes and names the recovery", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-list-threads-"));
+  try {
+    const fake = installFakeGh(tempDir, { ...createGitHubState({ repo: "owner/repo", pr: { number: 17 }, checks: [] }), threads: null });
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env: githubPreloadEnv(fake.ghPath, { ...process.env, PATH: `${fake.binDir}${path.delimiter}${process.env.PATH}`, DEV_LOOPS_GH_STUB: "1" }) });
+    assert.equal(result.code, 1);
+    assert.equal(JSON.parse(result.stderr).recovery, "Run the command again.");
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
 });
 
 test("fetchAllReviewThreads + filterThreads compose directly (unit-level)", async () => {
@@ -300,6 +307,7 @@ test("fetchAllReviewThreads + filterThreads compose directly (unit-level)", asyn
     calls.push(args);
     return { code: 0, stdout: threadsPayload({ nodes: [threadNode({ id: "T1", comment: commentNode({ databaseId: 1, body: "hi", login: "copilot" }) })] }), stderr: "" };
   };
+  useGhBridge(runChild);
   const threads = await fetchAllReviewThreads({ repo: "owner/repo", pr: 5 }, { env: {}, ghCommand: "gh", runChild });
   assert.equal(calls.length, 1);
   assert.equal(threads.length, 1);
@@ -320,7 +328,7 @@ test("fetchAllReviewThreads fails closed on non-advancing and unbounded cursor s
   await assert.rejects(
     () => fetchAllReviewThreads(
       { repo: "owner/repo", pr: 1 },
-      { env: {}, runChild: async () => { calls += 1; return page("SAME"); } },
+      { env: {}, runChild: useGhBridge(async () => { calls += 1; return page("SAME"); }) },
     ),
     /pagination did not advance/,
   );
@@ -330,7 +338,7 @@ test("fetchAllReviewThreads fails closed on non-advancing and unbounded cursor s
   await assert.rejects(
     () => fetchAllReviewThreads(
       { repo: "owner/repo", pr: 1 },
-      { env: {}, runChild: async () => { cycleCalls += 1; return page(cycleCalls % 2 === 0 ? "A" : "B"); } },
+      { env: {}, runChild: useGhBridge(async () => { cycleCalls += 1; return page(cycleCalls % 2 === 0 ? "A" : "B"); }) },
     ),
     /exceeded 400 pages/,
   );

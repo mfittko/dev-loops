@@ -8,9 +8,9 @@ import { runNode as runNodeHelper } from "../_helpers.mjs";
 import {
   splitVersion,
   resolveVerdictLedgerSource,
-} from "../../scripts/loop/resolve-verdict-ledger-source.mjs";
+} from "../../scripts/loop/resolve-verdict-ledger-source.mts";
 
-const scriptPath = path.resolve("scripts/loop/resolve-verdict-ledger-source.mjs");
+const scriptPath = path.resolve("scripts/loop/resolve-verdict-ledger-source.mts");
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 
 test("splitVersion parses core and rc.N prerelease", () => {

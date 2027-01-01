@@ -125,7 +125,7 @@ test("public contract doc stays aligned with the machine-checkable gate contract
     /approval-ready canonical state routes to the human approval checkpoint; merge-ready routes here only when merge authorization is explicit; requires explicit current-head `pre_approval_gate` checkpoint verdict evidence/i,
   );
 
-  const internalStrategySection = publicContract.split("## Internal strategy families")[1]?.split("## Copilot-first issue-assignment seam")[0] ?? "";
+  const internalStrategySection = publicContract.split("## Internal strategy families")[1]?.split("## Issue readiness (issues without a linked PR)")[0] ?? "";
   assert.doesNotMatch(internalStrategySection, /\|\s*`waiting_for_merge_authorization`\s*\|/i);
   assert.match(internalStrategySection, /stop gate rather than an internal strategy/i);
 });

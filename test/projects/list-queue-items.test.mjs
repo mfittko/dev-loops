@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
-import { main, parseCliArgs, renderItemsTable, runCli } from "../../scripts/projects/list-queue-items.mjs";
+import { main, parseCliArgs, renderItemsTable, runCli } from "../../scripts/projects/list-queue-items.mts";
 import {
   userPayload,
   orgPayload,
@@ -14,10 +14,12 @@ import {
   fieldsResponse as getFieldsResponse,
   itemsByContentResponse as getItemsResponse,
 } from "./_fixtures.mjs";
+import { useGhBridge } from "../_helpers.mjs";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
-function mockRunChild(responses) {
+const mockRunChild = (responses) => useGhBridge(ghMock(responses));
+function ghMock(responses) {
   let callIndex = 0;
   return async (_cmd, args, _env) => {
     if (callIndex >= responses.length) {
@@ -532,15 +534,9 @@ describe("list-queue-items", () => {
   });
 
   describe("error paths — API errors", () => {
-    // A gh CLI/GraphQL failure on the user probe now falls through to the org
-    // probe (#1949); when both fail the same way (e.g. a systemic auth
-    // failure), resolveOwner fails closed with NO_USER_ID and preserves the
-    // underlying org-probe error via `cause`.
+    // Only a GraphQL error of the user probe falls through to the org probe.
     it("throws on gh CLI failure", async () => {
-      const responses = [
-        { error: "gh: authentication required" },
-        { error: "gh: authentication required" },
-      ];
+      const responses = [{ error: "gh: authentication required" }];
       try {
         await main(
           { repo: "mfittko/dev-loops", project: "1" },
@@ -548,9 +544,8 @@ describe("list-queue-items", () => {
         );
         assert.fail("should have thrown");
       } catch (err) {
-        assert.equal(err.code, "NO_USER_ID");
-        assert.equal(err.cause.code, "GH_API_ERROR");
-        assert.match(err.cause.message, /gh api graphql failed/);
+        assert.equal(err.code, "GH_API_ERROR");
+        assert.match(err.message, /gh: authentication required/);
       }
     });
 
@@ -838,7 +833,7 @@ describe("list-queue-items", () => {
     async function withTempCwd(contents, fn) {
       const dir = mkdtempSync(nodePath.join(tmpdir(), "list-queue-cfg-"));
       try {
-        if (contents !== null) writeFileSync(nodePath.join(dir, ".devloops"), contents, "utf-8");
+        if (contents !== null) writeFileSync(nodePath.join(dir, ".devloops"), `version: 1\n${contents}`, "utf-8");
         return await fn(dir);
       } finally {
         rmSync(dir, { recursive: true, force: true });
@@ -924,10 +919,10 @@ describe("repo auto-detect from git origin remote (#1952)", () => {
   function spyRunChild(responses) {
     const calls = [];
     const base = mockRunChild(responses);
-    const spy = async (cmd, args, env) => {
+    const spy = useGhBridge(async (cmd, args, env) => {
       calls.push({ cmd, args, env });
       return base(cmd, args, env);
-    };
+    });
     spy.calls = calls;
     return spy;
   }

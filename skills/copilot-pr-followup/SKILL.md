@@ -33,11 +33,13 @@ Route-specific companion docs:
 
 ## Operational cookbook
 
-All commands use the resolved skill scripts directory (see [Skill asset path resolution](#skill-asset-path-resolution) below).
+<!-- pi-only -->
+Resolve `<dev-loops-package-root>` in the script commands below per the CLI invocation section of [dev-loop SKILL](../dev-loop/SKILL.md).
+<!-- /pi-only -->
 
 **1. Detect current loop state**
 ```sh
-node <resolved-skill-scripts>/loop/detect-copilot-loop-state.mjs --repo <owner/name> --pr <number>
+node <dev-loops-package-root>/scripts/loop/detect-copilot-loop-state.mjs --repo <owner/name> --pr <number>
 ```
 Emits JSON including `{ ok: true, state, allowedTransitions, nextAction, snapshot }`. Follow `nextAction`.
 
@@ -45,7 +47,7 @@ Emits JSON including `{ ok: true, state, allowedTransitions, nextAction, snapsho
 Before this claim-capable handoff, a Codex coordinator inspects its actual tools for `collaboration.spawn_agent`. When absent, pass `--codex-reviewer-spawn-unavailable` on the command below, including after a coordinator work-order pull. The shared pre-claim boundary resolves the live gate and dispatch mode; return `FANOUT_UNAVAILABLE` with its recovery when refused. When present, omit the signal. Follow `GATE-EXEC-CODEX-PRECLAIM-CAPABILITY` in [Gate coordinator fan-out rules](../docs/gate-coordinator-fanout-contract.md#fail-closed-fan-out-unavailable--route-to-conductor); Pi and Claude keep the ordinary command.
 
 ```sh
-node <resolved-skill-scripts>/loop/copilot-pr-handoff.mjs --repo <owner/name> --pr <number>
+node <dev-loops-package-root>/scripts/loop/copilot-pr-handoff.mjs --repo <owner/name> --pr <number>
 ```
 Use this helper output as source of truth for the normal routing seam. Interpret:
 - `requestWatchContract.routingState` for request-vs-watch posture
@@ -55,7 +57,7 @@ Use this helper output as source of truth for the normal routing seam. Interpret
 
 **3. Preferred async wait-boundary helper**
 ```sh
-node <resolved-skill-scripts>/loop/run-watch-cycle.mjs --repo <owner/name> --pr <number>
+node <dev-loops-package-root>/scripts/loop/run-watch-cycle.mjs --repo <owner/name> --pr <number>
 ```
 Persistent async watch/fix loop, not handoff-only behavior: `watch → detect → if threads found, fix + reply + resolve → re-request → watch again → … → pre_approval_gate → merge`. A single returned watch cycle is never completion by itself.
 
@@ -65,15 +67,15 @@ Persistent async watch/fix loop, not handoff-only behavior: `watch → detect �
 
 > Under the Claude Code harness, the `dev-loops:dev-loop` coordinator runs this loop as one agent. The helper-owned wait tools (`node <dev-loops-package-root>/cli/index.mjs loop watch-cycle`, `gh run watch`, `node <dev-loops-package-root>/cli/index.mjs gate probe-copilot`) block and return. When `cycleDisposition` is `pending` and `terminal` is `false`, the coordinator runs the next watch cycle itself. The coordinator does not exit on the wait boundary for a parent re-dispatch; it drives the loop until a terminal state or the watch budget expires, and it also stops at each run-ending case under `COORDINATOR-ROUND-BOUNDARY-HANDBACK` (the end of a gate round and the end of a fix pass). A bounded fix may still go to the `fixer` agent (Step 6).
 
-Max watch timeout: **30 minutes** (from `policy-constants.mjs` COPILOT_REVIEW_WAIT_TIMEOUT_MS); expired budget + still `waiting_for_copilot_review` = hard stop. If the user explicitly asks for async handoff-only behavior, say that out loud and stop after the handoff boundary.
+Max watch timeout: **30 minutes** (from `policy-constants.mts` COPILOT_REVIEW_WAIT_TIMEOUT_MS); expired budget + still `waiting_for_copilot_review` = hard stop. If the user explicitly asks for async handoff-only behavior, say that out loud and stop after the handoff boundary.
 
 **4. Low-level helpers**
 ```sh
-node <resolved-skill-scripts>/github/request-copilot-review.mjs --help
-node <resolved-skill-scripts>/github/probe-copilot-review.mjs --help
-node <resolved-skill-scripts>/github/list-review-threads.mjs --help
-node <resolved-skill-scripts>/github/wait-pr-checks.mjs --help
-node <resolved-skill-scripts>/loop/detect-copilot-loop-state.mjs --help
+node <dev-loops-package-root>/scripts/github/request-copilot-review.mjs --help
+node <dev-loops-package-root>/scripts/github/probe-copilot-review.mjs --help
+node <dev-loops-package-root>/scripts/github/list-review-threads.mjs --help
+node <dev-loops-package-root>/scripts/github/wait-pr-checks.mjs --help
+node <dev-loops-package-root>/scripts/loop/detect-copilot-loop-state.mjs --help
 ```
 
 For detailed machine guarantees, judgment calls, pre-follow-up planning rules, PR description rules, and timeout defaults, use [Copilot Loop Operations](../docs/copilot-loop-operations.md).
@@ -93,12 +95,12 @@ Verify all material claims against source, tests, configuration, and CI.
 
 ## Skill asset path resolution
 
-Resolve helper and contract paths from the running skill's installation layout, not the target repository.
+Resolve contract paths from the running skill's installation layout, not the target repository.
 
 Use this rule:
 - if the skill is installed as a normalized standalone copy, the required bundled contract docs live under the shared `../docs/` directory next to the installed skill directories. <!-- rule: ASSET-PATH-INSTALLED-NO-ASSUME --> `ASSET-PATH-INSTALLED-NO-ASSUME`: Agents MUST NOT assume helper scripts are bundled unless that installed layout actually contains them.
-- if you are working in the `dev-loops` source repository, this skill file lives under `skills/copilot-pr-followup/`, so source-repo helper scripts live two levels up at `../../scripts/`, while required bundled contract docs live one level up at `../docs/`
-- when in doubt, resolve helper paths relative to this [skill file](./SKILL.md) first, then verify the target file exists before running it
+- if you are working in the `dev-loops` source repository, this skill file lives under `skills/copilot-pr-followup/`, so required bundled contract docs live one level up at `../docs/`
+- when in doubt, resolve contract paths relative to this [skill file](./SKILL.md) first, then verify the target file exists before reading it
 
 Required bundled runtime contract docs for installed copies of this skill:
 - [Public Dev Loop Contract](../docs/public-dev-loop-contract.md)
@@ -114,11 +116,11 @@ Read the bundled `../docs/` files. A missing required contract is a packaging/in
 Before running verdict/ledger tooling, resolve its source with this helper. An older installed CLI can lack the gate-evidence CI exclusion and block a `pre_approval_gate` verdict on `WAITING_FOR_CI`.
 
 ```sh
-node <resolved-skill-scripts>/loop/resolve-verdict-ledger-source.mjs --jq .preferredSource
+node <dev-loops-package-root>/scripts/loop/resolve-verdict-ledger-source.mjs --jq .preferredSource
 ```
 
 - When `preferredSource` is `worktree`, run the verdict/ledger tooling (`upsert-checkpoint-verdict.mjs`, `write-gate-findings-log.mjs`, `detect-checkpoint-evidence.mjs`, and their gate helpers) from the worktree/source `scripts/` layout instead of the installed layout.
-- When `preferredSource` is `installed`, run them from the resolved skill-scripts layout (installed) as usual.
+- When `preferredSource` is `installed`, run them from the `scripts/` folder of the installed dev-loops package, as usual.
 - The helper fails soft to the installed layout when a version cannot be read. The selection changes the tooling source, not gate behavior.
 
 `GATE-EXEC-SOURCE-READ-WORKTREE` and its briefing-prefix wiring are owned by [Gate coordinator fan-out rules](../docs/gate-coordinator-fanout-contract.md).
@@ -139,7 +141,7 @@ Before invoking `resolve-dev-loop-startup.mjs --pr <number>` to continue an exte
 
 Inspect: PR body/title (must satisfy [PR description contract](../docs/copilot-loop-operations.md)), closing reference (operator-controlled; subagents must NOT modify), author, review summaries, unresolved comments, latest commits, CI results.
 
-At the issue-assignment seam, use `detect-initial-copilot-pr-state.mjs` and keep waiting when `waiting_for_initial_copilot_implementation`.
+While a PR that Copilot opened is assigned to Copilot, startup gives no `draftStart` and no `readyStart`, so the follow-up stops. When the coding agent has finished, the operator lets the session remove the assignment with `node <dev-loops-package-root>/scripts/github/edit-pr.mjs --repo <owner/name> --pr <number> --remove-assignee copilot-swe-agent`. Then `loop startup --pr <number> --claim` gives `draftStart` for a draft and `readyStart` for a ready PR.
 
 <!-- rule: COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY -->
 `COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY`: Copilot review requests MUST go through `request-copilot-review.mjs` (see [Operational cookbook](#operational-cookbook)); the agent MUST NOT request Copilot by posting literal `/copilot` or `/copilot re-review` PR comments, and MUST NOT rely solely on `gh pr view --json reviewRequests` to confirm a request. After draft→ready or fix push, explicitly decide whether another pass is desired; if yes, ensure green/credibly green posture first. The helper requirement covers Copilot only: a human reviewer is requested through `gate offer-human-handoff --request-review <login>`, which the orchestrator runs after operator confirmation, and a raw `requested_reviewers` write stays denied for every login.
@@ -148,9 +150,10 @@ At the issue-assignment seam, use `detect-initial-copilot-pr-state.mjs` and keep
 `COPILOT-FOLLOWUP-REQUEST-BRANCHING`: The agent MUST branch on the `request-copilot-review.mjs` machine-readable result exactly as follows, and MUST NOT treat an attempted request as equivalent to a confirmed request:
 - `requested`: if another Copilot pass is actually desired, immediately re-baseline with `detect-copilot-loop-state.mjs` and follow its `nextAction` (enter persistent wait only through `node <dev-loops-package-root>/cli/index.mjs loop watch-cycle` or `gh run watch`)
 - `already-requested`: apply the same detector-first rebasing and wait branching as `requested`
-- `suppressed_same_head_clean`: no request was placed. Refresh canonical handoff state and apply the clean-terminal interpretation below. The tool always enforces same-head suppression, so no flag re-requests Copilot on an unchanged head
+- `suppressed_same_head_clean`: no request was placed. Refresh canonical handoff state and apply the clean-terminal interpretation below. The suppression holds only while the current-head CI is green. When that CI is not green, a run without a flag can still request a review. No flag requests a review on an unchanged head
 - `no_changes_since_last_review`: the PR head has not changed since the last Copilot review, so no request was placed. This status alone does not prove clean completion; refresh canonical handoff state and apply the interpretation below. No flag re-requests Copilot on an unchanged head
 - `suppressed_post_convergence`: the converged-once carry under `COPILOT-STATE-CARRIED-CONVERGENCE` and `COPILOT-STATE-CONVERGED-BELOW-CAP` ([Copilot Loop State Graph](../docs/copilot-loop-state-graph.md)), including at the cap and under `--force-rerequest-review`: the latest Copilot review converged on an earlier head, so no fresh round was opened, whatever the delta. An operator suppression marker also returns this status. Do NOT enter a Copilot wait seam on suppression; refresh canonical handoff state and apply the interpretation below rather than assuming pre-approval permission. An unresolved thread or an outstanding request re-opens the round as normal
+- `suppressed_internal_only`: every changed file matches `internalPathPatterns`, so no request was placed. Do NOT enter a Copilot wait seam; refresh gate coordination, which routes to `pre_approval_gate` without Copilot
 - `unavailable`: report the limitation and stop
 - `copilot_unavailable`: 2 requests on this head were accepted but never observable. Do NOT enter a Copilot wait seam; refresh gate coordination, which routes to `pre_approval_gate` without Copilot
 - `blocked_by_copilot_comment`: no request was placed. Delete the violating `violationCommentIds` (or confirm they only quote the rule inside a code span/fenced block, which does not arm the guard) and re-run; do NOT treat this as a placed request and do NOT enter a wait seam
@@ -243,7 +246,7 @@ Every async dev-loop dispatch task body must include this clause verbatim so fre
 > Before reporting merge-ready or stopping at the human approval checkpoint, you must complete the pre_approval_gate procedure and verify that a visible clean checkpoint verdict comment exists on the PR for the current head SHA. Do not stop or report completion without this evidence.
 
 Key rules:
-- helper-owned sleep inside `node <dev-loops-package-root>/cli/index.mjs loop watch-cycle`, `node <dev-loops-package-root>/cli/index.mjs gate probe-copilot`, or `node <dev-loops-package-root>/cli/index.mjs loop watch-initial` is allowed
+- helper-owned sleep inside `node <dev-loops-package-root>/cli/index.mjs loop watch-cycle` or `node <dev-loops-package-root>/cli/index.mjs gate probe-copilot` is allowed
 - agent-authored shell polling is forbidden: do not use `nohup`, detached shell jobs, `tmux`, `screen`, or ad hoc `for i in $(seq ...)`, `while true`, `until ...; do sleep ...; done`, or `sleep`-retry bash loops (the one exception is the bounded local loop of `COPILOT-FOLLOWUP-WAIT-TOOLS`)
 - do not wrap repeated `gh pr view`, `gh pr checks`, `gh api`, or `detect-copilot-loop-state.mjs` calls inside shell polling loops, and do not bypass session-based async notifications with detached shell automation
 - if the designated async follow-up skill is not appropriate or available, stop and report rather than improvising a shell watcher
@@ -281,7 +284,7 @@ and it closes through the deferral close or the fixed-act close.
 7. if files changed, push the resolving commit before any thread reply claims the fix is present
 8. <!-- rule: COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER --> `COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER`: When a comment or thread is actually addressed, the agent MUST reply on GitHub with a short resolution note that references the resolving commit SHA or commit URL when applicable, using the deterministic helpers below rather than ad hoc thread mutations:
    - each thread's resolving reply states the specific change (file or behavior) that fixed THAT thread, with the resolving commit; a shared body across threads is permitted only when one shared root cause genuinely fixed them all, and the reply must name that shared cause
-   - for one thread, must use the deterministic helper `reply-resolve-review-thread.mjs` from the resolved skill scripts directory with the required `--disposition fixed|deferred|rejected` (a `fixed` reply must contain the full 40-character SHA of the fixing commit, contained in the PR head)
+   - for one thread, must use the deterministic helper `reply-resolve-review-thread.mjs` from the `scripts/` folder of the installed dev-loops package with the required `--disposition fixed|deferred|rejected` (a `fixed` reply must contain the full 40-character SHA of the fixing commit, contained in the PR head)
    - for multiple matching unresolved threads, use `reply-resolve-review-threads.mjs --message-map <path>` (a JSON file mapping threadId to `{ "message": <distinct resolution body>, "disposition": fixed|deferred|rejected }`) instead of ad hoc inline `gh api` / `gh api graphql` mutations; `--message` (with a required `--disposition`) alone is only for the shared-root-cause case above
    - when using the single-thread helper, pair `--comment-id` and `--thread-id` from the same fresh PR thread snapshot rather than mixing ids across review rounds
    - use a body file under `tmp/` rather than inline shell text for the single-thread reply body (via `--message` or stdin); the batch helper takes its per-thread bodies from `--message-map <path>` — a JSON file, never stdin — so there is no separate stdin body file to prefer there
@@ -327,7 +330,7 @@ Do not treat `fix applied locally` as the end of the loop when the workflow also
 For fan-out/fan-in, use the structured results returned by the SAME single sanctioned call. Its true, unbudgeted `severityCounts` matter only to a caller that adds `--findings-severity-counts` to the post: `node <dev-loops-package-root>/cli/index.mjs gate consolidate-fanin --repo <owner/name> --pr <n> --findings-dir <dir> --head-sha <headSha> --gate <gate> --out <path> --ledger-out <ledger-path> --emit-plan <emit-plan-path> --jq '.severityCounts'`. Its inputs are the reviewers' current-head `tmp/gate-reviews/<repo-slug>/pr-<N>/<gate>-<headSha>/<angle>.json` artifacts (`GATE-EXEC-ARTIFACT-HEAD-STAMP`). Never hand-author or mutate its output with an inline interpreter, invoke consolidation again to extract another shape, or substitute all-zero severity counts.
 
 ```sh
-node <resolved-skill-scripts>/github/upsert-checkpoint-verdict.mjs \
+node <dev-loops-package-root>/scripts/github/upsert-checkpoint-verdict.mjs \
   --repo <owner/name> \
   --pr <number> \
   --gate <draft_gate|pre_approval_gate> \
@@ -354,11 +357,11 @@ A `pre_approval_gate` verdict needs no size input: the poster derives the size b
 
 A dedicated `gate-coordinator` agent (`GATE-EXEC-GATE-COORDINATOR`) drives the fan-out of each gate round in a fresh child: the context, carry-forward, fan-out, fan-in, judge and durable-log steps come from its pulled template and the [Gate Review Sub-Loop Contract](../docs/gate-review-sub-loop-contract.md). This section keeps the verdict and triage steps 6 and 7.
 
-6. **Verdict (Phase 4):** post through the [Gate comment command](#mandatory-gate-comment-command-contract) with the same durable log as `--findings-ledger <findings-log-path>` plus `--spec-authority` (plus `[--allowed-refs <governing-issue>]`, resolved as in step 7, so the in-process close matches the recovery command; and `--operator-focus-file <FOCUS file>` on a `draft_gate` or `pre_approval_gate` post when the round has one), exactly as that command states (`GATE-EXEC-FINDING-THREADS`). Only when `gates.postFindingsComments` is enabled, the coordinator also runs `node <resolved-skill-scripts>/github/post-gate-findings.mjs --repo <owner/name> --pr <number> --gate <gate> --head-sha <current_head_sha> --findings-file <findings-log-path>` before any fix work starts. Pass no `--findings-json` for a capped `draft_gate`. Otherwise `--findings-json <path>` is an optional addition on `pre_approval_gate`: add fan-in's same-round `--out` only if it exists (a withheld round deletes it), and `--findings-ledger` alone suffices. Follow the command contract's accepted shapes and coverage-proof requirements. Do NOT run `close-gate-findings.mjs` until after step 7's fixer triage (#1585) (a clean post runs the close itself).
+6. **Verdict (Phase 4):** post through the [Gate comment command](#mandatory-gate-comment-command-contract) with the same durable log as `--findings-ledger <findings-log-path>` plus `--spec-authority` (plus `[--allowed-refs <governing-issue>]`, resolved as in step 7, so the in-process close matches the recovery command; and `--operator-focus-file <FOCUS file>` on a `draft_gate` or `pre_approval_gate` post when the round has one), exactly as that command states (`GATE-EXEC-FINDING-THREADS`). Only when `gates.postFindingsComments` is enabled, the coordinator also runs `node <dev-loops-package-root>/scripts/github/post-gate-findings.mjs --repo <owner/name> --pr <number> --gate <gate> --head-sha <current_head_sha> --findings-file <findings-log-path>` before any fix work starts. Pass no `--findings-json` for a capped `draft_gate`. Otherwise `--findings-json <path>` is an optional addition on `pre_approval_gate`: add fan-in's same-round `--out` only if it exists (a withheld round deletes it), and `--findings-ledger` alone suffices. Follow the command contract's accepted shapes and coverage-proof requirements. Do NOT run `close-gate-findings.mjs` until after step 7's fixer triage (#1585) (a clean post runs the close itself).
 7. **Retry / fixer triage (Phase 5):** on EVERY round, including a clean verdict, apply the owner's Phase 4 and `GATE-EXEC-THREAD-DISPOSITION` to all findings. The judge controls relevance; fixer work receives only the `act` list and retains reproduction-based rejection. Within that list, triage high/medium/low defects; a gate fix pass posts no answer reply on a question thread, which stays open until a judge rerun or an exit named in `GATE-EXEC-THREAD-DISPOSITION` closes it; body-filed findings retain the owner's non-locatable disposition rules. Defects may be fixed cheaply in the same commit when already touching that code. A low the judge disposed `act` is a fix target declinable only on reproduction grounds (`GATE-EXEC-JUDGE-AUTHORITY-SPLIT`), never re-deferred on its severity label, except `GATE-EXEC-LOW-ROUND-FLOOR`. Only a judge `defer` defers a finding, whatever its severity or round, except `GATE-EXEC-LOW-ROUND-FLOOR`; the medium fix window is an input to the judge. A judge `act` overrides the medium fix window: an act item blocks `clean` until a fix commit is re-gated (ADR 0089), except on the low-only draft exit of `GATE-EXEC-NO-DEAD-END`. Nits require no severity-axis fixer cycle; a judge `act` on a nit is the exception and reaches the fixer through the severity-blind act filter, except `GATE-EXEC-LOW-ROUND-FLOOR`. A gate fix pass commits and pushes only; after the join the coordinator posts the `rejected` replies for the handoff `declined` array (Phase 4), and the next gate round's fixed-act close resolves a gate-authored act thread (`GATE-EXEC-THREAD-DISPOSITION`), except on the low-only draft exit of `GATE-EXEC-NO-DEAD-END`.
 
    A clean `draft_gate` or `pre_approval_gate` post with `--findings-ledger` runs the close itself and returns it as `gateClose` (or `closeError`), so the coordinator runs the command below only after a `findings_present` round's triage, or to recover a `closeError` or a `gateClose` that carries `dispositionFailures`; an entry that names its own recovery follows that recovery. After triage of a `findings_present` round, run
-   `node <resolved-skill-scripts>/github/close-gate-findings.mjs --ledger <findings-log-path> --allowed-refs <governing-issue> [--operator-focus-file <FOCUS file, when the round has one>]`
+   `node <dev-loops-package-root>/scripts/github/close-gate-findings.mjs --ledger <findings-log-path> --allowed-refs <governing-issue> [--operator-focus-file <FOCUS file, when the round has one>]`
    against the same ledger. Resolve `<governing-issue>` deterministically from the PR's `closingIssuesReferences` / `Closes #N` as read from `view-pr.mjs`; pass all closing issue numbers as CSV for an umbrella PR, never a hardcoded literal. Omit the flag only when the PR closes no issue. This permits bare references to governing issues only; unrelated issue references remain fail-closed.
 
    The sweep only dispositions threads; it posts no verdict and closes a fixed act thread only through the fixed-act close or the converged close. It resolves only the threads the judge disposed `defer`, leaving act and unjudged threads unresolved — except a gate-authored thread the fixed-act close resolves (`fixedActClosed`), a thread whose markers are all judge `act` with `remedyKind: evidence_only`, which it closes with an evidence-only reply (`evidenceOnlyClosed`), a thread whose markers are all judge `act` with `remedyKind: pr_body`, which it closes with a body-change reply once the live PR body differs, checkbox state ignored, from the one recorded at the verdict head (`prBodyActClosed`), a gate-authored thread of an accepted low code finding that the converged close resolves after the low-only post of `GATE-EXEC-NO-DEAD-END` (`convergedActClosed`), and a `question` thread the judge disposed `reject`, answered or not, which ADR 0088 has the sweep reject-close, citing the judge's rejection rationale; a question the judge deferred closes through the deferral close, and an unanswered question the judge neither deferred nor rejected stays unresolved. It also reject-closes a judge-rejected medium, low or nit defect thread per `GATE-EXEC-THREAD-DISPOSITION` (ADR 0144); a judge-rejected high stays unresolved. A judge-deferred thread always gets the `disposition=deferred` stamp and a filing entry, except a nit member of a judge-deferred mixed cluster, which closes with the cluster rationale in a `Closed at gate close` reply with no stamp and no filing; the ADR 0088 question reject-close never files and never stamps `deferred`. Its reported `unresolvedGateThreadCount` must be zero for downstream gate-close assertions.

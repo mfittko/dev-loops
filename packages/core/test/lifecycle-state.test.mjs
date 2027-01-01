@@ -10,13 +10,12 @@ import {
   LIFECYCLE_NEXT_ACTIONS,
   LIFECYCLE_TERMINAL_STATES,
   LIFECYCLE_NONTERMINAL_STATES,
-  COPILOT_INNER_STATE_MAP,
   resolveLifecycleState,
   getAllowedTransitions,
   isTransitionAllowed,
   isKnownLifecycleState,
   lifecyclePhaseForCopilotState,
-} from "../src/loop/lifecycle-state.mjs";
+} from "../src/loop/lifecycle-state.mts";
 
 // ---------------------------------------------------------------------------
 // State constant contract tests
@@ -418,64 +417,6 @@ test("resolveLifecycleState: empty input returns issue_intake", () => {
 });
 
 // ---------------------------------------------------------------------------
-// COPILOT_INNER_STATE_MAP contract tests
-// ---------------------------------------------------------------------------
-
-test("issue_intake and refinement map to empty inner states (outer-only)", () => {
-  assert.deepEqual(COPILOT_INNER_STATE_MAP[LIFECYCLE_STATE.ISSUE_INTAKE], []);
-  assert.deepEqual(COPILOT_INNER_STATE_MAP[LIFECYCLE_STATE.REFINEMENT], []);
-});
-
-test("merge maps to done inner state", () => {
-  assert.deepEqual(COPILOT_INNER_STATE_MAP[LIFECYCLE_STATE.MERGE], ["done"]);
-});
-
-test("implementation maps to no_pr and pr_draft inner states", () => {
-  const inner = COPILOT_INNER_STATE_MAP[LIFECYCLE_STATE.IMPLEMENTATION];
-  assert.deepEqual([...inner].sort(), ["no_pr", "pr_draft"].sort());
-});
-
-test("draft_gate maps to pr_ready_no_feedback", () => {
-  assert.deepEqual(COPILOT_INNER_STATE_MAP[LIFECYCLE_STATE.DRAFT_GATE], ["pr_ready_no_feedback"]);
-});
-
-test("feedback_resolution maps to review/fix inner states", () => {
-  const inner = COPILOT_INNER_STATE_MAP[LIFECYCLE_STATE.FEEDBACK_RESOLUTION];
-  assert.deepEqual([...inner].sort(), [
-    "waiting_for_copilot_review",
-    "unresolved_feedback_present",
-    "already_fixed_needs_reply_resolve",
-    "ready_to_rerequest_review",
-    "waiting_for_ci",
-    "review_request_unavailable",
-    "blocked_needs_user_decision",
-    "round_cap_reached",
-  ].sort());
-});
-
-test("pre_approval_gate maps to convergence inner states", () => {
-  const inner = COPILOT_INNER_STATE_MAP[LIFECYCLE_STATE.PRE_APPROVAL_GATE];
-  assert.deepEqual([...inner].sort(), [
-    "low_signal_converged",
-    "round_cap_clean_fallback",
-    "internal_tooling_direct_gate",
-    "copilot_unavailable",
-  ].sort());
-});
-
-test("no copilot inner state appears in more than one lifecycle phase", () => {
-  const seen = new Map();
-  for (const [phase, innerStates] of Object.entries(COPILOT_INNER_STATE_MAP)) {
-    for (const inner of innerStates) {
-      if (seen.has(inner)) {
-        assert.fail(`Inner state "${inner}" appears in both "${seen.get(inner)}" and "${phase}"`);
-      }
-      seen.set(inner, phase);
-    }
-  }
-});
-
-// ---------------------------------------------------------------------------
 // lifecyclePhaseForCopilotState contract tests
 // ---------------------------------------------------------------------------
 
@@ -492,6 +433,7 @@ test("lifecyclePhaseForCopilotState returns correct phase for known inner states
   assert.equal(lifecyclePhaseForCopilotState("low_signal_converged"), LIFECYCLE_STATE.PRE_APPROVAL_GATE);
   assert.equal(lifecyclePhaseForCopilotState("round_cap_clean_fallback"), LIFECYCLE_STATE.PRE_APPROVAL_GATE);
   assert.equal(lifecyclePhaseForCopilotState("internal_tooling_direct_gate"), LIFECYCLE_STATE.PRE_APPROVAL_GATE);
+  assert.equal(lifecyclePhaseForCopilotState("copilot_unavailable"), LIFECYCLE_STATE.PRE_APPROVAL_GATE);
 });
 
 test("lifecyclePhaseForCopilotState handles known fallback and unknown inner states", () => {

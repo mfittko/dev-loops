@@ -1,4 +1,4 @@
-// docs/decisions/0234: a PR head that adds a config key only its own schema
+// ADR 0234: a PR head that adds a config key only its own schema
 // knows must not fail the trusted default-branch gate-evidence run with config_load_failed.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -8,8 +8,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 import { loadDevLoopConfig, stripConfigKeyPaths } from "@dev-loops/core/config";
-import { bindHeadDeclaredKeys, buildFanoutEnforcement, parseHeadDeclaredKeys } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { reportHeadDeclaredKeys } from "../../scripts/github/report-head-declared-keys.mjs";
+import { bindHeadDeclaredKeys, buildFanoutEnforcement, parseHeadDeclaredKeys } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { reportHeadDeclaredKeys } from "../../scripts/github/report-head-declared-keys.mts";
 
 const BASE = "version: 1\ngates:\n  requireFanoutEvidence: true\n";
 
@@ -50,7 +50,12 @@ test("a head-only unknown config key declared by the head schema is tolerated", 
 });
 
 test("a head-only unknown config key fails closed with an empty or non-matching declared set", async () => {
-  await rejectsConfigLoadFailed(enforceWithHead("futureKey: 1\n", []));
+  // Only unknown keys: the head file can be correct, so the repair names the evidence rerun first.
+  await assert.rejects(enforceWithHead("futureKey: 1\n", []), (error) => {
+    assert.equal(error.code, "config_load_failed");
+    assert.equal(error.recovery, "when the head schema declares the key, rerun the head's pull_request Gate evidence run (gh run rerun <run-id>) or push a new commit, then call merge-pr again; otherwise remove the key from the head .devloops and push");
+    return true;
+  });
   await rejectsConfigLoadFailed(enforceWithHead("futureKey: 1\n", undefined));
   await rejectsConfigLoadFailed(enforceWithHead("futureKey: 1\n", ["otherKey"]));
 });
@@ -60,7 +65,11 @@ test("a mixed error (declared unknown key plus undeclared one) still fails close
 });
 
 test("an error that is not unknown-keys-only still fails closed even with the key declared", async () => {
-  await rejectsConfigLoadFailed(enforceWithHead("futureKey: 1\nstrategy: 42\n", ["futureKey"]));
+  await assert.rejects(enforceWithHead("futureKey: 1\nstrategy: 42\n", ["futureKey"]), (error) => {
+    assert.equal(error.code, "config_load_failed");
+    assert.equal(error.recovery, "fix the head .devloops, push, then rerun the gate round");
+    return true;
+  });
 });
 
 test("parseHeadDeclaredKeys accepts only the declaredKeys object and treats bare arrays, bad or oversized input as empty", () => {
@@ -151,7 +160,7 @@ test("report-head-declared-keys imports config.mts when the head holds only that
     await writeFile(path.join(dir, ".devloops"), "version: 1\n", "utf8");
     await writeFile(path.join(config, "config.mts"), "export async function loadDevLoopConfig(): Promise<{ errors: unknown[] }> { return { errors: [] }; }\n", "utf8");
     // Plain node, as the CI job runs it.
-    const script = path.join(REPO_ROOT, "scripts/github/report-head-declared-keys.mjs");
+    const script = path.join(REPO_ROOT, "scripts/github/report-head-declared-keys.mts");
     const report = () => JSON.parse(execFileSync("node", [script, "--head-root", dir], { encoding: "utf8" }));
     assert.deepEqual(report(), { declaredKeys: ["version"] });
     // With both files the .mjs one still answers.
@@ -170,7 +179,7 @@ test("reporter output for a key inside an array entry composes with the detector
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-head-array-"));
   try {
     await mkdir(path.join(dir, "packages/core/src/config"), { recursive: true });
-    await writeFile(path.join(dir, "packages/core/src/config/config.mjs"), "export async function loadDevLoopConfig() { return { errors: [] }; }\n", "utf8");
+    await writeFile(path.join(dir, "packages/core/src/config/config.mts"), "export async function loadDevLoopConfig() { return { errors: [] }; }\n", "utf8");
     await symlink(path.join(REPO_ROOT, "node_modules"), path.join(dir, "node_modules"));
     await writeFile(path.join(dir, "package.json"), "{}", "utf8");
     await writeFile(path.join(dir, ".devloops"), devloops, "utf8");

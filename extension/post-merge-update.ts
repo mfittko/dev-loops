@@ -56,7 +56,7 @@ type UserBashResultLike = {
 
 export const POST_MERGE_UPDATE_COMMAND = 'pi update git:github.com/mfittko/dev-loops';
 // The toolchain path comes from this module, not the guarded repo's cwd, which may hold no scripts/.
-export const PRE_PR_READY_GATE_SCRIPT = `node ${shellQuote(fileURLToPath(new URL('../scripts/loop/pre-pr-ready-gate.mjs', import.meta.url)))}`;
+export const PRE_PR_READY_GATE_SCRIPT = `node ${shellQuote(fileURLToPath(new URL('../scripts/loop/pre-pr-ready-gate.mts', import.meta.url)))}`;
 
 const MERGE_COMMAND_TIMEOUT_MS = 15 * 60 * 1000;
 const POST_MERGE_UPDATE_TIMEOUT_MS = 10 * 60 * 1000;
@@ -556,7 +556,7 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
 
           if (gateResult.code !== 0) {
             const stderr = `${gateResult.stderr ?? ''}`.trim();
-            let message = `gh pr ready blocked: no visible clean draft_gate checkpoint verdict comment found for PR #${prNumber}.`;
+            let message = `gh pr ready blocked: the readiness checks did not pass for PR #${prNumber}. Run \`dev-loops-run --repo-root <checkout> scripts/loop/pre-pr-ready-gate.mjs --repo <owner/name> --pr ${prNumber}\` to print the refusal.`;
             try {
               const parsed = JSON.parse(stderr);
               if (parsed.error) {

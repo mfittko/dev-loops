@@ -6,14 +6,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { test } from "bun:test";
-import { runCli } from "../../scripts/loop/emit-gate-coordinator-work-order.mjs";
-import { buildSourceTemplate, registerRoleTemplate } from "../../scripts/github/_role-template.mjs";
-import { CONTRACT_FILE, CONTRACT_PINS } from "../../scripts/loop/gate-runbook.mjs";
-import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mjs";
-import { addLocalOrigin, ensureTrustConfigCheckout, initGitFixture, runGitFixture } from "../_helpers.mjs";
+import { runCli } from "../../scripts/loop/emit-gate-coordinator-work-order.mts";
+import { buildSourceTemplate, registerRoleTemplate } from "../../scripts/github/_role-template.mts";
+import { CONTRACT_FILE, CONTRACT_PINS } from "../../scripts/loop/gate-runbook.mts";
+import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mts";
+import { addLocalOrigin, ensureTrustConfigCheckout, initGitFixture, runForCode, runGitFixture, useGhBridge } from "../_helpers.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const EMIT = path.join(ROOT, "scripts/loop/emit-gate-coordinator-work-order.mjs");
+const EMIT = path.join(ROOT, "scripts/loop/emit-gate-coordinator-work-order.mts");
 const HEAD = "a".repeat(40);
 const ARGS = ["--repo", "o/r-x", "--pr", "7", "--gate", "draft_gate", "--head-sha", HEAD, "--harness", "claude"];
 const withRoot = async (fn) => {
@@ -39,9 +39,11 @@ const withPackage = async (change, fn) => {
     rmSync(base, { recursive: true, force: true });
   }
 };
-const emitIn = async (root, args = ARGS, runtime = {}) => {
+const emitIn = async (root, args = ARGS, { run, ...runtime } = {}) => {
+  // The PR read answers from the case's `gh` stub.
+  if (run) useGhBridge(run);
   let stdout = "";
-  const code = await runCli(args, { cwd: root, stdout: { write: (text) => { stdout += text; } }, stderr: { write: () => {} }, ...runtime });
+  const code = await runForCode(runCli, args, { cwd: root, stdout: { write: (text) => { stdout += text; } }, stderr: { write: () => {} }, ...runtime });
   return { code, body: JSON.parse(stdout.split("\n")[0]) };
 };
 
@@ -153,7 +155,7 @@ test("a gate doc that loses a contract pin makes the emitter refuse contract_dri
 });
 
 test("a gate doc that loses a pinned phrase the template also holds makes the emitter refuse contract_drift", async () => {
-  await assertPinDrift("planDispatchRetry");
+  await assertPinDrift("each later repeat waits 120s");
 });
 
 const prBase = (baseRefName) => async (command, args) => {
@@ -224,7 +226,7 @@ test("a failed or empty read of the PR base refuses a pre_approval_gate round wi
     assert.equal(failed.code, 1);
     assert.match(failed.body.error, /boom/u);
     assert.match(failed.body.recovery, /rerun the emitter/u);
-    const empty = await emitIn(root, args, { run: prBase(undefined) });
+    const empty = await emitIn(root, args, { run: prBase("") });
     assert.equal(empty.code, 1);
     assert.equal(empty.body.refusal, "base_unresolved");
     assert.match(empty.body.recovery, /rerun the emitter/u);
@@ -290,7 +292,7 @@ test("a malformed --angles value makes the emitter refuse angles_invalid", async
 
 test("the context pull passes for an unchanged operator focus file and refuses once the file changes", async () => {
   await withRoot((root) => {
-    const PULL = path.join(ROOT, "scripts/github/pull-work-order.mjs");
+    const PULL = path.join(ROOT, "scripts/github/pull-work-order.mts");
     const pull = (id) => { ensureTrustConfigCheckout(root, PULL); return spawnSync(process.execPath, [PULL, id], { cwd: root, encoding: "utf8" }); };
     const focus = path.join(root, "focus.json");
     writeFileSync(focus, JSON.stringify({ round: "check the migration first" }));

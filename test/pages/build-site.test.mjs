@@ -5,7 +5,8 @@ import { join, relative, win32 } from 'node:path';
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 
-import { assertSafeOutputRelationship, assertUniquePublishTargets, buildSite, injectNav, resolveRepoUrl, ARTICLES, DECKS, LANDING, NAV_LINKS, STATE_ATLAS, SIMULATOR_MODELS } from '../../scripts/pages/build-site.mjs';
+import { assertSafeOutputRelationship, assertUniquePublishTargets, buildSite, injectNav, resolveRepoUrl, STATE_ATLAS, SIMULATOR_MODELS } from '../../scripts/pages/build-site.mts';
+import { ARTICLES, DECKS, LANDING, NAV_LINKS, PAGES }from '../../scripts/pages/pages.mts';
 
 // A deck publishes under its outFile when set (the deep-dive article and deck
 // share the source basename), else its source file name.
@@ -312,6 +313,24 @@ test('build-site refuses a nonempty external directory it does not own', async (
     await writeFile(sentinel, 'preserve me', 'utf8');
     await assert.rejects(() => buildSite({ outDir: out }), /refusing to wipe unowned output dir/);
     assert.equal(await readFile(sentinel, 'utf8'), 'preserve me');
+  } finally {
+    await rm(out, { recursive: true, force: true });
+  }
+});
+
+test('build-site: a page renamed in the page table reaches its output and every nav link', async () => {
+  const out = await mkdtemp(join(tmpdir(), 'pages-renamed-'));
+  try {
+    const pages = PAGES.map((page) => (page.file === 'finding-the-flow.html' ? { ...page, outFile: 'flow.html', navLabel: 'Flow' } : page));
+    const { files } = await buildSite({ outDir: out, pages });
+    assert.ok(files.includes('flow.html') && !files.includes('finding-the-flow.html'));
+    await stat(join(out, 'flow.html'));
+    // One page per injectNav call: landing, article, state atlas.
+    for (const name of ['index.html', 'dev-loops-deep-dive.html', 'state-atlas.html']) {
+      const html = await readFile(join(out, name), 'utf8');
+      assert.ok(html.includes('<a href="flow.html">Flow</a>'), name);
+      assert.ok(!html.includes('href="finding-the-flow.html"'), name);
+    }
   } finally {
     await rm(out, { recursive: true, force: true });
   }

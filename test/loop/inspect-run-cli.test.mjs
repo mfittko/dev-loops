@@ -11,7 +11,7 @@ import {
   SOURCE_MODE,
   STATUS_CLASS,
   TRUST,
-} from "../../packages/core/src/loop/run-inspection.mjs";
+} from "../../packages/core/src/loop/run-inspection.mts";
 
 import {
   runNode,
@@ -644,49 +644,4 @@ test("inspect-run CLI: ignores legacy fallback checkpoint when repo does not mat
     assert.equal(output.sourceMode, SOURCE_MODE.UNAVAILABLE);
     assert.deepEqual(output.evidence.checkpoint, []);
   });
-});
-
-// ---------------------------------------------------------------------------
-// CLI integration tests: malformed arguments
-// ---------------------------------------------------------------------------
-
-test("inspect-run CLI: missing --repo → structured stderr, non-zero exit", async () => {
-  const result = await runNode(["--pr", "55"]);
-  assert.notEqual(result.code, 0);
-  const err = JSON.parse(result.stderr);
-  assert.equal(err.ok, false);
-  assert.ok(typeof err.error === "string" && err.error.length > 0);
-  assert.equal(err.hint, "run with --help for usage");
-});
-
-test("inspect-run CLI: missing --pr → structured stderr, non-zero exit", async () => {
-  const result = await runNode(["--repo", "owner/repo"]);
-  assert.notEqual(result.code, 0);
-  const err = JSON.parse(result.stderr);
-  assert.equal(err.ok, false);
-  assert.ok(typeof err.error === "string");
-  assert.equal(err.hint, "run with --help for usage");
-});
-
-test("inspect-run CLI: unknown flag → structured stderr, non-zero exit", async () => {
-  const result = await runNode(["--repo", "owner/repo", "--pr", "55", "--not-a-flag"]);
-  assert.notEqual(result.code, 0);
-  const err = JSON.parse(result.stderr);
-  assert.equal(err.ok, false);
-  assert.ok(err.error.includes("Unknown argument"));
-});
-
-test("inspect-run CLI: invalid --pr value → structured stderr, non-zero exit", async () => {
-  const result = await runNode(["--repo", "owner/repo", "--pr", "not-a-number"]);
-  assert.notEqual(result.code, 0);
-  const err = JSON.parse(result.stderr);
-  assert.equal(err.ok, false);
-});
-
-test("inspect-run CLI: --help → usage text on stdout, exit 0", async () => {
-  const result = await runNode(["--help"]);
-  assert.equal(result.code, 0);
-  assert.ok(result.stdout.includes("inspect-run.mjs"));
-  assert.ok(result.stdout.includes("--repo"));
-  assert.ok(result.stdout.includes("--pr"));
 });

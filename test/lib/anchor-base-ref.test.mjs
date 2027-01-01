@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { test } from "bun:test";
-import { anchorBaseRef, isBranchName, normalizeBaseBranch } from "../../scripts/lib/anchor-base-ref.mjs";
+import { anchorBaseRef, isBranchName, normalizeBaseBranch } from "../../scripts/lib/anchor-base-ref.mts";
 
 test("anchors only bare branches with an origin commit, isolated to repoRoot", () => {
   const repoRoot = mkdtempSync(path.join(tmpdir(), "anchor-base-"));

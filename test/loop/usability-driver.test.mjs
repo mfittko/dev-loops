@@ -4,8 +4,8 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileS
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { openUsabilityTester, profileDirFor } from "../../scripts/loop/usability-driver.mjs";
-import { defaultRunAxe, launchWebkit } from "../../scripts/loop/ui-review-capture.mjs";
+import { openUsabilityTester, profileDirFor } from "../../scripts/loop/usability-driver.mts";
+import { defaultRunAxe, launchWebkit } from "../../scripts/loop/ui-review-capture.mts";
 
 const tempRoots = [];
 after(() => { for (const dir of tempRoots) rmSync(dir, { recursive: true, force: true }); });
@@ -83,6 +83,15 @@ test("the profile is the tester's own directory inside its worktree, and a symli
   await assert.rejects(open({ worktreePath: linked }, { launch }), /outside the worktree/u);
   assert.equal(seen.launches.length, 1);
   assert.deepEqual(readdirSync(shared), []); // refused before anything was created
+});
+
+test("a broken settings file of the target creates no profile and opens no browser", async () => {
+  const { seen, launch } = fakeBrowser();
+  const worktreePath = tempDir();
+  writeFileSync(path.join(worktreePath, ".devloops"), "gates: [\n");
+  await assert.rejects(open({ worktreePath }, { launch }), { code: "config_load_failed" });
+  assert.equal(seen.launches.length, 0);
+  assert.deepEqual(readdirSync(worktreePath), [".devloops"]);
 });
 
 test("an unreadable capture directory fails before a browser opens", async () => {

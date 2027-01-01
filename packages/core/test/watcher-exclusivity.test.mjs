@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, test } from "bun:test";
-import { EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY } from "../src/loop/timeout-policy.mjs";
+import { EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY } from "../src/loop/timeout-policy.mts";
 import {
   PROHIBITED_COORDINATOR_OBSERVER_OPERATIONS,
   WATCH_KINDS,
   assertNoOverlappingObserver,
   resolveWatchOwnership,
-} from "../src/loop/watcher-exclusivity.mjs";
+} from "../src/loop/watcher-exclusivity.mts";
 
 const BOUNDARY = { target: "owner/repo#17", head: "abc123", waitKind: "copilot_review" };
 const NOW = 1_000_000_000;
@@ -300,7 +300,7 @@ describe("resolveWatchOwnership returned objects are frozen", () => {
 
 describe("WATCH_KINDS", () => {
   test("names the recognized wait kinds", () => {
-    assert.deepEqual(WATCH_KINDS, ["copilot_review", "ci", "workflow_run", "approval"]);
+    assert.deepEqual(WATCH_KINDS, ["copilot_review", "ci", "approval"]);
   });
 });
 

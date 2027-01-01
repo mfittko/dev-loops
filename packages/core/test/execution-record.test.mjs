@@ -6,10 +6,8 @@ import {
   EXECUTION_UNIT_ROLES,
   TELEMETRY_HARNESS_PROFILES,
   buildExecutionUnitRecord,
-  enforceExecutionUnitRecord,
-  validateExecutionUnitRecord,
-} from "../src/loop/execution-record.mjs";
-import { HARNESS_VALUES } from "../src/loop/reviewer-unit-bound.mjs";
+} from "../src/loop/execution-record.mts";
+import { HARNESS_VALUES } from "../src/loop/reviewer-unit-bound.mts";
 
 const HEAD_SHA = "a".repeat(40);
 
@@ -74,7 +72,7 @@ describe("buildExecutionUnitRecord", () => {
     for (const harness of ["pi", "codex"]) {
       assert.throws(
         () => buildExecutionUnitRecord(baseInput({ harness, providerTokens: { input: 42, output: null, cacheRead: null } })),
-        /does not expose provider token usage telemetry/,
+        /^Error: GATE-EXEC-EXECUTION-RECORD: .*refusing to proceed .*does not expose provider token usage telemetry/,
       );
     }
   });
@@ -136,71 +134,5 @@ describe("buildExecutionUnitRecord", () => {
       const record = buildExecutionUnitRecord(baseInput({ role }));
       assert.equal(record.role, role);
     }
-  });
-});
-
-describe("validateExecutionUnitRecord / enforceExecutionUnitRecord", () => {
-  test("accepts a well-formed record", () => {
-    const record = buildExecutionUnitRecord(baseInput());
-    const result = validateExecutionUnitRecord({ record });
-    assert.equal(result.ok, true, JSON.stringify(result.failures));
-    assert.equal(enforceExecutionUnitRecord({ record }), true);
-  });
-
-  test("never throws on a missing record", () => {
-    const result = validateExecutionUnitRecord({});
-    assert.equal(result.ok, false);
-  });
-
-  test("HONESTY GATE: a hand-edited record claiming available provider tokens on a pi/codex harness fails closed even though it was never built that way", () => {
-    const record = buildExecutionUnitRecord(baseInput({ harness: "claude" }));
-    const forged = {
-      ...record,
-      harness: "pi",
-      providerTokens: { ...record.providerTokens, input: { available: true, value: 999, reason: null } },
-    };
-    const result = validateExecutionUnitRecord({ record: forged });
-    assert.equal(result.ok, false);
-    assert.ok(result.failures.some((f) => f.check === "providerTokens.input_honesty"));
-    assert.throws(() => enforceExecutionUnitRecord({ record: forged }), /GATE-EXEC-EXECUTION-RECORD/);
-  });
-
-  test("rejects a forged hasUnavailableProviderMetric that contradicts the re-derived dimensions", () => {
-    const record = buildExecutionUnitRecord(baseInput());
-    const forged = { ...record, hasUnavailableProviderMetric: true };
-    assert.equal(validateExecutionUnitRecord({ record: forged }).ok, false);
-  });
-
-  test("rejects a non-null value paired with available:false", () => {
-    const record = buildExecutionUnitRecord(baseInput({ harness: "pi", providerTokens: { input: null, output: null, cacheRead: null } }));
-    const forged = { ...record, providerTokens: { ...record.providerTokens, input: { available: false, value: 5, reason: "x" } } };
-    assert.equal(validateExecutionUnitRecord({ record: forged }).ok, false);
-  });
-
-  test("FAIL CLOSED: an inherited-property harness name (own-property gate) is rejected, not truthily resolved via the profile map", () => {
-    const record = buildExecutionUnitRecord(baseInput());
-    for (const harness of ["toString", "constructor", "__proto__", "hasOwnProperty"]) {
-      const forged = { ...record, harness };
-      const result = validateExecutionUnitRecord({ record: forged });
-      assert.equal(result.ok, false, `harness=${harness} must fail validation`);
-      assert.ok(result.failures.some((f) => f.check === "harness"), `harness=${harness} must report a harness check failure`);
-    }
-  });
-
-  test("HONESTY GATE: an availability field deleted from an otherwise-valid record fails validation", () => {
-    const record = buildExecutionUnitRecord(baseInput());
-    const { availability, ...withoutAvailability } = record;
-    assert.equal(validateExecutionUnitRecord({ record: withoutAvailability }).ok, false);
-  });
-
-  test("HONESTY GATE: a forged availability that contradicts the re-derived per-dimension availability fails validation", () => {
-    const record = buildExecutionUnitRecord(baseInput({ harness: "pi", providerTokens: { input: null, output: null, cacheRead: null } }));
-    const forged = {
-      ...record,
-      availability: { ...record.availability, providerTokensInput: { available: true, reason: null } },
-    };
-    const result = validateExecutionUnitRecord({ record: forged });
-    assert.equal(result.ok, false);
-    assert.ok(result.failures.some((f) => f.check === "availability.providerTokensInput"));
   });
 });

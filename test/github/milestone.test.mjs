@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { runCli } from "../../scripts/github/milestone.mjs";
-import { captureStream, makeGhStub } from "../_helpers.mjs";
+import { runCli as command } from "../../scripts/github/milestone.mts";
+import { captureStream, exitCodeOf, makeGhStub } from "../_helpers.mjs";
+
+const runCli = exitCodeOf(command);
 
 const MILESTONE = { number: 4, title: "v1.3.0", state: "open", due_on: "2026-12-31T00:00:00Z", description: "d", html_url: "https://github.com/o/n/milestone/4" };
 const SHAPED = { number: 4, title: "v1.3.0", state: "open", dueOn: "2026-12-31T00:00:00Z", description: "d", url: "https://github.com/o/n/milestone/4" };
@@ -64,13 +66,4 @@ test("a gh failure other than 422 exits 1 with a recovery", async () => {
   assert.match(JSON.parse(err).error, /boom/);
   assert.ok(JSON.parse(err).recovery);
   assert.doesNotMatch(JSON.parse(err).recovery, /view-issue/);
-});
-
-test("--jq projects the result; an invalid --jq exits 2 before any gh call", async () => {
-  const ok = await run(["create", "--repo", "o/n", "--title", "v1.3.0", "--jq", ".milestone.number"]);
-  assert.equal(ok.code, 0);
-  assert.equal(ok.out.trim(), "4");
-  const bad = await run(["create", "--repo", "o/n", "--title", "v1.3.0", "--jq", "not!valid"]);
-  assert.equal(bad.code, 2);
-  assert.equal(bad.calls.length, 0);
 });

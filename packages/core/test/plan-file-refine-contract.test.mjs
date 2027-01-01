@@ -9,8 +9,8 @@ import {
   DOCS_GRILL_FINDINGS_HEADING,
   COVERAGE_MATRIX_HEADING,
   SIZE_ESTIMATE_HEADING,
-} from "../src/loop/plan-file-refine-contract.mjs";
-import { PLAN_FILE_INTAKE_STATE } from "../src/loop/plan-file-intake-contract.mjs";
+} from "../src/loop/plan-file-refine-contract.mts";
+import { PLAN_FILE_INTAKE_STATE } from "../src/loop/plan-file-intake-contract.mts";
 
 const BASE_PLAN = [
   "# Plan",

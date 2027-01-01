@@ -15,14 +15,14 @@ import {
   flattenSlugSegment,
   resolveWorktreePath,
   UNIT_BOUNDARY,
-} from "../src/loop/handoff-envelope.mjs";
+} from "../src/loop/handoff-envelope.mts";
 
 import {
   DEV_LOOP_TARGET_KIND,
   INTERNAL_DEV_LOOP_STRATEGY,
   DEV_LOOP_EXECUTION_MODE,
-} from "../src/loop/public-dev-loop-routing-contract.mjs";
-import { resolveAuthoritativeStartupResumeBundle } from "../src/loop/public-dev-loop-routing.mjs";
+} from "../src/loop/public-dev-loop-routing-contract.mts";
+import { resolveAuthoritativeStartupResumeBundle } from "../src/loop/public-dev-loop-routing.mts";
 
 // ---------------------------------------------------------------------------
 // Helpers to build fixture inputs
@@ -855,7 +855,7 @@ test("cwd: real tracker-local routing retains sanctioned issue acquisition ident
         status: "active", authorization: "needs_confirmation",
       },
       issueLinkageResolution: "resolved_no_open_pr", issueReadiness: "ready",
-      issueAssignmentState: "assigned_to_copilot", artifactState: "not_applicable", loopState: "awaiting_triage",
+      artifactState: "not_applicable", loopState: "awaiting_triage",
     });
     assert.equal(bundle.bundleKind, "resolved");
     assert.equal(bundle.selectedStrategy, "local_implementation");
@@ -1129,7 +1129,7 @@ test("unitBoundaries: a routed local target receives the draft-PR boundary from 
       status: "active", authorization: "authorized",
     },
     issueLinkageResolution: "resolved_no_open_pr", issueReadiness: "ready",
-    issueAssignmentState: "not_applicable", artifactState: "not_applicable", loopState: "idle",
+    artifactState: "not_applicable", loopState: "idle",
   });
   assert.equal(bundle.bundleKind, "resolved", bundle.reason);
   assert.equal(bundle.activeArtifact.kind, DEV_LOOP_TARGET_KIND.LOCAL_PHASE, "the routed local target is a phase unit");
@@ -1143,7 +1143,7 @@ test("unitBoundaries: a routed local target receives the draft-PR boundary from 
 
 test("unitBoundaries: an issue target carrying a bound PR is never a routed shape", () => {
   // PR ownership on an issue target arrives as `linkedPr` (forwarded by `deriveTarget`'s issue
-  // arm in `src/loop/handoff-envelope.mjs`), never as `pr`: the route refuses an issue target
+  // arm in `src/loop/handoff-envelope.mts`), never as `pr`: the route refuses an issue target
   // that carries `pr` and re-targets an issue with a linked PR to the PR kind, so the envelope
   // derives ownership without a `target.pr` arm. This pins that producer boundary, so re-adding
   // a `target.pr` arm needs new evidence, not a guess.
@@ -1154,7 +1154,7 @@ test("unitBoundaries: an issue target carrying a bound PR is never a routed shap
       status: "active", authorization: "needs_confirmation",
     },
     issueLinkageResolution: "no_pr", issueReadiness: "ready",
-    issueAssignmentState: "assigned_to_copilot", artifactState: "open", loopState: "awaiting_triage",
+    artifactState: "open", loopState: "awaiting_triage",
   });
   assert.equal(bundle.bundleKind, "needs_reconcile", bundle.reason);
 });
@@ -1172,7 +1172,7 @@ test("unitBoundaries: an issue with a linked PR routes to the PR unit, never a d
       status: "active", authorization: "needs_confirmation",
     },
     issueLinkageResolution: "resolved_linked_pr", issueReadiness: "ready",
-    issueAssignmentState: "assigned_to_copilot", artifactState: "open", loopState: "awaiting_triage",
+    artifactState: "open", loopState: "awaiting_triage",
   });
   assert.equal(bundle.bundleKind, "resolved", bundle.reason);
   assert.equal(bundle.activeArtifact.kind, "pr", "the linked PR stays the canonical artifact");

@@ -5,15 +5,14 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mts";
 import {
   buildAdjacentBundle,
   classifyStripReason,
-  extractImportSpecifiers,
   listRepoFiles,
-  resolveRelativeImport,
   resolveSafeRepoPath,
-} from "../../scripts/github/build-adjacent-bundle.mjs";
+} from "../../scripts/github/build-adjacent-bundle.mts";
+import { resolveRelativeImport } from "../../scripts/lib/import-scan.mts";
 
 async function writeFiles(root, files) {
   for (const [rel, content] of Object.entries(files)) {
@@ -45,35 +44,6 @@ test("classifyStripReason flags lockfiles, generated trees, binary, minified", (
   assert.equal(classifyStripReason("assets/logo.png"), "binary");
   assert.equal(classifyStripReason("public/app.min.js"), "minified");
   assert.equal(classifyStripReason("scripts/github/write-gate-context.mjs"), null);
-});
-
-// ---------------------------------------------------------------------------
-// extractImportSpecifiers
-// ---------------------------------------------------------------------------
-
-test("extractImportSpecifiers captures import/from, bare, dynamic, require", () => {
-  const src = [
-    'import { a } from "./a.mjs";',
-    'import "./side-effect.mjs";',
-    'export { b } from "./b.mjs";',
-    'const x = await import("./dyn.mjs");',
-    'const y = require("./legacy.cjs");',
-    'import pkg from "some-package";',
-  ].join("\n");
-  const specs = extractImportSpecifiers(src);
-  assert.deepEqual(specs, [
-    "./a.mjs",
-    "./b.mjs",
-    "some-package",
-    "./side-effect.mjs",
-    "./dyn.mjs",
-    "./legacy.cjs",
-  ]);
-});
-
-test("extractImportSpecifiers returns empty for non-string / empty", () => {
-  assert.deepEqual(extractImportSpecifiers(""), []);
-  assert.deepEqual(extractImportSpecifiers(undefined), []);
 });
 
 // ---------------------------------------------------------------------------
@@ -385,6 +355,15 @@ test("references: a deleted .rb file lists the remaining callers", async () => {
     const bundle = await buildAdjacentBundle({ changedFiles: [helper], repoRoot: root, diffText: diffOf(helper, { deleted: true, removed: ["def self.badge_for(user)", "end"] }) });
     assert.deepEqual(refs(bundle), [[view, [helper]]]);
     assert.deepEqual(bundle.missing, [helper]);
+  });
+});
+
+test("references: a key removed from a .ts file lists its reader, though .ts is scanned for imports", async () => {
+  const store = "src/session.ts";
+  const view = "app/views/home.html.erb";
+  await withGitRepo({ [store]: "export {};\n", [view]: '<%= session["feature_token"] %>\n' }, async (root) => {
+    const bundle = await buildAdjacentBundle({ changedFiles: [store], repoRoot: root, diffText: diffOf(store, { removed: ['session["feature_token"] = token;'] }) });
+    assert.deepEqual(refs(bundle), [[view, [store]]]);
   });
 });
 

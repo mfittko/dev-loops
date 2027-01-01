@@ -4,9 +4,10 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, test } from "bun:test";
-import { hasOperatorDispositionMarker, operatorMarkerWrapPattern, parseCopilotBodyDispositionMarker } from "../../packages/core/src/github/copilot-body-disposition-marker.mjs";
-import { resolveCopilotBodyDisposition, resolveCurrentHeadBodyFeedback } from "../../scripts/github/_copilot-body-disposition.mjs";
-import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { hasOperatorDispositionMarker, operatorMarkerWrapPattern, parseCopilotBodyDispositionMarker } from "../../packages/core/src/github/copilot-body-disposition-marker.mts";
+import { resolveCopilotBodyDisposition, resolveCurrentHeadBodyFeedback } from "../../scripts/github/_copilot-body-disposition.mts";
+import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { useGhBridge } from "../_helpers.mjs";
 
 const REPO = "o/r";
 const PR = 7;
@@ -22,10 +23,10 @@ const record = ({ action = "reject", gate = "pre_approval_gate", review = REVIEW
 // Strict stub: only the issue comments endpoint is answered; any other gh call throws.
 const runtimeFor = (comments, root) => ({
   ledgerCheckouts: [root],
-  runChild: async (_cmd, argv) => {
+  runChild: useGhBridge(async (_cmd, argv) => {
     assert.deepEqual(argv.slice(0, 2), ["api", `repos/${REPO}/issues/${PR}/comments`], `unexpected gh call: ${argv.join(" ")}`);
     return { code: 0, stderr: "", stdout: comments.map((c) => `${JSON.stringify(c)}\n`).join("") };
-  },
+  }),
 });
 const finding = (overrides = {}) => ({ angle: "copilot-body", severity: "low", summary: "s", reviewId: REVIEW, judgeDisposition: "reject", ...overrides });
 

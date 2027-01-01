@@ -3,8 +3,9 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { runCli } from "../../scripts/loop/detect-refinement-grill-state.mjs";
-import { evaluateJqFilter } from "../../scripts/lib/jq-output.mjs";
+import { runCli } from "../../scripts/loop/detect-refinement-grill-state.mts";
+import { evaluateJqFilter } from "../../scripts/lib/jq-filter.mts";
+import { useGhBridge } from "../_helpers.mjs";
 
 // Minimal writable that accumulates written strings, matching how the detector
 // writes JSON to `stdout` / errors to `stderr` via emitResult.
@@ -16,8 +17,16 @@ function makeCapture() {
 async function runDetect(args) {
   const stdout = makeCapture();
   const stderr = makeCapture();
-  await runCli(args, { stdout, stderr });
-  return { stdout: stdout.text(), stderr: stderr.text() };
+  const previousExitCode = process.exitCode;
+  process.exitCode = 0;
+  try {
+    await runCli(args, { stdout, stderr });
+    // A refusal goes to stderr with exit code 1; the cases below read it as a rejection.
+    if (process.exitCode === 1) throw new Error(JSON.parse(stderr.text()).error);
+    return { stdout: stdout.text(), stderr: stderr.text() };
+  } finally {
+    process.exitCode = previousExitCode ?? 0;
+  }
 }
 
 const REFINED_BODY = [
@@ -131,7 +140,8 @@ test("AC2 (3127): --repo/--number pass the GraphQL body lastEditedAt through to 
         return { code: 0, stdout: JSON.stringify({ body: REFINED_BODY, lastEditedAt, comments: { nodes: [{ body: NO_GAPS_COMMENT, createdAt: "2026-11-06T10:00:00Z" }] } }), stderr: "" };
       };
       const stdout = makeCapture();
-      await runCli(["--body-file", bodyPath, "--surface", "pr", "--comments-file", commentsPath, "--repo", "o/r", "--number", "7"], { stdout, stderr: makeCapture(), runChild });
+      useGhBridge(runChild);
+      await runCli(["--body-file", bodyPath, "--surface", "pr", "--comments-file", commentsPath, "--repo", "o/r", "--number", "7"], { stdout, stderr: makeCapture() });
       assert.equal(calls.length, 1, "exactly one api graphql call per CLI run");
       assert.ok(calls[0].includes("number=7"));
       return JSON.parse(stdout.text());
@@ -158,7 +168,8 @@ test("3462: --repo/--number take the fetched comment window over --comments-file
     const window = Array.from({ length: 100 }, (_, i) => ({ body: `note ${i}`, createdAt: "2026-11-06T11:00:00Z" }));
     const runChild = async () => ({ code: 0, stdout: JSON.stringify({ body: REFINED_BODY, lastEditedAt: null, comments: { pageInfo: { hasPreviousPage: true }, nodes: window } }), stderr: "" });
     const stdout = makeCapture();
-    await runCli(["--body-file", bodyPath, "--comments-file", commentsPath, "--repo", "o/r", "--number", "7"], { stdout, stderr: makeCapture(), runChild });
+    useGhBridge(runChild);
+    await runCli(["--body-file", bodyPath, "--comments-file", commentsPath, "--repo", "o/r", "--number", "7"], { stdout, stderr: makeCapture() });
     const out = JSON.parse(stdout.text());
     assert.equal(out.state, "detect_gaps");
     assert.equal(out.reason, "spec_changed_since_grill");

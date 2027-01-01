@@ -4,12 +4,14 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { test } from "bun:test";
-import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
+import { ensureTrustConfigCheckout, runNode as runNodeHelper, useGhBridge, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
 import { DEFAULT_POLL_INTERVAL_MS } from "@dev-loops/core/loop/policy-constants";
-import { buildAttemptBudget, buildPollDelayMs, formatProbeConcise, parseWatchCliArgs, runCli, watchCopilotReview } from "../../scripts/github/probe-copilot-review.mjs";
+import { buildAttemptBudget, buildPollDelayMs, formatProbeConcise, parseWatchCliArgs, runCli, watchCopilotReview } from "../../scripts/github/probe-copilot-review.mts";
 
-const scriptPath = path.resolve("scripts/github/probe-copilot-review.mjs");
+const scriptPath = path.resolve("scripts/github/probe-copilot-review.mts");
+// The in-process runCli cases read the trust config of this checkout.
+ensureTrustConfigCheckout(process.cwd(), scriptPath);
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 
@@ -432,31 +434,12 @@ test("probe-copilot-review drops a Copilot-login User thread comment and a sanct
 });
 
 test("probe-copilot-review rejects malformed arguments deterministically", async () => {
-  const missingPr = await runNode(["--repo", "owner/repo"]);
-  assert.equal(missingPr.code, 1);
-  assert.match(JSON.parse(missingPr.stderr).error, /requires both --repo/i);
   const invalidTimeout = await runNode(["--repo", "owner/repo", "--pr", "17", "--timeout", "-1"]);
   assert.equal(invalidTimeout.code, 1);
   assert.match(JSON.parse(invalidTimeout.stderr).error, /--timeout must be a non-negative number of seconds/);
   const invalidInterval = await runNode(["--repo", "owner/repo", "--pr", "17", "--poll-interval-ms", "0"]);
   assert.equal(invalidInterval.code, 1);
   assert.match(JSON.parse(invalidInterval.stderr).error, /--poll-interval-ms has been removed/);
-});
-
-test("probe-copilot-review --help prints usage and exits 0", async () => {
-  const helpLong = await runNode(["--help"]);
-  assert.equal(helpLong.code, 0);
-  assert.equal(helpLong.stderr, "");
-  assert(helpLong.stdout.includes("probe-copilot-review.mjs"), `expected script name in help, got: ${helpLong.stdout}`);
-  assert(helpLong.stdout.includes("--repo"), `expected --repo in help`);
-  assert(helpLong.stdout.includes("--pr"), `expected --pr in help`);
-  assert(!helpLong.stdout.includes("--poll-interval-ms"), `expected no --poll-interval-ms in help`);
-  assert(helpLong.stdout.includes("--timeout <seconds>"), `expected --timeout in help`);
-
-  const helpShort = await runNode(["-h"]);
-  assert.equal(helpShort.code, 0);
-  assert.equal(helpShort.stderr, "");
-  assert.equal(helpShort.stdout, helpLong.stdout);
 });
 
 test("probe-copilot-review --baseline-ids fails closed on {} and on non-JSON input", () => {
@@ -488,12 +471,9 @@ test("probe-copilot-review parses --timeout (0 = single check, restored #1087)",
   assert.equal(parseWatchCliArgs(["--repo", "o/r", "--pr", "1"]).timeoutMs, 1_800_000);
 });
 
-test("probe-copilot-review parses --concise/--summary, --jq, --silent flags", () => {
+test("probe-copilot-review parses --concise and --summary", () => {
   assert.equal(parseWatchCliArgs(["--repo", "o/r", "--pr", "1", "--concise"]).concise, true);
   assert.equal(parseWatchCliArgs(["--repo", "o/r", "--pr", "1", "--summary"]).concise, true);
-  assert.equal(parseWatchCliArgs(["--repo", "o/r", "--pr", "1", "--jq", ".status"]).jq, ".status");
-  assert.equal(parseWatchCliArgs(["--repo", "o/r", "--pr", "1", "--silent"]).silent, true);
-  assert.equal(parseWatchCliArgs(["--repo", "o/r", "--pr", "1", "-s"]).silent, true);
 });
 
 test("formatProbeConcise surfaces status, counts, and new Copilot comment bodies", () => {
@@ -546,6 +526,7 @@ test("probe-copilot-review returns changed for a new Copilot comment in a thread
     }
     return { code: 0, stdout: JSON.stringify(payload), stderr: "" };
   };
+  useGhBridge(runChild);
   const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 1, timeoutMs: 0 }, { env: {}, runChild });
   assert.equal(result.status, "changed");
   assert.deepEqual(result.newComments.map((comment) => comment.id), ["c-3"]);
@@ -557,20 +538,27 @@ test("probe-copilot-review activity query asks for the newest 100 reviews and co
     queries.push(args.find((arg) => arg.startsWith("query=")));
     return { code: 0, stdout: JSON.stringify(createActivityPayload()), stderr: "" };
   };
+  useGhBridge(runChild);
   await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 1, timeoutMs: 0 }, { env: {}, runChild });
   assert.match(queries[0], /reviews\(last: 100\)/);
   assert.match(queries[0], /comments\(last: 100\)/);
 });
 
-test("probe-copilot-review fails when the activity read holds no pull request", async () => {
-  for (const activity of [{}, { data: { repository: { pullRequest: null } } }]) {
+test("probe-copilot-review fails when the activity read holds no pull request or no nodes", async () => {
+  const noNodes = { data: { repository: { pullRequest: { reviews: {}, comments: { nodes: [] } } } } };
+  for (const [activity, refusal] of [
+    [{ data: {} }, /holds no pull request/],
+    [{ data: { repository: { pullRequest: null } } }, /holds no pull request/],
+    [noNodes, /holds no reviews nodes/],
+  ]) {
     const runChild = async (_command, args) => {
       const isThreadRead = args.some((arg) => arg.includes("reviewThreads(first: 100, after: $after)"));
       return { code: 0, stdout: JSON.stringify(isThreadRead ? createActivityPayload() : activity), stderr: "" };
     };
+    useGhBridge(runChild);
     await assert.rejects(
       watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 1, timeoutMs: 0 }, { env: {}, runChild }),
-      /holds no pull request/,
+      refusal,
     );
   }
 });

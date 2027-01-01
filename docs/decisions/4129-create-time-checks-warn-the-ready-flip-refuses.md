@@ -10,6 +10,8 @@ Amends [ADR 4045](./4045-worker-instruction-and-coordinator-focus.md): decision 
 
 The record is numbered by its PR, because issue 3906 already owns a record.
 
+The two recovery texts of decision item 2 now live in `scripts/github/_ready-recoveries.mts` (2026-12-31).
+
 ## Context
 
 `pr create` refused three findings before it created the PR: a missing changelog fragment (`changelog_incomplete_before_pr`), a flagged added comment (`LOCAL-COMMENT-DISCIPLINE`) and a tracker-backed PR body that fails `validate-pr-body-spec`. The PR is created as a draft. Each finding is cheap to fix on a draft, but a refusal at create cost a full create round and left no PR to carry the fix.

@@ -51,7 +51,7 @@ Artifacts:
 - **No committed plan doc:** no `docs/phases/*.md` is created for the session
 
 Key contract:
-- <!-- rule: ARTIFACT-LIGHTWEIGHT-BODY-INVARIANTS --> The PR body MUST carry the same invariants a durable spec would: **Objective/why, in-scope + explicit non-goals, testable acceptance criteria, definition of done, open questions/risks** — unconditionally, whether or not the work is tracker-backed. The `Closes #N` linkage (GitHub's other closing keywords count too) is conditional on artifact backing (operator ruling, issue #1210): REQUIRED when the work originates from a GitHub issue (`--issue --lightweight`), ABSENT BY DESIGN when the PR is the sole artifact with no backing issue (`--lightweight` alone, issue-less PR-first) — an issue-less PR body MUST NOT carry a closing reference to an issue that doesn't back it. `scripts/loop/validate-pr-body-spec.mjs` (reusing the generic markdown logic of `@dev-loops/core/loop/issue-refinement-artifact`, `validatePrBodySpec`) validates these and fails closed with a distinct reason per violated invariant — `missing_closing_issue_reference` without the linkage in tracker-backed mode, `closes_wrong_issue` when an `--expected-issue` is given and doesn't match, `unexpected_closing_issue_reference` when a closing reference is present under explicit issue-less mode (`--no-issue`) — so the lightweight path's issue-tracking state never silently diverges from PR state (issue #1181).
+- <!-- rule: ARTIFACT-LIGHTWEIGHT-BODY-INVARIANTS --> The PR body MUST carry the same invariants a durable spec would: **Objective/why, in-scope + explicit non-goals, testable acceptance criteria, definition of done, open questions/risks** — unconditionally, whether or not the work is tracker-backed. The `Closes #N` linkage (GitHub's other closing keywords count too) is conditional on artifact backing (operator ruling, issue #1210): REQUIRED when the work originates from a GitHub issue (`--issue --lightweight`), ABSENT BY DESIGN when the PR is the sole artifact with no backing issue (`--lightweight` alone, issue-less PR-first) — an issue-less PR body MUST NOT carry a closing reference to an issue that doesn't back it. `scripts/loop/validate-pr-body-spec.mjs` (`validatePrBodySpec` of `@dev-loops/core/loop/pr-body-spec`) validates these and fails closed with a distinct reason per violated invariant — `missing_closing_issue_reference` without the linkage in tracker-backed mode, `closes_wrong_issue` when an `--expected-issue` is given and doesn't match, `unexpected_closing_issue_reference` when a closing reference is present under explicit issue-less mode (`--no-issue`) — so the lightweight path's issue-tracking state never silently diverges from PR state (issue #1181).
 - Unlike promotion (P4), where the PR body carries the committed plan-doc **path**, the lightweight PR body **is** the spec.
 - The explicit `--lightweight` flag is the only deterministic trigger. A chore/fix commit type with no `--plan-file` and a small change is a manual signal to reach for the flag, not an automatic selector.
 - <!-- rule: ARTIFACT-LIGHTWEIGHT-PLAN-FILE-EXCLUSIVE --> `--lightweight` MUST be rejected when combined with `--plan-file` (`--plan-file` commits a durable plan doc as the spec, `--lightweight` makes the PR body the spec). It composes with `--issue` (tracker-backed) or stands alone (issue-less PR-first, #1210 — gated on `localImplementation.lightMode` being enabled and the change staying within its threshold under the shared light-mode cap predicate `lightModeCapState` (weighted logic LOC against `maxLines`, non-doc file count against `maxFiles`), with a missing size outcome, a `block` size outcome or a failed changed-file read (`size_outcome_unavailable`) or a config-source edit failing closed (`config_source_touch`), unless `localImplementation.issueless` (#1349) sanctions issue-less PR-first at any change scope for consumers whose spec of record lives in an external tracker; review depth stays scope-driven — gate dispatch still resolves inline vs full fan-out from the light-mode threshold, and over-threshold PRs keep the full-PR Copilot round cap); it MUST be rejected when combined with any other mode flag (`--pr`, `--input`, `--spike`).
@@ -86,9 +86,9 @@ The `strategy` key declares the repo's default artifact-authority posture and se
 
 ### Shipped default posture
 
-The effective default for a consumer comes from the config-merge layering in `packages/core/src/config/config.mjs`. Precedence, low to high:
+The effective default for a consumer comes from the config-merge layering in `packages/core/src/config/config.mts`. Precedence, low to high:
 
-1. `BUILT_IN_DEFAULTS` (frozen in `config.mjs`) — `strategy: local-first`, the code-level fallback.
+1. `BUILT_IN_DEFAULTS` (frozen in `config.mts`) — `strategy: local-first`, the code-level fallback.
 2. Extension-packaged defaults (`packages/core/src/config/extension-defaults.yaml`, loaded as the `extensionDefaults` layer) — `strategy: local-first`.
 3. Repo-local legacy `.pi/dev-loop/defaults.*` — applied when present (the package no longer ships one).
 4. Repo `.devloops` at repo root — the per-repo override, highest precedence.
@@ -98,7 +98,7 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 ### Explicit non-knobs
 
 <!-- rule: ARTIFACT-STRATEGY-ENUM-FAIL-CLOSED -->
-`ARTIFACT-STRATEGY-ENUM-FAIL-CLOSED`: The strategy enum MUST accept only `tracker-first` or `local-first` (plus the deprecated accepted alias `github-first`, normalized to `tracker-first` with a warning) and MUST fail closed on any other value (`packages/core/src/config/config.mjs`). These are not valid artifact authority mode selectors:
+`ARTIFACT-STRATEGY-ENUM-FAIL-CLOSED`: The strategy enum MUST accept only `tracker-first` or `local-first` (plus the deprecated accepted alias `github-first`, normalized to `tracker-first` with a warning) and MUST fail closed on any other value (`packages/core/src/config/config.mts`). These are not valid artifact authority mode selectors:
 - `strategy: copilot` — not a valid mode
 - Free-form string values — MUST fail closed
 - Omitting `strategy` from every layer — resolves to `local-first` from `BUILT_IN_DEFAULTS`
@@ -106,7 +106,7 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 ### Config load failure
 
 <!-- rule: CONFIG-LOAD-FAIL-CLOSED -->
-`CONFIG-LOAD-FAIL-CLOSED`: A config load error MUST NOT relax a gate decision. `loadDevLoopConfig` never throws. On an unknown key it drops the whole `.devloops` layer and returns `errors`. The loader error text names each unknown key and the running dev-loops version, and, for a key without a rename record, states that the key needs a newer dev-loops. Inside a dev-loops source checkout it also names the checkout `package.json` version. A key that a later release renamed also names the new key and the renaming release. A removed raw `gates.<gate>.mandatoryAngles` or `excludeAngles` key gets the angle-entry migration hint instead of the newer-dev-loops text. `configLoadFailure` in `@dev-loops/core/config` builds the shared outcome `{ reason: "config_load_failed", errors, unknownKeys, runningVersion, checkoutVersion }`. Startup returns it as `bundle.configError` inside the existing `needs_reconcile` kind. A CLI script row whose decision is `Fail closed: config_load_failed` exits non-zero with a CLI payload `{ ok: false, error, code: "config_load_failed", configError }`. Every other fail-closed row keeps the refusal shape its row names. A `config_load_failed` startup stops at its `nextAction`, and `loop build-envelope` refuses it with `config_load_failed`. Every script under `scripts/` and `cli/` that calls `loadDevLoopConfig` has exactly one row below. A conformance test fails on a caller without a row.
+`CONFIG-LOAD-FAIL-CLOSED`: A config load error MUST NOT relax a gate decision. `loadDevLoopConfig` never throws. On an unknown key it drops the whole `.devloops` layer and returns `errors`. The loader error text names each unknown key and the running dev-loops version, and, for a key without a rename record, states that the key needs a newer dev-loops. Inside a dev-loops source checkout it also names the checkout `package.json` version. A key that a later release renamed also names the new key and the renaming release. A removed raw `gates.<gate>.mandatoryAngles` or `excludeAngles` key gets the angle-entry migration hint instead of the newer-dev-loops text. `configLoadFailure` in `@dev-loops/core/config` builds the shared outcome `{ reason: "config_load_failed", errors, unknownKeys, runningVersion, checkoutVersion }`. Startup returns it as `bundle.configError` inside the existing `needs_reconcile` kind. A CLI script row whose decision is `Fail closed: config_load_failed` exits non-zero with a CLI payload `{ ok: false, error, code: "config_load_failed", configError, recovery }`. Every other fail-closed row keeps the refusal shape its row names. A `config_load_failed` startup stops at its `nextAction`, and `loop build-envelope` refuses it with `config_load_failed`. Every script under `scripts/` and `cli/` that calls `loadDevLoopConfig` has exactly one row below. A conformance test fails on a caller without a row.
 
 | Script | Decision on a config error |
 |---|---|
@@ -117,24 +117,25 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/github/request-copilot-review.mjs` | Fail closed: `config_load_failed` |
 | `scripts/github/report-head-declared-keys.mjs` | Fail closed: loads the PR head's own schema in the credential-less job on purpose, and a load error yields the empty key set |
 | `scripts/github/write-gate-context.mjs` | Fail closed: `config_load_failed` |
+| `scripts/github/_gate-round-cap.mjs` | Fail closed: `loadDevLoopConfigStrict` throws `config_load_failed` to its caller, so a broken `.devloops` cannot drop the round cap |
 | `scripts/github/write-gate-findings-log.mjs` | Fail closed: `config_load_failed` |
 | `scripts/github/resolve-angle-carry-forward.mjs` | Fail closed: `config_load_failed` |
 | `scripts/loop/resolve-gate-dispatch.mjs` | Fail closed: `config_load_failed` |
-| `scripts/loop/run-second-model-review.mjs` | Fail closed: no model call, `status: failed` with `internal_error`, and the gate continues |
-| `scripts/loop/ask-second-refiner.mjs` | Fail closed: no model call, `status: failed` with `config_load_failed`, and the grill continues |
+| `scripts/loop/run-second-model-review.mjs` | Fail closed: no model call, `status: failed` with `internal_error`, stderr names the file and the repair, and the gate continues |
+| `scripts/loop/ask-second-refiner.mjs` | Fail closed: no model call, `status: failed` with `config_load_failed`, stderr names the file and the repair, and the grill continues |
 | `scripts/github/detect-checkpoint-evidence.mjs` | Fail closed: `config_load_failed`. Sole exception (ADR 0234): a head-only unknown key listed in `--head-declared-keys` is stripped and the head config reloaded, and only when `--head-declared-keys-sha` equals the evaluated head SHA (any other value yields the empty set); every other error still fails with `config_load_failed` |
 | `scripts/github/emit-fanout-dispatch.mjs` | Fail closed: `config_load_failed` |
 | `scripts/github/reconcile-draft-gate.mjs` | Fail closed: `config_load_failed` |
 | `scripts/loop/emit-judge-work-order.mjs` | Fail closed: `config_load_failed` |
 | `scripts/loop/build-handoff-envelope.mjs` | Fail closed: `config_load_failed` |
-| `scripts/github/ready-for-review.mjs` | Fail closed: `config_load_failed` on its own load, plus the size budget block |
+| `scripts/github/_ready-checks.mjs` | Fail closed: `config_load_failed` in the readiness list that `ready-for-review` and `pre-pr-ready-gate` run, plus the size budget block |
 | `scripts/loop/judge-pass.mjs` | Fail closed: throws |
 | `scripts/loop/spec-lint.mjs` | Fail closed: throws, so a broken `.devloops` cannot relax the size forecast bound |
-| `scripts/loop/info.mjs` | Best-effort: the lane check keeps the shipped defaults on a config problem and reports only, it makes no gate decision |
+| `scripts/loop/info.mjs` | Report read (`loadSettingsForReport`): the lane check reports only and makes no gate decision |
 | `scripts/loop/consolidate-fanin.mjs` | Fail closed: throws with `--gate` |
 | `scripts/github/upsert-checkpoint-verdict.mjs` | Fail closed: throws |
 | `scripts/github/merge-pr.mjs` | Fail closed: refuses with `configError` |
-| `scripts/docs/validate-changelog-completeness.mjs` | Fail closed: throws |
+| `scripts/lib/changelog-completeness.mjs` | Fail closed: throws |
 | `scripts/github/withdraw-copilot-review-request.mjs` | Fail closed: throws |
 | `scripts/github/probe-ci-status.mjs` | Fail closed: `loadDevLoopConfigStrict` throws, so a broken `.devloops` cannot settle a check-less head as success. The key is read from the checkout the watcher runs in and applies to any watched repository, so a malformed `.devloops` fails the watcher for every repository, not only opted-in ones |
 | `scripts/github/verify-fixer-disposition.mjs` | Fail closed: `loadDevLoopConfigStrict` throws, so a broken `.devloops` cannot settle a check-less head as success |
@@ -143,39 +144,65 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/loop/emit-fixer-work-order.mjs` | Fail closed: refusal |
 | `scripts/loop/claude-launch.mjs` | Fail closed: `fail()` |
 | `scripts/claude/headless-dev-loop.mjs` | Fail closed: `ok: false` |
-| `scripts/loop/run-queue.mjs` | Fail closed for merge authorization |
-| `scripts/loop/resolve-reviewer-role.mjs` | Fail closed: `ok: false` |
+| `scripts/controller/coordinator-run.mjs` | Fail closed: no coordinator starts (`coordinator_not_started`) |
+| `scripts/loop/resolve-reviewer-role.mjs` | Fail closed: `ok: false`, and stderr names the file and the repair |
 | `scripts/loop/emit-coordinator-work-order.mjs` | Fail closed: `ok: false` before materialization |
-| `scripts/loop/detect-change-scope.mjs` | Default `eligible=false`, no light mode |
-| `scripts/github/post-gate-findings.mjs` | Default `postFindingsComments=false`, step skipped |
-| `scripts/github/close-gate-findings.mjs` | Default `inlineSeverityFloor=medium`, `trackerProvider=null` |
-| `scripts/loop/provision-worktree.mjs` | Default: no copy or link actions |
-| `scripts/loop/outer-loop.mjs` | Default `asyncStartMode=required`, then fail closed: `config_load_failed` through `_loop-evidence.mjs` |
-| `scripts/loop/resolve-human-merge-only.mjs` | Default `humanMergeOnly=true` |
-| `scripts/github/create-pr.mjs` | Not a gate decision: base branch falls back to the default |
-| `scripts/loop/record-pre-pr-review.mjs` | Not a gate decision: default base branch falls back to auto-detection |
-| `scripts/github/offer-human-handoff.mjs` | Not a gate decision: handoff candidates only |
-| `scripts/github/resolve-handoff-candidates.mjs` | Not a gate decision: handoff candidates only |
-| `scripts/github/resolve-tracker-local-spec.mjs` | Not a gate decision: default tracker adapter |
+| `scripts/loop/detect-change-scope.mjs` | Fail closed: `config_load_failed` |
+| `scripts/github/post-gate-findings.mjs` | Fail closed: `config_load_failed` |
+| `scripts/github/close-gate-findings.mjs` | Fail closed: `config_load_failed` |
+| `scripts/loop/provision-worktree.mjs` | Fail closed: `config_load_failed` before any copy or link. A broken file in the provisioned worktree goes on, because the lane that repairs it needs the worktree: a warning names the file and `.pi/agents` pins no model |
+| `scripts/loop/ensure-worktree.mjs` | Fail closed: `config_load_failed` before the worktree exists |
+| `scripts/loop/outer-loop.mjs` | Fail closed: `config_load_failed` |
+| `scripts/loop/resolve-human-merge-only.mjs` | Report read (`loadSettingsForReport`): the Bash gate hook needs an answer, so a load error prints `true` and STOP-HUMAN-MERGE-001 holds |
+| `scripts/github/create-pr.mjs` | Fail closed: `config_load_failed` before the create |
+| `scripts/github/create-issue.mjs` | Fail closed: `config_load_failed` before the create |
+| `scripts/github/comment-issue.mjs` | Fail closed: `config_load_failed` before a grill results post; a plain comment reads no settings |
+| `scripts/loop/record-pre-pr-review.mjs` | Fail closed: `config_load_failed` |
+| `scripts/loop/refresh-pr-base.mjs` | Fail closed: refuses before the merge and the push |
+| `scripts/github/offer-human-handoff.mjs` | Fail closed: `config_load_failed` |
+| `scripts/github/resolve-handoff-candidates.mjs` | Fail closed: `config_load_failed` |
+| `scripts/github/resolve-tracker-local-spec.mjs` | Fail closed: `config_load_failed` |
 | `scripts/loop/_loop-evidence.mjs` | Fail closed: library module that throws `ConfigLoadFailedError` to its caller |
 | `scripts/loop/_pre-pr-review-record.mjs` | Fail closed: uses `loadDevLoopConfigStrict`, so a malformed `.devloops` makes the pre-PR review guard refuse |
-| `scripts/loop/detect-internal-only-pr.mjs` | Fail closed: uses `loadDevLoopConfigStrict` from the resolved repo root and throws `config_load_failed`, so no `internalOnly` verdict is produced from a broken `.devloops` |
+| `scripts/loop/_internal-only.mjs` | Fail closed: uses `loadDevLoopConfigStrict` from the resolved repo root and throws `config_load_failed`, so no `internalOnly` verdict is produced from a broken `.devloops` |
 | `scripts/loop/emit-worker-work-order.mjs` | Fail closed: `loadDevLoopConfigStrict` rejects invalid checkout configuration before the emitter pins the worker template or dispatches work |
 | `scripts/loop/emit-gate-coordinator-work-order.mjs` | Fail closed: `loadDevLoopConfigStrict` rejects invalid checkout configuration before the emitter pins the gate-coordinator template or dispatches the round |
-| `scripts/loop/conductor-monitor.mjs` | Not a gate decision: read-only monitor report; a config load error falls back to the default refinement settings in the report |
-| `scripts/loop/detect-agent-stall.mjs` | Not a gate decision: stall detection setting |
-| `scripts/loop/inspect-run-viewer/server.mjs` | Not a gate decision: read-only viewer |
-| `scripts/loop/print-gates.mjs` | Not a gate decision: prints gate settings |
+| `scripts/loop/conductor-monitor.mjs` | Report read (`loadSettingsForReport`): read-only monitor report |
+| `scripts/loop/detect-agent-stall.mjs` | Report read (`loadSettingsForReport`): stall detection setting |
+| `scripts/loop/inspect-run-viewer/server.mjs` | Report read (`loadSettingsForReport`): read-only viewer |
+| `scripts/loop/print-gates.mjs` | Report read (`loadSettingsForReport`): prints gate settings |
 | `scripts/loop/round-causes.mjs` | Fail closed: `config_load_failed`, loaded with `loadDevLoopConfigStrict` from the repository root; not a gate decision, the checklist angle set only splits the retrospective report |
-| `scripts/loop/run-post-merge-actions.mjs` | Not a gate decision: post-merge actions run after the merge |
-| `scripts/loop/spec-context.mjs` | Not a gate decision: default tracker adapter |
-| `scripts/loop/ui-review-drive.mjs` | Not a gate decision: no recipe drives nothing |
-| `scripts/loop/ui-review-provision.mjs` | Not a gate decision: UI review recipe |
+| `scripts/loop/run-post-merge-actions.mjs` | Fail closed: `config_load_failed`, no action runs |
+| `scripts/loop/spec-context.mjs` | Fail closed: `config_load_failed` |
+| `scripts/loop/ui-review-drive.mjs` | Fail closed: `config_load_failed` |
+| `scripts/loop/ui-review-provision.mjs` | Fail closed: stop with `run-recipe-unreadable` before the dependency install |
 | `scripts/loop/usability-report.mjs` | Not a gate decision: usability study personas and rules; a load error stops `brief` |
-| `scripts/loop/ui-review-teardown.mjs` | Not a gate decision: UI review recipe |
-| `scripts/loop/usability-driver.mjs` | Not a gate decision: a tester login without a recipe stops the drive |
-| `scripts/loop/visual-grill-capture.mjs` | Not a gate decision: capture recipe |
-| `scripts/refine/promote-plan.mjs` | Not a gate decision: base branch |
+| `scripts/loop/ui-review-teardown.mjs` | Report read (`loadSettingsForReport`): cleanup must run while the reviewed branch's settings are broken |
+| `scripts/loop/usability-driver.mjs` | Fail closed: `config_load_failed` |
+| `scripts/loop/visual-grill-capture.mjs` | Fail closed: stop reason names the broken file and the repair, no browser starts |
+| `scripts/refine/promote-plan.mjs` | Fail closed: `config_load_failed` before the first write |
+
+The queue commands load the settings through `requireDevloopsSettings`: a load error ends them with `CONFIG_ERROR` and exit 2, and `sync-item-status` skips without a write. Two other callers go on: the board move after a merge skips each target with the error as its reason and the merge stays reported as merged, and the coordinator hand-back parks no card and writes one failure line.
+
+Other reads of the settings files:
+
+- `create-issue`, `create-label` and `edit-issue` read the label allowlist through `loadLabelAllowlist`, which refuses with `config_load_failed` before a label write.
+- `resolve-validation` reads the `validation` block of the checkout file and of the default-branch file, and ends `incomplete` with a reason that names the file and the repair.
+- `emit-worker-work-order` reads `validation.paths` through `readValidationPaths`, which refuses a broken file.
+- Each command that loads the comment trust config reads the default-branch file and refuses with exit 3, naming the file and the repair.
+- `inspect-run` is a report: it drops the Copilot evidence with the reason `config_load_failed`.
+- `check-adr-tripwire` is a diff scan and loads no settings. It reads `decisions.triggerPaths` through the shared parser. Its change scans parse base and head text as YAML, and text that YAML rejects blocks with the path and asks for a decision record.
+- `resolve-pr-conflicts` reads the `validation` block of the default-branch file after it resolves conflicts. A broken file refuses the verification and rolls the merge back, and the reason names the file and the repair.
+- `detect-internal-only-pr`, `pre-pr-ready-gate` and `usability-provision` read the settings through a reader that has a row above, and give its answer.
+- The internal-only checks of `merge-pr` and `request-copilot-review` treat a load error as not internal-only, so Copilot review stays required. A `merge-pr` refusal for `copilot_convergence` adds the load error. `request-copilot-review` loads the settings first and refuses a broken file.
+- The board readers (`loadBoardConfig`, `loadStateColumnMap`) give the loader message, with the file and the repair, as their reason. `nonSuccessBoardColumn` gives its fallback, because each caller loads the settings first.
+- Startup reads the `strategy` preference without the schema and ignores a broken file there, because its settings load refuses that file.
+<!-- pi-only -->
+- The Pi session start (`extension/index.ts`) is a report read: with a broken file, `.pi/agents` pins no model.
+<!-- /pi-only -->
+- The `gh` throttle interval (`packages/core/src/config/gh-settings.mts`) is a report read, because the throttle also runs inside the `gh` calls that repair a broken file.
+
+The loader, the queue reader, startup and `readValidationPaths` choose one settings file for each base name: the first of the bare name, `.yaml`, `.yml` and `.json` that exists. A broken chosen file is refused and no later variant replaces it.
 
 ### CLI checkout delegation
 
@@ -192,7 +219,7 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 - P2: a normal defect or feature.
 - P3: nice to have. It is a candidate for closing at triage.
 
-Both P0 and P1 outrank feature work. A level does not decide milestone membership; the milestone rule `RELEASE-MILESTONE-SAVINGS-FIRST` in the [release runbook](release-runbook.md) owns it. The top-level `.devloops` `priorities` key maps each level to a GitHub label name (default `prio:0` to `prio:3`). Readers resolve a label to a level only through `labelToLevel` with `resolvePriorities` in `packages/core/src/config/config.mjs`; the model never infers a level. The filer sets the level, and the grill checks that the issue text supports it.
+Both P0 and P1 outrank feature work. A level does not decide milestone membership; the milestone rule `RELEASE-MILESTONE-SAVINGS-FIRST` in the [release runbook](release-runbook.md) owns it. The top-level `.devloops` `priorities` key maps each level to a GitHub label name (default `prio:0` to `prio:3`). Readers resolve a label to a level only through `labelToLevel` with `resolvePriorities` in `packages/core/src/config/config.mts`; the model never infers a level. The filer sets the level, and the grill checks that the issue text supports it.
 
 ## Local-first plan-file flow
 

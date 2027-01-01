@@ -57,6 +57,7 @@ import {
   readScriptNames,
   explicitRepoProvenForeign,
 } from "./bash-command-classify.mjs";
+import { rolesWith } from "./work-order-digest.mjs";
 
 /**
  * The agent type (Claude `agent_type` / the canonical agent name) that owns repo mutations.
@@ -73,7 +74,7 @@ export const GATE_COORDINATOR_AGENT_TYPE = "gate-coordinator";
  * boundary container, so a consumer's `.add(...)` would widen the coordinator boundary for the rest of
  * a long-lived hook/extension process.
  */
-const COORDINATOR_AGENT_TYPES = new Set([DEV_LOOP_AGENT_TYPE, GATE_COORDINATOR_AGENT_TYPE]);
+const COORDINATOR_AGENT_TYPES = new Set(rolesWith("coordinator"));
 
 /**
  * True when the calling agent holds the coordinator write/verify boundaries. The one accessor the
@@ -210,7 +211,7 @@ export const TERMINAL_STOP_REASONS = Object.freeze({
   "RAW-GH-PR-MERGE-BYPASS": { class: "escalate", reason: "authority: a merge runs only through the orchestrator's merge-pr wrapper." },
   "WORKTREE-SUBAGENT-PUSH-GUARD": { class: "escalate", reason: "authority: a history rewrite, a remote ref deletion, a hook bypass or a default-branch override on push is the orchestrator's." },
   "MAIN-AGENT-ORCHESTRATOR-PUSH": { class: "escalate", reason: "authority: a main agent push never bypasses the default-branch guard, and the operator runs the push of a rewritten lane branch." },
-  "GATE-COMMENT-DRAFT-REQUIREMENTS": { class: "escalate", reason: "gate order: the draft_gate evidence must exist before the PR leaves draft." },
+  "GATE-COMMENT-DRAFT-REQUIREMENTS": { class: "escalate", reason: "gate order: every readiness check must pass before the PR leaves draft." },
   SUBAGENT_EXTERNAL_WRITE: { class: "escalate", reason: "authority: a subagent writes to GitHub only through the sanctioned wrappers, and anything else, such as issue creation, the orchestrator performs." },
   MAIN_AGENT_READONLY_BOUNDARY: { class: "escalate", reason: "authority: the main agent mutates no repository file, so the dev-loop subagent does." },
   FIXER_MUTATION_BOUNDARY: { class: "escalate", reason: "authority: a fixer mutates only inside its work order's grant." },
@@ -234,6 +235,7 @@ export function withHookMarker(denyId, reason, form = null, harnessForms = null)
 }
 
 /**
+ * @type {ReadonlyArray<[string, (value: any) => boolean]>}
  * The adapter-supplied facts this decision reads, each with the shape it must have. A missing or
  * mistyped entry refuses the decision instead of defaulting: `humanMergeOnly = false` would fail
  * STOP-HUMAN-MERGE-001 open, `inManagedContext = false` would switch every managed-repo rule off,
@@ -319,7 +321,8 @@ export function decideSubagentHarnessCliDeny({ command, role }) {
  *   boundary (`DEVLOOPS_COORDINATOR_READONLY=1`). Default fail-open.
  * @param {{passed: boolean, error: string|null}|null} [params.readyGate] - Draft-gate evidence
  *   probe result for the command's PR; null when the adapter did not probe.
- * @returns {{ruleId: string|null, reason: string}|null} The deny decision, or null to allow.
+ * @returns {{ruleId: string|null, reason: string, kind?: "raw-write"|"external-write"}|null} The deny decision, or null to allow.
+ *   `kind` names a raw write that a caller may explain with its own text.
  *   `ruleId` is null for the two inline denies that carry no registered rule ID and for the
  *   missing-facts deny. A deny with a rule ID gets its marker line from `withHookMarker` as the last
  *   line of the reason; the null-ID denies mark themselves with their own deny id.
@@ -332,8 +335,13 @@ export function decideBashGateDeny(facts = {}) {
   return { ...decision, reason: withHookMarker(deny.ruleId, deny.reason, form) };
 }
 
+const SHELL_WRITE_ROLES = rolesWith("shellWrite");
 /** A developer or fixer by bare name or the `dev-loops:` namespace only; `otherplugin:developer` is a namesake. */
-const isShellWriteWorker = (role) => typeof role === "string" && /^(?:dev-loops:)?(?:developer|fixer)$/.test(role);
+const isShellWriteWorker = (role) => typeof role === "string" && SHELL_WRITE_ROLES.includes(role.replace(/^dev-loops:/, ""));
+
+/** True when a call of this role needs its shell write targets classified. A foreign namespace counts here; the decision ignores it. */
+export const needsShellWriteFacts = (role, enforceCoordinator) =>
+  SHELL_WRITE_ROLES.includes(normalizeAgentType(role)) || (enforceCoordinator && isCoordinatorRole(role));
 const SHELL_WRITE_VERB = { write: "writes", copy: "copies to", remove: "removes", run: "runs the script" };
 
 /**
@@ -562,6 +570,7 @@ function decideBashGateDenyUnmarked(facts) {
   if (inManagedRepo && (commandContainsRawPrBodyEdit(command, managedSlug) || commandContainsRawPrBodyApiWrite(command, managedSlug))) {
     return {
       ruleId: "ADR-TRIPWIRE-STANDING-WAIVER",
+      kind: "raw-write",
       reason:
         "ADR-TRIPWIRE-STANDING-WAIVER: raw `gh pr edit` body writes and `gh api` body writes to pulls/<n> or issues/<n> are blocked. Edit a PR body through the launcher " +
         "(`dev-loops-run cli/index.mjs pr edit`), which refuses a hand-written adr-tripwire:allow line. Edit an issue body " +
@@ -624,6 +633,7 @@ function decideBashGateDenyUnmarked(facts) {
     // Inline deny with no registered rule ID (see BASH_GATE_RULES).
     return {
       ruleId: null,
+      kind: "external-write",
       reason: withHookMarker("SUBAGENT_EXTERNAL_WRITE",
         "Ad-hoc GitHub issue/PR creation, comments, and edits from a subagent are blocked. Issue creation is reserved for " +
         "the main agent, which runs scripts/github/create-issue.mjs. Use the sanctioned " +
@@ -646,6 +656,7 @@ function decideBashGateDenyUnmarked(facts) {
   if (rawGh) {
     return {
       ruleId: "RAW-GH-WRAPPER-ONLY",
+      kind: "raw-write",
       reason: `RAW-GH-WRAPPER-ONLY: raw \`gh ${rawGh.subcmd} ${rawGh.verb}\` is blocked because \`${rawGh.wrapper}\` is the sanctioned wrapper. Run it through \`dev-loops-run\`; it takes \`--repo\`.`,
       // The marker line names this row's wrapper, not the rule's generic form.
       form: `dev-loops-run ${rawGh.wrapper}${rawGh.flags ? ` ${rawGh.flags}` : ""}`,
@@ -655,7 +666,7 @@ function decideBashGateDenyUnmarked(facts) {
   if (subagentWriteDeny) return subagentWriteDeny;
   // Scan ALL shell segments — the PreToolUse gate blocks pre-emptively, so a gated verb in any
   // segment (even after `&&` or `;`) must be caught. This differs from the Pi extension's
-  // post-execute `isGhPrReadyCommand`/`isGhPrMergeCommand` which scan only the first segment
+  // post-execute `isGhPrReadyCommand` which scans only the first segment
   // (correct there: `false && gh pr ready 42` short-circuits so ready never ran).
   const isReady = commandContainsGhPrReady(command);
   const isMerge = commandContainsGhPrMerge(command);
@@ -680,7 +691,7 @@ function decideBashGateDenyUnmarked(facts) {
     return {
       ruleId: "RAW-GH-PR-MERGE-BYPASS",
       reason:
-        "gh api merge blocked: a merge runs only through `scripts/github/merge-pr.mjs`, which the orchestrator runs. " +
+        "gh api merge blocked: a merge runs only through `dev-loops-run --repo-root <checkout> scripts/github/merge-pr.mjs`, which the orchestrator runs. " +
         "The `pulls/<n>/merge` and `merges` endpoints and the `mergePullRequest`, `enablePullRequestAutoMerge`, `enqueuePullRequest` and `mergeBranch` mutations bypass its preconditions (RAW-GH-PR-MERGE-BYPASS).",
     };
   }
@@ -715,8 +726,8 @@ function decideBashGateDenyUnmarked(facts) {
       return {
         ruleId: "OPS-DRAFT-FIRST-PR",
         reason:
-          "gh pr create blocked: open PRs via the canonical wrapper `node scripts/github/create-pr.mjs` " +
-          "(a.k.a. `dev-loops-run cli/index.mjs pr create`), which always creates a draft and self-assigns. Raw `gh pr create` " +
+          "gh pr create blocked: open PRs via the canonical wrapper `dev-loops-run --repo-root <checkout> cli/index.mjs pr create`, " +
+          "which always creates a draft and self-assigns. Raw `gh pr create` " +
           "defaults to ready-for-review and bypasses the draft-first contract (workflow.requireDraftFirst).",
       };
     }
@@ -778,7 +789,7 @@ function decideBashGateDenyUnmarked(facts) {
     return {
       ruleId: "RAW-GH-PR-MERGE-BYPASS",
       reason:
-        `gh pr merge is forbidden: route the merge through the sanctioned wrapper \`node scripts/github/merge-pr.mjs --repo <owner/name> --pr ${prNumber} --human-approved-by <login>\` (add \`--standing-authorization\` only when a standing merge authorization is recorded for this repo in an accepted decision record (see Recorded standing authorization in skills/docs/merge-preconditions.md)), which runs the full precondition set fail-closed (mandatory approver, merge class, fresh approval) — a raw \`gh pr merge\` bypasses those (RAW-GH-PR-MERGE-BYPASS).` +
+        `gh pr merge is forbidden: route the merge through the sanctioned wrapper \`dev-loops-run --repo-root <checkout> scripts/github/merge-pr.mjs --repo <owner/name> --pr ${prNumber} --human-approved-by <login>\` (add \`--standing-authorization\` only when a standing merge authorization is recorded for this repo in an accepted decision record (see Recorded standing authorization in skills/docs/merge-preconditions.md)), which runs the full precondition set fail-closed (mandatory approver, merge class, fresh approval) — a raw \`gh pr merge\` bypasses those (RAW-GH-PR-MERGE-BYPASS).` +
         (gateError ? ` (pre-merge gate evidence check also failed: ${gateError})` : "") +
         (alsoWritesEvidence
           ? " This command also writes gate evidence, but hooks evaluate before the command runs — never chain an evidence write with the merge."
@@ -796,7 +807,7 @@ function decideBashGateDenyUnmarked(facts) {
   if (!gatePassed) {
     return {
       ruleId: "GATE-COMMENT-DRAFT-REQUIREMENTS",
-      reason: `gh pr ready blocked: no visible clean draft_gate checkpoint verdict comment found for PR #${prNumber}.`,
+      reason: `gh pr ready blocked: the readiness checks did not pass for PR #${prNumber}. Run \`dev-loops-run --repo-root <checkout> scripts/loop/pre-pr-ready-gate.mjs --repo <owner/name> --pr ${prNumber}\` to print the refusal.`,
     };
   }
 

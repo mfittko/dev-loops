@@ -6,7 +6,7 @@ import { test } from "bun:test";
 import { writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
 import { resolveRunId } from "@dev-loops/core/loop/run-context";
-import { watchCopilotReview } from "../../scripts/github/probe-copilot-review.mjs";
+import { watchCopilotReview } from "../../scripts/github/probe-copilot-review.mts";
 import { runIdFreeEnv, withLaneRunContext } from "../_helpers.mjs";
 
 function emptyActivityPayload() {

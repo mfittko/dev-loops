@@ -3,7 +3,7 @@
 Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](../skills/docs/github-prose.md). When delegating authorship, give the author the contract's resolved path in the assignment.
 
 Single entrypoint: `dev-loop`. Prefer GitHub-first path. KISS, SRP, YAGNI.
-Work test-first, ≥90% coverage. Run targeted checks by default; request local full validation only through `dev-loops-run --repo-root <checkout> cli/index.mjs gate resolve-validation`. Use the repository-pinned Bun 1.4.1 for contributor installs, scripts, and unit tests; preserve Node `>=24` consumer execution and npm registry/publication commands.
+Work test-first. Run targeted checks by default; request local full validation only through `dev-loops-run --repo-root <checkout> cli/index.mjs gate resolve-validation`. Use the repository-pinned Bun 1.4.1 for contributor installs, scripts, and unit tests; preserve Node `>=24` consumer execution and npm registry/publication commands.
 
 ## PR body rules
 
@@ -26,10 +26,10 @@ Structural quality → `../skills/docs/structural-quality.md`
 
 ## Key helpers
 
-Startup: `node scripts/loop/resolve-dev-loop-startup.mjs`
-Create PR (always draft, self-assigned by default): `node scripts/github/create-pr.mjs ...` (`--assignee @me` is the default)
-Gate: `node scripts/github/upsert-checkpoint-verdict.mjs`
-Branch guard: `node scripts/loop/pre-commit-branch-guard.mjs`
+Startup: `dev-loops-run scripts/loop/resolve-dev-loop-startup.mjs`
+Create PR (always draft, self-assigned by default): `dev-loops-run scripts/github/create-pr.mjs ...` (`--assignee @me` is the default)
+Gate: `dev-loops-run scripts/github/upsert-checkpoint-verdict.mjs`
+Branch guard: `dev-loops-run scripts/loop/pre-commit-branch-guard.mjs`
 
 ## Contracts
 

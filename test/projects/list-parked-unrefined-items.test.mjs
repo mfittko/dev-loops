@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
-import { main, parseCliArgs } from "../../scripts/projects/list-parked-unrefined-items.mjs";
+import { main, parseCliArgs } from "../../scripts/projects/list-parked-unrefined-items.mts";
+import { useGhBridge } from "../_helpers.mjs";
 
 // Isolated default cwd (no .devloops): main() resolves the park column
 // (nonSuccessBoardColumn) from cwd, so the default park column is "Backlog".
@@ -17,7 +18,8 @@ const UNREFINED_BODY = "Just some prose describing a problem. No ACs, no DoD.";
 // runChild stub: drives list-queue-items (GraphQL) AND the per-issue
 // `gh issue view … --json body` body fetch. `columns` maps a Status column
 // name to its items; `bodies` maps an issue number to its body Markdown.
-function boardRunChild({ columns = {}, bodies = {}, specFacts = {}, optionNames = ["Backlog", "Next Up", "In Progress", "Done"] } = {}) {
+const boardRunChild = (options) => useGhBridge(ghBoard(options));
+function ghBoard({ columns = {}, bodies = {}, specFacts = {}, optionNames = ["Backlog", "Next Up", "In Progress", "Done"] } = {}) {
   const options = optionNames.map((name, i) => ({ id: `O_${i}`, name }));
   const nodes = [];
   for (const [status, items] of Object.entries(columns)) {
@@ -186,7 +188,7 @@ describe("list-parked-unrefined-items (#1258 discovery helper)", () => {
       }
       return child(cmd, argv, env);
     };
-    await assert.rejects(run(failing), /gh command failed/);
+    await assert.rejects(run(useGhBridge(failing)), /gh command failed/);
   });
 
   it("resolves the configured non-success park column from .devloops", async () => {

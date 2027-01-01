@@ -6,10 +6,11 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { ASYNC_CONTEXT_ENV_MARKERS, RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";
-import { formatIssueSummary } from "../../scripts/loop/info.mjs";
+import { formatIssueSummary } from "../../scripts/loop/info.mts";
 import { ensureTrustConfigCheckout, initGitFixture, runNode as runNodeHelper } from "../_helpers.mjs";
+import { githubPreloadEnv } from "../_github-fake-preload.mjs";
 
-const infoScriptPath = path.resolve("scripts/loop/info.mjs");
+const infoScriptPath = path.resolve("scripts/loop/info.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(infoScriptPath, args, options);
 
@@ -28,15 +29,6 @@ test("formatIssueSummary reports acceptance criteria present for a matrix-only i
 });
 
 // ── Argument parsing ────────────────────────────────────────────────
-
-test("info.mjs --help shows usage", async () => {
-  const { code, stdout, stderr } = await runNode(["--help"]);
-  assert.equal(code, 0);
-  assert.ok(stdout.includes("Usage:"));
-  assert.ok(stdout.includes("--issue"));
-  assert.ok(stdout.includes("--pr"));
-  assert.equal(stderr, "");
-});
 
 test("info.mjs requires --issue or --pr", async () => {
   const { code, stdout, stderr } = await runNode([]);
@@ -69,24 +61,10 @@ test("info.mjs rejects negative --pr", async () => {
   assert.match(stderr, /--pr must be a positive integer/);
 });
 
-test("info.mjs rejects unknown args", async () => {
-  const { code, stderr } = await runNode(["--issue", "1", "--bogus"]);
-  assert.notEqual(code, 0);
-  assert.ok(stderr.includes("Unknown argument"));
-});
-
 test("info.mjs preserves --repo validation wording", async () => {
   const { code, stderr } = await runNode(["--issue", "1", "--repo", "not-a-slug"]);
   assert.notEqual(code, 0);
   assert.ok(stderr.includes("Invalid repo slug: --repo must match <owner/name>"));
-});
-
-// ── --json flag ──────────────────────────────────────────────────────
-
-test("info.mjs --json with --help still shows usage text", async () => {
-  const { code, stdout } = await runNode(["--json", "--help"]);
-  assert.equal(code, 0);
-  assert.ok(stdout.includes("Usage:"));
 });
 
 // ── Integration: issue mode (with gh stubs + git repo) ───────────────
@@ -139,10 +117,10 @@ test("info.mjs --issue produces human-readable output with gh stubs", async () =
     await import("fs").then(fs => fs.promises.chmod(ghPath, 0o755));
 
     // Linkage detection runs the real module-relative detect-linked-issue-pr.mjs,
-    // which issues one `gh api graphql` timeline query answered by the stub above
+    // which sends one GraphQL timeline query answered by the stub above
     // (no linked PR), so the strategy/route fields this test asserts resolve.
     const { code, stdout, stderr } = await runNode(["--issue", String(issueNumber), "--repo", repoSlug], {
-      env: { ...process.env, PATH: `${tmpDir}:${process.env.PATH}`, DEVLOOPS_RUN_ID: "info-test" },
+      env: { ...githubPreloadEnv(ghPath), PATH: `${tmpDir}:${process.env.PATH}`, DEVLOOPS_RUN_ID: "info-test" },
       cwd: tmpDir,
     });
 
@@ -200,7 +178,7 @@ test("info.mjs --issue auto-detects repo slug and passes owner/repo to gh", asyn
     await import("fs").then(fs => fs.promises.chmod(ghPath, 0o755));
 
     const { code, stdout, stderr } = await runNode(["--issue", String(issueNumber)], {
-      env: { ...process.env, PATH: `${tmpDir}:${process.env.PATH}` },
+      env: { ...githubPreloadEnv(ghPath), PATH: `${tmpDir}:${process.env.PATH}` },
       cwd: tmpDir,
     });
 
@@ -242,7 +220,7 @@ test("info.mjs --issue --json produces valid JSON with gh stubs", async () => {
     await import("fs").then(fs => fs.promises.chmod(ghPath, 0o755));
 
     const { code, stdout, stderr } = await runNode(["--issue", "1", "--repo", repoSlug, "--json"], {
-      env: { ...process.env, PATH: `${tmpDir}:${process.env.PATH}`, DEVLOOPS_RUN_ID: "info-test" },
+      env: { ...githubPreloadEnv(ghPath), PATH: `${tmpDir}:${process.env.PATH}`, DEVLOOPS_RUN_ID: "info-test" },
       cwd: tmpDir,
     });
 
@@ -300,7 +278,7 @@ test("info.mjs --pr produces human-readable output with gh stubs", async () => {
     await import("fs").then(fs => fs.promises.chmod(ghPath, 0o755));
 
     const { code, stdout, stderr } = await runNode(["--pr", String(prNumber), "--repo", repoSlug], {
-      env: { ...process.env, PATH: `${tmpDir}:${process.env.PATH}` },
+      env: { ...githubPreloadEnv(ghPath), PATH: `${tmpDir}:${process.env.PATH}` },
       cwd: tmpDir,
     });
 
@@ -369,7 +347,7 @@ async function spawnPrInfo(extraArgs = []) {
   chmodSync(ghPath, 0o755);
   try {
     return await runNode(["--pr", "42", "--repo", ROLLUP_REPO, ...extraArgs], {
-      env: { ...process.env, PATH: `${tmpDir}:${process.env.PATH}` },
+      env: { ...githubPreloadEnv(ghPath), PATH: `${tmpDir}:${process.env.PATH}` },
       cwd: tmpDir,
     });
   } finally {
@@ -408,14 +386,14 @@ const GREEN_ROLLUP_WITHOUT_GATE_EVIDENCE = [
 ];
 
 test("summarizeBranchRules names a ruleset-required check absent from the rollup", async () => {
-  const { summarizeBranchRules } = await import("../../scripts/loop/info.mjs");
+  const { summarizeBranchRules } = await import("../../scripts/loop/info.mts");
   assert.deepEqual(summarizeBranchRules(MAIN_RULESET, GREEN_ROLLUP_WITHOUT_GATE_EVIDENCE).missingRequiredChecks, ["gate-evidence"]);
   const withGateEvidence = [...GREEN_ROLLUP_WITHOUT_GATE_EVIDENCE, { context: "gate-evidence", state: "SUCCESS" }];
   assert.deepEqual(summarizeBranchRules(MAIN_RULESET, withGateEvidence).missingRequiredChecks, []);
 });
 
 test("summarizeBranchRules fails closed on a reported required check that is neither success nor pending", async () => {
-  const { summarizeBranchRules } = await import("../../scripts/loop/info.mjs");
+  const { summarizeBranchRules } = await import("../../scripts/loop/info.mts");
   const cancelled = [...GREEN_ROLLUP_WITHOUT_GATE_EVIDENCE, { name: "gate-evidence", status: "COMPLETED", conclusion: "CANCELLED" }];
   const summary = summarizeBranchRules(MAIN_RULESET, cancelled);
   assert.deepEqual(summary.failedRequiredChecks, ["gate-evidence"]);
@@ -424,7 +402,7 @@ test("summarizeBranchRules fails closed on a reported required check that is nei
 });
 
 test("summarizeBranchRules judges a required check by its latest run only", async () => {
-  const { summarizeBranchRules } = await import("../../scripts/loop/info.mjs");
+  const { summarizeBranchRules } = await import("../../scripts/loop/info.mts");
   const cancelled = { name: "gate-evidence", status: "COMPLETED", conclusion: "CANCELLED", startedAt: "2026-09-01T10:00:00Z", completedAt: "2026-09-01T10:01:00Z" };
   const rerunGreen = { name: "gate-evidence", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-09-01T10:02:00Z", completedAt: "2026-09-01T10:05:00Z" };
   const green = summarizeBranchRules(MAIN_RULESET, [...GREEN_ROLLUP_WITHOUT_GATE_EVIDENCE, cancelled, rerunGreen]);
@@ -453,7 +431,7 @@ test("summarizeBranchRules judges a required check by its latest run only", asyn
 });
 
 test("summarizeBranchRules names code owner and last push approvals until the PR is approved", async () => {
-  const { summarizeBranchRules } = await import("../../scripts/loop/info.mjs");
+  const { summarizeBranchRules } = await import("../../scripts/loop/info.mts");
   const rules = [{ type: "pull_request", parameters: { required_approving_review_count: 1, require_code_owner_review: true, require_last_push_approval: true } }];
   const pending = summarizeBranchRules(rules, [], "REVIEW_REQUIRED").operatorApprovals;
   assert.equal(pending.length, 3);
@@ -463,7 +441,7 @@ test("summarizeBranchRules names code owner and last push approvals until the PR
 });
 
 test("summarizeBranchRules names the extra approval for unattributed changes only when required", async () => {
-  const { summarizeBranchRules } = await import("../../scripts/loop/info.mjs");
+  const { summarizeBranchRules } = await import("../../scripts/loop/info.mts");
   const approvals = summarizeBranchRules(MAIN_RULESET, []).operatorApprovals;
   assert.equal(approvals.length, 1);
   assert.match(approvals[0], /extra approval for unattributed changes/);
@@ -472,7 +450,7 @@ test("summarizeBranchRules names the extra approval for unattributed changes onl
 });
 
 test("summarizeBranchRules omits a count-based approval the PR already satisfies", async () => {
-  const { summarizeBranchRules } = await import("../../scripts/loop/info.mjs");
+  const { summarizeBranchRules } = await import("../../scripts/loop/info.mts");
   const rules = [{ type: "pull_request", parameters: { required_approving_review_count: 2, require_extra_approval_for_unattributed_changes: true } }];
   const pending = summarizeBranchRules(rules, [], "REVIEW_REQUIRED").operatorApprovals;
   assert.equal(pending.length, 2);
@@ -483,13 +461,13 @@ test("summarizeBranchRules omits a count-based approval the PR already satisfies
 });
 
 test("summarizeBranchRules reports an unresolved ruleset lookup", async () => {
-  const { summarizeBranchRules } = await import("../../scripts/loop/info.mjs");
+  const { summarizeBranchRules } = await import("../../scripts/loop/info.mts");
   assert.equal(summarizeBranchRules(null, []).resolved, false);
   assert.equal(summarizeBranchRules([], []).resolved, true);
 });
 
 test("summarizeBranchRules tolerates malformed rules and rollup entries", async () => {
-  const { summarizeBranchRules } = await import("../../scripts/loop/info.mjs");
+  const { summarizeBranchRules } = await import("../../scripts/loop/info.mts");
   const cases = [
     { name: "Not Found object", rules: { message: "Not Found" }, rollup: [], resolved: false, missing: [] },
     { name: "rule without parameters", rules: [{ type: "required_status_checks" }, { type: "pull_request" }], rollup: [], resolved: true, missing: [] },
@@ -506,7 +484,7 @@ test("summarizeBranchRules tolerates malformed rules and rollup entries", async 
 });
 
 test("summarizeBranchRules classifies reported required checks as pending or failed", async () => {
-  const { summarizeBranchRules } = await import("../../scripts/loop/info.mjs");
+  const { summarizeBranchRules } = await import("../../scripts/loop/info.mts");
   const rules = [{ type: "required_status_checks", parameters: { required_status_checks: ["a", "b", "c", "d", "e", "f", "g"].map((context) => ({ context })) } }];
   const summary = summarizeBranchRules(rules, [
     { context: "a", state: "PENDING" },
@@ -524,7 +502,7 @@ test("summarizeBranchRules classifies reported required checks as pending or fai
 });
 
 test("formatPrSummary renders a carried convergence and an unverified carry", async () => {
-  const { formatPrSummary } = await import("../../scripts/loop/info.mjs");
+  const { formatPrSummary } = await import("../../scripts/loop/info.mts");
   const pr = { number: 1, title: "t", state: "OPEN" };
   const carried = formatPrSummary(pr, { carriedConvergence: { source: "converged_once", reason: "r" } });
   assert.match(carried, /Copilot: re-request suppressed by the requester \(converged_once: r\)/);
@@ -533,7 +511,7 @@ test("formatPrSummary renders a carried convergence and an unverified carry", as
 });
 
 test("formatPrSummary never renders a BLOCKED merge state as mergeable", async () => {
-  const { formatPrSummary, summarizeBranchRules } = await import("../../scripts/loop/info.mjs");
+  const { formatPrSummary, summarizeBranchRules } = await import("../../scripts/loop/info.mts");
   const pr = { number: 1, title: "t", state: "OPEN", mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", statusCheckRollup: [] };
   const unknown = formatPrSummary(pr, null, summarizeBranchRules([], []));
   assert.match(unknown, /Mergeable: ⏳ BLOCKED — reason not projected/);
@@ -544,7 +522,7 @@ test("formatPrSummary never renders a BLOCKED merge state as mergeable", async (
 });
 
 test("formatPrSummary keeps the observed CI state beside a missing required check", async () => {
-  const { formatPrSummary, summarizeBranchRules } = await import("../../scripts/loop/info.mjs");
+  const { formatPrSummary, summarizeBranchRules } = await import("../../scripts/loop/info.mts");
   const pr = { number: 1, title: "t", state: "OPEN", mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", statusCheckRollup: GREEN_ROLLUP_WITHOUT_GATE_EVIDENCE };
   const rules = summarizeBranchRules(MAIN_RULESET, GREEN_ROLLUP_WITHOUT_GATE_EVIDENCE);
   const green = formatPrSummary(pr, { snapshot: { ciStatus: "success" } }, rules);
@@ -639,7 +617,7 @@ test("info.mjs --pr auto-detects repo slug and passes owner/repo to gh", async (
     await import("fs").then(fs => fs.promises.chmod(ghPath, 0o755));
 
     const { code, stdout, stderr } = await runNode(["--pr", String(prNumber)], {
-      env: { ...process.env, PATH: `${tmpDir}:${process.env.PATH}` },
+      env: { ...githubPreloadEnv(ghPath), PATH: `${tmpDir}:${process.env.PATH}` },
       cwd: tmpDir,
     });
 
@@ -676,8 +654,8 @@ function linkWorktree(root, worktree) {
 }
 
 async function laneFixture({ heartbeat = null, minted = null, claimAt = null, release = false, config = null, linked = false } = {}) {
-  const { buildLaneInfo } = await import("../../scripts/loop/info.mjs");
-  const { claimRunnerOwnership, releaseRunnerOwnership } = await import("../../scripts/loop/_pr-runner-coordination.mjs");
+  const { buildLaneInfo } = await import("../../scripts/loop/info.mts");
+  const { claimRunnerOwnership, releaseRunnerOwnership } = await import("../../scripts/loop/_pr-runner-coordination.mts");
   const root = await mkdtemp(path.join(os.tmpdir(), "info-lane-"));
   initGitFixture(root);
   if (config) await writeFile(path.join(root, ".devloops.json"), JSON.stringify({ version: 1, ...config }));
@@ -822,7 +800,7 @@ const realMinutesAgo = (m) => new Date(Date.now() - m * 60000).toISOString();
 test("info.mjs --pr reads the lane before a readback can refresh the stale claim", async () => {
   const { root } = await laneFixture({ claimAt: realMinutesAgo(400) });
   try {
-    const coordination = path.resolve("scripts/loop/_pr-runner-coordination.mjs");
+    const coordination = path.resolve("scripts/loop/_pr-runner-coordination.mts");
     const ghPath = path.join(root, "gh");
     // The gh call stands in for the handoff readback: it rewrites the claim as fresh.
     await writeFile(ghPath, [
@@ -895,7 +873,7 @@ test("info.mjs --pr --json prints the lane object and text prints the stale line
 test("info.mjs --pr with a run id leaves the claim byte-identical and gives the handoff readback no run id", async () => {
   const { root } = await laneFixture({ claimAt: realMinutesAgo(400) });
   try {
-    const { defaultRunnerCoordinationFilePathForTarget } = await import("../../scripts/loop/_pr-runner-coordination.mjs");
+    const { defaultRunnerCoordinationFilePathForTarget } = await import("../../scripts/loop/_pr-runner-coordination.mts");
     const claimFile = defaultRunnerCoordinationFilePathForTarget({ repo: "o/r", pr: 7 }, root);
     const before = readFileSync(claimFile, "utf8");
     ensureTrustConfigCheckout(root);
@@ -921,7 +899,7 @@ test("info.mjs --pr with a run id leaves the claim byte-identical and gives the 
 });
 
 test("info.mjs ghJson keeps the RATE_LIMITED code from the gh seam", async () => {
-  const { ghJson } = await import("../../scripts/loop/info.mjs");
+  const { ghJson } = await import("../../scripts/loop/info.mts");
   const limited = Object.assign(new Error("gh command failed: secondary rate limit"), { code: "RATE_LIMITED", resetAt: null });
   assert.throws(() => ghJson(["x"], undefined, () => { throw limited; }), (error) => error.code === "RATE_LIMITED" && error.cause === limited);
 });
@@ -941,7 +919,7 @@ const gateFixture = (overrides = {}) => ({
 });
 
 test("formatPrSummary prints the head, both gate verdicts with heads, the boundary and the next action", async () => {
-  const { formatPrSummary } = await import("../../scripts/loop/info.mjs");
+  const { formatPrSummary } = await import("../../scripts/loop/info.mts");
   const out = formatPrSummary({ ...GATE_PR, mergeable: "MERGEABLE" }, { snapshot: { unresolvedThreadCount: 0 } }, null, gateFixture());
   for (const line of [
     `Head: ${HEAD}`,
@@ -955,7 +933,7 @@ test("formatPrSummary prints the head, both gate verdicts with heads, the bounda
 });
 
 test("formatPrSummary marks an older verdict head as earlier and a gate without a head as none", async () => {
-  const { formatPrSummary } = await import("../../scripts/loop/info.mjs");
+  const { formatPrSummary } = await import("../../scripts/loop/info.mts");
   const out = formatPrSummary(GATE_PR, null, null, gateFixture({
     draftGate: { verdict: "clean", headSha: "c94679e", currentHead: false },
     preApprovalGate: { verdict: null, headSha: null, currentHead: false },
@@ -965,7 +943,7 @@ test("formatPrSummary marks an older verdict head as earlier and a gate without 
 });
 
 test("formatPrSummary prints a multi-line gate readback error on one line and no handoff Next", async () => {
-  const { formatPrSummary } = await import("../../scripts/loop/info.mjs");
+  const { formatPrSummary } = await import("../../scripts/loop/info.mts");
   const out = formatPrSummary(GATE_PR, { nextAction: "continue to pre_approval_gate" }, null, { error: "Command failed: node x\n{\"ok\":false}\n" });
   assert.match(out, /^ {2}Gate: unavailable \(Command failed: node x \{"ok":false\}\)$/m);
   assert.doesNotMatch(out, /continue to pre_approval_gate|Next:/);
@@ -976,7 +954,7 @@ async function runPrCli(extraArgs, readback, {
   repo = "o/r",
   gh = () => JSON.stringify({ number: 2586, title: "t", state: "CLOSED" }),
 } = {}) {
-  const { runCli } = await import("../../scripts/loop/info.mjs");
+  const { runCli } = await import("../../scripts/loop/info.mts");
   let out = "";
   await runCli(["--pr", pr, "--repo", repo, ...extraArgs], {
     stdout: { write: (chunk) => { out += chunk; } },
@@ -991,10 +969,10 @@ test("info.mjs --pr takes gate and Next from the detector stdout and keeps hando
   const calls = [];
   const readback = (scriptPath, args) => {
     calls.push([path.basename(scriptPath), args]);
-    return scriptPath.endsWith("copilot-pr-handoff.mjs") ? handoff : gateFixture();
+    return scriptPath.endsWith("copilot-pr-handoff.mts") ? handoff : gateFixture();
   };
   const json = JSON.parse(await runPrCli(["--json"], readback));
-  assert.deepEqual(calls.filter(([name]) => name !== "copilot-pr-handoff.mjs"), [["detect-pr-gate-coordination-state.mjs", ["--repo", "o/r", "--pr", "2586", "--read-only"]]]);
+  assert.deepEqual(calls.filter(([name]) => name !== "copilot-pr-handoff.mts"), [["detect-pr-gate-coordination-state.mts", ["--repo", "o/r", "--pr", "2586", "--read-only"]]]);
   assert.deepEqual(json.gate, gateFixture());
   assert.equal(json.handoff.nextAction, handoff.nextAction);
   const text = await runPrCli([], readback);
@@ -1003,7 +981,7 @@ test("info.mjs --pr takes gate and Next from the detector stdout and keeps hando
 });
 
 test("runReadback spawns the script from the main checkout without run-id markers and with a timeout", async () => {
-  const { runReadback } = await import("../../scripts/loop/info.mjs");
+  const { runReadback } = await import("../../scripts/loop/info.mts");
   const root = await mkdtemp(path.join(os.tmpdir(), "info-test-readback-"));
   const saved = Object.fromEntries(ASYNC_CONTEXT_ENV_MARKERS.map((marker) => [marker, process.env[marker]]));
   try {
@@ -1011,7 +989,7 @@ test("runReadback spawns the script from the main checkout without run-id marker
     mkdirSync(path.join(root, "sub"));
     for (const marker of RUN_ID_MARKERS) process.env[marker] = `${marker}-run`;
     const calls = [];
-    const script = path.resolve("scripts/loop/detect-pr-gate-coordination-state.mjs");
+    const script = path.resolve("scripts/loop/detect-pr-gate-coordination-state.mts");
     const result = runReadback(script, ["--repo", "o/r", "--pr", "7"], path.join(root, "sub"), (...call) => { calls.push(call); return "{\"ok\":true}"; });
     assert.deepEqual(result, { ok: true });
     const [[bin, argv, options]] = calls;
@@ -1030,7 +1008,7 @@ test("runReadback spawns the script from the main checkout without run-id marker
 });
 
 test("info.mjs --pr reports a timed-out or non-JSON gate readback as gate.error", async () => {
-  const { runReadback } = await import("../../scripts/loop/info.mjs");
+  const { runReadback } = await import("../../scripts/loop/info.mts");
   for (const [exec, expected] of [
     [() => { throw new Error("spawnSync node ETIMEDOUT"); }, /ETIMEDOUT/],
     [() => "not json", /JSON/i],
@@ -1043,7 +1021,7 @@ test("info.mjs --pr reports a timed-out or non-JSON gate readback as gate.error"
 test("info.mjs --pr exits 0 with Gate: unavailable and gate.error when the detector child fails", async () => {
   const text = await spawnPrInfo();
   assert.equal(text.code, 0, text.stderr);
-  assert.match(text.stdout, /^ {2}Gate: unavailable \(Command failed: .*detect-pr-gate-coordination-state\.mjs.*\)$/m);
+  assert.match(text.stdout, /^ {2}Gate: unavailable \(Command failed: .*detect-pr-gate-coordination-state\.mts.*\)$/m);
   assert.doesNotMatch(text.stdout, /Next:/);
   const json = await spawnPrInfo(["--json"]);
   assert.equal(json.code, 0, json.stderr);

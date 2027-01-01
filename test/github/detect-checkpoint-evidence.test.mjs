@@ -25,38 +25,37 @@ import { spawn } from "node:child_process";
 import { test } from "bun:test";
 import { NO_APPROVAL_KEY_ENV, runIdFreeEnv, runNode as runNodeHelper, seedFaninProvenance, trustCommentFixtures, trustGhEntries, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
+import { parseReviewThreads } from "../../scripts/_core-helpers.mts";
 import {
   isGateMachineArtifactBody,
   parseGateReviewCommentMarkerBody,
   parseGateReviewCommentBody,
-  parseReviewThreads,
   summarizeGateReviewCommentMarkers,
   summarizeGateReviewComments,
-} from "../../scripts/_core-helpers.mjs";
-import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+} from "@dev-loops/core/github/gate-verdict-comment";
+import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import {
   parseDetectCheckpointEvidenceCliArgs,
   buildPreMergeGateCheck,
   buildFanoutEnforcement,
   detectCheckpointEvidence,
   deriveEvidenceState,
-  isSizeOutcomeT1Clean,
   coerceUnresolvedThreadCount,
   EVIDENCE_STATE,
-  readHeadDevloopsSource,
-} from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { fetchGithubReviewThreadsPayload } from "../../scripts/github/capture-review-threads.mjs";
+} from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { readHeadDevloopsSource } from "../../scripts/github/_devloops-source.mts";
+import { isSizeOutcomeT1Clean } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { evaluatePrGateCoordination } from "@dev-loops/core/loop/pr-gate-coordination";
 import { STATE, DISPOSITION } from "@dev-loops/core/loop/copilot-loop-state";
-import { claimRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
+import { claimRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mts";
 import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
-import { consolidateGateFanin } from "../../scripts/loop/consolidate-fanin.mjs";
-import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
-import { buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { consolidateGateFanin } from "../../scripts/loop/consolidate-fanin.mts";
+import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
+import { buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mts";
 
-const scriptPath = path.resolve("scripts/github/detect-checkpoint-evidence.mjs");
+const scriptPath = path.resolve("scripts/github/detect-checkpoint-evidence.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, {
   ...options,
@@ -173,7 +172,7 @@ test("summarizeGateReviewComments keeps the newest valid comment for each gate",
 // #1808 AC3: a `review` verdict is a THIRD, non-evidence gate — it must never
 // satisfy draft_gate or pre_approval_gate evidence. `review` IS a recognized
 // gate header (RECOGNIZED_GATE_NAMES in packages/core/src/github/
-// copilot-helpers.mjs) — recognized, not absent — and parseGateReviewCommentFields
+// gate-verdict-comment.mts) — recognized, not absent — and parseGateReviewCommentFields
 // explicitly short-circuits to null the instant its header identifies the
 // gate as `review`, before the lenient draft_gate/pre_approval_gate
 // token-scan fallback ever runs. Absence would have left the fallback free
@@ -443,35 +442,6 @@ test("detectCheckpointEvidence falls back to the REST API when the gh binary is 
   } finally {
     globalThis.fetch = originalFetch;
     await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("fetchGithubReviewThreadsPayload falls back to the GraphQL REST endpoint when the gh binary is missing (ENOENT)", async () => {
-  const originalFetch = globalThis.fetch;
-  try {
-    const fetchCalls = [];
-    globalThis.fetch = async (url, options) => {
-      fetchCalls.push({ url, options });
-      return {
-        ok: true,
-        status: 200,
-        statusText: "OK",
-        headers: { get: () => null },
-        json: async () => ({ data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } } }),
-      };
-    };
-
-    const payload = await fetchGithubReviewThreadsPayload(
-      { repo: "owner/repo", pr: 17 },
-      { env: { GITHUB_TOKEN: "test-token" }, ghCommand: "gh", runChild: enoentRunChild("gh") },
-    );
-
-    // The fetcher returns the merged raw thread-node array (paginated walk).
-    assert.deepEqual(payload, []);
-    assert.equal(fetchCalls[0].url, "https://api.github.com/graphql");
-    assert.equal(JSON.parse(fetchCalls[0].options.body).variables.pr, 17);
-  } finally {
-    globalThis.fetch = originalFetch;
   }
 });
 
@@ -3524,7 +3494,7 @@ test("buildFanoutEnforcement (#1972, AC4): angle-layer config fails closed with 
         draftGateMarker: { visible: false }, preApprovalGateMarker: marker,
         config, cwd: dir, hasFullLabel: false,
       }),
-      (error) => error.code === "config_load_failed",
+      (error) => error.code === "config_load_failed" && error.recovery === "fix the head .devloops, push, then rerun the gate round",
     );
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -3890,7 +3860,8 @@ async function withFloorRepo({ base, head, invoking, baseDefaults }, run) {
 const missesSec = (result) => result.failures.some((f) => f.includes("missing mandatory angle(s): sec;"));
 const baseRefused = (ref) => (error) => error.code === "config_load_failed"
   && error.message.includes(`origin/${ref}`)
-  && error.message.includes(`run \`git fetch origin ${ref}\` or fix the base .devloops or .pi/dev-loop/defaults, then call merge-pr again`);
+  && error.recovery === `run \`git fetch origin ${ref}\` or fix the base .devloops or .pi/dev-loop/defaults, then call merge-pr again`
+  && error.message.endsWith(error.recovery);
 
 test("base floor: a head that disables a base mandatory angle fails coverage", async () => {
   const head = floorDevloops("      - name: sec", "        enabled: false");
@@ -3977,7 +3948,8 @@ test("base defaults: a schema-invalid disk defaults file fails the head angle lo
     await writeDefaults(dir, "version: 1\ngates:\n  requireFanoutEvidence: notabool\n");
     await assert.rejects(enforce(["dry", "sec", "pr-checklist"]), (error) => error.code === "config_load_failed"
       && error.message.includes("defaults.yaml")
-      && error.message.includes("fix .pi/dev-loop/defaults in the invoking checkout, then call merge-pr again")
+      && error.recovery === "fix .pi/dev-loop/defaults in the invoking checkout, then call merge-pr again"
+      && error.message.endsWith(error.recovery)
       && !error.message.includes("base config at"));
   });
 });
@@ -4531,7 +4503,7 @@ test("detect-checkpoint-evidence: a reviews-read failure blocks an escalated siz
 // exactly why the dev-loops-internal evidence guard must stay unaffected by
 // the review's `state`/`event`: the guard is the authoritative `review`
 // header recognized by parseGateReviewCommentFields
-// (@dev-loops/core/github/copilot-helpers), which reads only the comment
+// (@dev-loops/core/github/gate-verdict-comment), which reads only the comment
 // BODY, never the review's submitted GitHub event/state. This test proves
 // that holds end to end through the real detect-checkpoint-evidence CLI, on
 // a review payload shaped exactly like GitHub's response to a submitted
@@ -4551,7 +4523,7 @@ test("detect-checkpoint-evidence: a `review`-gate verdict submitted as an APPROV
       }),
       // Shape of GitHub's response to a SUBMITTED review (state !== "PENDING",
       // a non-empty submitted_at) — exactly what isSubmittedReview
-      // (_gate-finding-surface.mjs) requires before a review enters the
+      // (_round-ledger.mjs) requires before a review enters the
       // evidence-scan comment stream at all, so this fixture is a genuine
       // proof the guard holds even once the review clears that filter.
       state: "APPROVED",
@@ -4640,7 +4612,7 @@ test("detect-checkpoint-evidence: a genuine verdict comment whose findings summa
   // summary is not entity-encoded, and can legitimately quote the marker text
   // (e.g. describing this very mechanism) without the marker being the first
   // character of its own line. Round-2 negative case for the merge-point
-  // filter (packages/core/src/github/copilot-helpers.mjs).
+  // filter (packages/core/src/github/gate-verdict-comment.mts).
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-quoted-marker-"));
   try {
     await writeFile(path.join(tempDir, ".devloops"), "version: 1\ngates:\n  requireFanoutEvidence: false\n", "utf8");
@@ -5040,8 +5012,8 @@ test("buildFanoutEnforcement + buildPreMergeGateCheck PASSES on an auto-chunked 
 // ~line 924) — both are exercised by buildFanoutEnforcement +
 // buildPreMergeGateCheck here.
 test("buildFanoutEnforcement + buildPreMergeGateCheck PASSES a ledger built from the REAL emitter's expandDispatchUnits output for an auto-chunk bundle (issue 2180 / ADR 0048)", async () => {
-  const { expandDispatchUnits } = await import("../../scripts/github/_dispatch-units.mjs");
-  const { resolveFanoutGroups } = await import("@dev-loops/core/config");
+  const { expandDispatchUnits } = await import("../../scripts/github/_dispatch-units.mts");
+  const { resolveFanoutGroups } = await import("@dev-loops/core/loop/gate-dispatch-policy");
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-emitter-autochunk-"));
   try {
     await writeFile(
@@ -5112,9 +5084,9 @@ test("buildFanoutEnforcement + buildPreMergeGateCheck PASSES a ledger built from
 });
 
 test("buildFanoutEnforcement selects and passes a one-reviewer ledger for a single size-tier unit with a corroborating context artifact (#3166)", async () => {
-  const { expandDispatchUnits } = await import("../../scripts/github/_dispatch-units.mjs");
-  const { resolveFanoutGroups } = await import("@dev-loops/core/config");
-  const { buildGateContextPath } = await import("../../scripts/github/_gate-artifact-paths.mjs");
+  const { expandDispatchUnits } = await import("../../scripts/github/_dispatch-units.mts");
+  const { resolveFanoutGroups } = await import("@dev-loops/core/loop/gate-dispatch-policy");
+  const { buildGateContextPath } = await import("../../scripts/github/_gate-artifact-paths.mts");
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-onetier-"));
   try {
     await writeFile(
@@ -5183,7 +5155,7 @@ test("buildFanoutEnforcement selects and passes a one-reviewer ledger for a sing
 });
 
 test("buildFanoutEnforcement passes a one-reviewer ledger for a tier-5 single unit when sizeTiers is configured and the context records the applied tier (#3166)", async () => {
-  const { buildGateContextPath } = await import("../../scripts/github/_gate-artifact-paths.mjs");
+  const { buildGateContextPath } = await import("../../scripts/github/_gate-artifact-paths.mts");
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-tier5-on-"));
   try {
     await writeFile(path.join(dir, ".devloops"), ["version: 1", "gates:", "  requireFanoutEvidence: true", "  requireFanoutProvenance: true", "  preApproval:", "    angles:", "      - a", "      - b", "      - name: pr-checklist", "        mandatory: true", "      - name: holistic", "        enabled: false", "  fanout:", "    sizeTiers:", "      - maxWholeLogicLoc: 100", "        maxAnglesPerUnit: 5", ""].join("\n"), "utf8");
@@ -5217,7 +5189,7 @@ test("buildFanoutEnforcement passes a one-reviewer ledger for a tier-5 single un
 });
 
 test("buildFanoutEnforcement keeps the 2-reviewer floor when the context records a tier but the repo configures no sizeTiers (#3166)", async () => {
-  const { buildGateContextPath } = await import("../../scripts/github/_gate-artifact-paths.mjs");
+  const { buildGateContextPath } = await import("../../scripts/github/_gate-artifact-paths.mts");
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-tier5-off-"));
   try {
     await writeFile(path.join(dir, ".devloops"), ["version: 1", "gates:", "  requireFanoutEvidence: true", "  requireFanoutProvenance: true", "  preApproval:", "    angles:", "      - a", "      - b", "      - name: pr-checklist", "        mandatory: true", "      - name: holistic", "        enabled: false", "  fanout:", "    sizeTiers: []", ""].join("\n"), "utf8");
@@ -5251,7 +5223,7 @@ test("buildFanoutEnforcement keeps the 2-reviewer floor when the context records
 });
 
 test("buildFanoutEnforcement keeps the 2-reviewer floor when only the PR head config sets sizeTiers (#3166)", async () => {
-  const { buildGateContextPath } = await import("../../scripts/github/_gate-artifact-paths.mjs");
+  const { buildGateContextPath } = await import("../../scripts/github/_gate-artifact-paths.mts");
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fanout-tier5-head-only-"));
   try {
     const g = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
@@ -5672,7 +5644,7 @@ for (const [label, base, head] of [
   });
 }
 
-const headUnreadable = (recovery) => (error) => error.code === "config_load_failed" && error.message.includes(recovery);
+const headUnreadable = (recovery) => (error) => error.code === "config_load_failed" && error.recovery === recovery && error.message.endsWith(recovery);
 const FETCH_HEAD = "fetch the PR head with `git fetch origin pull/4113/head`, then call merge-pr again";
 
 // Direct call: the detector itself refuses an empty head SHA before enforcement.

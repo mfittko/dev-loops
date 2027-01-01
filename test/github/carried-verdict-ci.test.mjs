@@ -5,13 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { trustCommentFixtures } from "../_helpers.mjs";
-import { evidenceDigest, renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mjs";
-import { computeBaseMergeCarry } from "../../scripts/github/classify-base-merge-carry.mjs";
-import { readyForReview } from "../../scripts/github/ready-for-review.mjs";
-import { restoreReady } from "../../scripts/github/restore-ready.mjs";
-import { renderGateReviewCommentBody, summarizeExistingComment } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { prePrReadyGate } from "../../scripts/loop/pre-pr-ready-gate.mjs";
+import { trustCommentFixtures, useGhBridge } from "../_helpers.mjs";
+import { evidenceDigest, renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mts";
+import { computeBaseMergeCarry } from "../../scripts/github/_base-merge-carry.mts";
+import { readyForReview } from "../../scripts/github/ready-for-review.mts";
+import { restoreReady } from "../../scripts/github/restore-ready.mts";
+import { renderGateReviewCommentBody, summarizeExistingComment } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { prePrReadyGate } from "../../scripts/loop/pre-pr-ready-gate.mts";
 
 const ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_DIR: undefined, GIT_WORK_TREE: undefined };
 const REPO = "owner/repo";
@@ -59,7 +59,7 @@ function router({ origin, cur, record }, ciBucket) {
     }
     return { code: 1, stdout: "", stderr: "unavailable" };
   };
-  return { runChild, ciChecked: () => calls.some((a) => a[0] === "pr" && a[1] === "checks") };
+  return { runChild: useGhBridge(runChild), ciChecked: () => calls.some((a) => a[0] === "pr" && a[1] === "checks") };
 }
 
 for (const bucket of ["fail", "pending"]) {
@@ -71,11 +71,11 @@ for (const bucket of ["fail", "pending"]) {
     const b = router(s, bucket);
     const result = await prePrReadyGate(opts, { env: {}, repoRoot: s.dir, runChild: b.runChild });
     assert.equal(result.ok, false);
-    assert.match(result.error, /carried from an earlier head and current-head CI is not green/);
+    assert.match(result.error, /blocking CI checks/);
   });
 }
 
-test("non-carried clean verdict: restore-ready and the raw pr-ready guard do not consult CI", async () => {
+test("non-carried clean verdict: restore-ready does not consult CI, the raw pr-ready guard refuses on it", async () => {
   const s = await setup({ carried: false });
   const opts = { repo: REPO, pr: 7 };
   const a = router(s, "fail");
@@ -87,10 +87,9 @@ test("non-carried clean verdict: restore-ready and the raw pr-ready guard do not
   assert.equal(a.ciChecked(), false);
   const b = router(s, "fail");
   const guarded = await prePrReadyGate(opts, { env: {}, repoRoot: s.dir, runChild: b.runChild });
-  assert.equal(guarded.ok, true);
+  assert.equal(guarded.ok, false);
   assert.equal(guarded.currentHeadSha, s.cur);
-  assert.equal(guarded.draftGateSatisfied, true);
-  assert.equal(b.ciChecked(), false);
+  assert.match(guarded.error, /blocking CI checks/);
 });
 
 test("ordinary ready-for-review still checks CI first (unchanged)", async () => {

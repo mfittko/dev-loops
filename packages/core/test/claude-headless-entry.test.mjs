@@ -5,7 +5,7 @@ import {
   DEFAULT_CLAUDE_BIN,
   buildDevLoopPrompt,
   buildHeadlessClaudeInvocation,
-} from "../src/claude/headless-entry.mjs";
+} from "../src/claude/headless-entry.mts";
 
 test("buildDevLoopPrompt targets issue, pr, or current state", () => {
   assert.match(buildDevLoopPrompt({ issue: 775 }), /issue #775/);

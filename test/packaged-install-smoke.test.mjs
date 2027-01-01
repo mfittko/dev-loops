@@ -12,18 +12,92 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ensureWritableNpmCacheEnv } from "./_helpers.mjs";
+import { buildGhWireDist, ensureWritableNpmCacheEnv, runGitFixture } from "./_helpers.mjs";
 
 const npmEnv = ensureWritableNpmCacheEnv(process.env);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
-const CORE_DIR = path.join(REPO_ROOT, "packages/core");
+const BUILD_SCRIPT = path.join(REPO_ROOT, "scripts/release/build-packages.mts");
+// The loader release of the supported Pi release (Pi 1.11.0).
+const JITI_VERSION = "2.7.0";
+
+const trackedFiles = (cwd) => execFileSync("git", ["ls-files", "-z"], { cwd, env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined }, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean);
+const build = (out, repo, env) => execFileSync("node", [BUILD_SCRIPT, out, ...(repo ? [repo] : [])], { env: { ...process.env, ...env }, stdio: "pipe", timeout: 120_000 });
+
+// The tracked files of a package's published folders, under the names they must have in the tarball.
+function expectedPackList(dir) {
+  const from = path.join(REPO_ROOT, dir);
+  const entries = JSON.parse(readFileSync(path.join(from, "package.json"), "utf8")).files;
+  const tops = entries.filter((entry) => !entry.startsWith("!")).map((entry) => entry.replace(/\/?\*.*$|\/$/, ""));
+  // npm pack drops what a `!` entry names.
+  const excluded = entries.filter((entry) => entry.startsWith("!")).map((entry) => entry.slice(1));
+  const tracked = trackedFiles(from);
+  const under = (file, top) => file === top || file.startsWith(`${top}/`);
+  // The build reduces entries with the same expression, so an unmatched one would be missing on both sides.
+  for (const top of tops) assert.ok(tracked.some((file) => under(file, top)), `${dir}/package.json files entry reduced to "${top}" matches no tracked file`);
+  return tracked
+    .filter((file) => file === "package.json" || tops.some((top) => under(file, top)))
+    .filter((file) => !excluded.some((top) => under(file, top)))
+    .filter((file) => !file.endsWith(".d.mts")) // a repo-only declaration, which no `files` glob packs
+    .map((file) => file.replace(/\.mts$/, ".mjs"))
+    .sort();
+}
+
+test("build: `.mts` sources become `.mjs`, paths to them follow, and a tree without them is copied unchanged", { timeout: 60_000 }, () => {
+  const tmp = mkdtempSync(path.join(tmpdir(), "dev-loops-build-"));
+  try {
+    const repo = path.join(tmp, "repo");
+    const write = (file, text) => {
+      mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+      writeFileSync(path.join(repo, file), text);
+    };
+    const read = (file) => readFileSync(path.join(tmp, file), "utf8");
+    const git = (...args) => runGitFixture(repo, args);
+    const pattern = 'export const list = [".mts", "elsewhere.mts"];\n';
+    write("package.json", '{ "type": "module", "files": ["scripts/"] }\n');
+    write("packages/core/package.json", '{ "type": "module", "files": ["src/**/*.mjs"] }\n');
+    write("scripts/list.mjs", pattern);
+    write("packages/core/src/list.mjs", pattern);
+    git("init", "--quiet");
+    git("add", ".");
+    build(path.join(tmp, "plain"), repo);
+    for (const [built, source] of [
+      ["plain/dev-loops/scripts/list.mjs", "scripts/list.mjs"],
+      ["plain/dev-loops/package.json", "package.json"],
+      ["plain/core/src/list.mjs", "packages/core/src/list.mjs"],
+      ["plain/core/package.json", "packages/core/package.json"],
+    ]) assert.equal(read(built), readFileSync(path.join(repo, source), "utf8"), built);
+
+    write("scripts/a.mts", 'import { b } from "./b.mts";\nexport const a: string = b;\n');
+    write("scripts/b.mts", 'export const b: string = "b";\n');
+    write("scripts/paths.ts", "export const p = `${root}/scripts/a.mts` + new URL('../scripts/b.mts', import.meta.url) + path.join(dir, \"b.mts\");\n");
+    write("packages/core/src/c.mts", "export const c: number = 1;\n");
+    write("packages/core/package.json", '{ "type": "module", "files": ["src/**/*.mjs"], "exports": { "./c": "./src/c.mts" } }\n');
+    git("add", ".");
+    build(path.join(tmp, "moved"), repo);
+    assert.equal(read("moved/dev-loops/scripts/a.mjs"), 'import { b } from "./b.mjs";\nexport const a = b;\n');
+    assert.ok(!existsSync(path.join(tmp, "moved/dev-loops/scripts/a.mts")));
+    assert.equal(read("moved/dev-loops/scripts/paths.ts"), "export const p = `${root}/scripts/a.mjs` + new URL('../scripts/b.mjs', import.meta.url) + path.join(dir, \"b.mjs\");\n");
+    assert.match(read("moved/core/package.json"), /"\.\/c": "\.\/src\/c\.mjs"/);
+    assert.equal(read("moved/core/src/c.mjs"), "export const c = 1;\n");
+    assert.equal(read("moved/dev-loops/scripts/list.mjs"), pattern);
+    assert.throws(() => build(path.join(tmp, "moved"), repo), /EEXIST/, "an old output is not reused");
+
+    const other = path.join(tmp, "other");
+    mkdirSync(other);
+    runGitFixture(other, ["init", "--quiet"]);
+    build(path.join(tmp, "foreign"), repo, { GIT_DIR: path.join(other, ".git"), GIT_INDEX_FILE: path.join(other, ".git/index") });
+    assert.equal(read("foreign/dev-loops/scripts/list.mjs"), pattern, "inherited git variables do not change the file list");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
 
 // Local offline work may skip this boundary; CI fails closed so the required
 // packed-consumer proof cannot silently disappear during a registry outage.
@@ -42,27 +116,33 @@ test("registry outages skip locally but fail closed in CI", () => {
   assert.equal(shouldSkipForRegistryOutage({ ci: "", status: 1, detail: "ETIMEDOUT" }), true);
 });
 
-test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-loops/core export resolves, the queue CLIs run and UI review provisions and tears down", { timeout: 180000 }, async () => {
+test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-loops/core export resolves, the queue CLIs run and UI review provisions and tears down", { timeout: 300000 }, async () => {
   const tmpRoot = mkdtempSync(path.join(tmpdir(), "dev-loops-pack-"));
   try {
-    // 1. Pack both packages into the temp dir. `npm pack` prints the packed
-    // tarball's filename as its last stdout line — use that directly rather
-    // than globbing (a "dev-loops-*.tgz" glob would also match
-    // "dev-loops-core-*.tgz").
+    // 1. Pack the three packages into the temp dir, the first two from the folders the publish workflow builds.
     const packOne = (dir) => {
-      const out = execFileSync("npm", ["pack", "--pack-destination", tmpRoot, dir], { cwd: REPO_ROOT, env: npmEnv }).toString().trim();
-      const lines = out.split("\n");
-      return path.join(tmpRoot, lines.at(-1).trim());
+      const [packed] = JSON.parse(execFileSync("npm", ["pack", "--json", "--pack-destination", tmpRoot, dir], { cwd: REPO_ROOT, env: npmEnv, maxBuffer: 1 << 26 }).toString());
+      // npm reports a scoped tarball name with `@` and `/`; the file on disk has neither.
+      return { tarball: path.join(tmpRoot, packed.filename.replace("@", "").replace("/", "-")), files: packed.files.map((file) => file.path).sort() };
     };
-    const coreTarball = packOne(CORE_DIR);
-    const rootTarball = packOne(REPO_ROOT);
+    const packages = path.join(tmpRoot, "packages");
+    build(packages);
+    const core = packOne(path.join(packages, "core"));
+    const root = packOne(path.join(packages, "dev-loops"));
+    assert.deepEqual(core.files, expectedPackList("packages/core"));
+    assert.deepEqual(root.files, expectedPackList("."));
+    const ghWireCopy = path.join(tmpRoot, "gh-wire");
+    mkdirSync(ghWireCopy);
+    const coreTarball = core.tarball;
+    const rootTarball = root.tarball;
+    const ghWireTarball = packOne(buildGhWireDist(ghWireCopy)).tarball;
 
-    // 2. Install both tarballs in a fresh subdir with no monorepo context.
+    // 2. Install the tarballs in a fresh subdir with no monorepo context.
     const installDir = path.join(tmpRoot, "install");
     mkdirSync(installDir);
     writeFileSync(path.join(installDir, "package.json"), JSON.stringify({ name: "packaged-install-smoke", version: "1.0.0", private: true }, null, 2));
     try {
-      execFileSync("npm", ["install", "--loglevel=error", "--no-audit", "--no-fund", "--prefer-offline", rootTarball, coreTarball], { cwd: installDir, env: npmEnv });
+      execFileSync("npm", ["install", "--loglevel=error", "--no-audit", "--no-fund", "--prefer-offline", rootTarball, coreTarball, ghWireTarball],{ cwd: installDir, env: npmEnv });
     } catch (err) {
       const detail = `${err.stderr?.toString() ?? ""}${err.stdout?.toString() ?? ""}${err.message ?? ""}`;
       if (NETWORK_FAILURE_RE.test(detail)) throw new Error(`npm registry became unreachable during packaged-install smoke: ${detail.split("\n")[0]}`);
@@ -84,8 +164,7 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     const probeSource = [
       "const subpaths = " + JSON.stringify(subpaths) + ";",
       "const failures = [];",
-      "for (const sub of subpaths) {",
-      '  const specifier = "@dev-loops/core" + sub.slice(1);',
+      'for (const specifier of [...subpaths.map((sub) => "@dev-loops/core" + sub.slice(1)), "@dev-loops/gh-wire"]) {',
       "  try {",
       "    await import(specifier);",
       "  } catch (err) {",
@@ -96,10 +175,24 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
       "  console.error(JSON.stringify(failures, null, 2));",
       "  process.exit(1);",
       "}",
+      // The installed core takes repo-slug from the installed gh-wire.
+      'const wire = await import("@dev-loops/gh-wire");',
+      'const slug = await import("@dev-loops/core/github/repo-slug");',
+      'for (const name of Object.keys(slug)) if (slug[name] !== wire[name]) { console.error("not from gh-wire: " + name); process.exit(1); }',
+      // One runChild in the installed tree, and the built package starts its synchronous slot child.
+      'const primitives = await import("@dev-loops/core/cli/primitives");',
+      'if (primitives.runChild !== wire.runChild || !wire.isLiveExecutor(primitives.runChild)) { console.error("runChild has two instances"); process.exit(1); }',
+      'const { execFileSync } = await import("node:child_process");',
+      'const { existsSync } = await import("node:fs");',
+      'execFileSync("git", ["init", "--quiet"], { timeout: 30_000 });',
+      "wire.takeGhSlotSync({ env: { ...process.env, DEV_LOOPS_GH_STUB: \"\" } });",
+      'if (!existsSync("tmp/gh-throttle/next-slot")) { console.error("no next-slot file"); process.exit(1); }',
       'console.log("OK " + subpaths.length + " subpaths imported");',
     ].join("\n");
     writeFileSync(probePath, probeSource);
-    const probeOutput = execFileSync("node", [probePath], { cwd: installDir }).toString();
+    // An inherited git location would send the probe's `git init` and slot file to another repository.
+    const noGitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+    const probeOutput = execFileSync("node", [probePath], { cwd: installDir, env: noGitEnv }).toString();
     assert.match(probeOutput, /^OK \d+ subpaths imported/);
 
     // 4. Run the two affected CLIs from the installed tree; both must exit 0.
@@ -107,6 +200,84 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
       const cliPath = path.join(installDir, "node_modules/dev-loops/scripts/projects", cli);
       const helpOutput = execFileSync("node", [cliPath, "--help"], { cwd: installDir }).toString();
       assert.match(helpOutput, /^Usage: dev-loops/);
+    }
+
+    // No packed code or manifest names a moved file, and the packed size classifier reads both extensions.
+    // Base names only: a check looser than the build's path match can catch what the build misses.
+    const moved = new Set(trackedFiles(REPO_ROOT).filter((file) => file.endsWith(".mts")).map((file) => path.basename(file)));
+    for (const [name, packed] of [["@dev-loops/core", core], ["dev-loops", root]]) {
+      for (const file of packed.files.filter((f) => /\.(mjs|cjs|js|ts|json)$/.test(f))) {
+        // `cli/index.mjs` stays JavaScript, and the Bash guard names its refused `.mts` spelling.
+        const text = readFileSync(path.join(installDir, "node_modules", name, file), "utf8").replaceAll("cli/index.mts", "");
+        const named = (text.match(/[\w.-]*[\w-]\.mts\b/g) ?? []).filter((found) => moved.has(found));
+        assert.deepEqual(named, [], `${name}/${file} names a moved file`);
+      }
+    }
+    writeFileSync(path.join(installDir, "classify.mjs"), `
+      import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
+      console.log(JSON.stringify(["a.mjs", "a.mts"].map((file) => classifyFile("scripts/" + file))));
+    `);
+    const [asMjs, asMts] = JSON.parse(execFileSync("node", ["classify.mjs"], { cwd: installDir }).toString());
+    assert.equal(asMjs, "code");
+    assert.equal(asMts, "code");
+
+    // The packed Bash guard decides a script command alike under both extensions.
+    writeFileSync(path.join(installDir, "guard.mjs"), `
+      import { decideBashGate } from "./node_modules/dev-loops/.claude/hooks/_hook-decisions.mjs";
+      // The judge may run only its pull line, so both decisions depend on the script name.
+      const commands = ["dev-loops-run scripts/github/pull-work-order.mjs j1-0123abcd", "dev-loops-run scripts/github/view-pr.mjs --pr 5"];
+      console.log(JSON.stringify([".mjs", ".mts"].map((ext) => commands.map((command) => decideBashGate({ command: command.replace(".mjs", ext), agentType: "judge" }).decision))));
+    `);
+    const guarded = JSON.parse(execFileSync("node", ["guard.mjs"], { cwd: installDir, timeout: 60_000 }).toString());
+    assert.deepEqual(guarded, [["allow", "deny"], ["allow", "deny"]]);
+
+    // The Pi extension loads with Pi's loader from the packed install and from a git-style install.
+    const jitiDir = path.join(tmpRoot, "jiti");
+    mkdirSync(jitiDir);
+    writeFileSync(path.join(jitiDir, "package.json"), "{}");
+    execFileSync("npm", ["install", "--loglevel=error", "--no-audit", "--no-fund", "--prefer-offline", `jiti@${JITI_VERSION}`], { cwd: jitiDir, env: npmEnv });
+    writeFileSync(path.join(jitiDir, "load.mjs"), `
+      import { realpathSync } from "node:fs";
+      import { registerHooks } from "node:module";
+      import { fileURLToPath } from "node:url";
+      import { createJiti } from "jiti";
+      // jiti hands .mjs files to Node and keeps the files it loads itself in its cache: record both.
+      const native = [];
+      registerHooks({ load: (url, context, nextLoad) => {
+        if (url.startsWith("file:")) native.push(fileURLToPath(url));
+        return nextLoad(url, context);
+      } });
+      const jiti = createJiti(import.meta.url, { tryNative: false });
+      const tree = process.argv[2];
+      const names = { commands: [], events: [] };
+      const extension = await jiti.import(tree + "/extension/index.ts", { default: true });
+      await extension(new Proxy({}, { get: (_, key) => (name) => {
+        if (key === "registerCommand") names.commands.push(name);
+        if (key === "on") names.events.push(name);
+      } }));
+      const { PRE_PR_READY_GATE_SCRIPT } = await jiti.import(tree + "/extension/post-merge-update.ts");
+      const root = realpathSync(tree);
+      const modules = [...new Set([...native, ...Object.keys(jiti.cache)])].filter((file) => file.startsWith(root + "/"))
+        .map((file) => file.slice(root.length + 1)).filter((file) => !file.startsWith("node_modules/")).sort();
+      console.log(JSON.stringify({ ...names, events: names.events.sort(), gate: PRE_PR_READY_GATE_SCRIPT, modules }));
+    `);
+    const gitTree = path.join(tmpRoot, "git-tree");
+    for (const file of trackedFiles(REPO_ROOT)) cpSync(path.join(REPO_ROOT, file), path.join(gitTree, file), { recursive: true, verbatimSymlinks: true });
+    execFileSync("npm", ["install", "--omit=dev", "--loglevel=error", "--no-audit", "--no-fund", "--prefer-offline"], { cwd: gitTree, env: npmEnv });
+    for (const tree of [path.join(installDir, "node_modules/dev-loops"), gitTree]) {
+      const env = { ...process.env, HOME: jitiDir };
+      const loaded = JSON.parse(execFileSync("node", [path.join(jitiDir, "load.mjs"), tree], { cwd: jitiDir, env, timeout: 60_000 }).toString());
+      assert.deepEqual(loaded.commands, ["dev-loops"], tree);
+      assert.deepEqual(loaded.events, ["agent_end", "session_shutdown", "session_start", "tool_call", "tool_result", "user_bash"], tree);
+      // Of the run viewer, the extension loads the lifecycle manager and its leaves, never the server.
+      // A git install runs the source; the packed install holds the built names.
+      const ext = tree === gitTree ? "mts" : "mjs";
+      assert.deepEqual(loaded.modules.filter((file) => file.includes("inspect-run") || file.startsWith("cli/")), [
+        `scripts/loop/inspect-run-viewer/constants.${ext}`,
+        `scripts/loop/inspect-run-viewer/listener.${ext}`,
+        `scripts/loop/inspect-run-viewer/managed-instance.${ext}`,
+      ], `${tree}:${loaded.modules.join(" ")}`);
+      assert.match(execFileSync("bash", ["-c", `${loaded.gate} --help`], { cwd: jitiDir, env, timeout: 60_000 }).toString(), /pre-pr-ready-gate/, tree);
     }
 
     // Exercise real native model transitions from the installed npm tree.
@@ -178,7 +349,7 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
       ["gate", "consolidate-fanin", "--help"],
       // Regression for issue #1555: `queue sync-status` loads
       // scripts/projects/sync-item-status.mjs -> @dev-loops/core/loop/queue-board-sync
-      // -> ../projects/move-queue-item.mjs. The pre-#1243 import escaped to
+      // -> ../projects/move-queue-item.mts. The pre-#1243 import escaped to
       // ../../../../scripts/projects/move-queue-item.mjs and ERR_MODULE_NOT_FOUND'd
       // from the installed tarball; this --help resolves that full chain from the
       // installed tree so a re-escape is caught here, not in a published release.
@@ -215,7 +386,7 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     mkdirSync(pointerRepo);
     const pointerEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", PATH: barePath };
     execFileSync("git", ["init", "--quiet"], { cwd: pointerRepo, env: pointerEnv });
-    const emitted = JSON.parse(execFileSync("node", [path.join(installedPkg, "scripts/loop/emit-coordinator-work-order.mjs"), "--entry", "fresh", "--harness", "pi", "--repo", "o/r", "--issue", "5"], { cwd: pointerRepo, env: pointerEnv }).toString());
+    const emitted = JSON.parse(execFileSync("node", [path.join(installedPkg, `scripts/loop/emit-coordinator-work-order.mjs`), "--entry", "fresh", "--harness", "pi", "--repo", "o/r", "--issue", "5"], { cwd: pointerRepo, env: pointerEnv }).toString());
     const [, pointer] = /^Run `(dev-loops-run [^`]+)`/.exec(emitted.dispatchPrompt);
 
     // Load the installed extension, then run the pointer in a child shell that inherits only its PATH.
@@ -253,7 +424,7 @@ test.skipIf(NPM_REGISTRY_TRANSIENTLY_UNAVAILABLE)("packaged install: every @dev-
     writeFileSync(path.join(consumer, ".devloops"), `version: 1\nuiReview:\n  run:\n    command: node server.mjs\n    readyUrl: ${readyUrl}\n    readyTimeoutMs: 20000\n`);
     // Inherited GIT_* would retarget the consumer's git calls; TMPDIR keeps boot.log inside tmpRoot.
     // Host git config (hooks, signing, URL rewrites) stays out of the fixture.
-    const consumerEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", TMPDIR: tmpRoot };
+    const consumerEnv = { ...noGitEnv, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", TMPDIR: tmpRoot };
     const run = (bin, args) => {
       const res = spawnSync(bin, args, { cwd: consumer, env: consumerEnv, encoding: "utf8", timeout: 60_000 });
       assert.equal(res.status, 0, `${bin} ${args.join(" ")} failed: ${res.error?.message ?? ""}${res.stderr}${res.stdout}`);

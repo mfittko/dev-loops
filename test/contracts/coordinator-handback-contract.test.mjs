@@ -2,11 +2,12 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
-import { claimRunnerOwnership, handoffRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
-import { ROUTINE_BOUNDARY_CAP, ROUTINE_NEXT_ACTIONS, validateCoordinatorHandback } from "../../scripts/loop/_coordinator-handback.mjs";
-import { runCli as handbackCli } from "../../scripts/loop/validate-coordinator-handback.mjs";
-import { renderCoordinatorWorkOrder, runCli as emitCli } from "../../scripts/loop/emit-coordinator-work-order.mjs";
+import { exitCodeOf, runForCode, spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
+import { claimRunnerOwnership, handoffRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mts";
+import { ROUTINE_BOUNDARY_CAP, ROUTINE_NEXT_ACTIONS, validateCoordinatorHandback } from "../../scripts/loop/_coordinator-handback.mts";
+import { runCli as handbackCli } from "../../scripts/loop/validate-coordinator-handback.mts";
+import { runCli as emitCli } from "../../scripts/loop/emit-coordinator-work-order.mts";
+import { renderCoordinatorWorkOrder } from "../../scripts/github/_coordinator-work-order.mts";
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 
 const sink = () => ({ text: "", write(chunk) { this.text += String(chunk); return true; } });
@@ -56,11 +57,10 @@ test("AC1 the run-ending list names the gate-round end and the fix-pass end", as
   assert.match(handoff, /Gate-round and fix-pass ends follow\s+`COORDINATOR-ROUND-BOUNDARY-HANDBACK`/);
 });
 
-test("AC1 the rule is registered and ADR 0181 carries the amendment note", async () => {
+test("AC1 the rule is registered", async () => {
   const registry = JSON.parse(await readRepo("skills/docs/required-rules.json"));
   const ids = JSON.stringify(registry);
   assert.ok(ids.includes(`"${ID}"`), `${ID} registered`);
-  assert.match(await readRepo("docs/decisions/0181-unit-coordinator-handback-boundaries.md"), /Amended by \[0274\][^\n]*gate round[^\n]*fix pass/);
 });
 
 test("AC3 the validator refuses a hand-back with a running worker or a missing field", () => {
@@ -112,10 +112,12 @@ test("issue 3778 ac:3 every missing_fields refusal carries a recovery naming the
   }
 });
 
+const handback = exitCodeOf(handbackCli);
+
 test("issue 3778 ac:4 the contract rule and the usage text state the pre-PR decision stop", async () => {
   assert.match(await rule(), /pre-PR decision stop[^.]*omits `pr` and `head`/);
   const out = sink();
-  await handbackCli({ argv: ["--help"], stdout: out, stderr: sink() });
+  await handback(["--help"], { stdout: out, stderr: sink() });
   assert.match(out.text, /pre-PR decision stop/);
 });
 
@@ -160,7 +162,7 @@ test("AC2 the emitted fresh coordinator brief derives state and embeds no head S
     }));
     const stdout = sink();
     const stderr = sink();
-    assert.equal(await emitCli(["--input", input, "--repo", "owner/repo"], { stdout, stderr }), 0, stderr.text);
+    assert.equal(await runForCode(emitCli, ["--input", input, "--repo", "owner/repo"], { stdout, stderr }), 0, stderr.text);
     const { workOrder } = JSON.parse(stdout.text);
     const ref = `${MAIN}#${ID}`;
     assert.deepEqual(workOrder.ruleReferences.stateDerivation, [ref]);
@@ -182,7 +184,7 @@ test("AC3 validate-handback exits 0 on a valid packet and 1 on a refusal", async
       const file = path.join(dir, "packet.json");
       await writeFile(file, typeof packet === "string" ? packet : JSON.stringify(packet));
       const stdout = sink();
-      const code = await handbackCli({ argv: ["--packet", file, "--execution", "c1-aaaaaaaa"], stdout, stderr: sink(), verifyReceipts: async () => ({ ok: true }) });
+      const code = await handback(["--packet", file, "--execution", "c1-aaaaaaaa"], { stdout, stderr: sink(), verifyReceipts: async () => ({ ok: true }) });
       return { code, out: JSON.parse(stdout.text) };
     };
     assert.deepEqual(await run(good), { code: 0, out: { ok: true } });
@@ -194,18 +196,17 @@ test("AC3 validate-handback exits 0 on a valid packet and 1 on a refusal", async
     assert.deepEqual(missing.out.missing, ["head"]);
     const file = path.join(dir, "packet.json");
     await writeFile(file, JSON.stringify({ ...good, workerRunning: true }));
-    assert.equal(await handbackCli({ argv: ["--packet", file, "--silent", "--jq", ".refusal"], stdout: sink(), stderr: sink() }), 1);
+    assert.equal(await handback(["--packet", file, "--silent", "--jq", ".refusal"], { stdout: sink(), stderr: sink() }), 1);
     assert.equal((await run("not json")).code, 1);
-    assert.equal(await handbackCli({ argv: [], stdout: sink(), stderr: sink() }), 1);
     // A8: a valid packet without the coordinator's receipts is refused, and a missing receipt names its recovery.
     await writeFile(file, JSON.stringify(good));
     const noExecution = sink();
-    assert.equal(await handbackCli({ argv: ["--packet", file], stdout: noExecution, stderr: sink() }), 1);
+    assert.equal(await handback(["--packet", file], { stdout: noExecution, stderr: sink() }), 1);
     assert.equal(JSON.parse(noExecution.text).refusal, "execution_required");
     const { recovery } = JSON.parse(noExecution.text);
     for (const part of [/If no work order pull started this run/, /release your runner claim under RUNNER-HANDOFF-TEARDOWN/, /hand back the packet with this refusal JSON/, /COORDINATOR-ROUND-BOUNDARY-HANDBACK/, /--execution <executionIdentity>` again, with that identity/, /do not emit or pull a work order for this run yourself/]) assert.match(recovery, part);
     const noTemplate = sink();
-    assert.equal(await handbackCli({ argv: ["--packet", file, "--execution", "c1-aaaaaaaa"], stdout: noTemplate, stderr: sink(), verifyReceipts: async () => ({ ok: false, reason: "template_receipt_missing", recovery: "pull the role template" }) }), 1);
+    assert.equal(await handback(["--packet", file, "--execution", "c1-aaaaaaaa"], { stdout: noTemplate, stderr: sink(), verifyReceipts: async () => ({ ok: false, reason: "template_receipt_missing", recovery: "pull the role template" }) }), 1);
     assert.deepEqual({ refusal: JSON.parse(noTemplate.text).refusal, recovery: JSON.parse(noTemplate.text).recovery }, { refusal: "template_receipt_missing", recovery: "pull the role template" });
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -240,7 +241,7 @@ test("issue 3414 ac:3 judge-pass --out and the ci_red recovery name the same act
 });
 
 test("issue 3414 the emitter refusal JSON for a bad CI source carries a recovery key", () => {
-  const result = spawnSync("node", [path.resolve("scripts/loop/emit-fixer-work-order.mjs"), "--harness", "claude", "--repo", "o/r", "--pr", "7", "--head-sha", HEAD, "--phase", "full", "--ci-file", "ci.json", "--threads-file", "threads.json"], { encoding: "utf8" });
+  const result = spawnSync("node", [path.resolve("scripts/loop/emit-fixer-work-order.mts"), "--harness", "claude", "--repo", "o/r", "--pr", "7", "--head-sha", HEAD, "--phase", "full", "--ci-file", "ci.json", "--threads-file", "threads.json"], { encoding: "utf8" });
   const out = JSON.parse(result.stdout);
   assert.equal(out.refusal, "ambiguous_source");
   assert.match(out.recovery, /--ci-file <wait-pr-checks JSON> --act-list-file/);

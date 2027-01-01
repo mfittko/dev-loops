@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, symlink, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -9,7 +9,7 @@ import {
   configLoadFailure,
   assertConfigLoaded,
   ConfigLoadFailedError,
-} from "../src/config/config.mjs";
+} from "../src/config/config.mts";
 import pkg from "../package.json" with { type: "json" };
 
 async function withRepo(devloops, fn, { packageJson } = {}) {
@@ -121,10 +121,34 @@ test("assertConfigLoaded passes a clean load and throws a typed error otherwise"
       return true;
     });
   });
+  // Only the merged settings fail: the message names the files that were merged.
+  await withRepo("version: 1\nmodels:\n  roleTiers:\n    review: nope\n", async (dir) => {
+    const load = await loadDevLoopConfig({ repoRoot: dir });
+    assert.deepEqual(load.errors.map((e) => e.layer), ["merged"]);
+    assert.throws(() => assertConfigLoaded(load), /\.devloops or \.pi\/dev-loop\/defaults: Config validation failed/);
+  });
+});
+
+test("a parent that is not a directory refuses under the base path, never a guessed variant", async () => {
+  await withRepo("version: 1\n", async (dir) => {
+    await writeFile(path.join(dir, ".pi"), "");
+    const load = await loadDevLoopConfig({ repoRoot: dir });
+    assert.deepEqual(load.errors.map((e) => e.path), [path.join(dir, ".pi", "dev-loop", "defaults")]);
+  });
+});
+
+test("a dangling settings symlink refuses and names the link", async () => {
+  await withRepo("version: 1\n", async (dir) => {
+    await rm(path.join(dir, ".devloops"));
+    await symlink(path.join(dir, "gone"), path.join(dir, ".devloops"));
+    await writeFile(path.join(dir, ".devloops.yaml"), "version: 1\n");
+    const load = await loadDevLoopConfig({ repoRoot: dir });
+    assert.deepEqual(load.errors.map((e) => [e.path, e.message]), [[path.join(dir, ".devloops"), ".devloops: Cannot read config file: broken symlink"]]);
+  });
 });
 
 test("formatCliError carries code and configError for a ConfigLoadFailedError", async () => {
-  const { formatCliError } = await import("../src/github/review-threads.mjs");
+  const { formatCliError } = await import("../src/github/review-threads.mts");
   const configError = { reason: "config_load_failed", errors: ["x"], unknownKeys: ["k"], runningVersion: "1", checkoutVersion: null };
   const payload = JSON.parse(formatCliError(new ConfigLoadFailedError(configError)));
   assert.equal(payload.code, "config_load_failed");

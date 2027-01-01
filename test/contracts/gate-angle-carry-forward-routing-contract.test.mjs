@@ -1,7 +1,7 @@
 import { access } from "node:fs/promises";
-import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mjs";
-import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
-import { parseMarkdownSections } from "../../packages/core/src/loop/issue-refinement-artifact.mjs";
+import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mts";
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mts";
+import { parseMarkdownSections } from "../../packages/core/src/loop/markdown-sections.mts";
 import { assertRuleOwned } from "./_rule-helpers.mjs";
 
 import {
@@ -216,7 +216,7 @@ test("phase routing checks accept wrapped prose but cannot borrow a sibling's co
 });
 
 test("the carry-forward CLI the SKILL routes to exists", async () => {
-  await access(fromRepoRoot("scripts/github/resolve-angle-carry-forward.mjs"));
+  await access(fromRepoRoot("scripts/github/resolve-angle-carry-forward.mts"));
 });
 
 test("copilot-pr-followup SKILL defers retry scoping to Phase 1.2 at both retry entry points", async () => {
@@ -261,7 +261,7 @@ async function knownFindingsParagraph() {
 test("Phase 2 routes known-findings reads to the full-body helper and disposition owner", async () => {
   const step = await knownFindingsParagraph();
   const owner = "gate-fixer-contract.md#finding-threads-and-disposition";
-  const command = "node scripts/github/capture-review-threads.mjs --repo <owner/name> --pr <number>";
+  const command = "node <dev-loops-package-root>/scripts/github/capture-review-threads.mjs --repo <owner/name> --pr <number>";
   const assertRead = (text) => {
     assert.ok([...text.matchAll(/`([^`]+)`/g)].some((match) => match[1] === command));
     assert.ok(extractRelativeMarkdownLinks(text).some(({ rawTarget }) => rawTarget === owner));
@@ -287,7 +287,7 @@ test("detect-checkpoint-evidence.mjs has no gate-thread-specific second unresolv
   // Anti-double-enforcement pin: gate-authored finding threads must route
   // through the SAME unresolvedThreadCount check as every other review
   // thread, never a second, gate-scoped counter alongside it.
-  const content = await readRepo("scripts/github/detect-checkpoint-evidence.mjs");
+  const content = await readRepo("scripts/github/detect-checkpoint-evidence.mts");
   assert.doesNotMatch(
     content,
     /gate[A-Za-z]*Thread[A-Za-z]*Count/,

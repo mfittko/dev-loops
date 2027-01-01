@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
 import { ASYNC_CONTEXT_ENV_MARKERS } from "@dev-loops/core/loop/run-context";
-import { runOuterLoop } from "../../scripts/loop/outer-loop.mjs";
+import { runCli, runOuterLoop } from "../../scripts/loop/outer-loop.mts";
+import { ensureTrustConfigCheckout } from "../_helpers.mjs";
 import {
   MINIMAL_COPILOT_SNAPSHOT,
   runNode,
@@ -15,6 +17,8 @@ import {
 } from "./outer-loop-test-helpers.mjs";
 // In-process runs resolve the config from process.cwd(); run them from a temp dir so they never read the checkout's .devloops.
 async function inCwd(dir, fn) {
+  // The command loads the trust config from the default branch of the cwd checkout.
+  ensureTrustConfigCheckout(dir);
   const previous = process.cwd();
   process.chdir(dir);
   try {
@@ -23,6 +27,153 @@ async function inCwd(dir, fn) {
     process.chdir(previous);
   }
 }
+
+// ---------------------------------------------------------------------------
+// One row per Copilot loop state: exit code, structured result, order of writes
+// ---------------------------------------------------------------------------
+
+const ROUTES = {
+  wait: { routingOutcome: "continue_current_wait", outerAction: "continue_wait", loopFamily: "outer_loop", entrypoint: "outer_loop_wait" },
+  copilot: { routingOutcome: "handoff_to_copilot_loop", outerAction: "reenter_copilot_loop", loopFamily: "copilot_loop", entrypoint: "copilot_pr_handoff" },
+  human: { routingOutcome: "stop_needs_human", outerAction: "stop", loopFamily: null, entrypoint: null },
+  done: { routingOutcome: "done_terminal", outerAction: "done", loopFamily: null, entrypoint: null },
+};
+const IDLE = "waiting_for_review_request";
+const SUBMITTED = "submitted_review";
+const waitText = (state, reviewer = IDLE) => `Outer-loop wait state: copilot_state=${state}, reviewer_state=${reviewer}`;
+const actionText = (state) => `Copilot loop requires action: copilot_state=${state}`;
+const capped = { copilotReviewPresent: true, copilotReviewRoundCount: 10 };
+
+// [state, snapshot patch, route, stop reason, envelope reason]
+// internal_tooling_direct_gate has no row: no snapshot input produces it.
+const STATE_ROWS = [
+  ["no_pr", { prExists: false }, "human", "pr_not_ready", "No open PR exists for this scope; cannot route"],
+  ["pr_draft", { prDraft: true }, "copilot", null, "PR is in draft state; copilot loop required: copilot_state=pr_draft"],
+  ["pr_ready_no_feedback", {}, "copilot", null, actionText("pr_ready_no_feedback")],
+  ["waiting_for_copilot_review", { copilotReviewRequestStatus: "requested" }, "wait", null, waitText("waiting_for_copilot_review")],
+  ["unresolved_feedback_present", { unresolvedThreadCount: 1 }, "copilot", null, actionText("unresolved_feedback_present")],
+  ["already_fixed_needs_reply_resolve", { unresolvedThreadCount: 1, agentFixStatus: "applied" }, "copilot", null, actionText("already_fixed_needs_reply_resolve")],
+  ["ready_to_rerequest_review", { copilotReviewPresent: true }, "copilot", null, actionText("ready_to_rerequest_review")],
+  ["low_signal_converged", { copilotReviewPresent: true, copilotReviewRoundCount: 4 }, "copilot", null, actionText("low_signal_converged")],
+  ["review_request_unavailable", { copilotReviewRequestStatus: "unavailable" }, "human", "review_unavailable", "Copilot review request returned unavailable; human intervention required"],
+  ["waiting_for_ci", { ciStatus: "pending" }, "wait", null, waitText("waiting_for_ci")],
+  ["blocked_needs_user_decision", { copilotReviewRequestStatus: "failed" }, "human", "copilot_blocked", "Copilot loop is blocked and requires human decision"],
+  ["done", { prMerged: true }, "done", null, "PR is merged or closed; conductor loop is complete"],
+  ["round_cap_reached", { ...capped, unresolvedThreadCount: 1 }, "copilot", null, actionText("round_cap_reached")],
+  ["round_cap_clean_fallback", capped, "copilot", null, actionText("round_cap_clean_fallback")],
+  ["copilot_unavailable", { copilotRequestNotObservable: true }, "copilot", null, actionText("copilot_unavailable")],
+  // A submitted review puts the reviewer in a wait, which these states yield to.
+  ["low_signal_converged", { copilotReviewPresent: true, copilotReviewRoundCount: 4 }, "wait", null, waitText("low_signal_converged", SUBMITTED), SUBMITTED],
+  ["round_cap_clean_fallback", capped, "wait", null, waitText("round_cap_clean_fallback", SUBMITTED), SUBMITTED],
+  ["round_cap_reached", { ...capped, unresolvedThreadCount: 1 }, "wait", null, waitText("round_cap_reached", SUBMITTED), SUBMITTED],
+];
+
+async function withStateDir(fn) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "pi-outer-states-"));
+  try {
+    await writeFile(path.join(dir, ".devloops"), JSON.stringify({ version: 1, refinement: { maxCopilotRounds: 10, lowSignal: { enabled: true, roundThreshold: 2 } } }));
+    await writeJson(path.join(dir, "reviewer.json"), { prExists: true, prNumber: 47, prHeadSha: "abc123" });
+    const env = await writeGitStub(dir, { porcelainOutput: "", headRef: "main" });
+    return await fn(dir, env);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+const cliArgs = (dir) => [
+  "--repo", "owner/repo", "--pr", "47",
+  "--copilot-input", path.join(dir, "copilot.json"),
+  "--reviewer-input", path.join(dir, "reviewer.json"),
+  "--checkpoint-dir", path.join(dir, "checkpoint"),
+];
+
+test("outer-loop: recorded exit code, result and write order for each Copilot loop state", async () => {
+  await withStateDir(async (dir, env) => {
+    const checkpointPath = path.join(dir, "checkpoint", "outer-loop-state.json");
+    for (const [state, patch, route, stopReason, reason, reviewerState = IDLE] of STATE_ROWS) {
+      await rm(path.join(dir, "checkpoint"), { recursive: true, force: true });
+      await writeJson(path.join(dir, "reviewer.json"), {
+        prExists: true, prNumber: 47, prHeadSha: "abc123",
+        ...(reviewerState === SUBMITTED ? { submittedReviewPresent: true, submittedReviewCommitSha: "abc123" } : {}),
+      });
+      await writeJson(path.join(dir, "copilot.json"), { ...MINIMAL_COPILOT_SNAPSHOT, ciStatus: "success", ...patch });
+      const writes = [];
+      let text = "";
+      const stdout = {
+        write(chunk) {
+          if (writes.length === 0 && existsSync(checkpointPath)) writes.push("checkpoint");
+          writes.push("stdout");
+          text += chunk;
+        },
+      };
+      const previousExitCode = process.exitCode;
+      await inCwd(dir, () => runCli(cliArgs(dir), { stdout, stderr: stdout, env, gitCommand: path.join(dir, "git") }));
+      const exitCode = process.exitCode;
+      process.exitCode = previousExitCode ?? 0;
+
+      const { routingOutcome, outerAction, loopFamily, entrypoint } = ROUTES[route];
+      const result = JSON.parse(text);
+      const { timestamp: _timestamp, ...checkpoint } = result.checkpoint;
+      assert.equal(exitCode, 0, state);
+      assert.deepEqual(writes, ["checkpoint", "stdout"], state);
+      assert.deepEqual(JSON.parse(await readFile(checkpointPath, "utf8")), result.checkpoint, state);
+      assert.deepEqual({ ...result, checkpoint }, {
+        ok: true,
+        outerAction,
+        copilotState: state,
+        reviewerState,
+        reviewerScope: { mode: "all_reviewers", reviewerLogin: null },
+        ...(stopReason !== null ? { reason: stopReason } : {}),
+        conductorRouting: {
+          routingOutcome,
+          outerAction,
+          stopReason,
+          handoffEnvelope: {
+            targetIdentity: { repo: "owner/repo", pr: 47 },
+            loopFamily,
+            entrypoint,
+            reason,
+            requiredArgs: { repo: "owner/repo", pr: 47 },
+            requiresLocalIsolation: false,
+            confidence: "snapshot",
+          },
+        },
+        checkpoint: {
+          pr: 47,
+          repo: "owner/repo",
+          outerAction,
+          copilotState: state,
+          reviewerState,
+          reviewerScope: "all_reviewers",
+          reviewerLogin: null,
+          reason: stopReason,
+          waitCycles: outerAction === "continue_wait" ? 1 : 0,
+          headSha: "abc123",
+        },
+        conductorModel: null,
+        autonomyStopAt: null,
+      }, state);
+    }
+  });
+});
+
+test("outer-loop: unreadable and invalid inputs exit 1 and write no checkpoint", async () => {
+  await withStateDir(async (dir, env) => {
+    for (const [label, snapshot, message] of [
+      ["missing snapshot file", undefined, /ENOENT/],
+      ["snapshot is not JSON", "not json", /JSON/],
+      ["snapshot is not an object", "null", /Snapshot must be a non-null object/],
+    ]) {
+      await rm(path.join(dir, "copilot.json"), { force: true });
+      if (snapshot !== undefined) await writeFile(path.join(dir, "copilot.json"), snapshot);
+      const run = await runNode(cliArgs(dir), { env, cwd: dir });
+      assert.equal(run.code, 1, label);
+      assert.equal(run.stdout, "", label);
+      assert.match(JSON.parse(run.stderr).error, message, label);
+      assert.equal(existsSync(path.join(dir, "checkpoint")), false, label);
+    }
+  });
+});
 
 // ---------------------------------------------------------------------------
 // CLI: false-positive prevention — wait wakeup with no state change → still continue_wait
@@ -618,7 +769,7 @@ test("outer-loop: maintainer-controlled asyncStartMode=allowed permits non-snaps
   }
 });
 
-test("outer-loop: a config load error keeps asyncStartMode=required and rejects non-snapshot startup", async () => {
+test("outer-loop: a config load error refuses non-snapshot startup", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "outer-loop-async-start-"));
   try {
     const copilotInputPath = path.join(tempDir, "copilot.json");
@@ -643,7 +794,7 @@ test("outer-loop: a config load error keeps asyncStartMode=required and rejects 
     });
 
     assert.equal(result.code, 1, `stdout=${result.stdout} stderr=${result.stderr}`);
-    assert.equal(JSON.parse(result.stderr).asyncStartContract, "rejected");
+    assert.match(JSON.parse(result.stderr).error, /config_load_failed/);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

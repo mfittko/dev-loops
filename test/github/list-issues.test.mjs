@@ -4,9 +4,11 @@ import { test } from "bun:test";
 import {
   parseListIssuesCliArgs,
   listIssues,
-  runCli,
-} from "../../scripts/github/list-issues.mjs";
-import { captureStream, makeJsonGhStub as stubGh } from "../_helpers.mjs";
+  runCli as commandCli,
+} from "../../scripts/github/list-issues.mts";
+import { captureStream, exitCodeOf, makeJsonGhStub as stubGh } from "../_helpers.mjs";
+
+const runCli = exitCodeOf(commandCli);
 
 const ISSUES = [
   { number: 10, title: "Fix bug", state: "OPEN", labels: [{ name: "bug" }, { name: "p1" }] },
@@ -32,6 +34,8 @@ test("parseListIssuesCliArgs: rejects invalid state", () => {
 test("parseListIssuesCliArgs: collects repeated --label", () => {
   const out = parseListIssuesCliArgs(["--repo", "o/n", "--label", "bug", "--label", "p1"]);
   assert.deepEqual(out.labels, ["bug", "p1"]);
+  assert.deepEqual(parseListIssuesCliArgs(["--repo", "o/n", "--label", "bug, p1"]).labels, ["bug", "p1"]);
+  assert.throws(() => parseListIssuesCliArgs(["--repo", "o/n", "--label", "bug,"]), /--label must be a non-empty string/);
 });
 
 test("parseListIssuesCliArgs: rejects non-positive --limit", () => {
@@ -61,7 +65,7 @@ test("listIssues: drops entries missing a required field so the shape stays well
     { number: 10, title: "ok", state: "OPEN", labels: [] },
     { number: null, title: "no number", state: "OPEN", labels: [] },
     { number: 12, title: 42, state: "OPEN", labels: [] },
-    { number: 13, title: "no state", labels: [] },
+    { number: 13, title: "no state", state: null, labels: [] },
   ]);
   const result = await listIssues({ repo: "o/n", state: "open", labels: [], limit: 30 }, { run });
   assert.deepEqual(result.issues, [{ number: 10, title: "ok", state: "open", labels: [] }]);
@@ -69,28 +73,15 @@ test("listIssues: drops entries missing a required field so the shape stays well
 
 test("listIssues: throws when gh fails", async () => {
   const { run } = stubGh(null, { code: 1, stderr: "rate limited" });
-  await assert.rejects(() => listIssues({ repo: "o/n", state: "open", labels: [], limit: 30 }, { run }), /gh issue list failed: rate limited/);
+  await assert.rejects(() => listIssues({ repo: "o/n", state: "open", labels: [], limit: 30 }, { run }), /rate limited/);
 });
 
-// Wiring: this command's parser + listIssues operation compose through the shared
-// runReadCommandCli shell to produce the `.issues[]` result shape. The generic
-// shell matrix (--silent, invalid-filter refusal, parse-vs-runtime errors) is
-// covered once in test/lib/run-read-command-cli.test.mjs (#2037).
+// Wiring: the command's parser and listIssues. The shell rules are proved once in
+// test/lib/run-read-command-cli.test.mjs.
 test("runCli: parser + listIssues wire through the shared shell (--jq extracts a single issue number)", async () => {
   const { run } = stubGh(ISSUES);
   const stdout = captureStream();
   const code = await runCli(["--repo", "o/n", "--jq", ".issues[0].number"], { run, stdout });
   assert.equal(code, 0);
   assert.equal(stdout.get().trim(), "10");
-});
-
-test("runCli: a --jq path matching no field exits 2; an out-of-range index stays present and prints null", async () => {
-  const stderr = captureStream();
-  const missCode = await runCli(["--repo", "o/n", "--jq", ".issuez"], { run: stubGh(ISSUES).run, stdout: captureStream(), stderr });
-  assert.equal(missCode, 2);
-  assert.match(stderr.get(), /matches no field/);
-  const stdout = captureStream();
-  const nullCode = await runCli(["--repo", "o/n", "--jq", ".issues[99].number"], { run: stubGh(ISSUES).run, stdout });
-  assert.equal(nullCode, 0);
-  assert.equal(stdout.get().trim(), "null");
 });

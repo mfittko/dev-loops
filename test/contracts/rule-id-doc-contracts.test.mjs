@@ -14,7 +14,6 @@ test("stop-conditions rules are owned by rule ID, not phrase pins", () => {
     "STOP-RECONCILE-001",
     "STOP-STARTUP-INPUTS-001",
     "STOP-WAIT-001",
-    "STOP-INITIAL-COPILOT-001",
     "STOP-COPILOT-REVIEW-001",
     "STOP-QUIET-WATCHER-001",
   ]) {

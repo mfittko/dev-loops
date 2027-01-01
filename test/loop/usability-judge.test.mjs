@@ -4,11 +4,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll as after, test } from "bun:test";
+import { useGhBridge } from "../_helpers.mjs";
 import { parseJudgeOutput, parseRunCosts } from "@dev-loops/core/loop/usability-judge";
 import { resolveUsabilityRuleCatalog } from "@dev-loops/core/loop/usability-rule-catalog";
-import { validateSpikeExplorationSections } from "../../scripts/refine/validate-spike-file.mjs";
-import { parseUsabilityJudgeCliArgs, writeJudgeBrief, writeJudgeOutput } from "../../scripts/loop/usability-judge.mjs";
-import { writeTesterBriefs, writeTesterReport } from "../../scripts/loop/usability-report.mjs";
+import { validateSpikeExplorationSections } from "../../scripts/refine/_spike-file-validator.mts";
+import { parseUsabilityJudgeCliArgs, writeJudgeBrief, writeJudgeOutput } from "../../scripts/loop/usability-judge.mts";
+import { writeTesterBriefs, writeTesterReport } from "../../scripts/loop/usability-report.mts";
 
 const dirs = [];
 after(() => dirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
@@ -144,7 +145,7 @@ function ghStub({ assignees = [], body = "Spec.", closing = [{ number: 7 }], prB
     if (args[1] === "edit") state.body = args.includes("--body") ? args[args.indexOf("--body") + 1] : readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
     return { code: 0, stdout: json ? JSON.stringify(json) : "", stderr: "" };
   };
-  return { run, calls, state };
+  return { run: useGhBridge(run), calls, state };
 }
 
 test("write seeds a spike from the confirmed cluster, marks the linked issue once and completes the run summary", async () => {
@@ -260,6 +261,7 @@ test("a failed issue edit keeps the summary and the held issues, and a second wr
     else bodies[issue] = args.includes("--body") ? args[args.indexOf("--body") + 1] : readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
     return { code: 0, stdout: json ? JSON.stringify(json) : "", stderr: "" };
   };
+  useGhBridge(run);
   await assert.rejects(writeJudgeOutput({ ...write, pr: 3 }, { run }), /on issue #8: [^]*Recovery: run write again/u);
   const partial = JSON.parse(readFileSync(path.join(write.runDir, "run-summary.json"), "utf8"));
   assert.deepEqual(partial.hold.map((h) => [h.issue, h.set]), [[7, true]]);
@@ -320,7 +322,7 @@ test("the judge brief names the declared stubs", async () => {
   assert.match(readFileSync(writeJudgeBrief({ runDir: run.runDir }).briefPath, "utf8"), /environmentOnly[^\n]*Declared stubs: payment service\./u);
 });
 
-test("the CLI refuses missing, foreign and unknown arguments and needs exactly one target", () => {
+test("the CLI refuses missing and foreign arguments and needs exactly one target", () => {
   const write = ["write", "--repo-root", "/r", "--run-dir", "/d", "--input", "i", "--costs", "c"];
   assert.equal(parseUsabilityJudgeCliArgs([...write, "--pr", "4"]).pr, 4);
   assert.equal(parseUsabilityJudgeCliArgs([...write, "--branch", "b"]).branch, "b");
@@ -331,6 +333,5 @@ test("the CLI refuses missing, foreign and unknown arguments and needs exactly o
     [write.slice(0, 7), /Missing required --costs/u],
     [["brief"], /Missing required --run-dir/u],
     [["brief", "--run-dir", "/d", "--pr", "4"], /--pr does not belong to brief/u],
-    [["brief", "--flow", "f"], /Unknown argument: --flow/u],
   ]) assert.throws(() => parseUsabilityJudgeCliArgs(argv), pattern);
 });

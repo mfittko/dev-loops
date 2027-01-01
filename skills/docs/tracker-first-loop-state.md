@@ -10,9 +10,9 @@ Implementation for each:
 
 | Component | File |
 |---|---|
-| PR-level state machine (story-to-PR) | `packages/core/src/loop/tracker-pr-state.mjs` |
+| PR-level state machine (story-to-PR) | `packages/core/src/loop/tracker-pr-state.mts` |
 | PR-level CLI detector | `scripts/loop/detect-tracker-pr-state.mjs` |
-| Loop state machine (tracker-first) | `packages/core/src/loop/tracker-first-loop-state.mjs` |
+| Loop state machine (tracker-first) | `packages/core/src/loop/tracker-first-loop-state.mts` |
 | Loop state CLI detector | `scripts/loop/detect-tracker-first-loop-state.mjs` |
 | Loop state contract doc | this file |
 | Entrypoint briefing | `skills/docs/entrypoint-strategies.md#tracker-first` |
@@ -52,8 +52,9 @@ PR creation and the PR body skeleton are owned by `LOCAL-PR-CREATE-CANONICAL` in
 
 ## 4. Reverse-Sync Contract
 
-The following table defines the canonical reverse-sync contract. Adapter
-implementations map canonical action names to tracker-native field updates.
+The following table defines the canonical reverse-sync contract. The caller that
+applies an action maps its canonical name to tracker-native field updates, outside
+the `Tracker` adapter.
 
 ### 4.1 Canonical State Table
 
@@ -69,15 +70,15 @@ implementations map canonical action names to tracker-native field updates.
 
 Each PR lifecycle event (draft PR creation, ready-for-review conversion, merge, close without merge) maps to the row of the state it enters and applies that row's action.
 
-### 4.2 Adapter Mapping Guidance
+### 4.2 Action Mapping Guidance
 
-Each tracker adapter maps the four canonical action names to its native API:
+The caller that applies an action maps the four canonical action names to the tracker's native API:
 
-| Canonical action | Adapter responsibility |
+| Canonical action | Caller responsibility |
 |---|---|
-| `set_in_progress` | Move item to the adapter's in-progress equivalent (e.g. "In Progress" column, status field, or state transition) |
-| `set_reviewable` | Move item to the adapter's in-review / reviewable equivalent |
-| `set_done` | Move item to the adapter's done/completed terminal state |
+| `set_in_progress` | Move item to the tracker's in-progress equivalent (e.g. "In Progress" column, status field, or state transition) |
+| `set_reviewable` | Move item to the tracker's in-review / reviewable equivalent |
+| `set_done` | Move item to the tracker's done/completed terminal state |
 | `none` | No tracker mutation |
 
 ## 5. State Machine
@@ -159,7 +160,7 @@ This document is also the canonical state-graph doc for the tracker-first loop s
 ### Loop state machine (distinct from PR-level machine above)
 
 Implementation:
-- `packages/core/src/loop/tracker-first-loop-state.mjs` — pure logic layer (`interpretTrackerLoopState`)
+- `packages/core/src/loop/tracker-first-loop-state.mts` — pure logic layer (`interpretTrackerLoopState`)
 - `scripts/loop/detect-tracker-first-loop-state.mjs` — CLI wrapper (same interface as `detect-copilot-loop-state.mjs`)
 
 **Loop state vocabulary:** `drafting`, `needs_triage`, `in_progress`, `in_review`, `merge_ready`, `blocked`, `completed`, `unknown`

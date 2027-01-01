@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 
 import { resolveRunId } from "@dev-loops/core/loop/run-context";
-import { watchCiStatus } from "../../scripts/github/probe-ci-status.mjs";
-import { runIdFreeEnv, withLaneRunContext } from "../_helpers.mjs";
+import { watchCiStatus } from "../../scripts/github/probe-ci-status.mts";
+import { runIdFreeEnv, useGhBridge, withLaneRunContext } from "../_helpers.mjs";
 
 function prView(headSha, checkNames = []) {
   return JSON.stringify({
@@ -36,7 +36,7 @@ function advancingClockDeps(env, extra = {}) {
   return {
     env,
     ghCommand: "gh",
-    runChild: pendingRunChild,
+    runChild: useGhBridge(pendingRunChild),
     // Advance the clock by less than the chunk so remainingMs stays > 0 for at
     // least one iteration, guaranteeing the co-located heartbeat fires.
     delayImpl: async (ms) => { nowMs += Math.min(ms, 1_000); },

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { describe, test } from "bun:test";
-import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs } from "../../scripts/lib/timeout-flag.mjs";
+import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs } from "../../scripts/lib/timeout-flag.mts";
 
 describe("removed --timeout-ms alias", () => {
   const scripts = {
@@ -10,7 +10,6 @@ describe("removed --timeout-ms alias", () => {
     "probe-copilot-review.mjs": ["scripts/github/probe-copilot-review.mjs", ["--repo", "o/r", "--pr", "1"]],
     "wait-pr-checks.mjs": ["scripts/github/wait-pr-checks.mjs", ["--repo", "o/r", "--pr", "1"]],
     "wait-for-gate-units.mjs": ["scripts/loop/wait-for-gate-units.mjs", ["--emit-plan", "a", "--tmp-root", "t"]],
-    "watch-initial-copilot-pr.mjs": ["scripts/loop/watch-initial-copilot-pr.mjs", ["--repo", "o/r", "--issue", "1"]],
   };
   for (const [name, [script, base]] of Object.entries(scripts)) {
     test(`${name} rejects --timeout-ms as an unknown argument`, () => {

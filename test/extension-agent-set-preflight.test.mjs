@@ -6,7 +6,7 @@ import path from "node:path";
 import { NATIVE_PI_CHILD_MARKER } from "@dev-loops/core/loop/run-context";
 import { initGitFixture, runGitFixture } from "./_helpers.mjs";
 import extension from "../extension/index.ts";
-import { PROJECT_AGENTS_SUBPATH } from "../extension/pi-agent-render.mjs";
+import { PROJECT_AGENTS_SUBPATH } from "../scripts/lib/pi-agent-render.mts";
 import { findProjectRoot, renderProjectAgents } from "../extension/sync-packaged-agents.ts";
 
 const repoRoot = path.resolve(new URL("../", import.meta.url).pathname);

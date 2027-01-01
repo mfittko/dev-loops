@@ -148,7 +148,7 @@ Subagents run on a harness-neutral **tier** so a single policy expresses "high o
 
 **Default policy (zero config):** routine subagents (`developer`, `docs`, `fixer`, `quality`) → `low`; planning (`refiner`) and critical review (`review`, including gate fan-out angles via the review tier forced by `kind: "angle"`) → `high`; the second-model reviewer (`adversarial-reviewer`, ADR 4177) → `high`, with the model value of the other harness than the lane's; the conductor (`dev-loop`), `gate-coordinator` and `discussion` → `inherit`. Built-in tiers are `low: { claude: opus, pi: null }`, `high: { claude: opus, pi: null }`. Both Claude tiers use opus because Opus 5.5 is currently the most cost-efficient Claude model per task; set `models.tiers.low.claude` to move routine roles to a cheaper model.
 
-**Per-harness resolution:** `resolveRoleModel(config, { role, harness })` from `@dev-loops/core/config` returns a concrete model id or `null`. Precedence: `models.roles[role]` (concrete, highest) > tier from `models.roleTiers[role]` (or the built-in role tier) mapped through `models.tiers[alias][harness]` > `null`. The committed `.claude/agents/*.md` tree bakes the built-in (zero-config) tier policy into each agent's `model:` frontmatter — asset generation does not read repo `.devloops` config, so per-repo config never regenerates that frontmatter. Per-repo/per-dispatch tuning happens at dispatch time: on Pi via `resolveRoleModel` (passed only when non-null), on Claude via the Task `model` param.
+**Per-harness resolution:** `resolveRoleModel(config, { role, harness })` from `@dev-loops/core/config/role-routing` returns a concrete model id or `null`. Precedence: `models.roles[role]` (concrete, highest) > tier from `models.roleTiers[role]` (or the built-in role tier) mapped through `models.tiers[alias][harness]` > `null`. The committed `.claude/agents/*.md` tree bakes the built-in (zero-config) tier policy into each agent's `model:` frontmatter — asset generation does not read repo `.devloops` config, so per-repo config never regenerates that frontmatter. Per-repo/per-dispatch tuning happens at dispatch time: on Pi via `resolveRoleModel` (passed only when non-null), on Claude via the Task `model` param.
 
 **Zero-config no-op on Pi:** because built-in tiers ship `pi: null`, every role resolves to `null` on Pi — no model override is passed, a genuine no-op — until an operator sets concrete Pi ids. The same config drives both harnesses (cross-harness contract #1086).
 
@@ -232,7 +232,7 @@ validation:
 
 - `ci-only` (the default for consumers): current-head CI is the only full-validation authority. `dev-loops gate resolve-validation` runs no local suite and records an artifact with `status: "complete"` and `authority: "ci-authoritative"` when current-head CI is green. Red CI records `failed`. Pending, missing or wrong-head CI records `incomplete`, as does a rollup with no SUCCESS check (only SKIPPED or NEUTRAL entries, or, when a `validation` block is declared, only loop-derived checks; reason "current-head CI ran no checks"). When the default branch declares no `validation` key (no file, no key, or an empty block) and the head has no CI check beyond the loop-derived ones, the artifact records `status: "not_configured"` (validation not performed): it is nonblocking and never a pass, and its warning names `validation.mode` and `validation.fullCommand` as the fix. An explicit `mode: ci-only` with no CI stays `incomplete`. This applies to every profile, targeted and full-repository. This works for repos without `package.json`, such as a Rails or Rust app.
 - `local`: the gate runs the full suite. With `fullCommand` it runs that command through `sh -c` at the repo root (a Rust repo sets `cargo test`). Without it, `local` mode runs the `package.json` `verify` script through Bun. In `local` mode, a repo without `package.json` serves a targeted request with the declared `validation.fullCommand`, and the artifact records one suite named `full`.
-- `paths` rules map changed paths to targeted worker commands for `resolveTargetedValidation(changedPaths)` (first match wins). When every path maps to non-empty commands, the result is the sorted, deduplicated union of `commands` and `gateSuites` across surfaces. `{path}` expands to each matching path, which may use only `A-Za-z0-9._/-` and no segment starting with `-`. An unmapped, invalid or unsafe templated path needs full validation. A rule with `commands: []` pins its paths to full validation. `gateSuites` names explicit gate `--suite` scripts.
+- `paths` rules map changed paths to targeted worker commands for `resolveTargetedValidation(changedPaths, readValidationPaths(repoRoot))`, with `readValidationPaths` from `@dev-loops/core/config` (first match wins). When every path maps to non-empty commands, the result is the sorted, deduplicated union of `commands` and `gateSuites` across surfaces. `{path}` expands to each matching path, which may use only `A-Za-z0-9._/-` and no segment starting with `-`. An unmapped, invalid or unsafe templated path needs full validation. A rule with `commands: []` pins its paths to full validation. `gateSuites` names explicit gate `--suite` scripts.
 - The gate reads the `validation` block only from the default branch (`origin/HEAD`). A PR that adds or changes the block records `incomplete` and runs nothing until that change merges. A malformed command (empty, multi-line) or map fails config validation. No command is read from a PR title, PR body or CLI argument.
 - Only the `.devloops` family file is read for `validation`. A `validation` key in `.pi/dev-loop/defaults.*` passes config validation and has no effect.
 - Requires a dev-loops CLI that knows the `validation` key. An older CLI rejects it as unknown.
@@ -267,7 +267,7 @@ workflow:
 - `requireDraftFirst`: shipped `true`. Draft-first PR creation is required workflow policy
 - `devModeDefault` — declares that local implementation should default to formal dev mode; this is config-only for now and establishes source-of-truth config plus docs for future runtime consumers
 - `labelAllowlist` — the labels that agent-run wrappers may add or create; the shipped list is in [`packages/core/src/config/extension-defaults.yaml`](../packages/core/src/config/extension-defaults.yaml) (ADR 3796).
-- `baseBranch` — repo-level base/integration branch override (bare name, e.g. `main` or `spike/shakapacker-to-vite`). When set, a full dev-loop (worktree creation, PR targeting, issue-less scope measurement) operates against it instead of the auto-detected default branch — the knob a phased migration (or any work that must stack on one long-lived integration branch and never touch `main`) needs. Unset (the default) keeps auto-detecting `origin/HEAD`, else `main`/`master`. Resolved by `resolveBaseBranch(config, { cwd })` from `@dev-loops/core/config`; `scripts/loop/ensure-worktree.mjs` and `scripts/github/create-pr.mjs` stay config-agnostic — the resolved base is injected as an explicit `--base` by the resolver's `nextAction` hint and the `local-implementation` SKILL's PR-create step.
+- `baseBranch` — repo-level base/integration branch override (bare name, e.g. `main` or `spike/shakapacker-to-vite`). When set, a full dev-loop (worktree creation, PR targeting, issue-less scope measurement) operates against it instead of the auto-detected default branch — the knob a phased migration (or any work that must stack on one long-lived integration branch and never touch `main`) needs. Unset (the default) keeps auto-detecting `origin/HEAD`, else `main`/`master`. Resolved by `resolveBaseBranch(config, { cwd })` from `scripts/lib/git-delta.mts`; `scripts/loop/ensure-worktree.mjs` takes the base only from `--base`, which the resolver's `nextAction` hint passes. `scripts/github/create-pr.mjs` uses `workflow.baseBranch` when no `--base` is given, and the `local-implementation` SKILL's PR-create step passes `--base`. Both refuse a broken settings file.
 
 ### Priority labels (`priorities`)
 
@@ -285,7 +285,7 @@ Rename a label by setting its value. Drop a level by leaving its key out; `prior
 
 ### Config precedence
 
-1. Built-in defaults (`packages/core/src/config/config.mjs` `BUILT_IN_DEFAULTS`)
+1. Built-in defaults (`packages/core/src/config/config.mts` `BUILT_IN_DEFAULTS`)
 2. Shipped defaults (`packages/core/src/config/extension-defaults.yaml`)
 3. Repo-local override layer (`.pi/dev-loop/defaults.*` — merges on top of the shipped defaults when present)
 4. Consumer settings (`.devloops` at repo root — preferred and authoritative when present; `.devloops.yaml`/`.devloops.yml`/`.devloops.json` also load)
@@ -301,7 +301,7 @@ Rename a label by setting its value. Drop a level by leaving its key out; `prior
 
 YAML is preferred (`.yaml` or `.yml`). JSON (`.json`) is supported as a fallback for backward compatibility. When both exist, YAML takes priority.
 
-Config is validated at runtime by Zod schemas (`packages/core/src/config/config.mjs`).
+Config is validated at runtime by Zod schemas (`packages/core/src/config/config.mts`).
 
 ## Runtime / build / test contract
 
@@ -318,7 +318,7 @@ Current Phase 3+ contract:
 
 Validation and test suites are intentionally explicit:
 - Bun 1.4.1 is pinned exactly in `package.json` and is the contributor/CI installer, script runner, and unit-test runner; begin with `bun install --frozen-lockfile`
-- Choose targeted checks with `resolveTargetedValidation(changedPaths)`; launch a local full-repository run only through `dev-loops gate resolve-validation --profile full-repository --repo <owner/name> --pr <number> --gate <gate> --head-sha <full SHA>` from the PR worktree on a clean commit
+- Choose targeted checks with `resolveTargetedValidation(changedPaths, readValidationPaths(repoRoot))` (`readValidationPaths` from `@dev-loops/core/config`); launch a local full-repository run only through `dev-loops gate resolve-validation --profile full-repository --repo <owner/name> --pr <number> --gate <gate> --head-sha <full SHA>` from the PR worktree on a clean commit
 - The full suite runs `bun run verify` underneath; it attempts every suite with attributable output, and any suite failing fails verify. `bun run test` remains its alias
 - `bun run test:extension`
 - `bun run test:scripts`

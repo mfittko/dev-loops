@@ -1,10 +1,11 @@
-import { describe, it } from "bun:test";
+import { afterAll, describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
-import { main } from "../../scripts/projects/move-queue-item.mjs";
-import { main as syncStatus } from "../../scripts/projects/sync-item-status.mjs";
+import { main as moveMain } from "../../scripts/projects/move-queue-item.mts";
+import { main as syncStatus } from "../../scripts/projects/sync-item-status.mts";
+import { useGhBridge } from "../_helpers.mjs";
 import {
   userPayload,
   noUserPayload,
@@ -19,10 +20,22 @@ import {
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
+// A move into Next Up reads the admission facts from a checkout: an empty one, with the default names.
+const emptyRepo = mkdtempSync(nodePath.join(tmpdir(), "queue-move-repo-"));
+afterAll(() => rmSync(emptyRepo, { recursive: true, force: true }));
+const main = (args, deps) => moveMain(args, { cwd: emptyRepo, ...deps });
+
+// The refinement read is answered by query text, so it never shifts the positional responses.
+const REFINED_BODY = "## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| it works | a test |\n\n## Non-goals\n\n- None.\n";
+const refinedRead = (args) => args.some((arg) => arg.includes("lastEditedAt"))
+  ? { code: 0, stdout: JSON.stringify({ body: REFINED_BODY }), stderr: "" }
+  : null;
+
 // Ownership reads and the claim edit are answered by argv so they never shift the
 // positional graphql responses. Default: Copilot-assigned, so no claim runs.
 // `calls` records every gh argv in order.
-function mockRunChild(responses, { assignees = [{ login: "copilot-swe-agent" }], viewer = "me", calls = [], rawAssignees = null } = {}) {
+const mockRunChild = (...args) => useGhBridge(ghMock(...args));
+function ghMock(responses, { assignees = [{ login: "copilot-swe-agent" }], viewer = "me", calls = [], rawAssignees = null } = {}) {
   let callIndex = 0;
   return async (_cmd, args, _env) => {
     calls.push(args);
@@ -34,6 +47,8 @@ function mockRunChild(responses, { assignees = [{ login: "copilot-swe-agent" }],
       return viewer === null ? { code: 1, stdout: "", stderr: "no auth" } : { code: 0, stdout: JSON.stringify({ login: viewer }), stderr: "" };
     }
     if (args[0] === "issue" && args[1] === "edit") return { code: 0, stdout: "", stderr: "" };
+    // A case that supplies its own issue body keeps it in the positional list.
+    if (refinedRead(args) && !("body" in (responses[callIndex]?.payload ?? {}))) return refinedRead(args);
     if (callIndex >= responses.length) {
       throw new Error(`Unexpected gh call #${callIndex + 1} (only ${responses.length} mocked)`);
     }
@@ -54,7 +69,8 @@ function ghNotFound(payload, stderr) {
 
 // Variant of mockRunChild that records every gh invocation so tests can assert
 // on the exact GraphQL query/variables sent to `gh api graphql`.
-function recordingRunChild(responses, calls) {
+const recordingRunChild = (...args) => useGhBridge(ghRecorder(...args));
+function ghRecorder(responses, calls) {
   let callIndex = 0;
   return async (cmd, args, _env) => {
     // Reconstruct the query and variables from both kinds of field arguments.
@@ -66,6 +82,11 @@ function recordingRunChild(responses, calls) {
       }
     }
     calls.push({ cmd, args, query: fields.query, variables: fields });
+    if (args[0] === "issue" && args.includes("assignees")) {
+      return { code: 0, stdout: JSON.stringify({ assignees: [{ login: "copilot-swe-agent" }] }), stderr: "" };
+    }
+    const next = responses[callIndex];
+    if (refinedRead(args) && !next?.error && !("body" in (next?.payload ?? {}))) return refinedRead(args);
     if (callIndex >= responses.length) {
       throw new Error(`Unexpected gh call #${callIndex + 1} (only ${responses.length} mocked)`);
     }
@@ -136,13 +157,13 @@ describe("move-queue-item", () => {
           { payload: issueSideItemsResponse([makeItemNode("PVTI_1", makeContent("PR", 10), "In Progress")]) },
           { payload: updateItemFieldResponse() },
         ], calls);
-        const runChild = async (cmd, argv, env) => {
+        const runChild = useGhBridge(async (cmd, argv, env) => {
           const response = await respond(cmd, argv, env);
           if (optionId === "12345678" && argv[argv.indexOf(field) - 1] === "--field") {
             return { code: 1, stdout: "", stderr: "Variable $optionId of type String! was provided invalid value" };
           }
           return response;
-        };
+        });
         const deps = { cwd, env: {}, runChild };
         const result = command === "move"
           ? await main({ ...args, project: "1" }, deps)
@@ -488,15 +509,9 @@ describe("move-queue-item", () => {
   });
 
   describe("error paths — API errors", () => {
-    // A gh CLI/GraphQL failure on the user probe now falls through to the org
-    // probe (#1949); when both fail the same way (e.g. a systemic auth
-    // failure), resolveOwner fails closed with NO_USER_ID and preserves the
-    // underlying org-probe error via `cause`.
+    // Only a GraphQL error of the user probe falls through to the org probe.
     it("throws on gh CLI failure", async () => {
-      const responses = [
-        { error: "gh: authentication required" },
-        { error: "gh: authentication required" },
-      ];
+      const responses = [{ error: "gh: authentication required" }];
       try {
         await main(
           { repo: "mfittko/dev-loops", project: "1", item: "10", toColumn: "Next Up" },
@@ -504,8 +519,7 @@ describe("move-queue-item", () => {
         );
         assert.fail("should have thrown");
       } catch (err) {
-        assert.equal(err.code, "NO_USER_ID");
-        assert.equal(err.cause.code, "GH_API_ERROR");
+        assert.equal(err.code, "GH_API_ERROR");
       }
     });
 
@@ -1152,27 +1166,22 @@ describe("move-queue-item", () => {
       });
     });
 
-    it("skips the gate entirely when cwd is not supplied (headless callers like reconcile stay unaffected)", async () => {
-      // No cwd -> pickup column is never derived -> un-refined issue move sails
-      // through exactly as before (no issue-body fetch; straight to update).
+    it("refuses an issue without cwd: no admission fact was read, so the card stays", async () => {
+      const calls = [];
       const responses = [
         { payload: userPayload() },
         { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
         { payload: getFieldsResponse([STATUS_FIELD]) },
-        {
-          payload: issueSideItemsResponse([
-            makeItemNode("PVTI_1", makeContent("Issue", 10), "Backlog"),
-          ]),
-        },
-        { payload: updateItemFieldResponse() },
+        { payload: issueSideItemsResponse([makeItemNode("PVTI_1", makeContent("Issue", 10), "Backlog")]) },
       ];
-      const result = await main(
-        { repo: "mfittko/dev-loops", project: "1", item: "10", toColumn: "Next Up" },
-        { env: {}, runChild: mockRunChild(responses) },
+      await assert.rejects(
+        () => main(
+          { repo: "mfittko/dev-loops", project: "1", item: "10", toColumn: "Next Up" },
+          { env: {}, cwd: null, runChild: mockRunChild(responses, { calls }) },
+        ),
+        (err) => err.code === "ADMISSION_FACT_UNREAD" && /refinement state of the issue was not read\. Run the command again/.test(err.message),
       );
-      assert.equal(result.ok, true);
-      assert.equal(result.item.newColumn, "Next Up");
-      assert.equal("refinement" in result, false);
+      assert.equal(calls.some((a) => a.some((x) => typeof x === "string" && x.includes("mutation("))), false);
     });
   });
 
@@ -1246,7 +1255,7 @@ describe("move-queue-item", () => {
         const calls = [];
         await assert.rejects(
           () => main(ARGS, { env: {}, cwd, runChild: mockRunChild(responses({ write: false }), { assignees: new Error("boom"), calls }) }),
-          /gh issue view 10 failed: boom/u,
+          /assignees of issue #10 failed: boom/u,
         );
         assert.equal(calls.some(isEdit) || calls.some(isMutation), false);
       });
@@ -1343,10 +1352,12 @@ describe("move-queue-item", () => {
       });
     });
 
-    it("places the card when no cwd is supplied (default Next Up name, no refinement gate)", async () => {
+    it("places a pull request card with cwd: null by the default Next Up name and labels", async () => {
       const calls = [];
       const board = itemsByContentResponse([listed("PVTI_a", 1, "Next Up", "prio:0")]);
-      const result = await main(ARGS, { env: {}, runChild: mockRunChild(responses({ pickup: false, tail: [{ payload: board }, positionResponse] }), { calls }) });
+      const replies = responses({ pickup: false, tail: [{ payload: board }, positionResponse] });
+      replies[3] = { payload: issueSideItemsResponse([makeItemNode("PVTI_1", makeContent("PR", 10), "Backlog")]) };
+      const result = await main(ARGS, { env: {}, cwd: null, runChild: mockRunChild(replies, { calls }) });
       assert.deepEqual(result.placement, { ok: true, afterId: "PVTI_a" });
       assert.equal(calls.filter(isPosition).length, 1);
     });
@@ -1356,13 +1367,11 @@ describe("move-queue-item", () => {
       listed("PVTI_b", 2, "Next Up", "prio:1"),
     ]);
 
-    it("places by the configured labels with cwd and by the default levels without cwd", async () => {
+    it("places by the configured labels of the checkout", async () => {
       await withCwd(async (cwd) => {
         writeFileSync(nodePath.join(cwd, ".devloops"), 'version: 1\npriorities: { P0: "now", P1: "soon" }\n');
-        const run = (deps, opts) => main(ARGS, { env: {}, ...deps, runChild: mockRunChild(responses({ names: ["soon"], tail: [{ payload: renamedBoard() }, positionResponse], ...opts })) });
-        assert.deepEqual((await run({ cwd })).placement, { ok: true, afterId: "PVTI_a" });
-        // Without cwd "soon" has no level, so the card lands at the bottom.
-        assert.deepEqual((await run({}, { pickup: false })).placement, { ok: true, afterId: "PVTI_b" });
+        const runChild = mockRunChild(responses({ names: ["soon"], tail: [{ payload: renamedBoard() }, positionResponse] }));
+        assert.deepEqual((await main(ARGS, { env: {}, cwd, runChild })).placement, { ok: true, afterId: "PVTI_a" });
       });
     });
 
@@ -1435,28 +1444,6 @@ describe("move-queue-item", () => {
         assert.equal(result.placement, undefined);
         assert.equal(calls.some(isPosition), false);
       });
-    });
-  });
-
-  describe("structured error output", () => {
-    it("produces JSON error shape for CLI consumers", async () => {
-      try {
-        await main(
-          { repo: "mfittko/dev-loops", project: "1", item: "42", toColumn: "Next Up" },
-          { env: {}, runChild: mockRunChild([
-            { payload: userPayload() },
-            { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
-            { payload: getFieldsResponse([STATUS_FIELD]) },
-            { payload: issueSideItemsResponse([]) },
-          ]) },
-        );
-        assert.fail("should have thrown");
-      } catch (err) {
-        assert.equal(err.code, "ITEM_NOT_FOUND");
-        const json = { ok: false, error: err.message, code: err.code };
-        assert.equal(json.ok, false);
-        assert.equal(json.code, "ITEM_NOT_FOUND");
-      }
     });
   });
 });

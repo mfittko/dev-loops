@@ -7,29 +7,29 @@
 // the request tool would re-request.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, it, test } from "bun:test";
-import { makeGhMock as makeGhMockRaw, runIdFreeEnv, trustGhEntries } from "../_helpers.mjs";
+import { makeGhMock as makeGhMockRaw, runIdFreeEnv, trustGhEntries, useGhBridge } from "../_helpers.mjs";
 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
-import { performCopilotReviewRequest } from "../../scripts/github/request-copilot-review.mjs";
-import { resolveDraftGateAdjustedRoundCount } from "../../scripts/github/_gate-finding-surface.mjs";
-import { mergePr } from "../../scripts/github/merge-pr.mjs";
-import { detectPrGateCoordinationState, loadPrGateCoordinationContext } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
-import { runHandoff } from "../../scripts/loop/copilot-pr-handoff.mjs";
-import { autoDetectSnapshot } from "../../scripts/loop/detect-copilot-loop-state.mjs";
-import { buildCoordinationEvaluatorInput } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { performCopilotReviewRequest } from "../../scripts/github/request-copilot-review.mts";
+import { resolveDraftGateResetMs } from "../../scripts/github/_round-ledger.mts";
+import { mergePr } from "../../scripts/github/merge-pr.mts";
+import { detectPrGateCoordinationState, loadPrGateCoordinationContext } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
+import { runHandoff } from "../../scripts/loop/copilot-pr-handoff.mts";
+import { autoDetectSnapshot } from "../../scripts/loop/_copilot-loop-snapshot.mts";
+import { buildCoordinationEvaluatorInput } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import {
   isTrustedDispositionAuthor,
   parseCopilotBodyDispositionMarker,
   resolveCopilotBodyDisposition,
   resolveLatestCopilotReview,
-} from "../../scripts/github/_copilot-body-disposition.mjs";
-import { fetchDeltaChangedFiles, hasCurrentHeadCopilotReview, isBelowCopilotRoundCap, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mjs";
-import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mjs";
+} from "../../scripts/github/_copilot-body-disposition.mts";
+import { decideDeltaFiles, readCompare, hasCurrentHeadCopilotReview, isBelowCopilotRoundCap, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mts";
+import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mts";
 import { summarizeCopilotReviews } from "@dev-loops/core/github/copilot-helpers";
 import { interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
 import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/pr-gate-coordination";
@@ -142,6 +142,15 @@ function gateEvidenceEntry(extraComments = []) {
 const NO_COPILOT_REQUEST_ENTRY = { matchByClaims: true, assertArgs: ["api", `repos/${REPO}/pulls/${PR}/requested_reviewers`], stdout: line({ users: [], teams: [] }) };
 const REVIEWS_ENTRY ={ matchByClaims: true, assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/pulls/${PR}/reviews?per_page=100`], stdout: "[]\n" };
 
+// The second CI read of a green head whose Copilot review sits on an earlier head. A tool can read it twice.
+const ciRead = (leaf, body) => ({ matchByClaims: true, assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/commits/${HEAD}/${leaf}?per_page=100`], stdout: line([body]) });
+const CI_READS = [1, 2].flatMap(() => [
+  ciRead("check-runs", { total_count: 1, check_runs: [{ name: "test", status: "completed", conclusion: "success", app: { slug: "github-actions" } }] }),
+  ciRead("status", { state: "success", total_count: 0, statuses: [] }),
+  // The gate-evidence reads of the round reset, past the reads that a row declares itself.
+  ...["issues", "pulls"].map((kind) => ({ matchByClaims: true, assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/${kind}/${PR}/${kind === "issues" ? "comments" : "reviews"}?per_page=100`], stdout: "[[]]\n" })),
+]);
+
 // Every gh call must match a declared fixture: no row may pass on the mock's
 // unmatched-call exit code.
 function strictRunChild(entries) {
@@ -152,12 +161,14 @@ function strictRunChild(entries) {
     if (result.code === 97) unmatched.push(args[1].join(" "));
     return result;
   };
-  return { runChild, calls: mock.calls, unmatched };
+  return { runChild: useGhBridge(runChild), calls: mock.calls, unmatched };
 }
 
 function requestEntries({ reviews, shared, gateComments }) {
   const prView = { matchByClaims: true, assertArgs: ["pr", "view", String(PR), "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: line({ headRefOid: HEAD, isDraft: false, state: "OPEN", number: PR, reviews, statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }] }) };
   return [
+    // The PR comment check of a review request.
+    { matchByClaims: true, assertArgs: ["api", `repos/${REPO}/issues/${PR}/comments`, "--paginate", "--jq", ".[]"], stdout: "" },
     gateEvidenceEntry(gateComments),
     REVIEWS_ENTRY,
     { matchByClaims: true, assertArgs: ["api", `repos/${REPO}/pulls/${PR}/requested_reviewers`, "-X", "POST"], stdout: line({ requested_reviewers: [{ login: COPILOT }] }) },
@@ -166,6 +177,9 @@ function requestEntries({ reviews, shared, gateComments }) {
     ...shared,
     { matchByClaims: true, assertArgs: ["api", `repos/${REPO}/pulls/${PR}/requested_reviewers`], stdout: line({ users: [{ login: "Copilot" }], teams: [] }) },
     prView,
+    ...CI_READS,
+    // The internal-only read before a request: a consumer file, so the request goes out.
+    { matchByClaims: true, assertArgs: ["pr", "diff", String(PR), "--name-only"], stdout: "src/a.mjs\n" },
   ];
 }
 
@@ -185,6 +199,7 @@ function detectorEntries({ reviews, shared, gateComments }, { extra = [], files,
     { matchByClaims: true, assertArgContains: ["api", "--paginate", "--jq", 'event == "review_requested"'], stdout: formallyRequested ? `${COPILOT}\n` : "" },
     ...shared,
     ...extra,
+    ...CI_READS,
   ];
 }
 
@@ -197,7 +212,7 @@ async function runRequestTool(fixture, { root = capRoot, markerDir = checkpointD
   const { runChild, unmatched } = strictRunChild(requestEntries(fixture));
   const result = await performCopilotReviewRequest(
     { repo: REPO, pr: PR, checkpointDir: markerDir },
-    { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild, repoRoot: root, delayImpl: async () => {} },
+    { env: {}, ghCommand: "gh", runChild, repoRoot: root, delayImpl: async () => {} },
   );
   assert.deepEqual(unmatched, [], "request tool made an undeclared gh call");
   return result;
@@ -206,7 +221,7 @@ async function runRequestTool(fixture, { root = capRoot, markerDir = checkpointD
 async function runDetector(fixture, options = {}) {
   const { runtime } = runtimeFor([], options);
   const { runChild, unmatched } = strictRunChild(detectorEntries(fixture, options));
-  const result = await detectPrGateCoordinationState({ repo: REPO, pr: PR, lightweight: options.lightweight === true }, { ...runtime, runChild });
+  const result = await detectPrGateCoordinationState({ repo: REPO, pr: PR, lightweight: options.lightweight === true }, { ...runtime, runChild, checkBaseFreshness: async () => ({ ok: true, status: "base_current" }) });
   assert.deepEqual(unmatched, [], "detector made an undeclared gh call");
   return result;
 }
@@ -378,6 +393,7 @@ describe("round cap: body-only Copilot feedback goes to the judge unless a recor
         ...fixture.shared,
         ...extra,
         NO_COPILOT_REQUEST_ENTRY,
+        ...CI_READS,
       ]);
       const snapshot = await autoDetectSnapshot({ repo: REPO, pr: PR },{ env: {}, ghCommand: "gh", runChild });
       assert.deepEqual(unmatched, []);
@@ -413,6 +429,7 @@ describe("round cap: a judge-bound defer record clears the body finding", () => 
           { matchByClaims: true, assertArgs: ["pr", "view", String(PR)], stdout: line({ number: PR, state: "OPEN", isDraft: false, headRefOid: HEAD, statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }], reviews: fixture.reviews }) },
           ...fixture.shared,
           NO_COPILOT_REQUEST_ENTRY,
+          ...CI_READS,
         ]);
         const snapshot = await autoDetectSnapshot({ repo: REPO, pr: PR },{ env: {}, ghCommand: "gh", runChild, cwd: ledgerRoot });
         assert.equal(snapshot.copilotBodyFeedbackUnresolved, !cleared);
@@ -449,7 +466,16 @@ describe("copilot-body-disposition record format and trust rule", () => {
       compareEntry(PRIOR, FIX, "ahead"),
       compareEntry(FIX, HEAD, "diverged"),
     ]);
-    assert.equal((await resolveCopilotBodyDisposition({ repo: REPO, pr: PR, headSha: HEAD, reviewId: "R1", reviewCommitSha: PRIOR }, { runChild: uncontained.runChild })).cleared, false);
+    let unread = 0;
+    const onUnread = () => { unread += 1; };
+    assert.equal((await resolveCopilotBodyDisposition({ repo: REPO, pr: PR, headSha: HEAD, reviewId: "R1", reviewCommitSha: PRIOR }, { runChild: uncontained.runChild, onUnread })).cleared, false);
+    assert.equal(unread, 0, "a diverged compare is an answer");
+    const failedCompare = makeGhMock([
+      { matchByClaims: true, assertArgs: ["api", `repos/${REPO}/issues/${PR}/comments`], stdout: line(dispositionComment({ reviewId: "R1", kind: FIX })) },
+      { matchByClaims: true, assertArgs: ["api", `repos/${REPO}/compare/${PRIOR}...${FIX}`], exitCode: 1, stdout: "", stderr: "boom" },
+    ]);
+    assert.equal((await resolveCopilotBodyDisposition({ repo: REPO, pr: PR, headSha: HEAD, reviewId: "R1", reviewCommitSha: PRIOR }, { runChild: failedCompare.runChild, onUnread })).cleared, false);
+    assert.equal(unread, 1);
   });
 
   it("does not clear when the comment stream holds a malformed line beside a trusted operator record", async () => {
@@ -770,10 +796,11 @@ test("resolveCarriedConvergence refuses a docs-only carry when the review-thread
   assert.deepEqual(carried, { carried: false, reason: "the review-thread list is unavailable" });
 });
 
-describe("fetchDeltaChangedFiles fails closed on a malformed compare payload", () => {
+describe("decideDeltaFiles over readCompare fails closed on a malformed compare payload", () => {
+  const fetchDeltaChangedFiles = async (target, runtime) => decideDeltaFiles((await readCompare(target, runtime)).payload);
   const fetchFor = (payload) => fetchDeltaChangedFiles(
     { repo: REPO, base: PRIOR, head: HEAD },
-    { env: {}, ghCommand: "gh", runChild: async () => ({ code: 0, stdout: line(payload) }) },
+    { env: {}, runChild: useGhBridge(async () => ({ code: 0, stdout: line(payload) })) },
   );
 
   it("reads a well-formed delta", async () => {
@@ -800,7 +827,7 @@ describe("fetchDeltaChangedFiles fails closed on a malformed compare payload", (
   });
 
   it("returns null when the gh call exits non-zero, throws, or prints non-JSON", async () => {
-    const fetchWith = (runChild) => fetchDeltaChangedFiles({ repo: REPO, base: PRIOR, head: HEAD }, { env: {}, ghCommand: "gh", runChild });
+    const fetchWith = (runChild) => fetchDeltaChangedFiles({ repo: REPO, base: PRIOR, head: HEAD }, { env: {}, runChild: useGhBridge(runChild) });
     assert.equal(await fetchWith(async () => ({ code: 1, stdout: line(DOCS_DELTA) })), null);
     assert.equal(await fetchWith(async () => { throw new Error("spawn failed"); }), null);
     assert.equal(await fetchWith(async () => ({ code: 0, stdout: "not json" })), null);
@@ -821,12 +848,13 @@ async function runMerge(fixture, { threads = [], delta = DOCS_DELTA, prOwn = del
   const ok = (value) => ({ code: 0, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" });
   const runChild = async (_cmd, args) => {
     const joined = args.join(" ");
-    if (args[0] === "pr" && args[1] === "view" && joined.includes("mergeable")) {
-      return ok({ mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", title: "feat: converged-once", headRefOid: HEAD, baseRefName: "main", url: "https://example.test/pr", statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }] });
+    if (args[0] === "pr" && args[1] === "view" && /headRefOid|mergeStateStatus|closingIssuesReferences/.test(joined)) {
+      return ok({ mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", title: "feat: converged-once", headRefOid: HEAD, headRefName: "", baseRefName: "main", baseRefOid: PRIOR, isDraft: false, state: "OPEN", body: "", closingIssuesReferences: [], url: "https://example.test/pr", statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }] });
     }
+    if (args[0] === "issue" && args[1] === "comment") return ok("");
     if (args[0] === "pr" && args[1] === "view" && joined.includes("baseRefName")) return ok("main\n");
     if (args[0] === "pr" && args[1] === "view" && joined.includes("mergeCommit")) return ok({ mergeCommit: { oid: FIX }, state: "MERGED" });
-    if (args[0] === "pr" && args[1] === "merge") return ok("");
+    if (args[0] === "pr" && args[1] === "merge") return ok({ sha: FIX });
     if (args[0] === "run" && args[1] === "list") return ok([]);
     if (joined.includes(`pulls/${PR}/files`)) return ok([[]]);
     if (joined.includes(`pulls/${PR}/reviews`)) return ok([fixture.reviews.map(toRestReview)]);
@@ -839,11 +867,10 @@ async function runMerge(fixture, { threads = [], delta = DOCS_DELTA, prOwn = del
     if (joined.includes(`compare/${PRIOR}...${HEAD}`)) return ok(delta);
     return { code: 97, stdout: "", stderr: `unexpected gh call: ${joined}` };
   };
+  useGhBridge(runChild);
   try {
     return await mergePr({ repo: REPO, pr: PR, humanApprovedBy: "maintainer", method: "squash", stableRelease: false, standingAuthorization: true }, {
-      env: {},
-      ghCommand: "gh",
-      runChild,
+      env: { GH_TOKEN: "t", DEV_LOOPS_GH_STUB: "1" },
       detectEvidence: async () => ({ ok: true, sizeOutcome: "pass", touchesT1: false, failures: [], currentHeadSha: HEAD, draftGate: null }),
       fetchHeadDeclaredKeys: async () => [],
       fetchPrHead: () => {},
@@ -913,13 +940,15 @@ function handoffEntries(fixture) {
     { matchByClaims: true, assertArgs: ["api", "graphql"], stdout: line({ data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } } }) },
     { matchByClaims: true, assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/commits/${HEAD}/check-runs?per_page=100`], stdout: line({ check_runs: [ciRun] }) },
     { matchByClaims: true, assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/commits/${HEAD}/status?per_page=100`], stdout: line({ statuses: [] }) },
+    // Internal-only detection: no changed files.
+    { matchByClaims: true, assertArgs: ["pr", "view", String(PR), "--json", "files"], stdout: "" },
     ...requestEntries(fixture),
   ];
 }
 
 async function runHandoffTool(fixture, { root }) {
   const { runChild, unmatched } = strictRunChild(handoffEntries(fixture));
-  const result = await runHandoff({ repo: REPO, pr: PR }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "", GH_SEQUENCE_PATH: "1" }), ghCommand: "gh", runChild, repoRoot: root });
+  const result = await runHandoff({ repo: REPO, pr: PR }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: root });
   assert.deepEqual(unmatched, [], "handoff made an undeclared gh call");
   return result;
 }
@@ -958,14 +987,16 @@ async function runHandoffReadback(fixture, { root, factsFail = false, factsThrow
   const snapshotEntries = handoffEntries(fixture).slice(0, 5);
   const factsArgs = ["pr", "view", String(PR), "--repo", REPO, "--json", "headRefOid,reviews,files"];
   const facts = { matchByClaims: true, assertArgs: factsArgs, stdout: line({ headRefOid: HEAD, reviews: fixture.reviews, files: [] }), ...(factsFail ? { exitCode: 1, stdout: "" } : {}) };
-  const strict = strictRunChild([...snapshotEntries, ...(factsThrow ? [] : [facts]), ...fixture.shared]);
+  // The internal-only read of a requestable state: a consumer file.
+  const files = { matchByClaims: true, assertArgs: ["pr", "diff", String(PR), "--repo", REPO, "--name-only"], stdout: "src/a.mjs\n" };
+  const strict = strictRunChild([...snapshotEntries, files, ...(factsThrow ? [] : [facts]),...fixture.shared, ...CI_READS]);
   const { unmatched, calls } = strict;
   // factsThrow: the facts spawn rejects (e.g. gh missing) instead of exiting non-zero.
-  const runChild = async (cmd, args, ...rest) => {
+  const runChild = useGhBridge(async (cmd, args, ...rest) => {
     if (factsThrow && JSON.stringify(args) === JSON.stringify(factsArgs)) throw new Error("spawn gh ENOENT");
     return strict.runChild(cmd, args, ...rest);
-  };
-  const result = await runHandoff({ repo: REPO, pr: PR, watchStatus: "idle" }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "", GH_SEQUENCE_PATH: "1" }), ghCommand: "gh", runChild, repoRoot: root });
+  });
+  const result = await runHandoff({ repo: REPO, pr: PR, watchStatus: "idle" }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: root });
   assert.deepEqual(unmatched, [], "readback made an undeclared gh call");
   assert.ok(!calls.some((call) => JSON.stringify(call).includes("POST")), "readback must never call the requester");
   return result;
@@ -1173,7 +1204,7 @@ describe("#2437 item 5: the forced request and the detector agree below the cap 
     const { runChild: requestRunChild, unmatched: requestUnmatched } = strictRunChild(requestEntries(fixture));
     const forced = await performCopilotReviewRequest(
       { repo: REPO, pr: PR, checkpointDir, forceRerequestReview: true },
-      { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild: requestRunChild, repoRoot: wideRoot, delayImpl: async () => {} },
+      { env: {}, ghCommand: "gh", runChild: requestRunChild, repoRoot: wideRoot, delayImpl: async () => {} },
     );
     assert.deepEqual(requestUnmatched, []);
     assert.equal(forced.status, "requested");
@@ -1197,7 +1228,7 @@ describe("#2437 item 5 companion: --force-rerequest-review at the cap with no ne
     const { runChild, unmatched } = strictRunChild(requestEntries(fixture));
     const forced = await performCopilotReviewRequest(
       { repo: REPO, pr: PR, checkpointDir, forceRerequestReview: true },
-      { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild, repoRoot: capRoot, delayImpl: async () => {} },
+      { env: {}, ghCommand: "gh", runChild, repoRoot: capRoot, delayImpl: async () => {} },
     );
     assert.deepEqual(unmatched, []);
     assert.equal(forced.status, "no_changes_since_last_review");
@@ -1208,7 +1239,7 @@ describe("#2437 item 5 companion: --force-rerequest-review at the cap with no ne
     const { runChild, unmatched } = strictRunChild(requestEntries(fixture));
     const forced = await performCopilotReviewRequest(
       { repo: REPO, pr: PR, checkpointDir, forceRerequestReview: true },
-      { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild, repoRoot: wideRoot, delayImpl: async () => {} },
+      { env: {}, ghCommand: "gh", runChild, repoRoot: wideRoot, delayImpl: async () => {} },
     );
     assert.deepEqual(unmatched, []);
     assert.equal(forced.status, "no_changes_since_last_review");
@@ -1384,7 +1415,7 @@ describe("COPILOT-STATE-CONVERGED-BELOW-CAP: below the round cap an unclean revi
     const { runChild, unmatched } = strictRunChild(requestEntries(fixture()));
     const request = await performCopilotReviewRequest(
       { repo: REPO, pr: PR, forceRerequestReview: true, checkpointDir },
-      { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild, repoRoot: capRoot, delayImpl: async () => {} },
+      { env: {}, ghCommand: "gh", runChild, repoRoot: capRoot, delayImpl: async () => {} },
     );
     assert.deepEqual(unmatched, [], "request tool made an undeclared gh call");
     assert.equal(request.status, "no_changes_since_last_review");
@@ -1394,14 +1425,13 @@ describe("COPILOT-STATE-CONVERGED-BELOW-CAP: below the round cap an unclean revi
   });
 });
 
-describe("the draft-gate-adjusted round count is one shared derivation (AC5)", () => {
-  it("an unavailable head returns the raw count from the shared helper without a gate read", async () => {
+describe("the draft-gate round reset is one shared derivation (AC5)", () => {
+  it("an unavailable head is no reset from the shared helper without a gate read", async () => {
     const { runChild, calls } = makeGhMock([]);
     const runtime = { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild };
-    const reviews = [{ id: "PRR_1", author: { login: COPILOT }, state: "COMMENTED", body: "", commit: { oid: PRIOR }, submittedAt: "2026-09-22T10:00:00Z" }];
-    const args = { repo: REPO, pr: PR, currentHeadSha: null, reviews, rawCount: 5, effectiveCap: 2 };
-    assert.equal(await resolveDraftGateAdjustedRoundCount(args, runtime), 5);
-    assert.equal(await resolveDraftGateAdjustedRoundCount({ ...args, currentHeadSha: "  " }, runtime), 5);
+    const args = { repo: REPO, pr: PR, currentHeadSha: null };
+    assert.equal(await resolveDraftGateResetMs(args, runtime), null);
+    assert.equal(await resolveDraftGateResetMs({ ...args, currentHeadSha: "  " }, runtime), null);
     assert.equal(calls.length, 0);
   });
 });
@@ -1424,10 +1454,10 @@ describe("a zero-file Copilot review is not clean (ADR 0237)", () => {
   const ZERO = "Copilot wasn't able to review any files in this pull request.";
   const below = { copilotReviewRoundCount: 1, effectiveCap: 5 };
   const atCap = { copilotReviewRoundCount: 5, effectiveCap: 5 };
-  const carry = async (fixture, extra = {}) => {
+  const carry = async (fixture, extra = {}, runtimeExtra = {}) => {
     const { reviews, shared } = scenario({ delta: CODE_DELTA, priorBody: ZERO, ...fixture });
     const { runtime } = runtimeFor(shared);
-    return resolveCarriedConvergence({ repo: REPO, pr: PR, currentHeadSha: HEAD, prData: { reviews }, copilotReviewRequestStatus: "none", ...extra }, runtime);
+    return resolveCarriedConvergence({ repo: REPO, pr: PR, currentHeadSha: HEAD, prData: { reviews }, copilotReviewRequestStatus: "none", ...extra }, { ...runtime, ...runtimeExtra });
   };
 
   it("below the cap it does not carry and the request tool re-requests", async () => {
@@ -1468,8 +1498,10 @@ describe("a zero-file Copilot review is not clean (ADR 0237)", () => {
 
   it("a failed PR-reviews read with a readable issue-comment stream refuses with copilot_reviews_unreadable", async () => {
     const own = [thread({ isResolved: true, reviewId: "PRR_prior" })];
-    const refused = await carry({ priorBody: YELLOW, threads: own, gatePassedRead: { reviewsFail: true } }, below);
+    let unread = 0;
+    const refused = await carry({ priorBody: YELLOW, threads: own, gatePassedRead: { reviewsFail: true } }, below, { onUnread: () => { unread += 1; } });
     assert.equal(refused.carried, false);
     assert.match(refused.reason, /^copilot_reviews_unreadable/);
+    assert.equal(unread, 1);
   });
 });

@@ -10,8 +10,8 @@
  * spec-authority decision itself. The cross-harness test asserts the outputs
  * are byte-identical across all three.
  */
-import { createNoopAdapter } from "../../../src/harness/noop-adapter.mjs";
-import { createPiAdapter } from "../../../src/harness/pi-adapter.mjs";
+import { createNoopAdapter } from "../../../src/harness/noop-adapter.mts";
+import { createPiAdapter } from "../../../src/harness/pi-adapter.mts";
 import {
   buildRevisionIdentity,
   computeSpecDigest,
@@ -20,7 +20,7 @@ import {
   specCriterionIds,
   SPEC_AUTHORITY_OUTCOMES,
   validateSpecAuthorityVerdict,
-} from "../../../src/loop/spec-authority.mjs";
+} from "../../../src/loop/spec-authority.mts";
 
 const HEAD_A = "a".repeat(40);
 const HEAD_B = "b".repeat(40);
@@ -88,7 +88,7 @@ function wholeSpecDecision(overrides = {}) {
  * identity, never for decision data) — the return value must be identical
  * regardless of which harness ran it.
  * @param {string} name
- * @param {import("../../../src/harness/adapter.mjs").HarnessAdapter} adapter
+ * @param {import("../../../src/harness/adapter.mts").HarnessAdapter} adapter
  * @returns {object}
  */
 export function runScenario(name, adapter) {

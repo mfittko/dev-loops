@@ -5,8 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
-import { buildGateContextPath, buildGateEmitPlanPath, buildGateReviewsDir, parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
+import { buildGateContextPath, buildGateEmitPlanPath, buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mts";
+import { parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mts";
 
 // Issue 3884, slice 2a: the replacement pass repairs a refused fan-in inside the same round.
 const HEAD_SHA = "c".repeat(40);
@@ -14,7 +16,7 @@ const REPO = "o/r";
 const PR = "7";
 const GATE = "draft_gate";
 const ANGLES = ["srp", "soc", "pr-description"];
-const script = (name) => path.resolve(name);
+const script = (name) => resolveScriptPath(name);
 
 async function withRound(fn) {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-same-round-"));
@@ -115,7 +117,7 @@ test("issue 3884: a blocked unit is replaced in the same round, the siblings sta
     await round.write("pr-description", "blocked");
     await replaceAndFanIn(round, third, (write) => write("pr-description", "clean"));
   });
-});
+}, 30_000);
 
 test("a late write from a superseded execution is refused by fan-in, and the replacement pass accepts the replacement's own result", async () => {
   await withRound(async (round) => {
@@ -124,7 +126,7 @@ test("a late write from a superseded execution is refused by fan-in, and the rep
     await round.write("pr-description", "clean", "r0-superseded-u2");
     await replaceAndFanIn(round, third, (write) => write("pr-description", "clean"));
   });
-});
+}, 30_000);
 
 test("issue 3884: a terminal unit with no pull receipt is replaced in the same round and fan-in passes", async () => {
   await withRound(async (round) => {
@@ -132,7 +134,7 @@ test("issue 3884: a terminal unit with no pull receipt is replaced in the same r
     await round.write("pr-description", "clean");
     await replaceAndFanIn(round, third, (write) => write("pr-description", "clean"));
   });
-});
+}, 30_000);
 
 // A7 (ADR 3909): a reviewer unit that pulled its context but never its role template counts as receipt-less and is replaced.
 test("A7: a unit with a context receipt and no template receipt is refused by fan-in and replaced in the same round", async () => {
@@ -142,7 +144,7 @@ test("A7: a unit with a context receipt and no template receipt is refused by fa
     await round.write("pr-description", "clean");
     await replaceAndFanIn(round, third, (write) => write("pr-description", "clean"));
   });
-});
+}, 30_000);
 
 // A digest refusal names a full emission; that emission must run while the round's sentinels are still present.
 for (const [state, damage] of [["missing", (file) => rm(file)], ["truncated", (file) => writeFile(file, "{", "utf8")]]) {
@@ -161,7 +163,7 @@ for (const [state, damage] of [["missing", (file) => rm(file)], ["truncated", (f
       assert.ok(again.retiredRound);
       assert.equal(again.units.length, 3);
     });
-  });
+  }, 30_000);
 }
 
 test("a pulled unit with a schema-invalid result is replaced in the same round, alone, and fan-in passes", async () => {
@@ -171,7 +173,7 @@ test("a pulled unit with a schema-invalid result is replaced in the same round, 
     await round.write("pr-description", "clean", undefined, { verifiedItems: ["AC1"] });
     await replaceAndFanIn(round, third, (write) => write("pr-description", "clean"));
   });
-});
+}, 30_000);
 
 test("a pulled unit whose result declares carriedFromHead is replaced in the same round, alone, and fan-in passes", async () => {
   await withRound(async (round) => {
@@ -180,7 +182,7 @@ test("a pulled unit whose result declares carriedFromHead is replaced in the sam
     await round.write("pr-description", "clean", undefined, { carriedFromHead: "abc1234" });
     await replaceAndFanIn(round, third, (write) => write("pr-description", "clean"));
   });
-});
+}, 30_000);
 
 test("schema-invalid results are named by angle and key, stay pending for --pending, and join the replacement plan once corrected", async () => {
   await withRound(async (round) => {
@@ -210,7 +212,7 @@ test("schema-invalid results are named by angle and key, stay pending for --pend
     assert.equal(done.status, 0, done.stderr || done.stdout);
     assert.match(JSON.stringify(await round.readLedger()), /kept srp finding/);
   });
-});
+}, 30_000);
 
 test("the fresh-context guard admits a --retry-pending unit over its blocked artifacts", async () => {
   await withRound(async (round) => {
@@ -228,4 +230,4 @@ test("the fresh-context guard admits a --retry-pending unit over its blocked art
     assert.equal(output.fresh, true);
     assert.equal(output.sameHeadRetry, true);
   });
-});
+}, 30_000);

@@ -1,5 +1,5 @@
 import type { DevLoopCheck, DevLoopCheckId } from './checks.ts';
-import { describeReadiness, DEV_LOOP_CHECK_IDS, renderInspectLines, SETUP_GUIDANCE as BASE_SETUP_GUIDANCE, summarizeChecks, renderCheckLines } from '../lib/dev-loops-core.mjs';
+import { describeReadiness, DEV_LOOP_CHECK_IDS, renderInspectLines, SETUP_GUIDANCE as BASE_SETUP_GUIDANCE, summarizeChecks, renderCheckLines } from '../lib/dev-loops-core.mts';
 
 export type DevLoopsAction = 'doctor' | 'help' | 'status' | 'hide';
 export type InspectAction = 'open' | 'resume' | 'status' | 'stop' | 'restart';

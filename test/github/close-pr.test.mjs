@@ -3,8 +3,10 @@ import { test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { runCli } from "../../scripts/github/close-pr.mjs";
-import { captureStream, makeGhStub, withTempDir } from "../_helpers.mjs";
+import { runCli as runCliRaw } from "../../scripts/github/close-pr.mts";
+import { captureStream, exitCodeOf, makeGhStub, withTempDir } from "../_helpers.mjs";
+
+const runCli = exitCodeOf(runCliRaw);
 
 const COMMENT_URL = "https://github.com/o/n/pull/7#issuecomment-123";
 const BASE = ["--repo", "o/n", "--pr", "7"];
@@ -224,13 +226,4 @@ test("reopen: refuses each flag combination with no gh call", async () => {
     assert.equal(calls.length, 0);
     assert.ok(JSON.parse(err).recovery);
   }
-});
-
-test("--jq projects the result; an invalid --jq exits 2 before any gh call", async () => {
-  const ok = await run([...BASE, "--reason", "superseded", "--jq", ".commentUrl"]);
-  assert.equal(ok.code, 0);
-  assert.equal(ok.out.trim(), COMMENT_URL);
-  const bad = await run([...BASE, "--reason", "superseded", "--jq", "not!valid"]);
-  assert.equal(bad.code, 2);
-  assert.equal(bad.calls.length, 0);
 });

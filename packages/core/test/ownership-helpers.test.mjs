@@ -5,7 +5,7 @@ import {
   OWNERSHIP_STATE,
   classifyOwnership,
   ownershipNeedsViewerLogin,
-} from "../src/github/ownership-helpers.mjs";
+} from "../src/github/ownership-helpers.mts";
 
 test("classifyOwnership: no assignees -> unassigned", () => {
   assert.deepEqual(classifyOwnership([], "viewer"), {

@@ -298,22 +298,7 @@
       "enforcementNote": "The coordinator runs the judge pass before a --threads-file fixer emission; no script refuses an emission without it (PURPOSE-GUIDANCE-FIRST). The rule body in copilot-pr-followup/SKILL.md owns the steps"
     },
     {
-      "id": "FACADE-BOOTSTRAP-ACTION-REQUIRED-NONBLOCKING"
-    },
-    {
-      "id": "FACADE-BOOTSTRAP-CLOSED-UNMERGED-RECONCILE"
-    },
-    {
-      "id": "FACADE-BOOTSTRAP-FOLLOWUP-REENTRY"
-    },
-    {
       "id": "FACADE-BOOTSTRAP-ISOLATED-WORKTREE-CONTINUATION"
-    },
-    {
-      "id": "FACADE-BOOTSTRAP-QUIET-NO-EJECT"
-    },
-    {
-      "id": "FACADE-BOOTSTRAP-WATCH-ROUTE"
     },
     {
       "id": "FACADE-CONFLICT-CONTEXT-FAIL-CLOSED"
@@ -392,7 +377,7 @@
     {
       "id": "GATE-COMMENT-BLOCKED-BY",
       "enforcement": "runtime",
-      "enforcementNote": "Enforced by upsert-checkpoint-verdict.mjs (composeBlockedBy, the Blocked by line, deriveEffectiveNextAction), summarizeGateReviewCommentMarkers in packages/core/src/github/copilot-helpers.mjs (parse) and _fixer-round-authority.mjs (blocked_without_findings, called by emit-fixer-work-order.mjs); the rule body in gate-review-comment-contract.md owns the clauses"
+      "enforcementNote": "Enforced by upsert-checkpoint-verdict.mjs (composeBlockedBy, the Blocked by line, deriveEffectiveNextAction), summarizeGateReviewCommentMarkers in packages/core/src/github/gate-verdict-comment.mts (parse) and _fixer-round-authority.mjs (blocked_without_findings, called by emit-fixer-work-order.mjs); the rule body in gate-review-comment-contract.md owns the clauses"
     },
     {
       "id": "GATE-COMMENT-VERDICT-VALUES",
@@ -446,7 +431,7 @@
     {
       "id": "GATE-EXEC-BODY-ONLY-RERUN",
       "enforcement": "runtime",
-      "enforcementNote": "Enforced by writeGateContext and readCompletedAnglesForHead in write-gate-context.mjs (pr-body read, body-unit retirement, in-flight refusal) and emitJudgeWorkOrder in emit-judge-work-order.mjs (stale pinned pr-body refusal); the rule body in gate-coordinator-fanout-contract.md owns the clauses"
+      "enforcementNote": "Enforced by writeGateContext in write-gate-context.mjs and readCompletedAnglesForHead in _gate-context-reader.mts (pr-body read, body-unit retirement, in-flight refusal) and emitJudgeWorkOrder in emit-judge-work-order.mjs (stale pinned pr-body refusal); the rule body in gate-coordinator-fanout-contract.md owns the clauses"
     },
     {
       "id": "GATE-EXEC-BRIEFING-PREFIX",
@@ -539,7 +524,7 @@
     {
       "id": "GATE-EXEC-FIXER-DISPOSITION-BOUNDARY",
       "enforcement": "runtime",
-      "enforcementNote": "resolveFixerDispositionInput in scripts/loop/detect-pr-gate-coordination-state.mjs is the advisory seam (ADR 0155): an incomplete claimed-tackled thread yields a warning (fixerDispositionWarning) with nextAction null and no forbiddenActions; evaluateFixerDisposition (packages/core/src/loop/fixer-disposition.mjs) and the optional scripts/github/verify-fixer-disposition.mjs keep their own nextAction output"
+      "enforcementNote": "resolveFixerDispositionInput in scripts/loop/detect-pr-gate-coordination-state.mjs is the advisory seam (ADR 0155): an incomplete claimed-tackled thread yields a warning (fixerDispositionWarning) with nextAction null and no forbiddenActions; evaluateFixerDisposition (packages/core/src/loop/fixer-disposition.mts) and the optional scripts/github/verify-fixer-disposition.mjs keep their own nextAction output"
     },
     {
       "id": "GATE-EXEC-GATE-COORDINATOR",
@@ -605,17 +590,12 @@
     {
       "id": "GATE-EXEC-PROPORTIONALITY",
       "enforcement": "doc",
-      "enforcementNote": "the composite floors it describes are individually enforced: resolveGateDispatchMode's risk_path_touch/size_outcome_* reasons (packages/core/src/config/config.mjs), detect-checkpoint-evidence.mjs's scopeUnderThreshold re-derivation, and check-adr-tripwire.mjs's devloops-proportionality trigger"
-    },
-    {
-      "id": "GATE-EXEC-CACHE-TELEMETRY",
-      "enforcement": "runtime",
-      "enforcementNote": "fan-in validates the recorded before/after cache-telemetry evidence via packages/core/src/loop/cache-telemetry-evidence.mjs validateCacheTelemetryEvidence"
+      "enforcementNote": "the composite floors it describes are individually enforced: resolveGateDispatchMode's risk_path_touch/size_outcome_* reasons (packages/core/src/loop/gate-dispatch-policy.mts), detect-checkpoint-evidence.mjs's scopeUnderThreshold re-derivation, and check-adr-tripwire.mjs's devloops-proportionality trigger"
     },
     {
       "id": "GATE-EXEC-EXECUTION-RECORD",
       "enforcement": "runtime",
-      "enforcementNote": "buildExecutionUnitRecord (packages/core/src/loop/execution-record.mjs) throws on a malformed or dishonest execution-unit record; scripts/loop/run-watch-cycle.mjs buildWatchCycleExecutionRecord is the one live producer. enforceExecutionUnitRecord has no production caller today"
+      "enforcementNote": "buildExecutionUnitRecord (packages/core/src/loop/execution-record.mts) throws on a malformed or dishonest execution-unit record; scripts/loop/run-watch-cycle.mjs buildWatchCycleExecutionRecord is the one live producer"
     },
     {
       "id": "GATE-EXEC-REGATE-MANDATORY"
@@ -632,7 +612,7 @@
     {
       "id": "GATE-EXEC-RESOLVED-ANGLE-EVIDENCE",
       "enforcement": "runtime",
-      "enforcementNote": "consolidate-fanin.mjs's --resolved-angles refuses a clean verdict via gate-fanin.mjs checkResolvedAngleEvidence when a resolved angle has neither an artifact nor a proven carry"
+      "enforcementNote": "consolidate-fanin.mjs's --resolved-angles refuses a clean verdict via gate-fanin.mts checkResolvedAngleEvidence when a resolved angle has neither an artifact nor a proven carry"
     },
     {
       "id": "GATE-EXEC-REVIEWER-BUDGET-PREFLIGHT"
@@ -640,22 +620,22 @@
     {
       "id": "GATE-EXEC-CAP-BRAKES",
       "enforcement": "runtime",
-      "enforcementNote": "Enforced by decideCapRound in packages/core/src/loop/review-round-cap.mjs, called by resolveScopedFinalRound in write-gate-context.mjs (refuses the context of a round past the ceiling, cap+2) and by evaluatePrGateCoordination (the draft cap and the growth_past_forecast stop, facts from resolveCapBrakes in detect-pr-gate-coordination-state.mjs, which reads the forecast from loadRefinementArtifact (forecastWloc, built on forecastWlocs in spec-lint.mjs) and wholeLogicLoc from evaluatePrSizeBudget only at a judged round with an open act item, and gives capBrakesWarning when no forecast exists); upsert-checkpoint-verdict.mjs composes the security floor blockers via pastCapBlockers and _fixer-round-authority.mjs (called by emit-fixer-work-order.mjs) refuses a security high past the cap, and any act list past the ceiling, without an operator focus decision; the rule body in gate-review-sub-loop-contract.md owns the clauses"
+      "enforcementNote": "Enforced by decideCapRound in packages/core/src/loop/review-round-cap.mts, called by resolveScopedFinalRound in _gate-round-cap.mts (refuses the context of a round past the ceiling, cap+2) and by evaluatePrGateCoordination (the draft cap and the growth_past_forecast stop, facts from resolveCapBrakes in detect-pr-gate-coordination-state.mjs, which reads the forecast from loadRefinementArtifact (forecastWloc, built on forecastWlocs of @dev-loops/core/loop/size-forecast) and wholeLogicLoc from evaluatePrSizeBudget only at a judged round with an open act item, and gives capBrakesWarning when no forecast exists); upsert-checkpoint-verdict.mjs composes the security floor blockers via pastCapBlockers and _fixer-round-authority.mjs (called by emit-fixer-work-order.mjs) refuses a security high past the cap, and any act list past the ceiling, without an operator focus decision; the rule body in gate-review-sub-loop-contract.md owns the clauses"
     },
     {
       "id": "GATE-EXEC-ROUND-CAP",
       "enforcement": "runtime",
-      "enforcementNote": "Enforced by upsert-checkpoint-verdict.mjs (choke point, count, past-cap composition via pastCapBlockers in packages/core/src/loop/gate-fanin.mjs) and resolveDraftRoundCap in write-gate-context.mjs (refuses round_cap_base_unresolved when no gate-context artifact records the PR base; remedy --context-tmp-root) with refusesPastScopedRound (the poster and detector refusal past the ceiling, cap+2), and capClosedFor at write-gate-findings-log.mjs, and _fixer-round-authority.mjs (called by emit-fixer-work-order.mjs; refuses round_cap_reached at a blocked cap round, for a security high past the cap, and for any act list past the ceiling, unless an operator focus decision names each act fingerprint); the rule body in gate-review-sub-loop-contract.md owns the clauses"
+      "enforcementNote": "Enforced by upsert-checkpoint-verdict.mjs (choke point, count, past-cap composition via pastCapBlockers in packages/core/src/loop/gate-fanin.mts) and resolveDraftRoundCap in _gate-round-cap.mts (refuses round_cap_base_unresolved when no gate-context artifact records the PR base; remedy --context-tmp-root) with refusesPastScopedRound (the poster and detector refusal past the ceiling, cap+2), and capClosedFor at write-gate-findings-log.mjs, and _fixer-round-authority.mjs (called by emit-fixer-work-order.mjs; refuses round_cap_reached at a blocked cap round, for a security high past the cap, and for any act list past the ceiling, unless an operator focus decision names each act fingerprint); the rule body in gate-review-sub-loop-contract.md owns the clauses"
     },
     {
       "id": "GATE-EXEC-NO-DEAD-END",
       "enforcement": "runtime",
-      "enforcementNote": "Invariant: every report_blocked result carries a typed blockedOn or an agentRemedy; enforced by isTypedOrKnownGap in packages/core/src/loop/gate-no-dead-end.mjs (tests: test/loop/gate-no-dead-end.test.mjs) and the blocked-names-decision-or-remedy safetyRules predicate in scripts/docs/validate-state-machine-conformance.mjs. Enforced for a round of PR-body items by composeBodyOnlyConvergedDraftGate in packages/core/src/loop/fixer-disposition.mjs, which upsert-checkpoint-verdict.mjs calls for --converged-json with bodyOnly; the rule body in gate-review-sub-loop-contract.md owns the clauses"
+      "enforcementNote": "Invariant: every report_blocked result carries a typed blockedOn or an agentRemedy; enforced by isTypedOrKnownGap in packages/core/src/loop/gate-no-dead-end.mts (tests: test/loop/gate-no-dead-end.test.mjs) and the blocked-names-decision-or-remedy safetyRules predicate in test/docs/_state-machine-conformance.mjs. Enforced for a round of PR-body items by composeBodyOnlyConvergedDraftGate in packages/core/src/loop/fixer-disposition.mts, which upsert-checkpoint-verdict.mjs calls for --converged-json with bodyOnly; the rule body in gate-review-sub-loop-contract.md owns the clauses"
     },
     {
       "id": "GATE-EXEC-ROUND-CAP-THREAD-ROUTE",
       "enforcement": "runtime",
-      "enforcementNote": "Enforced by pr-gate-coordination.mjs in packages/core/src/loop; the rule body in gate-review-sub-loop-contract.md owns the clauses"
+      "enforcementNote": "Enforced by pr-gate-coordination.mts in packages/core/src/loop; the rule body in gate-review-sub-loop-contract.md owns the clauses"
     },
     {
       "id": "GATE-EXEC-ROUND-CAP-NO-DECLINE-RESOLVE",
@@ -674,7 +654,7 @@
     {
       "id": "GATE-EXEC-SOFT-CAP",
       "enforcement": "runtime",
-      "enforcementNote": "Enforced by pastCapBlockers in packages/core/src/loop/gate-fanin.mjs, which upsert-checkpoint-verdict.mjs and _fixer-round-authority.mjs call; the rule body in gate-review-sub-loop-contract.md owns the clauses"
+      "enforcementNote": "Enforced by pastCapBlockers in packages/core/src/loop/gate-fanin.mts, which upsert-checkpoint-verdict.mjs and _fixer-round-authority.mjs call; the rule body in gate-review-sub-loop-contract.md owns the clauses"
     },
     {
       "id": "GATE-EXEC-SEPARATE-CHAINS"
@@ -769,12 +749,6 @@
     },
     {
       "id": "INTAKE-STOP-STATES"
-    },
-    {
-      "id": "INTAKE-TIMEOUT-ROUTE-ON-SEAM-EXIT"
-    },
-    {
-      "id": "INTAKE-TIMEOUT-SURFACE-BUDGET-EXHAUSTED"
     },
     {
       "id": "JUDGE-OUTPUT-SCHEMA-IN-WORK-ORDER",
@@ -1093,9 +1067,6 @@
       "id": "QUEUE-NEXTUP-SOURCE"
     },
     {
-      "id": "QUEUE-NEXTUP-TARGET-MISSING-FAIL-CLOSED"
-    },
-    {
       "id": "QUEUE-RENAME-CONFLICT-NO-MUTATION"
     },
     {
@@ -1116,7 +1087,7 @@
     {
       "id": "REFINE-STATE-RECOVERY-ROWS",
       "enforcement": "agent",
-      "enforcementNote": "Spec-lint flags the keyword-detectable omissions as state_recovery_rows_missing; reading intent beyond those keywords is refiner and grill judgment, and the contract test pins the prose."
+      "enforcementNote": "Spec-lint flags the keyword-detectable omissions as state_recovery_rows_missing; reading intent beyond those keywords is refiner and grill judgment, and the contract test checks the rule owner, its citations and the `recovery` and `--auto` tokens."
     },
     {
       "id": "REFINER-DOD-PROPOSED-SUBSECTION"
@@ -1297,9 +1268,6 @@
       "id": "STOP-HUMAN-MERGE-001"
     },
     {
-      "id": "STOP-INITIAL-COPILOT-001"
-    },
-    {
       "id": "STOP-MERGE-AUTH-001"
     },
     {
@@ -1394,9 +1362,6 @@
     },
     {
       "id": "VALIDATE-COVERAGE-THRESHOLD"
-    },
-    {
-      "id": "VALIDATE-LOCAL-RECORD-PRODUCER"
     },
     {
       "id": "VALIDATE-TARGETED-FIRST"

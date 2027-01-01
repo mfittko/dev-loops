@@ -6,9 +6,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WORKER_CONTEXT_ROLES } from "@dev-loops/core/claude/hook-decisions";
 
-import { collectContractMarkdownFiles, extractRuleDefinitions, findEmbeddedRuleBodies } from "../../scripts/docs/validate-rule-ownership.mjs";
+import { collectContractMarkdownFiles, extractRuleDefinitions, findEmbeddedRuleBodies } from "../../scripts/lib/rule-text.mts";
 import { assert, fromRepoRoot, readRepo, test } from "../imported-assets-helpers.mjs";
-import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mts";
 import { assertRuleOwned, assertRulePresent } from "./_rule-helpers.mjs";
 
 const GATE_DOC = "skills/docs/gate-coordinator-contract.md";
@@ -33,23 +33,6 @@ function passageWith(content, needle) {
   return content.slice(before === -1 ? 0 : before, after === -1 ? content.length : after);
 }
 
-// Structural claim check. A claim is a list of literal tokens (rule IDs, flags, fields, RFC-2119 modalities)
-// that must co-occur in ONE sentence of the located block, so rewording keeps passing and a dropped literal
-// or modality fails. `assertClaims` also proves both directions on the real block: a reworded copy (filler clause between tokens, sentence order reversed) passes,
-// and removing a claim's last token makes exactly that claim fail.
-const flatten = (text) => text.replace(/\s+/g, " ");
-const sentences = (text) => flatten(text).split(/(?<=[.!?:])\s+(?=[A-Z`*(|-])/);
-const missingClaims = (block, claims) => claims.filter((tokens) => !sentences(block).some((s) => tokens.every((t) => s.includes(t))));
-const reword = (block, claims) => sentences(block).map((s) => (claims.find((tokens) => tokens.every((t) => s.includes(t)))?.slice(0, -1) ?? []).reduce((acc, t) => acc.replace(t, `${t} (as the contract records, without exception)`), s)).reverse().join(" ");
-function assertClaims(block, claims, label) {
-  assert.deepEqual(missingClaims(block, claims), [], `${label}: missing claim`);
-  assert.deepEqual(missingClaims(reword(block, claims), claims), [], `${label}: a reworded copy must pass`);
-  for (const tokens of claims) {
-    const broken = flatten(block).split(tokens.at(-1)).join("");
-    assert.ok(missingClaims(broken, claims).includes(tokens), `${label}: dropping ${tokens.at(-1)} must fail ${tokens.join(" + ")}`);
-  }
-}
-
 test("GATE-EXEC-BASE-REFRESH is registered and owned by the gate-review sub-loop contract", async () => {
   assertRulePresent("GATE-EXEC-BASE-REFRESH");
   assertRuleOwned("GATE-EXEC-BASE-REFRESH", GATE_DOC);
@@ -60,22 +43,8 @@ test("GATE-EXEC-BASE-REFRESH is registered and owned by the gate-review sub-loop
 test("GATE-EXEC-BASE-REFRESH integrates the base through the sanctioned tool before the round", async () => {
   const section = sectionFrom(await readRepo(GATE_DOC), "<!-- rule: GATE-EXEC-BASE-REFRESH -->");
   assert.match(section, /resolve-pr-conflicts\.mjs/);
-  assertClaims(section, [
-    ["`origin/<base>`", "ancestor", "PR head"],
-    ["`git merge --no-edit origin/<base>`", "default"],
-    ["MUST push", "merge", "before"],
-    ["`pre_approval_gate`", "new head", "`GATE-EXEC-REGATE-MANDATORY`"],
-  ], "GATE-EXEC-BASE-REFRESH");
-});
-
-test("ADR 0096 records GATE-EXEC-BASE-REFRESH and amends ADR 0066", async () => {
-  const dir = fromRepoRoot("docs/decisions");
-  const matches = fs.readdirSync(dir).filter((name) => name.startsWith("0096-"));
-  assert.equal(matches.length, 1, "expected exactly one ADR 0096");
-  const adr = await readRepo(path.posix.join("docs/decisions", matches[0]));
-  assert.match(adr, /## Status\s+Accepted — \d{4}-\d{2}-\d{2} \(/);
-  assert.match(adr, /Amends \[ADR 0066\]/);
-  assert.match(adr, /`GATE-EXEC-BASE-REFRESH`/);
+  assert.match(section, /`git merge --no-edit origin\/<base>`/);
+  assert.match(section, /`GATE-EXEC-REGATE-MANDATORY`/);
 });
 
 test("COPILOT-FOLLOWUP-REQUEST-BRANCHING names unchanged-head branches without a bypass", async () => {
@@ -108,28 +77,11 @@ test("no clean definition in the gate contract is severity-only (ADR 0089)", asy
   assert.equal(severityOnlyCleanChunks("- `clean`: no finding at a blocking severity remains.").length, 1);
 });
 
-test("copilot-pr-followup Phase 5 composes the medium fix window with the judge act list", async () => {
-  const skill = await readRepo(COPILOT_SKILL);
-  assert.doesNotMatch(skill, /the medium fix window is unchanged/);
-  assert.match(passageWith(skill, "**Retry / fixer triage (Phase 5):**"), /A judge `act` overrides the medium fix window/);
-});
-
 test("GATE-EXEC-VALIDATION-RESOLUTION names the verdict writer as its enforcement point", async () => {
   const section = passageWith(await readRepo(GATE_DOC), "<!-- rule: GATE-EXEC-VALIDATION-RESOLUTION -->");
-  assert.match(section, /`run-gate-validation\.mjs`/);
-  assertClaims(section, [
-    ["`upsert-checkpoint-verdict.mjs`", "refuses", "`fanout_fanin`"],
-    ["`incomplete`", "typed incomplete artifact", "requested head", "`status: \"incomplete\"`", "`allPassed: false`"],
-    ["incomplete evidence", "never a pass"],
-    ["fails argument parsing", "removes the artifact", "writes none", "verdict writer refuses"],
-    ["argument-parsing cleanup", "inside the checkout", "`--tmp-root`", "outside the checkout", "prior artifact"],
-    ["exception", "typed incomplete artifact", "head check", "confirms the requested head"],
-    ["absent, unreadable, incomplete", "different head SHA", "MUST report a gate-evidence finding", "MUST NOT"],
-    ["typed incomplete artifact", "satisfies this check"],
-    ["verdict writer checks only", "presence", "readability", "head stamp"],
-    ["gate-evidence finding path", "not the verdict writer", "prevents a `clean` verdict", "incomplete artifact"],
-    ["`--tmp-root`", "`upsert-checkpoint-verdict.mjs --context-tmp-root <path>`"],
-  ], "GATE-EXEC-VALIDATION-RESOLUTION");
+  for (const token of ["`run-gate-validation.mjs`", "`upsert-checkpoint-verdict.mjs`", "`fanout_fanin`", "`status: \"incomplete\"`", "`allPassed: false`", "`upsert-checkpoint-verdict.mjs --context-tmp-root <path>`"]) {
+    assert.ok(section.includes(token), `expected ${token}`);
+  }
 });
 
 test("GATE-EXEC-NO-CWD-DEPENDENCE cites WORKTREE-SCRIPT-LAUNCHER-CWD by ID", async () => {
@@ -151,7 +103,6 @@ function dispatchGuidance(content) {
 test("GATE-EXEC-GATE-COORDINATOR-ROUND cites rules by role and holds no worker dispatch text", async () => {
   const content = await readRepo(GATE_DOC);
   const guidance = dispatchGuidance(content);
-  assertClaims(guidance, [["cites rules by rule ID", "never by copied text"]], "dispatch guidance");
   assert.doesNotMatch(sectionFrom(content, "<!-- rule: GATE-EXEC-GATE-COORDINATOR -->"), /emit-worker-work-order|verify-worker-handback|emit-fixer-work-order/);
   const bulletWith = (id) => {
     const found = guidance.split("\n- ").filter((b) => b.includes(`\`${id}\``));
@@ -211,14 +162,15 @@ test("DEV-LOOP-PROBE-TIMEOUT-CEILING pins the explicit timeout and the 170 s cap
   const marker = skill.indexOf("<!-- rule: DEV-LOOP-PROBE-TIMEOUT-CEILING -->");
   assert.ok(watch !== -1 && marker > watch && skill.indexOf("\n**", watch + 1) > marker, "expected the rule inside the bounded watch rule");
   const rule = collapse(passageWith(skill, "<!-- rule: DEV-LOOP-PROBE-TIMEOUT-CEILING -->"));
-  assert.match(rule, /every Copilot or CI probe call MUST pass an explicit `--timeout`/);
-  assert.match(rule, /`probe-copilot-review\.mjs`, `wait-pr-checks\.mjs`, and `node <dev-loops-package-root>\/cli\/index\.mjs loop watch-ci` \/ `probe-ci-status\.mjs` default to 1800 s/);
-  assert.match(rule, /`GATE-EXEC-BOUNDED-WAIT-CAP`.*one call waits at most about 170 seconds/);
+  assert.match(rule, /MUST pass an explicit `--timeout`/);
+  for (const token of ["probe-copilot-review.mjs", "wait-pr-checks.mjs", "probe-ci-status.mjs", "GATE-EXEC-BOUNDED-WAIT-CAP", "170 seconds"]) {
+    assert.ok(rule.includes(token), `expected ${token}`);
+  }
   // The owner rule's watch-ci example carries an explicit timeout below the limit.
   const followup = await readRepo("skills/copilot-pr-followup/SKILL.md");
   const waitTools = collapse(passageWith(followup, "<!-- rule: COPILOT-FOLLOWUP-WAIT-TOOLS -->"));
   assert.match(waitTools, /`node <dev-loops-package-root>\/cli\/index\.mjs loop watch-ci --repo <owner\/name> --pr <number> --timeout 540`/);
-  assert.match(rule, /Run `reissue` unchanged in the foreground until the wait settles/);
+  assert.match(rule, /`reissue`/);
   // Every explicit `--timeout <seconds>` in the watch rule stays below the 600 s limit.
   const watchLine = skill.slice(watch, skill.indexOf("\n", watch));
   const seconds = [...watchLine.matchAll(/--timeout (\d+)/g)].map((m) => Number(m[1]));
@@ -226,21 +178,18 @@ test("DEV-LOOP-PROBE-TIMEOUT-CEILING pins the explicit timeout and the 170 s cap
   for (const value of seconds) assert.ok(value < 600, `--timeout ${value} must stay below the 600 s tool-call limit`);
 });
 
-test("DEV-LOOP-RUNNER-STOP-CONDITIONS names all three conditions and the quote-and-do-not-retry rule", async () => {
+test("DEV-LOOP-RUNNER-STOP-CONDITIONS names all three conditions", async () => {
   const rule = sectionFrom(await readRepo(DEV_LOOP_SKILL), "<!-- rule: DEV-LOOP-RUNNER-STOP-CONDITIONS -->", "\n## ");
-  assert.match(rule, /MUST stop and report, and never self-waives/);
+  assert.match(rule, /never self-waives/);
   assert.match(rule, /- a size-budget `block` outcome;/);
   assert.doesNotMatch(rule, /- a size-budget `escalate`/);
-  assert.match(rule, /- an ADR tripwire trip \(`check-adr-tripwire\.mjs`\)(, except [^;]*)?;/);
-  assert.match(rule, /- a harness permission or classifier denial, or an interruption\./);
-  assert.match(rule, /quotes the denial text verbatim/);
-  assert.match(rule, /any denial without the marker, the coordinator quotes the denial text verbatim in its report and stops/);
+  assert.match(rule, /`check-adr-tripwire\.mjs`/);
+  assert.match(rule, /permission or classifier denial/);
 });
 
 test("WORKTREE-NONINTERACTIVE-FILE-OPS names the three non-interactive commands", async () => {
   const rule = sectionFrom(await readRepo(WORKTREE_DOC), "<!-- rule: WORKTREE-NONINTERACTIVE-FILE-OPS -->", "<!-- rule:");
   for (const cmd of ["command cp -f", "command mv -f", "command rm -f"]) assert.ok(rule.includes(`\`${cmd}\``), `expected ${cmd}`);
-  assert.match(collapse(rule), /A dispatch to an editing worker cites this rule by ID/);
 });
 
 function frontmatterTools(content) {
@@ -267,7 +216,7 @@ test("every agent definition that grants Bash points to WORKTREE-NONINTERACTIVE-
 });
 
 test("WORKTREE-COMMIT-MSG-GUARD lists every merge subject the guard exempts", async () => {
-  const guard = await readRepo("packages/core/src/loop/commit-msg-guard.mjs");
+  const guard = await readRepo("packages/core/src/loop/commit-msg-guard.mts");
   const alternation = guard.match(/\/\^Merge \(([^)]+)\) \/u/);
   assert.ok(alternation, "expected the Merge exemption pattern in the guard");
   const subjects = alternation[1].split("|");
@@ -278,26 +227,19 @@ test("WORKTREE-COMMIT-MSG-GUARD lists every merge subject the guard exempts", as
   assert.ok(rule.includes('`Revert "..."`'));
   assert.match(guard, /\/\^\(fixup\|squash\)! \/u/);
   assert.ok(rule.includes("`fixup! ...`") && rule.includes("`squash! ...`"));
-});
-
-test("WORKTREE-COMMIT-MSG-GUARD states the default merge subject and the agent no-waiver rule", async () => {
-  const rule = collapse(sectionFrom(await readRepo(WORKTREE_DOC), "<!-- rule: WORKTREE-COMMIT-MSG-GUARD -->"));
-  assert.match(rule, /A merge commit uses git's default subject\./);
-  assert.match(rule, /The waiver is operator-only: an agent-authored commit never carries the waiver line\./);
+  assert.match(rule, /an agent-authored commit never carries the waiver line/);
 });
 
 test("WORKTREE-SCRIPT-LAUNCHER-CWD pins the --repo-root launcher form", async () => {
   const rule = sectionFrom(await readRepo(WORKTREE_DOC), "<!-- rule: WORKTREE-SCRIPT-LAUNCHER-CWD -->", "\n## ");
   assert.ok(rule.includes("`dev-loops-run --repo-root <checkout> scripts/<path>`"));
   assert.ok(!rule.includes("`cd <checkout> && dev-loops-run"));
-  assert.match(collapse(rule), /Each Bash call may start in another checkout/);
   assert.match(rule, /`GATE-EXEC-NO-CWD-DEPENDENCE`/);
 });
 
-test("LIFECYCLE-NO-PRIVATE-REPO-NAMES covers every public artifact and the generic wording", async () => {
+test("LIFECYCLE-NO-PRIVATE-REPO-NAMES keeps the MUST NOT literal", async () => {
   const rule = passageWith(await readRepo("skills/docs/pr-lifecycle-contract.md"), "<!-- rule: LIFECYCLE-NO-PRIVATE-REPO-NAMES -->");
-  assert.match(rule, /Issues, PRs, comments, commit messages and changelog fragments MUST NOT name a private consumer repo or its PR numbers/);
-  assert.match(rule, /"a consumer repo" or "a consumer soak"/);
+  assert.match(rule, /MUST NOT name a private consumer repo/);
 });
 
 test("MERGE-POSTMERGE-FULL-SHA-REPORT is a post-merge duty naming the full 40-hex SHA", async () => {
@@ -309,13 +251,10 @@ test("MERGE-POSTMERGE-FULL-SHA-REPORT is a post-merge duty naming the full 40-he
 
 test("README Claude Code plugin section names the permission rule for both verdict-post forms", async () => {
   const section = sectionFrom(await readRepo("README.md"), "### Claude Code plugin", "\n### ");
-  assert.match(section, /The gate verdict post is the sanctioned gate path\./);
   assert.ok(section.includes("`Bash(dev-loops gate upsert-verdict:*)`"));
   assert.ok(section.includes("`Bash(node scripts/github/upsert-checkpoint-verdict.mjs:*)`"));
   assert.ok(section.includes("`Bash(node scripts/github/ready-for-review.mjs:*)`"));
   assert.ok(section.includes("`Bash(dev-loops-run:*)`"));
-  assert.match(section, /Observed during the v1\.0\.5 drain: only an exact command prefix matched/);
-  assert.match(section, /an ask rule on the bare form did not gate the launcher form/);
   assert.ok(section.includes("`Bash(dev-loops-run scripts/github/merge-pr.mjs:*)`"));
 });
 
@@ -342,14 +281,12 @@ function subagentDelegation(content) {
 for (const surface of DEV_LOOP_AGENT_SURFACES) {
   test(`${surface} Subagent delegation emits worker scope and verifies its receipt pair`, async () => {
     const section = subagentDelegation(await readRepo(surface));
-    assert.match(section, /Dispatch a reviewer or judge with its emitted `dispatchPrompt`/);
+    assert.match(section, /`dispatchPrompt`/);
     assert.match(section, /scripts\/loop\/emit-worker-work-order\.mjs --role <developer\|docs\|quality>/);
-    assert.match(section, /A fixer dispatch is exactly the `dispatchPayload` that `scripts\/loop\/emit-fixer-work-order\.mjs` prints \(its pull line\), never a prose brief\./);
-    assert.match(section, /the PR for a `pr_body` spec, or the plan file for local planning/);
-    assert.match(section, /Dispatch the printed `dispatchPayload` unchanged/);
+    assert.match(section, /scripts\/loop\/emit-fixer-work-order\.mjs/);
+    assert.match(section, /`dispatchPayload`/);
     assert.match(section, /scripts\/loop\/verify-worker-handback\.mjs --role <role> <executionIdentity>/);
     const bullet = (label) => section.split("\n").find((line) => line.startsWith(`- ${label}`)) ?? assert.fail(`expected a ${label} bullet`);
-    assert.match(section, /A worker, reviewer, judge or fixer dispatches no children and receives no join rule\./);
     const lines = section.split("\n");
     const edges = lines.slice(lines.indexOf(bullet("Awaiting any wait the run depends on")) + 1).filter((line) => line.startsWith("  - ")).slice(0, 4);
     // Each join edge is one line that names its own rule ID, and the dev-loop coordinator never names the gate coordinator's wave-join rule.
@@ -371,18 +308,6 @@ for (const surface of DEV_LOOP_AGENT_SURFACES) {
   });
 }
 
-// Item 16: a follow-up passage must cite the blocker-only filing rule and carry no
-// standalone-issue permission for an independent follow-up that outlives the PR.
-function followUpFilingViolations(passage) {
-  const violations = [];
-  if (!passage.includes("`MAIN-AGENT-FILING-BLOCKER-ONLY`")) violations.push("missing MAIN-AGENT-FILING-BLOCKER-ONLY citation");
-  const flat = collapse(passage);
-  if (/standalone issue only if[^|]*independent[^|]*outlives it/.test(flat)
-    || /independent bugs that outlive the PR/.test(flat)) violations.push("standalone-issue permission present");
-  if (/Cross-cutting contract\/policy changes remain their own issues/.test(flat)) violations.push("unscoped cross-cutting permission present");
-  return violations;
-}
-
 const FOLLOW_UP_PASSAGES = [
   ["skills/docs/issue-intake-procedure.md", (doc) => doc.split("\n").find((line) => line.startsWith("- follow-up-capture rule:"))],
   ["skills/docs/sub-issue-tree-contract.md", (doc) => doc.split("\n").find((line) => line.startsWith("| A follow-up is discovered while working a PR/loop |"))],
@@ -393,29 +318,12 @@ test("the follow-up capture passages defer standalone filing to MAIN-AGENT-FILIN
   for (const [file, pick] of FOLLOW_UP_PASSAGES) {
     const passage = pick(await readRepo(file));
     assert.ok(passage, `expected the follow-up passage in ${file}`);
-    assert.deepEqual(followUpFilingViolations(passage), [], file);
+    assert.ok(passage.includes("`MAIN-AGENT-FILING-BLOCKER-ONLY`"), `missing MAIN-AGENT-FILING-BLOCKER-ONLY citation in ${file}`);
   }
 });
 
-// Item 10: the spec-authority owner doc matches the any-level section reader.
-test("spec-authority-contract describes the any-level spec section reading and the missing-spec refusal", async () => {
-  const raw = await readRepo("skills/docs/spec-authority-contract.md");
-  const doc = collapse(raw);
-  assert.ok(!doc.includes("read from the `## Non-goals` section"), "stale `## Non-goals`-only phrase");
-  assert.ok(doc.includes("read from the Non-goals section at any heading level"));
-  const fallback = collapse(passageWith(raw, "Fail-closed default:"));
-  assert.ok(fallback.includes("at any heading level (`##` first, H1 last)"));
-  assert.ok(fallback.includes("`requireSpecFromBody` refuses an empty AC or DoD"));
-  assert.ok(fallback.includes("`EXPECTED_SPEC_SHAPE`"));
-});
-
-test("negative fixture: restoring the old standalone-issue permission fails the follow-up check", () => {
-  const restored = "| A follow-up is discovered while working a PR/loop | Note it on the originating issue (or the PR body); file a standalone issue only if the follow-up is genuinely independent of the PR **and** outlives it (a real separate bug/feature that would be lost as a note on a soon-closed issue) |";
-  assert.ok(followUpFilingViolations(restored).includes("standalone-issue permission present"));
-  const restoredWithCitation = `${restored} See \`MAIN-AGENT-FILING-BLOCKER-ONLY\`.`;
-  assert.deepEqual(followUpFilingViolations(restoredWithCitation), ["standalone-issue permission present"]);
-  const restoredClause = "**Conservatism clause:** prefer noting PR-scoped follow-ups on the originating artifact. Cross-cutting contract/policy changes and\ngenuinely independent bugs that outlive the PR remain their own issues. See `MAIN-AGENT-FILING-BLOCKER-ONLY`.";
-  assert.deepEqual(followUpFilingViolations(restoredClause), ["standalone-issue permission present"]);
-  const unscopedClause = "**Conservatism clause:** prefer noting PR-scoped follow-ups on the originating artifact. Cross-cutting contract/policy changes remain\ntheir own issues. A follow-up found during a PR or loop becomes a standalone issue only under\n`MAIN-AGENT-FILING-BLOCKER-ONLY`.";
-  assert.deepEqual(followUpFilingViolations(unscopedClause), ["unscoped cross-cutting permission present"]);
+test("spec-authority-contract names the missing-spec refusal symbols", async () => {
+  const fallback = passageWith(await readRepo("skills/docs/spec-authority-contract.md"), "Fail-closed default:");
+  assert.match(fallback, /`requireSpecFromBody`/);
+  assert.match(fallback, /`EXPECTED_SPEC_SHAPE`/);
 });

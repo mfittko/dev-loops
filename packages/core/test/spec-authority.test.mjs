@@ -22,8 +22,9 @@ import {
   resolvePrDescriptionSpec,
   EXPECTED_SPEC_SHAPE,
 } from "@dev-loops/core/loop/spec-authority";
-import { detectAcDodMatrix, validatePrBodySpec, extractChecklistItems } from "../src/loop/issue-refinement-artifact.mjs";
-import { extractSection } from "../src/loop/markdown-sections.mjs";
+import { detectAcDodMatrix, extractChecklistItems } from "../src/loop/issue-refinement-artifact.mts";
+import { validatePrBodySpec } from "../src/loop/pr-body-spec.mts";
+import { extractSection } from "../src/loop/markdown-sections.mts";
 
 const HEAD_A = "a".repeat(40);
 const HEAD_B = "b".repeat(40);
@@ -1017,6 +1018,36 @@ describe("resolveAffectedCriteria (AC7, issue 2008)", () => {
     });
     assert.deepEqual(out.affectedCriteria, ["ac:0"]);
     assert.equal(out.uncertain, false);
+  });
+
+  test("each coverage glob form matches the paths that the table records", () => {
+    // [coverage glob, changed path, matched]
+    const table = [
+      ["src/lib/**", "src/lib", true],
+      ["src/lib/**", "src/lib/a/b.mjs", true],
+      ["src/lib/**", "src/libx", false],
+      ["src/*.mjs", "src/a.mjs", true],
+      ["src/*.mjs", "src/a/b.mjs", false],
+      ["src/a[1].mjs", "src/a[1].mjs", true],
+      ["src/**/b.mjs", "src/a/b.mjs", true],
+      ["src/**/b.mjs", "src/b.mjs", true],
+      ["src/**/b.mjs", "src/a/c/b.mjs", true],
+      ["**/b.mjs", "b.mjs", true],
+      ["**/b.mjs", "a/c/b.mjs", true],
+      ["src/**.mjs", "src/a/b.mjs", true],
+      ["src/*/**", "src/a/b.mjs", true],
+      ["src\\*.mjs", "src/a.mjs", true],
+      ["src\\*.mjs", "src\\a.mjs", false],
+      ["src\\a.mjs", "src\\a.mjs", false],
+      ["src\\a.mjs", "src/a.mjs", true],
+      ["src\\x/**", "src\\x/a.mjs", false],
+      ["src\\x/**", "src/x/a.mjs", true],
+      ["src/a**", "src/a/b.mjs", true],
+      ["src/d**/*", "src/d", true],
+      ["src/***.mjs", "src/a/b.mjs", true],
+    ];
+    const answers = table.map(([glob, changedPath]) => [glob, changedPath, resolveAffectedCriteria({ changedPaths: [changedPath], criterionCoverage: { "ac:0": [glob] } }).affectedCriteria.length === 1]);
+    assert.deepEqual(answers, table);
   });
 
   test("fails closed on malformed input", () => {

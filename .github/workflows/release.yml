@@ -57,7 +57,7 @@ jobs:
       # `bun install --frozen-lockfile`.
       - name: Assert manifest and lockfile are in lockstep with the release
         run: |
-          node scripts/release/assert-core-dependency-version.mjs \
+          node scripts/release/assert-core-dependency-version.mts \
             --release-version "${{ steps.version.outputs.version }}"
 
       # #1901: cutting a STABLE tag is a gated release decision, not an agent
@@ -71,7 +71,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          node scripts/release/verify-release-approval.mjs \
+          node scripts/release/verify-release-approval.mts \
             --version "${{ steps.version.outputs.version }}" \
             --repo "${{ github.repository }}"
 
@@ -90,7 +90,7 @@ jobs:
       - name: Extract release notes from CHANGELOG.md (fail closed)
         if: steps.exists.outputs.exists == 'false'
         run: |
-          node scripts/release/extract-changelog-section.mjs \
+          node scripts/release/extract-changelog-section.mts \
             --version "${{ steps.version.outputs.version }}" \
             > release-notes.md
 
@@ -105,7 +105,7 @@ jobs:
           # a stable release (--latest); anything else is a prerelease channel
           # (--prerelease) so the RC never becomes the default download. This
           # keeps the GitHub-Release flag and the npm dist-tag from ever drifting.
-          DIST_TAG=$(node scripts/release/resolve-npm-dist-tag.mjs --version "${{ steps.version.outputs.version }}")
+          DIST_TAG=$(node scripts/release/resolve-npm-dist-tag.mts --version "${{ steps.version.outputs.version }}")
           if [ "${DIST_TAG}" = "latest" ]; then
             RELEASE_FLAG=--latest
           else

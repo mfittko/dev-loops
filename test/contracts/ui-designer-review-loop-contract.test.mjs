@@ -1,8 +1,8 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
-import { extractRelativeMarkdownLinks } from '../../scripts/docs/validate-links.mjs';
-import { convergeUiReviewRouteFindings } from '../../scripts/loop/ui-review-lenses.mjs';
+import { extractRelativeMarkdownLinks } from '../../scripts/docs/validate-links.mts';
+import { convergeUiReviewRouteFindings } from '../../scripts/loop/ui-review-lenses.mts';
 
 const fromRepoRoot = (relativePath) => new URL(`../../${relativePath}`, import.meta.url);
 const readRepo = (relativePath) => readFile(fromRepoRoot(relativePath), 'utf8');

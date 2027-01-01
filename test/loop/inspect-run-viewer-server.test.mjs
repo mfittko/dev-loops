@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { get } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "bun:test";
 
-import { createInspectRunViewerServer } from "../../scripts/loop/inspect-run-viewer.mjs";
+import { createInspectRunViewerServer } from "../../scripts/loop/inspect-run-viewer.mts";
 import { makeSnapshot, requestOnce } from "./inspect-run-viewer-test-helpers.mjs";
-import { runResolverForTarget } from "../../scripts/loop/inspect-run-viewer/server.mjs";
+import { runResolverForTarget } from "../../scripts/loop/inspect-run-viewer/snapshot-loader.mts";
 
 async function withViewerServer(options, deps, fn) {
   const server = createInspectRunViewerServer(options, deps);
@@ -16,6 +19,29 @@ async function withViewerServer(options, deps, fn) {
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+}
+
+for (const [name, copilotContent] of [["missing", null], ["broken", "{ not json"]]) {
+  test(`/snapshot.json and the page name the failed detection for a ${name} run file`, async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "viewer-run-file-"));
+    try {
+      const copilotInputPath = path.join(dir, "copilot.json");
+      const reviewerInputPath = path.join(dir, "reviewer.json");
+      if (copilotContent !== null) await writeFile(copilotInputPath, copilotContent);
+      await writeFile(reviewerInputPath, JSON.stringify({ prExists: true, prNumber: 55, prHeadSha: "abc123" }));
+      // The real adapter: with both run files given, no route here calls gh.
+      await withViewerServer({ repo: "owner/repo", pr: 55, copilotInputPath, reviewerInputPath }, {}, async (base) => {
+        const json = await requestOnce(`${base}/snapshot.json`);
+        assert.equal(json.statusCode, 200, json.body);
+        assert.deepEqual(JSON.parse(json.body).markers.missing, ["live Copilot loop state (detection failed)"], json.body);
+        const page = await requestOnce(`${base}/`);
+        assert.equal(page.statusCode, 200, page.body);
+        assert.match(page.body, /live Copilot loop state \(detection failed\)/);
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 }
 
 test("runResolverForTarget returns null without spawning for a foreign repo", async () => {
@@ -55,13 +81,12 @@ test("runResolverForTarget runs the absolute script path built from import.meta.
   );
   assert.deepEqual(result, { bundleKind: "resolved" });
   assert.equal(calls[0].opts.cwd, "/some/checkout");
-  assert.match(calls[0].args[0], /^\/.*scripts\/loop\/resolve-dev-loop-startup\.mjs$/);
+  assert.match(calls[0].args[0], /^\/.*scripts\/loop\/resolve-dev-loop-startup\.mts$/);
 });
 
 test("createInspectRunViewerServer runs the inbox search only when the request needs the inbox", async () => {
   const listCalls = [];
   const adapter = {
-    loadHandoffEnvelope: async () => ({ bundleKind: "resolved" }),
     async loadSnapshot(target) {
       return makeSnapshot({ target, runId: `pr-${target.pr}` });
     },
@@ -71,7 +96,21 @@ test("createInspectRunViewerServer runs the inbox search only when the request n
     },
   };
 
-  await withViewerServer({ host: "127.0.0.1", port: 0 }, { adapter }, async (base) => {
+  const resolved = {
+    bundleKind: "resolved",
+    selectedStrategy: "copilot_pr_followup",
+    routeKind: "route",
+    selectedGate: null,
+    executionMode: "async_subagent",
+    nextAction: "continue",
+    repo: "owner/repo",
+    activeArtifact: { kind: "pr", pr: 55 },
+  };
+  await withViewerServer({ host: "127.0.0.1", port: 0 }, {
+    adapter,
+    runResolverForTargetImpl: async () => resolved,
+    loadDevLoopConfigImpl: async () => ({ config: {}, errors: [] }),
+  }, async (base) => {
     const inboxCalls = async (path) => {
       listCalls.length = 0;
       const response = await requestOnce(`${base}${path}`);
@@ -91,9 +130,8 @@ test("createInspectRunViewerServer returns 400 from /handoff-envelope.json when 
   const adapter = {
     async loadSnapshot() { return makeSnapshot({}); },
     async listAssignedPullRequests() { return []; },
-    loadHandoffEnvelope: async () => null,
   };
-  await withViewerServer({ host: "127.0.0.1", port: 0 }, { adapter }, async (base) => {
+  await withViewerServer({ host: "127.0.0.1", port: 0 }, { adapter, runResolverForTargetImpl: async () => null }, async (base) => {
     const response = await requestOnce(`${base}/handoff-envelope.json?repo=owner%2Frepo&pr=77`);
     assert.equal(response.statusCode, 400, response.body);
   });
@@ -120,63 +158,39 @@ test("createInspectRunViewerServer answers /healthz without touching the adapter
 });
 
 test("createInspectRunViewerServer surfaces a failed inbox lookup with a rate-limit retry time", async () => {
-  let rateLimitProbes = 0;
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot() {
       return makeSnapshot({});
     },
     async listAssignedPullRequests() {
-      throw new Error("gh command failed: GraphQL: API rate limit already exceeded for user ID 1.");
+      throw Object.assign(new Error("GitHub rate limit exceeded."), { code: "RATE_LIMITED", resetAt: new Date(Date.now() + (14 * 60_000)).toISOString() });
     },
   };
 
-  await withViewerServer({ host: "127.0.0.1", port: 0 }, {
-    adapter,
-    // Injected: without this seam the rate-limit branch spawns a real
-    // `gh api -i graphql`, spending a GraphQL point per test run.
-    readRateLimitResetMsImpl: async () => {
-      rateLimitProbes += 1;
-      return Date.now() + (14 * 60_000);
-    },
-  }, async (base) => {
+  await withViewerServer({ host: "127.0.0.1", port: 0 }, { adapter }, async (base) => {
     const response = await requestOnce(`${base}/`);
 
     assert.equal(response.statusCode, 200);
-    assert.match(response.body, /PR lookup failed: gh command failed: GraphQL: API rate limit already exceeded/);
+    assert.match(response.body, /PR lookup failed: GitHub rate limit exceeded\./);
     assert.match(response.body, /Retry in ~14 min \(resets at \d{2}:\d{2} UTC\)\./);
     assert.match(response.body, /data-inbox-error/);
-    assert.equal(rateLimitProbes, 1);
-
-    // The reset moment does not move, so a second render reuses the probe.
-    await requestOnce(`${base}/`);
-    assert.equal(rateLimitProbes, 1);
   });
 });
 
-test("createInspectRunViewerServer does not probe the rate limit for an unrelated inbox failure", async () => {
-  let rateLimitProbes = 0;
+test("createInspectRunViewerServer adds no retry hint to an unrelated inbox failure", async () => {
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot() {
       return makeSnapshot({});
     },
     async listAssignedPullRequests() {
-      // A PR title echoed back by `gh search` is not a rate limit.
+      // A PR title echoed back by the search is not a rate limit.
       throw new Error("gh command failed: no results for \"raise the rate limit doc\"");
     },
   };
 
-  await withViewerServer({ host: "127.0.0.1", port: 0 }, {
-    adapter,
-    readRateLimitResetMsImpl: async () => {
-      rateLimitProbes += 1;
-      return Date.now() + 60_000;
-    },
-  }, async (base) => {
+  await withViewerServer({ host: "127.0.0.1", port: 0 }, { adapter }, async (base) => {
     const response = await requestOnce(`${base}/`);
     assert.equal(response.statusCode, 200);
-    assert.equal(rateLimitProbes, 0);
     assert.doesNotMatch(response.body, /Retry in ~/);
   });
 });
@@ -261,17 +275,8 @@ test("createInspectRunViewerServer coalesces concurrent handoff fragment request
   let resolverSpawns = 0;
   let releaseResolver;
   const resolverGate = new Promise((resolve) => { releaseResolver = resolve; });
-  // Barrier: both requests must be inside the fragment path before either is
-  // allowed to reach the resolver, or the 5-minute cache alone would satisfy
-  // the assertion and the in-flight map could be deleted with the suite green.
-  let arrivals = 0;
-  let announceBothArrived;
-  const bothArrived = new Promise((resolve) => { announceBothArrived = resolve; });
   const adapter = {
     async loadSnapshot() {
-      arrivals += 1;
-      if (arrivals >= 2) { announceBothArrived(); }
-      await bothArrived;
       return makeSnapshot({});
     },
     async listAssignedPullRequests() {
@@ -286,52 +291,22 @@ test("createInspectRunViewerServer coalesces concurrent handoff fragment request
       await resolverGate;
       return { bundleKind: "unresolved" };
     },
-  }, async (base) => {
+  }, async (base, server) => {
     const url = `${base}/handoff-envelope.html?repo=owner%2Frepo&pr=55`;
+    // Both requests must reach the warm path while the resolver still hangs, or
+    // the 5-minute cache alone would satisfy the assertion. The server's own
+    // handler runs up to that path before this later listener fires.
+    let arrived = 0;
+    const bothArrived = new Promise((resolve) => {
+      server.on("request", () => { if (++arrived === 2) resolve(); });
+    });
     const first = requestOnce(url);
     const second = requestOnce(url);
     await bothArrived;
-    // Both handlers are past the snapshot read; give them the turns they need
-    // to reach the warm path before the resolver is allowed to settle.
-    await new Promise((resolve) => { setTimeout(resolve, 20); });
     releaseResolver();
     const responses = await Promise.all([first, second]);
     assert.deepEqual(responses.map((response) => response.statusCode), [200, 200]);
     assert.equal(resolverSpawns, 1, "overlapping handoff-tab opens must share one resolver spawn");
-  });
-});
-
-test("createInspectRunViewerServer hands an injected loadHandoffEnvelope the same argument from / and from the fragment route", async () => {
-  const envelopeArgs = [];
-  const adapter = {
-    async loadSnapshot() {
-      return makeSnapshot({});
-    },
-    async listAssignedPullRequests() {
-      return [{ target: { repo: "owner/repo", pr: 55 }, title: "PR", updatedAt: null, signal: "waiting" }];
-    },
-    async loadHandoffEnvelope(_target, second) {
-      envelopeArgs.push(second);
-      return null;
-    },
-  };
-
-  await withViewerServer({ host: "127.0.0.1", port: 0 }, { adapter }, async (base) => {
-    const page = await requestOnce(`${base}/?repo=owner%2Frepo&pr=55`);
-    assert.equal(page.statusCode, 200);
-    assert.equal(envelopeArgs.length, 1, "the page render resolves the injected loader exactly once");
-    // An injected loader already answered inline, so a null envelope is final:
-    // deferring to the fragment would re-run the loader on every page view.
-    assert.doesNotMatch(page.body, /<div data-handoff-lazy/);
-
-    const fragment = await requestOnce(`${base}/handoff-envelope.html?repo=owner%2Frepo&pr=55`);
-    assert.equal(fragment.statusCode, 200);
-    assert.equal(envelopeArgs.length, 2);
-    assert.deepEqual(
-      envelopeArgs[1],
-      envelopeArgs[0],
-      "one target must not yield two different envelope inputs depending on which route asked",
-    );
   });
 });
 
@@ -391,7 +366,6 @@ test("createInspectRunViewerServer renders /round-metrics.html for its OWN pr an
 test("createInspectRunViewerServer honors ?refresh=1 on the page render and nowhere else", async () => {
   const refreshFlags = [];
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot(_target, options = {}) {
       refreshFlags.push(options.refresh === true);
       return makeSnapshot({});
@@ -415,7 +389,6 @@ test("createInspectRunViewerServer honors ?refresh=1 on the page render and nowh
 test("createInspectRunViewerServer serves browser html from adapter snapshot without inline full snapshot dump", async () => {
   let loadCount = 0;
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot() {
       loadCount += 1;
       return makeSnapshot({ sourceMode: "partial", trust: "degraded" });
@@ -444,7 +417,6 @@ test("createInspectRunViewerServer serves browser html from adapter snapshot wit
 test("createInspectRunViewerServer does not eager-load non-selected sidebar snapshots", async () => {
   const seenTargets = [];
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot(target) {
       seenTargets.push(`${target.repo}#${target.pr}`);
       return makeSnapshot({ target, runId: `pr-${target.pr}` });
@@ -477,7 +449,6 @@ test("createInspectRunViewerServer does not eager-load non-selected sidebar snap
 
 test("createInspectRunViewerServer skips malformed assigned inbox entries instead of blanking the list", async () => {
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot(target) {
       return makeSnapshot({ target, runId: `pr-${target.pr}` });
     },
@@ -505,7 +476,6 @@ test("createInspectRunViewerServer skips malformed assigned inbox entries instea
 test("createInspectRunViewerServer supports selecting another PR from query params", async () => {
   const seenTargets = [];
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot(target) {
       seenTargets.push(target);
       return makeSnapshot({
@@ -622,7 +592,6 @@ test("createInspectRunViewerServer serves authoritative snapshot JSON on /snapsh
 
 test("createInspectRunViewerServer preserves cached authoritative inbox signals after another PR is selected", async () => {
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot(target) {
       if (target.pr === 55) {
         return makeSnapshot({
@@ -673,9 +642,9 @@ test("createInspectRunViewerServer preserves cached authoritative inbox signals 
 test("createInspectRunViewerServer honors an explicit inbox page even when a selected PR exists", async () => {
   const seenTargets = [];
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot(target) {
       seenTargets.push(target);
+      if (target.pr === 1) throw new Error("snapshot load failed");
       return makeSnapshot({ target, runId: `pr-${target.pr}` });
     },
     async listAssignedPullRequests() {
@@ -683,6 +652,7 @@ test("createInspectRunViewerServer honors an explicit inbox page even when a sel
         target: { repo: "owner/repo", pr: index + 1 },
         title: `PR ${index + 1}`,
         updatedAt: `2026-05-${String((index % 9) + 10).padStart(2, "0")}T00:00:00Z`,
+        signal: index === 0 ? "attention" : "waiting",
       }));
     },
   };
@@ -699,6 +669,7 @@ test("createInspectRunViewerServer honors an explicit inbox page even when a sel
       assert.match(response.body, /PR 30/);
       assert.doesNotMatch(response.body, /aria-current="page"/);
       assert.ok(seenTargets.some((target) => target.repo === "owner/repo" && target.pr === 1));
+      assert.match(response.body, /current-pr-state-badge-row">\s*<span[^>]*>[^<]*<\/span>\s*<span[^>]*>attention<\/span>/);
     },
   );
 });
@@ -706,7 +677,6 @@ test("createInspectRunViewerServer honors an explicit inbox page even when a sel
 test("createInspectRunViewerServer keeps explicit query targets even when they are not in the current inbox page", async () => {
   const seenTargets = [];
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot(target) {
       seenTargets.push(target);
       return makeSnapshot({ target, runId: `pr-${target.pr}` });
@@ -794,7 +764,6 @@ test("createInspectRunViewerServer treats missing JSON snapshots as machine-read
 test("createInspectRunViewerServer keeps JSON failures machine-readable and HTML failures browser-friendly", async () => {
   let loadCount = 0;
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot() {
       loadCount += 1;
       throw new Error("inspection snapshot unavailable");
@@ -915,7 +884,6 @@ test("createInspectRunViewerServer treats malformed repo slug query params as ba
 test("createInspectRunViewerServer reuses the all-repos inbox query for the default unscoped view", async () => {
   const listCalls = [];
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot(target) {
       return makeSnapshot({ target, runId: `pr-${target.pr}` });
     },
@@ -956,7 +924,6 @@ test("createInspectRunViewerServer reuses the all-repos inbox query for the defa
 
 test("createInspectRunViewerServer normalizes unsupported assigned inbox signals before rendering", async () => {
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async listAssignedPullRequests() {
       return [
         { target: { repo: "owner/repo", pr: 55 }, title: "Primary PR", updatedAt: "2026-05-21T00:00:00Z" },
@@ -983,7 +950,6 @@ test("createInspectRunViewerServer normalizes unsupported assigned inbox signals
 test("createInspectRunViewerServer constrains repo-scoped inbox discovery to the fixed repo", async () => {
   const listCalls = [];
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot(target) {
       return makeSnapshot({ target, runId: `pr-${target.pr}` });
     },
@@ -1068,7 +1034,6 @@ test("createInspectRunViewerServer treats malformed repo/pr query params as bad 
 test("createInspectRunViewerServer guards malformed request URLs and undefined snapshots", async () => {
   let loadCount = 0;
   const adapter = {
-    loadHandoffEnvelope: async () => null,
     async loadSnapshot() {
       loadCount += 1;
       return undefined;

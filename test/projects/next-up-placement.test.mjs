@@ -1,6 +1,6 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { pickPlacementAnchor, priorityRank } from "../../packages/core/src/projects/next-up-placement.mjs";
+import { pickPlacementAnchor, priorityRank } from "../../packages/core/src/projects/next-up-placement.mts";
 
 const card = (id, status, labels = [], repo = "o/n") => ({
   id,

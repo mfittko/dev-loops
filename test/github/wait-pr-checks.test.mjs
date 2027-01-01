@@ -3,12 +3,15 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { runNode as runNodeHelper } from "../_helpers.mjs";
+import { runMain, runNode as runNodeHelper, useGhBridge } from "../_helpers.mjs";
+import { githubPreloadEnv } from "../_github-fake-preload.mjs";
 
-import { exitCodeForWaitResult, parseWaitPrChecksCliArgs, runCli } from "../../scripts/github/wait-pr-checks.mjs";
-import { ensureAsyncRunnerOwnership, handoffRunnerOwnership, loadRunnerCoordinationState } from "../../scripts/loop/_pr-runner-coordination.mjs";
+import { exitCodeForWaitResult, parseWaitPrChecksCliArgs, runCli as entry } from "../../scripts/github/wait-pr-checks.mts";
+import { ensureAsyncRunnerOwnership, handoffRunnerOwnership, loadRunnerCoordinationState } from "../../scripts/loop/_pr-runner-coordination.mts";
 
-const scriptPath = path.resolve("scripts/github/wait-pr-checks.mjs");
+const runCli = async (argv, io) => (await runMain(entry, argv, io)).code;
+
+const scriptPath = path.resolve("scripts/github/wait-pr-checks.mts");
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 
 function prView(headSha, checkNames = []) {
@@ -42,7 +45,7 @@ async function withGhStub(routes, fn) {
     ].join("\n");
     await writeFile(ghPath, script, "utf8");
     await chmod(ghPath, 0o755);
-    const env = { ...process.env, DEV_LOOPS_GH_STUB: "1", PATH: [tempDir, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter) };
+    const env = githubPreloadEnv(ghPath, { ...process.env, DEV_LOOPS_GH_STUB: "1", PATH: [tempDir, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter) });
     return await fn(env);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -63,12 +66,12 @@ async function withPollingGh(routes, fn) {
     ["api", "--paginate", "--slurp", `repos/owner/repo/commits/${sha}/check-suites?per_page=100`],
   ];
   const responses = new Map(args.map((argv, i) => [JSON.stringify(argv), routes[i]]));
-  return fn(async (command, argv) => {
+  return fn(useGhBridge(async (command, argv) => {
     assert.equal(command, "gh", "unexpected executable");
     const route = responses.get(JSON.stringify(argv));
     assert.ok(route, `unexpected gh args: ${JSON.stringify(argv)}`);
     return { code: route.exitCode ?? 0, stdout: route.stdout, stderr: "" };
-  });
+  }));
 }
 
 // headsNeverCheckless is pinned off so the repo's own `.devloops` opt-in does not leak into these tests.
@@ -155,6 +158,7 @@ test("wait-pr-checks carries no recovery on a changed result", async () => {
     if (argv.startsWith("pr view")) { views += 1; return { code: 0, stdout: prView(views === 1 ? "sha-a" : "sha-b", ["image"]), stderr: "" }; }
     return { code: 0, stderr: "", stdout: argv.includes("check-runs") ? checkRuns([owned]) : statuses([]) };
   };
+  useGhBridge(runChild);
   await runCli(["--repo", "owner/repo", "--pr", "7", "--timeout", "0"], { stdout, stderr: makeStream(), runChild });
   assert.equal(JSON.parse(stdout.text()).status, "changed");
   assert.ok(!Object.hasOwn(JSON.parse(stdout.text()), "recovery"));
@@ -224,6 +228,7 @@ test("wait-pr-checks scopes mixed-state diagnostics to the refreshed head after 
       ? checkRuns([{ name: "new-build", status: "in_progress", conclusion: "success", completed_at: "2026-11-20T12:00:00Z" }])
       : statuses([]) };
   };
+  useGhBridge(runChild);
   const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--timeout", "0"], { stdout, stderr: makeStream(), runChild });
   const result = JSON.parse(stdout.text());
   assert.equal(code, 2);
@@ -453,43 +458,26 @@ test("wait-pr-checks does not fabricate green on a lone zero-registered-checks p
   );
 });
 
-test("wait-pr-checks --jq extracts a field and exits per the standard jq-output contract", async () => {
+test("wait-pr-checks with an output option exits 1 on an unsettled wait", async () => {
   await withPollingGh(
     [
       { match: ["pr", "view"], stdout: prView("sha-a", ["build"]) },
-      { match: ["check-runs"], stdout: checkRuns([{ status: "completed", conclusion: "success", name: "build" }]) },
+      { match: ["check-runs"], stdout: checkRuns([{ status: "in_progress", conclusion: null, name: "build" }]) },
       { match: ["/status"], stdout: statuses([]) },
     ],
     async (runChild) => {
       const stdout = makeStream();
       const stderr = makeStream();
-      const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "5", "--jq", ".status"], { stdout, stderr, ...fastDeps(), runChild });
-      assert.equal(code, 0);
-      assert.equal(stdout.text(), "success\n");
+      const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--timeout", "0", "--fields", "status"], { stdout, stderr, runChild });
+      assert.equal(code, 1);
+      assert.equal(stdout.text(), "pending\n");
     },
   );
 });
 
-test("wait-pr-checks --fields alone prints one tab-separated line", async () => {
-  await withPollingGh(
-    [
-      { match: ["pr", "view"], stdout: prView("sha-a", ["build"]) },
-      { match: ["check-runs"], stdout: checkRuns([{ status: "completed", conclusion: "success", name: "build" }]) },
-      { match: ["/status"], stdout: statuses([]) },
-    ],
-    async (runChild) => {
-      const stdout = makeStream();
-      const stderr = makeStream();
-      const code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "5", "--fields", "status"], { stdout, stderr, ...fastDeps(), runChild });
-      assert.equal(code, 0);
-      assert.equal(stdout.text(), "success\n");
-    },
-  );
-});
-
-// Generic --silent success mapping is owned by emitResult
-// (test/loop/jq-output.test.mjs); the positive --jq wiring case above plus the
-// command-specific status->exit mapping below are what remain distinct here.
+// Generic output options are owned by the shared runner and emitResult
+// (test/lib/run-read-command-cli.test.mjs, test/loop/jq-output.test.mjs); only the
+// command-specific status->exit mapping is distinct here.
 
 test("exitCodeForWaitResult maps status to the documented exit codes", () => {
   assert.equal(exitCodeForWaitResult({ status: "success" }), 0);
@@ -588,7 +576,7 @@ function rateLimitedRunChild(resetEpochSeconds, { noChecks = false } = {}) {
     if (argv.includes("/status")) return { code: 0, stdout: statuses([]), stderr: "" };
     return { code: 97, stdout: "", stderr: `unexpected gh args: ${argv}` };
   };
-  return { runChild, calls };
+  return { runChild: useGhBridge(runChild), calls };
 }
 
 test("wait-pr-checks waits for the GraphQL reset inside its --timeout budget, heartbeating, then settles success", async () => {
@@ -596,23 +584,16 @@ test("wait-pr-checks waits for the GraphQL reset inside its --timeout budget, he
   const delays = [];
   const delayImpl = async (ms) => { delays.push(ms); clock += ms; };
   const { runChild, calls } = rateLimitedRunChild(clock / 1000 + 100);
-  const heartbeats = [];
-  const originalWrite = process.stderr.write;
-  process.stderr.write = (chunk) => { heartbeats.push(String(chunk)); return true; };
   const stdout = makeStream();
-  let code;
-  try {
-    code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "300"], {
-      stdout, stderr: makeStream(), env: {}, runChild, ensureOwnershipImpl: async () => ({ ok: true }), delayImpl, now: () => clock,
-    });
-  } finally {
-    process.stderr.write = originalWrite;
-  }
+  // The heartbeats go to the process stream, which runMain captures.
+  const { code, stderr } = await runMain(entry, ["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "300"], {
+    stdout, stderr: makeStream(), env: {}, runChild, ensureOwnershipImpl: async () => ({ ok: true }), delayImpl, now: () => clock,
+  });
   assert.equal(code, 0);
   assert.equal(JSON.parse(stdout.text()).status, "success");
   assert.equal(calls.filter((c) => c === "api rate_limit").length, 1);
   assert.deepEqual(delays.slice(0, 3), [45_000, 45_000, 10_000]);
-  const watchHeartbeats = heartbeats.map((line) => JSON.parse(line)).filter((line) => line.type === "watch_heartbeat");
+  const watchHeartbeats = stderr.split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((line) => line.type === "watch_heartbeat");
   assert.equal(watchHeartbeats.length, 2);
 });
 
@@ -773,6 +754,7 @@ test("wait-pr-checks returns changed (exit 2) when the head advances during the 
     if (argv.includes("/status")) return { code: 0, stdout: statuses([]), stderr: "" };
     return { code: 97, stdout: "", stderr: `unexpected gh args: ${argv}` };
   };
+  useGhBridge(runChild);
   const originalWrite = process.stderr.write;
   process.stderr.write = () => true;
   const stdout = makeStream();
@@ -850,7 +832,7 @@ function secondaryLimitedRunChild({ failures = 1, message = "GraphQL: You have e
     if (argv.includes("/status")) return { code: 0, stdout: statuses([]), stderr: "" };
     return { code: 97, stdout: "", stderr: `unexpected gh args: ${argv}` };
   };
-  return runChild;
+  return useGhBridge(runChild);
 }
 
 async function runSecondary(runChild, { timeout = "300", random = () => 0 } = {}) {

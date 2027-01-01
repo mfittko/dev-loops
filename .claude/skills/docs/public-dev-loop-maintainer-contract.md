@@ -15,14 +15,14 @@ Once that bar is met, remove internal seam names from surfaced workflow-choice p
 
 ## Single-contributor ownership gate (resolve-dev-loop-startup)
 
-This script-layer gate is a distinct seam from the Copilot-first assignment seam in the [Public dev-loop contract](public-dev-loop-contract.md). `resolve-dev-loop-startup.mjs` enforces the gate after it selects the strategy for the `--issue`/`--pr` start. Through `STRATEGY_OWNERSHIP_GATE` it applies ONLY to code-changing or merge-authoritative strategies (`local_implementation`, `issue_intake`, `copilot_pr_followup`, `external_pr_followup`, `reviewer_fixer`, `final_approval`); an unknown/future strategy defaults to gated (`docs/decisions/0042-ownership-gate-scoped-to-code-changing-strategies.md`). Pure read/observe strategies (`review`, `ui_review`, `ux_refine`, `wait_watch`) are exempt through explicit `false` entries in `STRATEGY_OWNERSHIP_GATE`, so a reviewer can run `loop startup --pr <n> --review`, the UI-review selector, `loop startup --issue <n> --ux-refine` (ADR 0042 applies to it as to `ui_review`), or wait/watch against work they do not own. For a gated strategy, the artifact (issue or PR) must resolve to a SOLE human owner: the viewer (`gh api user`'s login) and no other human assignee. Anything else fails closed.
+This script-layer gate is a distinct seam from the issue readiness rules in the [Public dev-loop contract](public-dev-loop-contract.md). `resolve-dev-loop-startup.mjs` enforces the gate after it selects the strategy for the `--issue`/`--pr` start. Through `STRATEGY_OWNERSHIP_GATE` it applies ONLY to code-changing or merge-authoritative strategies (`local_implementation`, `issue_intake`, `copilot_pr_followup`, `external_pr_followup`, `reviewer_fixer`, `final_approval`); an unknown/future strategy defaults to gated (`docs/decisions/0042-ownership-gate-scoped-to-code-changing-strategies.md`). Pure read/observe strategies (`review`, `ui_review`, `ux_refine`, `wait_watch`) are exempt through explicit `false` entries in `STRATEGY_OWNERSHIP_GATE`, so a reviewer can run `loop startup --pr <n> --review`, the UI-review selector, `loop startup --issue <n> --ux-refine` (ADR 0042 applies to it as to `ui_review`), or wait/watch against work they do not own. For a gated strategy, the artifact (issue or PR) must resolve to a SOLE human owner: the viewer (`gh api user`'s login) and no other human assignee. Anything else fails closed.
 
 The `review` route stays read-only: no assignee claim, no branch push, no fix commit, no board move, and no lifecycle gate evidence. It never satisfies `draft_gate` or `pre_approval_gate`. Every write-capable route stays gated.
 
 - assigned to another human, or co-assigned to the viewer AND another human (contested, not sole): foreign-ownership error naming the OTHER assignee(s), never the viewer; no readiness bundle
-- unassigned: not-claimed error naming the `--claim` re-run and the claim command (`dev-loops-run scripts/github/edit-issue.mjs`/`edit-pr.mjs --add-assignee @me`); no readiness bundle. `--claim` (valid only with `--issue`/`--pr`; rejected with `--review`, `--ui-review`, `--input`, `--plan-file`, `--spike`) makes startup run that one assignee write (open targets only, and only after a successful read that showed no assignee; on the PR path an unreadable linked issue refuses the claim) and continue. A started `--claim` also writes or reuses `<worktree>/.pi/dev-loop-run-context.json`; outside a linked worktree with no resolvable run id it returns `needs_reconcile` with the `loop ensure-worktree` command. `--claim` is a no-op when the viewer or Copilot already owns the target, never changes a foreign assignee, and is never implied
+- unassigned: not-claimed error naming the `--claim` re-run and the claim command (`dev-loops-run scripts/github/edit-issue.mjs`/`edit-pr.mjs --add-assignee @me`); no readiness bundle. `--claim` (valid only with `--issue`/`--pr`; rejected with `--review`, `--ui-review`, `--input`, `--plan-file`, `--spike`) makes startup run that one assignee write (open targets only, and only after a successful read that showed no assignee; on the PR path an unreadable linked issue refuses the claim) and continue. The write follows every refusal and the PR runner claim, and only the best-effort board writes come after it, so a refused start writes no assignee, and a failed write releases that claim. A started `--claim` also writes or reuses `<worktree>/.pi/dev-loop-run-context.json`; outside a linked worktree with no resolvable run id it returns `needs_reconcile` with the `loop ensure-worktree` command. `--claim` is a no-op when the viewer or Copilot already owns the target, never changes a foreign assignee, and is never implied
 - assigned to the viewer alone: proceed
-- assigned to `copilot-swe-agent`: unaffected; the Copilot-first seam in the [Public dev-loop contract](public-dev-loop-contract.md) still governs; the viewer login is never resolved for this case
+- assigned to `copilot-swe-agent`: unaffected; the viewer login is never resolved for this case
 - the PR path also fails closed when the PR's linked issue is assigned to another human; the issue owner owns the whole loop
 - the viewer login itself failing to resolve fails closed too (cannot verify or claim ownership)
 
@@ -57,13 +57,12 @@ Any conflict that would materially change artifact identity, ownership truth, or
 | Parameter | Allowed values | Behavior |
 |---|---|---|
 | `mode` | `bounded_handoff` (default) \| `durable_auto` | Steers execution mode; `durable_auto` uses the same durable-auto execution-mode semantics as `auto_continue_current`, without replacing the selected intent |
-| `watch` | boolean | Explicitly request wait/watch semantics; fails closed for otherwise-successful non-wait routed results, while preserving authoritative `stop` and `needs_reconcile` outcomes |
 | `intent` | any existing public `dev-loop` intent | Disambiguates the supported public intent; maps to existing contract values |
-| `targetPreference` | `prefer_local` (default) \| `prefer_github_first` | Steers routing preference; must not override authoritative linked-PR or active-artifact truth |
+| `targetPreference` | `prefer_local` \| `prefer_github_first` | `prefer_local` routes an issue target without a linked PR to local implementation. An open linked or active PR keeps its route (`FACADE-LINKED-PR-SINGLE-ARTIFACT`). A call without the value does not steer |
 
-The bounded allow-list is exported from `packages/core/src/loop/public-dev-loop-routing.mjs` as `DEV_LOOP_VARIATION_PARAMETER_CONTRACT`.
+The bounded allow-list is exported from `packages/core/src/loop/public-dev-loop-routing.mts` as `DEV_LOOP_VARIATION_PARAMETER_CONTRACT`.
 
-`issueReadiness` and `issueAssignmentState` are **not** part of that bounded variation-parameter allow-list. They are authoritative issue-state facts used for the Copilot-first unassigned-issue seam during startup/status/routing resolution.
+`issueReadiness` is **not** part of that bounded variation-parameter allow-list. It is an authoritative issue-state fact used during startup/status/routing resolution.
 The `GRILL-SUBLOOP-SIMPLICITY-REVIEW` pickup check stays in the [Public dev-loop contract](public-dev-loop-contract.md#bounded-variation-and-the-grill-pickup-check).
 
 ### Explicit non-parameters for this slice
@@ -84,20 +83,18 @@ The following parameter/state combinations fail closed to `needs_reconcile` inst
 | `mode=bounded_handoff` + `intent=auto_continue_current` | `auto_continue_current` always requires durable auto execution mode |
 | Unrecognized `mode` value | Value not on the bounded allow-list |
 | Unrecognized `targetPreference` value | Value not on the bounded allow-list |
-| `watch=true` when an otherwise-successful routed result is not wait/watch-eligible | Watch semantics require a routed wait result (`routeKind=wait`), not just `selectedGate=wait_watch`; `stop`/`needs_reconcile` outcomes stay authoritative |
-| Non-boolean `watch` value | Value is outside the bounded boolean allow-list and must fail closed |
-| `targetPreference=prefer_local` when authoritative state has a linked PR or active PR artifact | Preference must not override authoritative PR/linked-PR active artifact truth |
-| `mode=durable_auto` without authoritative current state | Durable auto requires authoritative current state to route from |
+| A given current state that is not valid | `FACADE-STATUS-AUTHORITATIVE-FAIL-CLOSED` |
+| No current state and no issue shorthand (`issue` with `start_on_issue`, `start_issue_locally` or `start_issue_locally_then_continue`) | Routing requires a current state; `mode` does not change this |
 
 ### Representative translations: name-shaped intent → parameterized `dev-loop` form
 
 | Formerly name-shaped or prose-shaped | Parameterized single-entrypoint form |
 |---|---|
 | "auto dev loop" | `dev-loop --intent continue_current --mode durable_auto` |
-| "run dev loop on PR 88 and stay on it" | `dev-loop --intent continue_on_pr --target pr:88 --watch` |
-| "prefer the local path for issue 42" | `dev-loop --intent start_on_issue --target issue:42 --target-preference prefer_local` |
+| "run dev loop on PR 88" | `dev-loop --intent continue_on_pr` (startup selector: `loop startup --pr 88`) |
+| "prefer the local path for issue 42" | `dev-loop --intent start_on_issue --target-preference prefer_local` (startup selector: `loop startup --issue 42`, which prefers local when the resolved `strategy` is `local-first`, the shipped default) |
 | "just inspect current state" | `dev-loop --intent inspect_state` |
-| "review PR 88" | `dev-loop --intent review_pr --target pr:88` (deterministic startup selector: `loop startup --pr 88 --review`) |
-| "review PR 88 in a UI loop" | `dev-loop --intent review_pr_ui --target pr:88` |
+| "review PR 88" | `dev-loop --intent review_pr` (startup selector: `loop startup --pr 88 --review`) |
+| "review PR 88 in a UI loop" | `dev-loop --intent review_pr_ui` (startup selector: `loop startup --pr 88 --ui-review`) |
 
 These are parameterized uses of `dev-loop`, not new workflow-facing entrypoints.

@@ -6,7 +6,7 @@
 // resolve-angle-carry-forward). Without this test, an edit that drops the flags from the
 // gate flow prose would silently revert the feature with no failing test.
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
-import { parseMarkdownSections } from "../../packages/core/src/loop/issue-refinement-artifact.mjs";
+import { parseMarkdownSections } from "../../packages/core/src/loop/markdown-sections.mts";
 
 const REQUIRED_TOKENS = [
   "spec-context.mjs",

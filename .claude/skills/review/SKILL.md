@@ -104,18 +104,22 @@ Every command of this route runs with the round's checkout as the launcher root 
       `dev-loops-run scripts/github/view-pr.mjs --repo <owner/repo> --pr <n> --json body,closingIssuesReferences`
       (never raw `gh`). Write the body to `<body-path>` with `--jq '.pr.body'`.
       The closing issues are `closingIssuesReferences`; when that list is empty,
-      they are the issues named by `Closes`/`Fixes`/`Resolves #N` keywords in the PR
-      body, the same resolution `resolveLinkedIssuesFromPr` applies in Phase 1.
+      they are the issues named by a closing keyword (`close`/`closes`/`closed`,
+      `fix`/`fixes`/`fixed`, `resolve`/`resolves`/`resolved`, optionally with a colon)
+      and a bare `#N` in the PR body outside inline code and fences, the same
+      resolution `resolveLinkedIssuesFromPr` applies in Phase 1.
       Each closing issue carries its repository: a `closingIssuesReferences` entry has
       `repository.owner.login` and `repository.name`, a body keyword matches only a bare
       `#N`, which is in the PR repository.
    2. Resolve the spec in this order, with `--head-sha <sha>`, `--content-file
       <reviewed-content-path>`, `--spec-out <spec-path>` and `--identity-out
-      <identity-path>` on each call: (a) exactly one closing issue (as resolved in step 1): `dev-loops-run scripts/loop/spec-context.mjs --repo <issue-owner/issue-repo> --issue <closing-issue> ...`
+      <identity-path>` on each call: (a) exactly one closing issue (as resolved in step 1):
+      `dev-loops-run scripts/loop/spec-context.mjs --repo <issue-owner/issue-repo> --issue <closing-issue> ...`
       with the closing issue's own repository (`specSource: "issue"`); when that call exits 1 because the issue body has
       no formal spec, or when the PR has zero or several closing issues, go on to
       (b). The no-formal-spec signal is a stderr JSON with no `code` field and an
-      `error` starting `spec body has no`; several closing issues are never merged. (b) `dev-loops-run scripts/loop/spec-context.mjs --repo <owner/repo> --body-file <body-path> ...`
+      `error` starting `spec body has no`; several closing issues are never merged. (b)
+      `dev-loops-run scripts/loop/spec-context.mjs --repo <owner/repo> --body-file <body-path> ...`
       returns `specSource: "pr_body"`, `"pr_scope"` or `"none"`. Every other
       `spec-context.mjs` failure in (a) or (b) (a `code: "RATE_LIMITED"` envelope, a
       fetch error, an unreadable `--content-file`) never falls through: post the
@@ -150,7 +154,8 @@ Every command of this route runs with the round's checkout as the launcher root 
    `--findings-file <ledger-out-path> --execution-mode fanout_fanin`, plus
    `--judge-verdict <path> --spec-authority <identity-path>` on a judged round.
    The writer takes provenance from the keyed
-   fan-in ledger only. Then `dev-loops-run scripts/github/upsert-checkpoint-verdict.mjs --repo <owner/repo> --pr <n>
+   fan-in ledger only. Then
+   `dev-loops-run scripts/github/upsert-checkpoint-verdict.mjs --repo <owner/repo> --pr <n>
    --gate review --head-sha <sha> --findings-ledger <path> [--judge-spec-source <source> [--judge-unavailable-reason <reason>]] --submit <mode> [--auto]
    [...]` posts the SINGLE visible PR review surface
    (`GATE-COMMENT-SINGLE-SURFACE`) straight from that ledger — no CI wait, no
@@ -171,7 +176,7 @@ Every command of this route runs with the round's checkout as the launcher root 
    (above) and MUST NOT be posted with a raw `gh pr review` or `gh api
    .../reviews` call. A raw post skips the `dev-loops:gate-findings-review
    review <sha> round=<n>` marker (`buildReviewHeaderMarker`,
-   `_gate-finding-surface.mjs`) and every inline finding comment, so a reader
+   `_verdict-body.mts`) and every inline finding comment, so a reader
    cannot tell a contract-compliant round from a hand-authored comment that
    merely looks like one. The dev-loop skill's gh-only fallback poster
    ([Fallback gate-comment poster](../dev-loop/SKILL.md#fallback-gate-comment-poster))

@@ -68,12 +68,12 @@ After the fresh-context pass completes, record the outcome via
 checkpoint-contract.mjs, carrying the cycle identity (repo + PR number + merge
 commit) and the fresh-context provenance (record source) so a later reader can
 tell WHICH cycle it discharged and that it audited the actual record:
-  node <resolved-skill-scripts>/loop/checkpoint-contract.mjs --state complete \\
+  node <dev-loops-package-root>/scripts/loop/checkpoint-contract.mjs --state complete \\
     --notes "<one-line summary>" --retro-context fresh \\
     --record-source <path to the seeded tool-call record> \\
     --repo <owner/name> --pr <n> --merge-commit <sha>
 or, to explicitly skip:
-  node <resolved-skill-scripts>/loop/checkpoint-contract.mjs --state skipped \\
+  node <dev-loops-package-root>/scripts/loop/checkpoint-contract.mjs --state skipped \\
     --reason "<reason>" --repo <owner/name> --pr <n> --merge-commit <sha>
 
 Until that file is written with state "complete" or "skipped" carrying the
@@ -93,7 +93,7 @@ function isDevLoopCompletion(content: unknown): boolean {
  * Resolve the checkpoint file's REPO ROOT — the main git checkout — from any
  * cwd inside the repo's worktree family. `.pi/dev-loop-retrospective-checkpoint.json`
  * lives ONCE per repo, not once per worktree, and `scripts/loop/checkpoint-contract.mjs`
- * / `scripts/loop/resolve-dev-loop-startup.mjs` both resolve the exact same
+ * / `scripts/loop/_retrospective-checkpoint.mts` both resolve the exact same
  * root — this is a vendored copy of that same `git worktree list` first-line
  * parse (the extension bundle runs in a separate runtime from those Node
  * scripts, so the logic is duplicated here rather than imported, matching

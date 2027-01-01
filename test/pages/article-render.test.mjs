@@ -8,7 +8,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "bun:test";
-import { RENDERED_ARTICLES, renderArticleHtml } from "../../scripts/pages/render-article.mjs";
+import { RENDERED_ARTICLES } from "../../scripts/pages/pages.mts";
+import { renderArticleHtml } from "../../scripts/pages/render-article.mts";
 
 const articlesUrl = new URL("../../docs/articles/", import.meta.url);
 const shellUrl = new URL("../../scripts/pages/article-shell.html", import.meta.url);
@@ -25,7 +26,7 @@ for (const article of RENDERED_ARTICLES) {
     assert.equal(
       checkedIn,
       await freshRender(article),
-      `docs/articles/${article.html} is stale — regenerate with \`node scripts/pages/render-article.mjs\``
+      `docs/articles/${article.html} is stale — regenerate with \`node scripts/pages/render-article.mts\``
     );
   });
 

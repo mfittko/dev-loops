@@ -7,10 +7,93 @@ import os from "node:os";
 import path from "node:path";
 import { ASYNC_CONTEXT_ENV_MARKERS, CLAUDE_HARNESS_MARKER, ensureLaneRunContext } from "@dev-loops/core/loop/run-context";
 import { buildGrantQuestion, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
-import { writePrePrReviewRecord } from "../scripts/loop/_pre-pr-review-record.mjs";
-import { dispatchPromptLayoutRecordPath } from "../scripts/github/record-dispatch-prompt-layout.mjs";
-import { buildGateFaninLedgerPath } from "../scripts/github/_gate-artifact-paths.mjs";
-import { writeSealed } from "../scripts/github/_gate-artifact-seal.mjs";
+import { resolveScriptPath } from "../scripts/lib/command-routes.mts";
+import { writePrePrReviewRecord } from "../scripts/loop/_pre-pr-review-record.mts";
+import { dispatchPromptLayoutRecordPath } from "../scripts/github/record-dispatch-prompt-layout.mts";
+import { buildGateFaninLedgerPath } from "../scripts/github/_gate-artifact-paths.mts";
+import { writeSealed } from "../scripts/github/_gate-artifact-seal.mts";
+import { formatCliError } from "../scripts/_core-helpers.mts";
+import { installGhBridge } from "./_github-fake.mjs";
+import { githubPreloadEnv, runGhStub } from "./_github-fake-preload.mjs";
+
+// The reads and writes of the package answer from `runChild` until the current test ends
+// (`_gh-call-log-preload.mjs` removes the bridge). Returns `runChild`.
+export function useGhBridge(runChild) {
+  installGhBridge(runChild);
+  return runChild;
+}
+
+// The fake GitHub of a merge case: `runtime.ghJson` holds the pull request, its comments, reviews, review requests,
+// Gate evidence runs, closing issues and milestone issues; `runtime.runChild` answers every other `gh` call. Both are read
+// at each call, so a test can replace them. `mergePr` takes neither.
+export function useMergeFake(runtime) {
+  useGhBridge(async (command, args, env, stdin) => {
+    const line = args.join(" ");
+    const fixture = (args[0] === "run" && args[1] === "list") || (args[0] === "issue" && args[1] === "view")
+      || (args[0] === "pr" && args[1] === "view" && /headRefOid|mergeStateStatus|statusCheckRollup|closingIssuesReferences/.test(line))
+      || (args[0] === "api" && !args.includes("--jq") && /\/(requested_reviewers|pulls\/\d+\/reviews|issues\/\d+\/comments|issues\?milestone=\d+&[^ ]*)(\?| |$)/.test(line));
+    if (!fixture) return runtime.runChild(command, args, env, stdin);
+    // A thrown fixture read is a failed `gh` answer: its text picks the status that GitHub would send.
+    try {
+      return { code: 0, stdout: JSON.stringify(await runtime.ghJson(args)), stderr: "" };
+    } catch (error) {
+      return { code: 1, stdout: "", stderr: error.message };
+    }
+  });
+  return runtime;
+}
+
+// The import line of `useGhBridge` for a driver script that a test writes and starts.
+export const BRIDGE_IMPORT = `import { useGhBridge } from ${JSON.stringify(import.meta.url)};\n`;
+
+// The spawned result shape without a child process, for a case that reads only the exit code, output and files.
+// `env` replaces process.env for the call (undefined values are left out); a throw maps to exit 2 as in the CLI wrapper.
+export async function runInProcess(entry, { cwd = process.cwd(), env } = {}) {
+  const previousCwd = process.cwd();
+  const previousEnv = { ...process.env };
+  const useEnv = (next) => {
+    for (const key of Object.keys(process.env)) delete process.env[key];
+    Object.assign(process.env, Object.fromEntries(Object.entries(next).filter(([, value]) => value !== undefined)));
+  };
+  const stdoutWrite = process.stdout.write;
+  const stderrWrite = process.stderr.write;
+  let stdout = "";
+  let stderr = "";
+  try {
+    process.chdir(cwd);
+    if (env) useEnv(env);
+    process.stdout.write = (chunk) => ((stdout += chunk), true);
+    process.stderr.write = (chunk) => ((stderr += chunk), true);
+    let status;
+    try { status = await entry(); } catch (error) { stderr += `${formatCliError(error)}\n`; status = 2; }
+    return { status, stdout, stderr };
+  } finally {
+    process.stdout.write = stdoutWrite;
+    process.stderr.write = stderrWrite;
+    if (env) useEnv(previousEnv);
+    process.chdir(previousCwd);
+  }
+}
+
+/** Builds a copy of packages/gh-wire in `dir` and returns its publishable `dist`; the checkout's own dist stays untouched. */
+export function buildGhWireDist(dir) {
+  const repo = path.resolve(import.meta.dirname, "..");
+  const source = path.join(repo, "packages/gh-wire");
+  for (const entry of ["package.json", "src"]) cacheFs.cpSync(path.join(source, entry), path.join(dir, entry), { recursive: true });
+  linkGhWireNodeModules(dir);
+  execFileSync("node", [path.join(source, "build.mjs"), dir], { stdio: "pipe", timeout: 120_000 });
+  return path.join(dir, "dist");
+}
+
+/** Gives a copy of packages/gh-wire outside the repository its node_modules: the root's types and the package's own dependencies, which bun may keep apart. */
+export function linkGhWireNodeModules(dir) {
+  const repo = path.resolve(import.meta.dirname, "..");
+  cacheFs.mkdirSync(path.join(dir, "node_modules"));
+  for (const from of [path.join(repo, "node_modules"), path.join(repo, "packages/gh-wire/node_modules")]) {
+    if (!cacheFs.existsSync(from)) continue;
+    for (const name of cacheFs.readdirSync(from)) cacheFs.symlinkSync(path.join(from, name), path.join(dir, "node_modules", name));
+  }
+}
 
 // Env overrides that point the ask-approval directory at an absent path, so a host hook key never makes a plain approve-merge comment need a record (MERGE-ASK-APPROVAL). Spread into an injected env object, never process.env.
 export const NO_APPROVAL_KEY_ENV = { DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(os.tmpdir(), `dev-loops-no-approval-key-${process.pid}`) };
@@ -153,6 +236,18 @@ export async function withoutClaudeCode(fn) {
   }
 }
 
+/** Answers the second CI read of a head green, outside the call order, unless an entry declares a check run. */
+export function answerCurrentHeadCi(runChild, entries) {
+  if (entries.some((entry) => (entry.assertArgs ?? []).some((arg) => arg.includes("check-runs")))) return runChild;
+  return async (cmd, args = [], ...rest) => {
+    const read = args.find((arg) => /\/commits\/[^/]+\/(check-runs|status)\?per_page=100$/.test(arg));
+    if (cmd !== "gh" || !read) return runChild(cmd, args, ...rest);
+    // A run without a name passes the filter for PR-visible check names, whatever the rollup lists.
+    const body = read.includes("check-runs") ? { check_runs: [{ status: "completed", conclusion: "success" }] } : { statuses: [] };
+    return { code: 0, stdout: JSON.stringify([body]), stderr: "" };
+  };
+}
+
 // In-process replacement for the PATH-installed gh stub (buildGhStubScript /
 // writeGhStub). Returns `{ runChild, calls }` where `runChild(command, args, env,
 // stdinText)` replays the SAME sequential semantics the PATH stub implements, but
@@ -247,7 +342,67 @@ export function makeGhMock(entries = [], {
       stderr: entry.stderr ?? "",
     };
   };
+  // The reads and writes of the package answer from the same entries.
+  if (command === "gh") useGhBridge(runChild);
   return { runChild, calls };
+}
+
+// The exit code that a runner command sets (0 when it sets none); the caller's own code stays.
+// Its output goes where the caller's io or stream capture puts it.
+export async function runForCode(runCli, argv, io) {
+  const previous = process.exitCode;
+  process.exitCode = 0;
+  try {
+    await runCli(argv, io);
+    return process.exitCode ?? 0;
+  } finally {
+    process.exitCode = previous ?? 0;
+  }
+}
+
+// Runs a real CLI entry in this process and reports what a subprocess run would: the process
+// streams are captured too, for writes that do not take the runtime's stdout/stderr.
+export async function runMain(main, argv, runtime = {}) {
+  let out = "";
+  let err = "";
+  const write = (append) => (chunk, encoding, cb) => {
+    append(String(chunk));
+    (typeof encoding === "function" ? encoding : cb)?.();
+    return true;
+  };
+  const stdout = { write: write((text) => { out += text; }) };
+  const stderr = { write: write((text) => { err += text; }) };
+  const original = { out: process.stdout.write, err: process.stderr.write, exitCode: process.exitCode };
+  process.stdout.write = stdout.write;
+  process.stderr.write = stderr.write;
+  process.exitCode = 0;
+  try {
+    const returned = await main(argv, { stdout, stderr, ...runtime });
+    const code = typeof returned === "number" ? returned : Number(process.exitCode ?? 0);
+    return { code, stdout: out, stderr: err };
+  } finally {
+    process.stdout.write = original.out;
+    process.stderr.write = original.err;
+    process.exitCode = original.exitCode ?? 0;
+  }
+}
+
+// Answers, for a fixture that does not declare them, the two reads a review request makes:
+// the PR comment check (no comments), internal-only detection (no changed files) and the gate-comment read
+// of the round reset (no gate comment).
+export function withReviewRequestDefaults(entries, runChild) {
+  const declares = (...wanted) => entries.some((entry) => wanted.every((arg) => entry.assertArgs?.includes(arg)));
+  return useGhBridge(async (cmd, args = [], ...rest) => {
+    const comments = args[0] === "api" && /\/issues\/\d+\/comments$/u.test(args[1] ?? "") && args.at(-1) === ".[]";
+    // Internal-only detection reads the files with the paged read (`pr diff` here).
+    const files = args[0] === "pr" && args[1] === "diff" && !declares("diff");
+    if (cmd === "gh" && ((comments && !declares(args[1], ".[]")) || files)) {
+      return { code: 0, stdout: "", stderr: "" };
+    }
+    const gateRead = args.find((arg) => /\/(issues\/\d+\/comments|pulls\/\d+\/reviews)\?per_page=100$/u.test(arg));
+    if (cmd === "gh" && gateRead && !declares(gateRead)) return { code: 0, stdout: "[[]]\n", stderr: "" };
+    return runChild(cmd, args, ...rest);
+  });
 }
 
 // In-memory stdout/stderr sink for CLI-level tests that pass a `{ write, get }`
@@ -258,6 +413,9 @@ export function captureStream() {
   let data = "";
   return { write: (s) => { data += s; }, get: () => data };
 }
+
+// `runForCode` with the command bound first.
+export const exitCodeOf = (runCli) => (argv, io) => runForCode(runCli, argv, io);
 
 // In-memory `run(cmd, args)` stub for scripts/github/*.mjs unit tests that
 // inject a two-arg `run` (not makeGhMock's four-arg `runChild`, and without
@@ -290,6 +448,7 @@ export function makeGhStub(entries = [], { repeatLastOnOverflow = false } = {}) 
     }
     return toResult(entries[counter++]);
   };
+  useGhBridge(run);
   return { run, calls };
 }
 
@@ -502,7 +661,8 @@ export function ensureOriginHead(cwd) {
  * resolvable offline: a non-git dir becomes a repo, and a repo with a commit but no `origin` gets a local one.
  */
 export function ensureTrustConfigCheckout(cwd, scriptPath) {
-  if (typeof cwd !== "string" || !existsSync(cwd) || (scriptPath && path.basename(scriptPath) !== "index.mjs" && !(existsSync(scriptPath) && cacheFs.readFileSync(scriptPath, "utf8").includes("loadCommentTrustConfigOrExit(")))) return;
+  const source = scriptPath && resolveScriptPath(scriptPath, process.cwd());
+  if (typeof cwd !== "string" || !existsSync(cwd) || (scriptPath && path.basename(scriptPath) !== "index.mjs" && !(existsSync(source) && /loadCommentTrustConfigOrExit\(|\.\.\.TRUST_REFUSAL/.test(cacheFs.readFileSync(source, "utf8"))))) return;
   const git = (...args) => spawnSync("git", args, { cwd, encoding: "utf8", env: GIT_FIXTURE_ENV });
   if (git("rev-parse", "--git-dir").status !== 0) {
     initGitFixture(cwd, { branch: "main" });
@@ -586,7 +746,7 @@ export async function seedFaninProvenance(options, { repoRoot }) {
 }
 
 // Standard env for tests that spawn or in-process-call the dev-loop startup
-// resolver. The async-start contract (packages/core/src/loop/async-start-contract.mjs)
+// resolver. The async-start contract (packages/core/src/loop/async-start-contract.mts)
 // requires a recognized async-context marker (see run-context.mjs's
 // ASYNC_CONTEXT_ENV_MARKERS)
 // for async-dispatch strategies; hand-rolled env objects that omit it are
@@ -727,7 +887,7 @@ export async function writeGhStub(tempDir, entries = [], {
   await chmod(ghPath, 0o755);
 
   const env = {
-    ...runIdFreeEnv(),
+    ...(commandName === "gh" ? githubPreloadEnv(ghPath, runIdFreeEnv()) : runIdFreeEnv()),
     PATH: [tempDir, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter),
     // Attest to the test-mode GitHub-write guard (issue #2216) that `gh` is
     // stubbed at the process boundary, so a subprocess that reaches a write
@@ -747,6 +907,9 @@ export async function writeGhStub(tempDir, entries = [], {
   if (ghLogPath) {
     env.GH_LOG_PATH = ghLogPath;
   }
+
+  // A read of this process answers from the stub too, as `env` does for a started command.
+  if (commandName === "gh") installGhBridge(runGhStub(ghPath, env));
 
   return {
     env,
@@ -810,6 +973,23 @@ export async function withLaneRunContext(fn) {
     process.chdir(previous);
     await rm(cwd, { recursive: true, force: true });
   }
+}
+
+/** A source module under either extension. */
+export const isSourceModule = (name) => /\.m[jt]s$/.test(name);
+
+/** The `.mjs` command name of a source path, as allowlists and doc rows name it. */
+export const commandName = (file) => file.replace(/\.mts$/, ".mjs");
+
+/** Runs `fn` on a temp tree that holds `files` (relative path to text). */
+export function withFiles(files, fn) {
+  return withTempDir(async (dir) => {
+    for (const [name, text] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+      await writeFile(path.join(dir, name), text);
+    }
+    return fn(dir);
+  });
 }
 
 /** `spawnSync` for a fixture cwd: makes the cwd's default-branch trust-config read resolvable first. */

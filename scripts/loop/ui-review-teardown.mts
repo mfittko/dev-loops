@@ -1,0 +1,331 @@
+#!/usr/bin/env node
+/**
+ * CLI wrapper for the ui_review teardown stage (Stage 5, terminal cleanup).
+ *
+ * Stops the app booted in Stage 1, drops the dev-DB rows the Stage-2 drive
+ * created (only from an explicit manifest, only on confirmation), removes the
+ * provisioned worktree via the shared cleanup path, and prunes the Stage-4
+ * GitHub-native hosting gist (only on confirmation). It ALWAYS emits a
+ * side-effect ledger enumerating what was torn down and what remains.
+ *
+ * Thin adapter: it wires the real IO seams — process kill (SIGTERM then a
+ * logged SIGKILL fallback), row drop, worktree removal (the shared
+ * cleanup-worktree path), and gist deletion (`gh gist delete`) — into the pure
+ * core orchestrator
+ * (packages/core/src/loop/ui-review-teardown.mts), reading the prior-stage
+ * result JSON from disk.
+ */
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { parseCommandArgs, runChild, shellQuote } from "../_cli-primitives.mts";
+import { loadSettingsForReport } from "@dev-loops/core/config";
+import { resolveUiReviewRunRecipe } from "@dev-loops/core/config/ui-review-recipes";
+import { teardown } from "@dev-loops/core/loop/ui-review-teardown";
+import { cleanupWorktree } from "./cleanup-worktree.mts";
+import { readDestructiveAck, readResultJson } from "./_ui-review-helpers.mts";
+import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
+
+const USAGE = `Usage:
+  ui-review-teardown.mjs --repo-root <p> --provision-result <p> [--drive-result <p>] [--report-result <p>] [--row-manifest <p>] [--confirm] [--no-stop-app] [--out <p>]
+Tear down the ui_review route's transient state and emit a side-effect ledger
+(Stage 5 of the ui_review route). Destructive steps (row drops, worktree
+removal, hosting-gist deletion) run ONLY with --confirm; the ledger is emitted
+in every case.
+Required:
+  --repo-root <p>          Absolute path to the primary checkout (git cwd for worktree removal).
+  --provision-result <p>   Path to the Stage-1 provision JSON (boot.pid, migrations, worktreePath).
+Optional:
+  --drive-result <p>       Path to the Stage-2 drive JSON (the rows-created signal).
+  --report-result <p>      Path to the Stage-4 report JSON (its hosting.gist id, pruned with --confirm).
+  --row-manifest <p>       Path to a JSON array of rows to drop (only used with --confirm).
+  --confirm                Authorize the destructive steps (row drop + worktree removal + gist deletion).
+  --no-stop-app            Do NOT stop the app process (clean shutdown otherwise runs regardless of --confirm).
+  --out <p>                Also write the result JSON to <p> (pass it to the next stage; no shell redirect).
+  -h, --help               Show this help.
+Output (stdout, JSON):
+  { "ok": bool, "confirmed": bool, "errors": [...], "logs": [...],
+    "ledger": { "migrations": {...}, "rows": {...}, "worktree": {...}, "gist": {...}, "process": {...} } }
+
+${JQ_OUTPUT_USAGE}`.trim();
+
+const parseError = (message: string) => buildParseError(USAGE)(message);
+
+/** `repoRoot` and `provisionResult` are set unless `help` is. */
+interface Args extends OutputOptions {
+  repoRoot: string;
+  provisionResult: string;
+  driveResult?: string;
+  reportResult?: string;
+  rowManifest?: string;
+  confirm?: boolean;
+  noStopApp?: boolean;
+  stopApp?: boolean;
+  out?: string;
+}
+
+type ManifestRow = { session?: unknown };
+
+interface Seams {
+  run?: typeof runChild;
+}
+
+const OPTIONS: Record<string, OptionSpec> = {
+  ...COMMAND_OPTIONS,
+  "repo-root": { type: "string" },
+  "provision-result": { type: "string" },
+  "drive-result": { type: "string" },
+  "report-result": { type: "string" },
+  "row-manifest": { type: "string" },
+  // Bare flag or `=true` confirms; explicit `=false`/`=0`/`=no` must NOT
+  // confirm (fail-safe — destructive steps stay gated unless truly asked).
+  confirm: { type: "boolean", read: readDestructiveAck },
+  "no-stop-app": { type: "boolean", inline: "ignore" },
+  out: { type: "string" },
+};
+
+export function parseUiReviewTeardownCliArgs(argv: string[]): Args {
+  const { noStopApp, ...parsed } = parseCommandArgs<Args>(argv, OPTIONS, parseError, { positionalLabel: null });
+  const options = { confirm: false, stopApp: !noStopApp, ...parsed };
+  if (options.help) return options;
+  if (!options.repoRoot) throw parseError("Missing required --repo-root");
+  if (!options.provisionResult) throw parseError("Missing required --provision-result");
+  return options;
+}
+
+/** Read + validate an explicit `--row-manifest`. Absent (`undefined`) is the
+ * honest "no manifest" path -> null. When a manifest path IS supplied, it must
+ * parse to a JSON array or `{ rows: [...] }`; any other shape is a user/config
+ * error and FAILS CLOSED (throws), never silently nulled — a silent null would
+ * hide the error behind a misleading "may remain (untagged)" ledger even though
+ * a manifest file was provided. */
+function readRowManifest(file: string | undefined): ManifestRow[] | null {
+  if (file === undefined) return null;
+  const manifestJson = readResultJson(file, parseError); // present but unreadable/unparseable throws
+  if (Array.isArray(manifestJson)) return manifestJson;
+  if (Array.isArray(manifestJson?.rows)) return manifestJson.rows;
+  throw parseError(`--row-manifest ${file} is malformed: expected a JSON array or { "rows": [...] }`);
+}
+
+const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** True while `pid` is still alive. `process.kill(pid,0)` throws ESRCH when gone;
+ * EPERM means it exists but we can't signal it (still "alive" for our purposes). */
+function isAlive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Signal a detached app: target the process GROUP (-pid) first — Stage 1 boots
+ * the app detached (its own group leader) via a shell, so the real server is a
+ * child in that group; signalling the group reaches it. Fall back to the bare
+ * pid when the group signal is not deliverable. */
+function signalProcess(pid: number, sig: NodeJS.Signals) {
+  // Defense-in-depth: never signal unless `pid` is a positive integer. A pid of
+  // 0 (`process.kill(0)` targets our OWN process group) or -1 (`process.kill(-1)`
+  // targets EVERY process) would be catastrophic; the core already rejects these,
+  // this guard makes it impossible for a group-kill to ever fire on a bad pid.
+  if (!Number.isInteger(pid) || pid <= 0) {
+    throw new Error(`refusing to signal non-positive-integer pid: ${pid}`);
+  }
+  try {
+    process.kill(-pid, sig);
+    return;
+  } catch {
+    process.kill(pid, sig);
+  }
+}
+
+/** Stop a process: SIGTERM, wait a bounded budget for a clean exit, then a
+ * LOGGED SIGKILL fallback. A failed kill is reported (never swallowed).
+ *
+ * win32 FAIL-CLOSED: Node cannot signal a process GROUP on Windows (the `-pid`
+ * form is unsupported and throws), and Stage 1 boots the app detached via a
+ * shell — so the real server is a CHILD of the shell PID we hold. The group
+ * signal would throw, `signalProcess` would fall back to the bare shell PID, and
+ * a bare-pid `isAlive` poll would then report `stopped:true` while the detached
+ * server keeps running — a FALSE success the ledger would enshrine. Rather than
+ * misreport, we refuse to ATTEMPT the kill and report the app as may-still-be-
+ * running (`mayBeRunning:true` → mapped to a MAY_BE_RUNNING ledger status
+ * upstream, non-fatal: a "couldn't stop", not a failed attempt). `platform` is
+ * injectable so the win32 path is testable off a real Windows host.
+ * ponytail: fail-closed stated-limitation, not a taskkill /T tree-kill — honest
+ * and minimal for this stage; upgrade to a Windows process-tree kill if/when the
+ * loop actually needs to run and reliably stop the app on win32. */
+export async function killProcess({ pid, graceMs = 3000, pollMs = 100, platform = process.platform }: { pid: number; graceMs?: number; pollMs?: number; platform?: NodeJS.Platform }) {
+  if (platform === "win32") {
+    return { stopped: false, forced: false, mayBeRunning: true, detail: "win32 process-group kill unsupported; app may still be running (a shell-PID kill would not reach the detached server child)" };
+  }
+  try {
+    signalProcess(pid, "SIGTERM");
+  } catch (thrown) {
+    const err = thrown as NodeJS.ErrnoException;
+    if (err.code === "ESRCH") return { stopped: true, forced: false, detail: "process already exited" };
+    return { stopped: false, forced: false, detail: `SIGTERM failed: ${err.message ?? err}` };
+  }
+  const deadline = Date.now() + graceMs;
+  while (Date.now() < deadline) {
+    if (!isAlive(pid)) return { stopped: true, forced: false, detail: "stopped via SIGTERM" };
+    await delay(pollMs);
+  }
+  if (!isAlive(pid)) return { stopped: true, forced: false, detail: "stopped via SIGTERM" };
+  // Force-kill fallback (logged upstream via the returned `forced` flag).
+  try {
+    signalProcess(pid, "SIGKILL");
+  } catch (thrown) {
+    const err = thrown as NodeJS.ErrnoException;
+    if (err.code === "ESRCH") return { stopped: true, forced: false, detail: "process exited before SIGKILL" };
+    return { stopped: false, forced: true, detail: `SIGKILL failed after SIGTERM timeout: ${err.message ?? err}` };
+  }
+  await delay(pollMs);
+  if (!isAlive(pid)) return { stopped: true, forced: true, detail: `force-killed (SIGKILL) after ${graceMs}ms SIGTERM grace` };
+  return { stopped: false, forced: true, detail: "process still alive after SIGKILL" };
+}
+
+/** Remove the worktree via the shared, namespace-safe cleanup path. Maps its
+ * fail-soft result to the teardown seam contract. */
+function removeWorktree(repoRoot: string, { worktreePath }: { worktreePath: string }) {
+  const res = cleanupWorktree({ repoRoot, path: worktreePath });
+  return Promise.resolve({ removed: res.removed ?? null, ok: res.ok, detail: res.reason });
+}
+
+/** Extract the Stage-4 hosting gist ({id,url}) from a report result, or null.
+ * Only the GitHub-native path publishes a gist; any other hosting has none. */
+function gistFromReport(reportResult: { hosting?: { hosting?: string; gist?: { id?: unknown; url?: string } } } | null) {
+  const hosting = reportResult?.hosting;
+  if (hosting?.hosting !== "github-gist") return null;
+  const g = hosting.gist;
+  const id = typeof g?.id === "string" && g.id.trim().length > 0 ? g.id.trim() : null;
+  return id ? { id, url: g?.url ?? null } : null;
+}
+
+/** Delete a hosting gist via `gh gist delete`. Maps a non-zero exit / thrown
+ * spawn to the teardown seam's fail-reported contract (never swallowed). */
+async function deleteGist({ id }: { id: string }, { run = runChild }: Seams = {}) {
+  const res = await run("gh", ["gist", "delete", id], process.env);
+  if (res.code === 0) return { ok: true, detail: "deleted via gh gist delete" };
+  return { ok: false, detail: `gh gist delete exit ${res.code}: ${res.stderr?.trim() || "no stderr"}` };
+}
+
+/** The single drive-session id every manifest row shares, or null. Fails closed
+ * on an absent OR mixed session — the delete targets one session, so an ambiguous
+ * or untagged manifest must never drop (better a "may remain" than a wrong scope). */
+function sessionFromManifest(rows: ManifestRow[]) {
+  const list = rows ?? [];
+  if (list.length === 0) return null;
+  const ids = new Set<string>();
+  for (const r of list) {
+    const s = typeof r?.session === "string" ? r.session.trim() : "";
+    // Any untagged row means part of the manifest can't be scoped to a session:
+    // refuse rather than delete only the tagged subset and misreport the rest as
+    // dropped. Every row must carry the same non-empty session.
+    if (s.length === 0) return null;
+    ids.add(s);
+  }
+  return ids.size === 1 ? [...ids][0] : null;
+}
+
+/** Drop the dev-DB rows a drive tagged with its session, via the project's
+ * `uiReview.run.rowTeardown.deleteCommand`. The shared session id is passed in
+ * UI_REVIEW_DRIVE_SESSION and the command runs in the provisioned worktree (dev
+ * DB). Fail closed: no delete recipe, or a manifest with no single session, drops
+ * nothing and says why — the core maps that to a drop failure, never a silent
+ * no-op or a wrong-scope delete. */
+async function dropRows({ rows }: { rows: ManifestRow[] }, { deleteCommand, cwd, run = runChild }: Seams & { deleteCommand?: string | null; cwd: string | null }) {
+  if (typeof cwd !== "string" || cwd.trim().length === 0) {
+    // No verified dev-scope directory to run the delete in (a malformed provision
+    // worktreePath resolves to null upstream). Refuse rather than run the
+    // destructive command in an unverified/wrong scope.
+    return { ok: false, dropped: 0, detail: "no verified worktree cwd for the row delete (malformed provision worktreePath); refusing to run in an unverified scope" };
+  }
+  if (!deleteCommand) {
+    return { ok: false, dropped: 0, detail: "no uiReview.run.rowTeardown.deleteCommand configured; cannot drop tagged rows (if the review database lives inside the worktree, set uiReview.run.rowTeardown.withWorktree: true)" };
+  }
+  const session = sessionFromManifest(rows);
+  if (!session) {
+    return { ok: false, dropped: 0, detail: "manifest rows carry no single drive-session tag; refusing to drop (ambiguous target)" };
+  }
+  const env = { ...process.env, UI_REVIEW_DRIVE_SESSION: session };
+  // POSIX single-quote the cwd — it is interpolated into a shell `cd`, and a
+  // git-branch-derived worktree path may carry `$()`/backtick command-
+  // substitution chars that would otherwise execute during a confirmed teardown.
+  const res = await run("sh", ["-c", `cd ${shellQuote(cwd)} && ${deleteCommand}`], env);
+  if (res.code === 0) {
+    // `dropped` is the number of manifested mutating steps requested for deletion,
+    // not a confirmed DB-row count — the by-session deleteCommand returns none.
+    return { ok: true, dropped: rows.length, detail: `requested deletion of rows tagged ${session} (${rows.length} manifested step(s)) via rowTeardown.deleteCommand` };
+  }
+  return { ok: false, dropped: 0, detail: `rowTeardown.deleteCommand exit ${res.code}: ${res.stderr?.trim() || "no stderr"}` };
+}
+
+/** Resolve the project's row-teardown recipe from the (worktree) config. */
+async function resolveRowTeardown(repoRoot: string | null) {
+  // cast: a null root stays as before; dropRows refuses a null cwd.
+  // Report read: cleanup of a booted app must run while the reviewed branch's settings are broken.
+  const { config } = await loadSettingsForReport({ repoRoot: repoRoot as string });
+  return resolveUiReviewRunRecipe(config)?.rowTeardown ?? null;
+}
+
+async function operate(options: Args, { stderr, run = runChild }: CommandContext & Seams) {
+  const provisionResult = readResultJson(options.provisionResult, parseError);
+  const driveResult = readResultJson(options.driveResult, parseError);
+  const reportResult = readResultJson(options.reportResult, parseError);
+  const rowManifest = readRowManifest(options.rowManifest);
+
+  // The row-delete command lives in the branch's (worktree) config and runs in the
+  // worktree (its dev DB). Fall back to the primary checkout only when NO worktree
+  // path was captured (absent/empty). A present-but-malformed (non-string)
+  // worktreePath signals a corrupted provision result — resolve to null so the
+  // delete fails closed rather than silently running in the wrong scope.
+  const rawWorktreePath = provisionResult?.worktreePath;
+  const dropCwd = rawWorktreePath != null && typeof rawWorktreePath !== "string"
+    ? null
+    : (typeof rawWorktreePath === "string" && rawWorktreePath.trim().length > 0 ? rawWorktreePath : options.repoRoot);
+
+  // Read before teardown removes the worktree. A load error leaves it false, and
+  // the dropRows seam then reports the failure.
+  const rowTeardown = options.confirm && dropCwd !== null
+    ? await resolveRowTeardown(dropCwd).catch(() => null)
+    : null;
+
+  return teardown(
+    {
+      provisionResult,
+      driveResult,
+      rowManifest,
+      gist: gistFromReport(reportResult),
+      confirm: options.confirm,
+      rowsInWorktree: rowTeardown?.withWorktree === true,
+      stopApp: options.stopApp,
+    },
+    {
+      killProcess,
+      deleteGist: (a) => deleteGist(a, { run }),
+      // The Stage-2 drive stamps each mutating step with its drive-session id and
+      // emits a manifest; this seam deletes exactly the rows the app tagged with
+      // that session via the project's rowTeardown.deleteCommand. The delete
+      // command is resolved lazily (only a confirmed manifest reaches this seam).
+      dropRows: async (a) => dropRows(a, { deleteCommand: (await resolveRowTeardown(dropCwd))?.deleteCommand, cwd: dropCwd, run }),
+      removeWorktree: (a) => removeWorktree(options.repoRoot, a),
+      log: (msg) => stderr.write(`[ui-review-teardown] ${msg}\n`),
+    },
+  );
+}
+
+const SHELL: CommandShell<Args, Awaited<ReturnType<typeof operate>>, Seams> = {
+  usage: `${USAGE}\n`,
+  parse: parseUiReviewTeardownCliArgs,
+  operate,
+  formatError: formatCliError,
+  strictPaths: false,
+  outFile: (options) => options.out,
+};
+
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
+}
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

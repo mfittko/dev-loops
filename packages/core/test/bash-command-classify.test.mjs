@@ -16,15 +16,11 @@ import {
   isGhPrReadyCommand,
   extractPrNumberFromGhPrReady,
   extractRepoFlagFromGhPrReady,
-  isGhPrMergeCommand,
-  extractPrNumberFromGhPrMerge,
-  extractRepoFlagFromGhPrMerge,
   commandContainsGhPrReady,
   commandContainsGhPrMerge,
   commandContainsGhPrCreate,
   extractPrNumberFromGhPrMergeAnywhere,
   extractRepoFlagFromGhPrMergeAnywhere,
-  extractRepoFlagFromGhPrCreateAnywhere,
   extractRepoFlagsFromGhPrCreateSegments,
   extractRepoFlagsFromGhPrMergeSegments,
   extractRepoFlagsFromGhPrReadySegments,
@@ -50,6 +46,8 @@ import {
   tokenizeShellCommand,
 } from "../src/loop/bash-command-classify.mjs";
 import { decideBashGate } from "../src/claude/hook-decisions.mjs";
+
+const createRepo = (command) => extractRepoFlagsFromGhPrCreateSegments(command)[0]?.explicitRepo ?? null;
 
 test("TARGET_REPO_SLUG is the dev-loops repo", () => {
   assert.equal(TARGET_REPO_SLUG, "mfittko/dev-loops");
@@ -109,15 +107,6 @@ test("extractRepoFlagFromGhPrReady reads -r/--repo and --repo=value", () => {
   assert.equal(extractRepoFlagFromGhPrReady("gh pr ready 1"), null);
 });
 
-test("isGhPrMergeCommand (first-segment, Pi extension) recognizes gh pr merge and ignores --help", () => {
-  assert.equal(isGhPrMergeCommand("gh pr merge 1023 --squash"), true);
-  assert.equal(isGhPrMergeCommand("gh pr merge"), true);
-  assert.equal(isGhPrMergeCommand("gh pr merge --help"), false);
-  assert.equal(isGhPrMergeCommand("gh pr ready 17"), false);
-  // First-segment-only: merge in later segment is NOT detected (correct for post-execute use).
-  assert.equal(isGhPrMergeCommand("echo ok && gh pr merge 1 --squash"), false);
-});
-
 test("commandContainsGhPrReady (all-segments, PreToolUse gate) detects ready in any segment", () => {
   assert.equal(commandContainsGhPrReady("gh pr ready 17"), true);
   assert.equal(commandContainsGhPrReady("echo ok && gh pr ready 17"), true);
@@ -135,7 +124,6 @@ test("a -h value after a gh value flag does not exempt the segment; first-arg he
   }
   assert.equal(commandContainsRawExternalWrite("gh pr comment --help"), false);
   assert.equal(commandContainsGhPrCreate("gh pr create -H feat --fill"), true);
-  assert.equal(isGhPrMergeCommand("gh pr merge 42 --body -h"), true);
   const flagged = extractRepoFlagsFromGhPrMergeSegments("gh pr merge 42 --repo o/r --body -h");
   assert.equal(flagged.length, 1);
   assert.equal(flagged[0].explicitRepo, "o/r");
@@ -157,7 +145,7 @@ test("extractPrNumberFromGhPrMergeAnywhere finds merge PR number in any segment"
 
 test("only a verb's flags without a value can precede a clustered -R", () => {
   const merge = extractRepoFlagFromGhPrMergeAnywhere;
-  const create = extractRepoFlagFromGhPrCreateAnywhere;
+  const create = createRepo;
   assert.equal(merge(`gh pr merge 5 --repo other/tool -t"Release 1.2"`), "other/tool");
   assert.equal(create("gh pr create --repo other/tool --fill -tRelease"), "other/tool");
   assert.equal(create("gh pr create --repo other/tool --fill -rRobin"), "other/tool");
@@ -174,15 +162,6 @@ test("only a verb's flags without a value can precede a clustered -R", () => {
   assert.equal(create("gh pr create --label '--repo=other/tool' --fill"), null);
   assert.equal(create("gh pr create -R other/tool --base -R --fill"), "other/tool");
   assert.equal(create("gh pr create --recover '--repo=other/tool'"), null);
-});
-
-test("extractPrNumber/RepoFlag FromGhPrMerge mirror the ready extractors", () => {
-  assert.equal(extractPrNumberFromGhPrMerge("gh pr merge 1023 --squash"), 1023);
-  assert.equal(extractPrNumberFromGhPrMerge("gh pr merge --repo mfittko/dev-loops 42"), 42);
-  assert.equal(extractPrNumberFromGhPrMerge("gh pr merge --squash"), null);
-  assert.equal(extractRepoFlagFromGhPrMerge("gh pr merge --repo other/repo 1"), "other/repo");
-  assert.equal(extractRepoFlagFromGhPrMerge("gh pr merge --repo=other/repo 1"), "other/repo");
-  assert.equal(extractRepoFlagFromGhPrMerge("gh pr merge 1"), null);
 });
 
 test("isMergeCapableCommand detects gh pr merge / git merge, ignores aborts and help", () => {
@@ -209,12 +188,6 @@ test("commandContainsGhPrCreate (all-segments, PreToolUse gate) detects create i
   assert.equal(commandContainsGhPrCreate("node scripts/github/create-pr.mjs --fill"), false);
   assert.equal(commandContainsGhPrCreate("gh pr merge 1"), false);
   assert.equal(commandContainsGhPrCreate("gh pr ready 1"), false);
-});
-
-test("extractRepoFlagFromGhPrCreateAnywhere reads --repo across segments", () => {
-  assert.equal(extractRepoFlagFromGhPrCreateAnywhere("gh pr create --repo other/repo --fill"), "other/repo");
-  assert.equal(extractRepoFlagFromGhPrCreateAnywhere("git push && gh pr create --repo=other/repo"), "other/repo");
-  assert.equal(extractRepoFlagFromGhPrCreateAnywhere("gh pr create --fill"), null);
 });
 
 test("extractRepoFlagsFromGhPrCreateSegments returns every create segment's --repo", () => {
@@ -359,7 +332,7 @@ test("repo extractors strip a single surrounding quote pair from the --repo valu
   // pr create/ready/merge extractor (the other tokenizer)
   assert.equal(extractRepoFlagFromGhPrReady("gh pr ready --repo 'other/repo' 1"), "other/repo");
   assert.equal(extractRepoFlagFromGhPrReady(`gh pr ready --repo="other/repo" 1`), "other/repo");
-  assert.equal(extractRepoFlagFromGhPrCreateAnywhere("gh pr create --repo 'other/repo' --fill"), "other/repo");
+  assert.equal(createRepo("gh pr create --repo 'other/repo' --fill"), "other/repo");
   // mismatched / partial quotes are NOT stripped (single balanced pair only)
   assert.deepEqual(
     extractRepoFlagsFromExternalWriteSegments(`gh issue create --repo 'other/repo" --title x`),
@@ -385,10 +358,10 @@ test("repo extractors honor an inline GH_REPO= env assignment as the effective r
     [{ segment: "GH_REPO=mfittko/dev-loops gh issue create --repo other/repo --title x", explicitRepo: "other/repo" }],
   );
   // pr create/ready/merge tokenizer gets GH_REPO too (shared root-cause fix).
-  assert.equal(extractRepoFlagFromGhPrCreateAnywhere("GH_REPO=mfittko/dev-loops gh pr create --fill"), "mfittko/dev-loops");
+  assert.equal(createRepo("GH_REPO=mfittko/dev-loops gh pr create --fill"), "mfittko/dev-loops");
   assert.equal(extractRepoFlagFromGhPrReady("GH_REPO=other/repo gh pr ready 1"), "other/repo");
   // flag wins here as well.
-  assert.equal(extractRepoFlagFromGhPrCreateAnywhere("GH_REPO=mfittko/dev-loops gh pr create --repo other/repo"), "other/repo");
+  assert.equal(createRepo("GH_REPO=mfittko/dev-loops gh pr create --repo other/repo"), "other/repo");
 });
 
 test("gate detects gh pr create behind a newline separator", () => {
@@ -406,7 +379,7 @@ test("gate detects gh pr create behind env-assignment/wrapper/path prefixes", ()
   assert.equal(commandContainsGhPrCreate("exec gh pr create"), true);
   assert.equal(commandContainsGhPrCreate("/usr/bin/gh pr create"), true);
   // remainder extraction stays consistent through the normalized prefix
-  assert.equal(extractRepoFlagFromGhPrCreateAnywhere("GH_TOKEN=x gh pr create --repo other/repo"), "other/repo");
+  assert.equal(createRepo("GH_TOKEN=x gh pr create --repo other/repo"), "other/repo");
   // shared root cause: prefixes also caught for ready/merge
   assert.equal(commandContainsGhPrReady("GH_TOKEN=x gh pr ready 5"), true);
   assert.equal(commandContainsGhPrMerge("/usr/bin/gh pr merge 5"), true);

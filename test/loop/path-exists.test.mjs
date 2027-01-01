@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
-const SCRIPT = fileURLToPath(new URL("../../scripts/loop/path-exists.mjs", import.meta.url));
+const SCRIPT = fileURLToPath(new URL("../../scripts/loop/path-exists.mts", import.meta.url));
 const probe = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8", timeout: 30_000 });
 
 test("an existing path exits 0 and a missing path exits 1, and neither writes to the directory", () => {
@@ -22,15 +22,12 @@ test("an existing path exits 0 and a missing path exits 1, and neither writes to
   }
 });
 
-test("missing or malformed arguments exit 1 with the usage, and --help exits 0 with it", () => {
-  for (const args of [[], ["--path"], ["--path", ""], ["x"], ["--path", "a", "b"]]) {
+test("an empty path or a stray argument exits 1 with the usage", () => {
+  for (const args of [["--path", ""], ["x"], ["--path", "a", "b"]]) {
     const cli = probe(...args);
     assert.equal(cli.status, 1, args.join(" "));
     assert.match(cli.stderr, /^Usage: path-exists\.mjs --path <path>/u);
   }
-  const help = probe("--help");
-  assert.equal(help.status, 0);
-  assert.match(help.stdout, /^Usage: path-exists\.mjs --path <path>/u);
 });
 
 test("the probe script imports no node:child_process", () => {

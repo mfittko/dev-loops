@@ -399,7 +399,7 @@ for (const harness of ["claude", "pi"]) {
 
 // The layered-config loop above pins a literal angle `model:`, which
 // resolveRoleModel(kind: "angle") returns before it ever reads `harness`
-// (config.mjs), so it cannot prove --harness actually threads through. This
+// (config.mts), so it cannot prove --harness actually threads through. This
 // fixture instead leaves the angle's `model` unset, sets a `tier:` alias, and
 // configures `models.tiers.<alias>` with DISTINCT claude/pi ids — the only
 // shape that can observe a harness mixup.
@@ -466,6 +466,7 @@ test("a broken repository layer (malformed YAML) fails closed: exit 1", async ()
     assert.equal(payload.ok, false);
     assert.equal(payload.status, "config-error");
     assert.ok(payload.configErrors.length > 0);
+    assert.match(r.stderr, /config_load_failed: .*\.devloops.*Fix or remove/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -489,6 +490,7 @@ test("a merged-validation error (no single broken layer) fails closed: exit 1", 
     assert.equal(payload.ok, false);
     assert.equal(payload.status, "config-error");
     assert.ok(payload.configErrors.some((e) => e.layer === "merged"), JSON.stringify(payload.configErrors));
+    assert.match(r.stderr, /\.devloops or \.pi\/dev-loop\/defaults: Config validation failed.*Fix or remove/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

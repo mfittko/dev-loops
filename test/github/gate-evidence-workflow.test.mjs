@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 import { LOOP_DERIVED_CI_CHECK_NAMES } from "@dev-loops/core/loop/copilot-ci-status";
@@ -57,7 +61,7 @@ test("gate-evidence workflow re-fires on review submission, review comments, and
   // producers: each must BEGIN with the marker, or the re-fire silently
   // disarms. Source-substring greps would miss a preamble line added ahead of
   // the heading.
-  const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mjs");
+  const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mts");
   const { renderFallbackGateReviewCommentBody } = await import("../../skills/dev-loop/scripts/post-gate-verdict-fallback.mjs");
   const sample = {
     gate: "pre_approval_gate",
@@ -409,7 +413,7 @@ test("required-context invariant (status not job) stays documented on the merge-
   );
 });
 
-// Pins docs/decisions/0234: PR head code runs only in the credential-less
+// Pins ADR 0234: PR head code runs only in the credential-less
 // head-declared-keys job; the write-credential detector jobs stay on the default branch
 // and receive the reported keys as data through env only.
 test("head-declared-keys is the only job that checks out a PR head, with no permissions, and feeds the detectors via env", async () => {
@@ -472,7 +476,30 @@ test("head-declared-keys is the only job that checks out a PR head, with no perm
     assert.equal(fetch["continue-on-error"], true);
     assert.ok(fetch.if.startsWith("github.event_name == 'issue_comment' && "));
     assert.ok(fetch.if.includes("steps.pr.outputs.draft == 'false'"));
-    assert.ok(fetch.run.includes("node scripts/github/fetch-head-declared-keys.mjs"), "default-branch code only");
+    assert.ok(fetch.run.includes("node .claude/bin/dev-loops-run scripts/github/fetch-head-declared-keys.mjs"), "default-branch code only");
+  }
+});
+
+test("each gate-evidence script call goes through the launcher and resolves in a tree with .mjs or .mts files", async () => {
+  const workflow = parseYaml(await readRepo(".github/workflows/gate-evidence.yml"));
+  const runs = Object.values(workflow.jobs).flatMap((job) => job.steps ?? []).map((step) => String(step.run ?? "")).join("\n");
+  assert.deepEqual(runs.match(/node (?:trusted\/)?scripts\/\S+/g), null, "no direct script call");
+  const calls = [...runs.matchAll(/node (?:trusted\/)?\.claude\/bin\/dev-loops-run (?:--repo-root trusted )?(scripts\/[\w./-]+\.mjs)/g)].map((match) => match[1]);
+  assert.equal(calls.length, 5);
+  for (const extension of [".mjs", ".mts"]) {
+    const tree = await mkdtemp(path.join(os.tmpdir(), "gate-evidence-tree-"));
+    try {
+      for (const dir of [".git", ".claude/bin", "scripts/github"]) await mkdir(path.join(tree, dir), { recursive: true });
+      await writeFile(path.join(tree, "package.json"), '{"name":"dev-loops"}');
+      await writeFile(path.join(tree, ".claude/bin/dev-loops-run"), await readRepo(".claude/bin/dev-loops-run"));
+      for (const script of new Set(calls)) await writeFile(path.join(tree, script.replace(/\.mjs$/, extension)), `console.log(${JSON.stringify(script)});`);
+      for (const script of calls) {
+        const result = spawnSync("node", [path.join(tree, ".claude/bin/dev-loops-run"), "--repo-root", tree, script], { encoding: "utf8", timeout: 30_000 });
+        assert.equal(result.stdout.trim(), script, `${extension}: ${result.stderr}`);
+      }
+    } finally {
+      await rm(tree, { recursive: true, force: true });
+    }
   }
 });
 

@@ -5,13 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { buildCarryForwardPlanPath } from "../../scripts/github/write-gate-context.mjs";
-import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
+import { buildCarryForwardPlanPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mts";
 import { initGitFixture, runNode, writeGhStub } from "../_helpers.mjs";
 
 // An explicit --tmp-root inside a LINKED worktree is refused, not read as a missing ledger.
 
-const SCRIPT = path.resolve("scripts/github/resolve-angle-carry-forward.mjs");
+const SCRIPT = path.resolve("scripts/github/resolve-angle-carry-forward.mts");
 const PREV = "a".repeat(40);
 const HEAD = "b".repeat(40);
 const args = (tmpRoot) => ["--repo", "o/r", "--pr", "7", "--gate", "draft_gate", "--prev-head", PREV, "--head-sha", HEAD, "--tmp-root", tmpRoot];

@@ -4,8 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { validatePrePrReview } from "../../scripts/loop/_pre-pr-review-record.mjs";
-import { runCli } from "../../scripts/loop/record-pre-pr-review.mjs";
+import { validatePrePrReview } from "../../scripts/loop/_pre-pr-review-record.mts";
+import { runCli } from "../../scripts/loop/record-pre-pr-review.mts";
 import { runGitFixture } from "../_helpers.mjs";
 
 const git = (cwd, ...args) => runGitFixture(cwd, args);
@@ -39,7 +39,9 @@ function staleRepo() {
 async function run(dir, argv, extra = {}) {
   let out = "";
   let err = "";
-  const code = await runCli(argv, { cwd: dir, stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } }, ...extra });
+  await runCli(argv, { cwd: dir, stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } }, ...extra });
+  const code = process.exitCode;
+  process.exitCode = 0;
   return { code, out: out ? JSON.parse(out) : null, err: err ? JSON.parse(err.trim().split("\n").pop()) : null };
 }
 
@@ -77,14 +79,14 @@ test("record mode no longer takes --skips-file", withRepo(async (dir) => {
 }));
 
 test("a truncated scan still reports truncation and needles for the reviewer", withRepo(async (dir) => {
-  const { scanPrePrStaleSurface } = await import("../../scripts/loop/_pre-pr-stale-surface.mjs");
+  const { scanPrePrStaleSurface } = await import("../../scripts/loop/_pre-pr-stale-surface.mts");
   const scan = await scanPrePrStaleSurface({ cwd: dir, base: "main", staleSurface: () => ({ hits: [], truncated: true, truncatedNeedles: [{ needle: "x" }] }) });
   assert.equal(scan.staleSurfaceTruncated, true);
   assert.deepEqual(scan.truncatedNeedles, [{ needle: "x" }]);
 }));
 
 test("a missing commit object or an unresolvable base fails the scan", withRepo(async (dir) => {
-  const { scanPrePrStaleSurface } = await import("../../scripts/loop/_pre-pr-stale-surface.mjs");
+  const { scanPrePrStaleSurface } = await import("../../scripts/loop/_pre-pr-stale-surface.mts");
   await assert.rejects(scanPrePrStaleSurface({ cwd: dir, base: "no-such-base" }));
   await assert.rejects(scanPrePrStaleSurface({ cwd: dir, base: "main", staleSurface: (cwd) => { throw new Error(`git grep failed in ${cwd}`); } }), /git grep failed/);
   const empty = mkdtempSync(path.join(os.tmpdir(), "pre-pr-stale-empty-"));

@@ -19,26 +19,26 @@ The skill is backed by `scripts/loop/audit-pi-session.mjs` (available directly o
 
 ```bash
 # Audit the latest session for this repository (including its tmp/worktrees runs)
-node scripts/loop/audit-pi-session.mjs --latest
+node <dev-loops-package-root>/scripts/loop/audit-pi-session.mjs --latest
 
 # Or using the dev-loops CLI:
 node <dev-loops-package-root>/cli/index.mjs loop audit-session --latest
 
 # Audit a specific session directory or session file (a single transcript file is audited alone):
-node scripts/loop/audit-pi-session.mjs ~/.pi/agent/sessions/--Users-user-dev-loops--/<session-id>
+node <dev-loops-package-root>/scripts/loop/audit-pi-session.mjs ~/.pi/agent/sessions/--Users-user-dev-loops--/<session-id>
 
 # Emit structured JSON:
-node scripts/loop/audit-pi-session.mjs --latest --json
+node <dev-loops-package-root>/scripts/loop/audit-pi-session.mjs --latest --json
 
 # Query specific metrics via --jq (per BASE-JQ-OUTPUT-GUARANTEE):
-node scripts/loop/audit-pi-session.mjs --latest --jq '.summary.totalTokens'
+node <dev-loops-package-root>/scripts/loop/audit-pi-session.mjs --latest --jq '.summary.totalTokens'
 # cacheHitRatio is a 0-1 fraction in JSON (Markdown renders it as a percentage)
-node scripts/loop/audit-pi-session.mjs --latest --jq '.summary.cacheHitRatio'
-node scripts/loop/audit-pi-session.mjs --latest --jq '.sessions[] | select(.snowball.promptGrowthFactor > 10)'
+node <dev-loops-package-root>/scripts/loop/audit-pi-session.mjs --latest --jq '.summary.cacheHitRatio'
+node <dev-loops-package-root>/scripts/loop/audit-pi-session.mjs --latest --jq '.sessions[] | select(.snowball.promptGrowthFactor > 10)'
 
 # Audit a Claude Code transcript directory (agent-<id>.jsonl / .output files); harness
 # auto-detects from the record schema, so --harness is only needed to force a mode:
-node scripts/loop/audit-pi-session.mjs --harness claude path/to/claude-transcripts --json
+node <dev-loops-package-root>/scripts/loop/audit-pi-session.mjs --harness claude path/to/claude-transcripts --json
 ```
 
 ## Granularity and output limit

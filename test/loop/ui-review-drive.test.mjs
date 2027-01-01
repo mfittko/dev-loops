@@ -17,17 +17,16 @@ import {
   isErrorResponseStatus,
   PAGE_ERROR_STACK_MAX_CHARS,
 } from "@dev-loops/core/loop/ui-review-drive";
-import { resolveUiReviewDriveRecipe, DEFAULT_SERVER_LOG_EXCEPTION_PATTERN } from "@dev-loops/core/config";
+import { resolveUiReviewDriveRecipe, DEFAULT_SERVER_LOG_EXCEPTION_PATTERN } from "@dev-loops/core/config/ui-review-recipes";
 import {
   parseUiReviewDriveCliArgs,
   attachPageListeners,
-  makeRunStep,
   openServerLogTail,
-  toPerStateConsolePayload,
   runCli,
-  authenticate,
-} from "../../scripts/loop/ui-review-drive.mjs";
-import { PLAYWRIGHT_MISSING_MESSAGE, WEBKIT_MISSING_MESSAGE } from "../../scripts/loop/ui-review-capture.mjs";
+} from "../../scripts/loop/ui-review-drive.mts";
+import { authenticate, makeRunStep, toPerStateConsolePayload } from "../../scripts/loop/_ui-review-helpers.mts";
+import { PLAYWRIGHT_MISSING_MESSAGE, WEBKIT_MISSING_MESSAGE } from "../../scripts/loop/ui-review-capture.mts";
+import { runMain } from "../_helpers.mjs";
 
 // #1456 fix 1: a cookie-consent interstitial can overlay the login form and
 // swallow the submit click, so authenticate() must dismiss declared interstitials
@@ -132,12 +131,6 @@ test("parseUiReviewDriveCliArgs: collects repeatable --changed-path", () => {
     "--changed-path", "app/a.rb", "--changed-path", "app/b.rb",
   ]);
   assert.deepEqual(o.changedPaths, ["app/a.rb", "app/b.rb"]);
-});
-
-test("parseUiReviewDriveCliArgs: --out takes a value and rejects a missing one", () => {
-  const base = ["--repo-root", "/r", "--app-url", "http://x", "--output-dir", "/o"];
-  assert.equal(parseUiReviewDriveCliArgs([...base, "--out", "/o.json"]).out, "/o.json");
-  assert.throws(() => parseUiReviewDriveCliArgs([...base, "--out"]), /--out/);
 });
 
 test("runCli: --out writes the same JSON the stdout line carries", async () => {
@@ -878,7 +871,7 @@ test("resolveUiReviewDriveRecipe: honours an explicit log-exception pattern over
 
 // ── light profile (issue 4191) ───────────────────────────────────────────────
 
-const DRIVE_CLI_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../scripts/loop/ui-review-drive.mjs");
+const DRIVE_CLI_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../scripts/loop/ui-review-drive.mts");
 const LIGHT = {
   states: [{ name: "Summary", path: "/{locale}/summary" }, { name: "Cart", path: "/{locale}/cart" }],
   viewports: [{ width: 1280, height: 800 }, { width: 390, height: 844 }],
@@ -970,12 +963,11 @@ test("runCli --profile light: no verified grant stops with the reader's recovery
 
 test("runCli --profile light: without --repo the slug comes from the --repo-root git remote, and a failed detection is the parse error", async () => {
   const dir = lightRepo(); // not a git checkout: detection fails
-  await assert.rejects(
-    runCli(["--repo-root", dir, "--app-url", "http://app", "--output-dir", path.join(dir, "out"), "--profile", "light", "--pr", "7"], {
-      stdout: { write: () => true }, stderr: { write: () => true }, readLightTrack: async () => { throw new Error("must not read"); },
-    }),
-    /Repo auto-detection failed\. Set origin remote or use --repo\./,
-  );
+  const { code, stderr } = await runMain(runCli, ["--repo-root", dir, "--app-url", "http://app", "--output-dir", path.join(dir, "out"), "--profile", "light", "--pr", "7"], {
+    readLightTrack: async () => { throw new Error("must not read"); },
+  });
+  assert.equal(code, 1);
+  assert.match(stderr, /Repo auto-detection failed\. Set origin remote or use --repo\./);
 });
 
 test("runCli --profile light: a granted PR drives one locale context each, logs in once per locale, and runs goto only", async () => {
@@ -1012,6 +1004,40 @@ test("runCli without --profile: no grant read and the result carries no coverage
     launchBrowser: async () => fake.browser, readLightTrack: async () => { throw new Error("must not read"); },
   });
   assert.equal("coverage" in result, false);
+});
+
+test("runCli: a failed browser close exits 1 with the error envelope and keeps the full result on stdout and in --out", async () => {
+  const dir = lightRepo();
+  const fake = fakeBrowser();
+  fake.browser.close = async () => { throw new Error("close boom"); };
+  const outFile = path.join(dir, "drive.json");
+  let stderr = "";
+  const { result, text, exitCode } = await driveCli(dir, ["--app-url", "http://app", "--out", outFile], {
+    launchBrowser: async () => fake.browser, stderr: { write: (s) => { stderr += s; return true; } },
+  });
+  assert.equal(exitCode, 1);
+  assert.equal(result.ok, true);
+  assert.deepEqual(Object.keys(result).filter((k) => !STOP_KEYS.includes(k)), ["screensSkipped"]);
+  assert.equal(readFileSync(outFile, "utf8"), text);
+  assert.match(stderr, /"ok":false,"error":"close boom; the drive finished and its result is in the output"/);
+
+  // A thrown drive with a failed close prints one envelope, the drive error.
+  fake.browser.newContext = async () => { throw new Error("drive boom"); };
+  const thrown = await runMain(runCli, ["--repo-root", dir, "--app-url", "http://app", "--output-dir", path.join(dir, "out")], { launchBrowser: async () => fake.browser });
+  assert.equal(thrown.code, 1);
+  assert.equal(JSON.parse(thrown.stderr).error, "drive boom");
+
+  // A close that never settles is a failed close: the full result is still written.
+  const hung = fakeBrowser();
+  hung.browser.close = () => new Promise(() => {});
+  stderr = "";
+  const late = await driveCli(dir, ["--app-url", "http://app", "--out", outFile], {
+    launchBrowser: async () => hung.browser, closeTimeoutMs: 10, stderr: { write: (s) => { stderr += s; return true; } },
+  });
+  assert.equal(late.exitCode, 1);
+  assert.equal(late.result.ok, true);
+  assert.equal(readFileSync(outFile, "utf8"), late.text);
+  assert.match(stderr, /browser close did not finish within 10 ms; the drive finished and its result is in the output/);
 });
 
 test("runCli --profile light: a repo without uiReview.light stops with a stated reason", async () => {

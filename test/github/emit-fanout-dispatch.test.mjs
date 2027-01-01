@@ -1,36 +1,47 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, utimes, writeFile } from "node:fs/promises";
-import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
-import { initGitFixture, seedFaninProvenance, spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
+import { initGitFixture, runForCode, runInProcess, seedFaninProvenance, spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { REVIEWER_WORK_ORDER_MAX_BYTES, buildAngleNamingSuffix, listPriorFindingsLogHeads, main as emitMain, unitBudgetBasis, unitTemplateKeys } from "../../scripts/github/emit-fanout-dispatch.mjs";
-import { dispatchUnitScope, expandDispatchUnits, packDispatchUnits, sanitizeScopeSegment, splitSubUnitName, unitScopeSegment } from "../../scripts/github/_dispatch-units.mjs";
-import { buildSourceTemplate, registerRoleTemplate, roleTemplateBuilder } from "../../scripts/github/_role-template.mjs";
-import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, countCapRounds, mapGateToConfigKey, parseWriteGateContextCliArgs, readCompletedAnglesForHead, renderPrBodyRead, renderRequiredReadLine, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
-import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { loadDevLoopConfig, resolveGateAngles, resolveGateAnglesDynamic, resolveReviewerRole } from "@dev-loops/core/config";
+import { REVIEWER_WORK_ORDER_MAX_BYTES, buildAngleNamingSuffix, main as emitMain, unitBudgetBasis, unitTemplateKeys } from "../../scripts/github/emit-fanout-dispatch.mts";
+import { countCapRounds, listPriorFindingsLogHeads } from "../../scripts/github/_gate-rounds.mts";
+import { dispatchUnitScope, expandDispatchUnits, packDispatchUnits, sanitizeScopeSegment, splitSubUnitName, unitScopeSegment } from "../../scripts/github/_dispatch-units.mts";
+import { buildSourceTemplate, registerRoleTemplate, roleTemplateBuilder } from "../../scripts/github/_role-template.mts";
+import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, mapGateToConfigKey } from "../../scripts/github/_gate-artifact-paths.mts";
+import { readCompletedAnglesForHead, renderPrBodyRead, renderRequiredReadLine } from "../../scripts/github/_gate-context-reader.mts";
+import { parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mts";
+import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
+import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { resolveReviewerRole } from "@dev-loops/core/config/role-routing";
+import { resolveGateAnglesDynamic } from "@dev-loops/core/loop/gate-angle-selection";
+import { resolveGateAngles } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { fileURLToPath } from "node:url";
-import { buildCarryForwardPlan } from "../../scripts/github/resolve-angle-carry-forward.mjs";
+import { buildCarryForwardPlan } from "../../scripts/github/resolve-angle-carry-forward.mts";
 import { countFreshDispatchUnits } from "@dev-loops/core/loop/gate-fanin";
-import { consolidateGateFanin, parseConsolidateFaninCliArgs } from "../../scripts/loop/consolidate-fanin.mjs";
-import { verifyEmitPlanProvenance, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
+import { consolidateGateFanin, parseConsolidateFaninCliArgs } from "../../scripts/loop/consolidate-fanin.mts";
+import { verifyEmitPlanProvenance, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET, REVIEWER_UNIT_MAX_ANGLES } from "@dev-loops/core/loop/reviewer-unit-bound";
-import { VALID_SCOPE_RE } from "../../scripts/github/record-dispatch-prompt-layout.mjs";
-import { verifyDispatchPromptLayoutForHead } from "../../scripts/github/verify-dispatch-prompt-layout.mjs";
-import { CHECKPOINT_SENTINEL_PREFIX } from "../../scripts/github/verify-fresh-review-context.mjs";
-import { verifyBriefingPrefixesForHead } from "../../scripts/github/verify-briefing-prefixes.mjs";
+import { VALID_SCOPE_RE } from "../../scripts/github/record-dispatch-prompt-layout.mts";
+import { verifyDispatchPromptLayoutForHead } from "../../scripts/github/verify-dispatch-prompt-layout.mts";
+import { CHECKPOINT_SENTINEL_PREFIX } from "../../scripts/lib/checkpoint-sentinel.mts";
+import { verifyBriefingPrefixesForHead } from "../../scripts/github/verify-briefing-prefixes.mts";
 import { createHash } from "node:crypto";
-import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { executionIndexPath, filterTemplateSections, pullReceiptPath, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+import { runCli as pullCli } from "../../scripts/github/pull-work-order.mts";
+import { runCli as priorHeadsCli } from "../../scripts/loop/gate-prior-heads.mts";
+import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mts";
+
+const pullMain = (argv, io) => runForCode(pullCli, argv, io);
+const priorHeadsMain = (argv, io) => runForCode(priorHeadsCli, argv, io);
+import { executionIndexPath, filterTemplateSections, pullReceiptPath, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mts";
 
 // The angle sections a unit's pinned template prints (ADR 2482): the persona and focus prompt of each angle of the unit.
 const unitAngleText = async (unit) => filterTemplateSections(await readFile(unit.workOrder.roleTemplate.path, "utf8"), unit.workOrder.roleTemplate.keys);
 
-const emitCliPath = path.resolve("scripts/github/emit-fanout-dispatch.mjs");
+const emitCliPath = path.resolve("scripts/github/emit-fanout-dispatch.mts");
 
 // The writer takes provenance only from the keyed fan-in ledger, so these guard
 // tests place their hand-built provenance there before the write.
@@ -48,37 +59,18 @@ function withGreenCi(argv) {
   writeFileSync(file, JSON.stringify({ ok: true, status: "success", settled: true, ciStatus: "success", headSha }));
   return [...argv, "--ci-file", file];
 }
-function runEmitCli(args = [], { noGreenCi = false, ...opts } = {}) {
-  return spawnSync("node", [emitCliPath, ...(noGreenCi ? args : withGreenCi(args))], { encoding: "utf8", ...opts });
+function spawnEmitCli(args, opts = {}) {
+  return spawnSync("node", [emitCliPath, ...withGreenCi(args)], { encoding: "utf8", ...opts });
 }
 const main = (argv, ...rest) => emitMain(withGreenCi(argv), ...rest);
 
-// The spawned result shape without a child process, for a case that reads only the exit code and files. It maps no throw to exit 2.
-async function runEmitInProcess(args, { cwd }) {
-  const previousCwd = process.cwd();
-  const stdoutWrite = process.stdout.write;
-  const stderrWrite = process.stderr.write;
-  let stdout = "";
-  let stderr = "";
-  try {
-    process.chdir(cwd);
-    process.stdout.write = (chunk) => ((stdout += chunk), true);
-    process.stderr.write = (chunk) => ((stderr += chunk), true);
-    const status = await main(args);
-    return { status, stdout, stderr };
-  } finally {
-    process.stdout.write = stdoutWrite;
-    process.stderr.write = stderrWrite;
-    process.chdir(previousCwd);
-  }
-}
+const runEmitInProcess = (args = [], { noGreenCi = false, ...opts } = {}) => runInProcess(() => (noGreenCi ? emitMain : main)(args), opts);
 
 // The reviewer's first step (#2416): pull its work order with the compact reference.
 // A reviewer unit counts only with its template receipt too (ADR 2482), so a successful context pull is followed by the bound template pull.
-function runPullCli(unit, opts = {}) {
-  const pull = path.resolve("scripts/github/pull-work-order.mjs");
-  const context = spawnSync("node", [pull, unit.executionIdentity], { encoding: "utf8", ...opts });
-  if (context.status === 0) spawnSync("node", [pull, "--role", "review", unit.executionIdentity], { encoding: "utf8", ...opts });
+async function runPullCli(unit, opts = {}) {
+  const context = await runInProcess(() => pullMain([unit.executionIdentity]), opts);
+  if (context.status === 0) await runInProcess(() => pullMain(["--role", "review", unit.executionIdentity]), opts);
   return context;
 }
 
@@ -138,7 +130,7 @@ async function seedBundle(tmpDir, { fanout = FANOUT, withPrefix = true, gate = G
 }
 
 test("emit-fanout-dispatch.mjs --help exits 0", () => {
-  const result = runEmitCli(["--help"]);
+  const result = spawnEmitCli(["--help"]);
   assert.equal(result.status, 0);
   assert.match(result.stdout, /emit-fanout-dispatch/);
 });
@@ -148,12 +140,12 @@ test("verification emission stamps the plan and cannot resume another verificati
     const gate = "review";
     const args = ["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA];
     const contextDir = await seedBundle(cwd, { gate, artifactExtra: { preApprovalVerificationId: "first-plan" } });
-    const fresh = runEmitCli(args, { cwd });
+    const fresh = spawnEmitCli(args, { cwd }); // the one spawned success
     assert.equal(fresh.status, 0, fresh.stderr);
     const emitPlanPath = path.join(contextDir, `${gate}-${HEAD_SHA}.emit-plan.json`);
     assert.equal(JSON.parse(await readFile(emitPlanPath, "utf8")).preApprovalVerificationId, "first-plan");
     await seedBundle(cwd, { gate, artifactExtra: { preApprovalVerificationId: "second-plan" } });
-    const resumed = runEmitCli([...args, "--pending"], { cwd });
+    const resumed = await runEmitInProcess([...args, "--pending"], { cwd });
     assert.equal(resumed.status, 1, resumed.stderr);
     const refusal = JSON.parse(resumed.stdout);
     assert.match(refusal.error, /different verification round/);
@@ -172,7 +164,7 @@ test("the carry-plan refusal names the resolver command with the latest closed p
     for (const [sha, verdict, loggedAt] of [[closedLatest, "clean", "2026-01-03T00:00:00Z"], ["b".repeat(40), "findings_present", "2026-01-01T00:00:00Z"], ["f".repeat(40), "blocked", "2026-01-04T00:00:00Z"]]) {
       await writeFile(path.join(findingsDir, `${GATE}-${sha}.json`), JSON.stringify(ledger(sha, verdict, loggedAt)), "utf8");
     }
-    const refused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    const refused = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
     assert.equal(refused.status, 1, refused.stderr || refused.stdout);
     assert.ok(JSON.parse(refused.stdout).error.includes(`resolve-angle-carry-forward.mjs --repo ${REPO} --pr ${PR} --gate ${GATE} --prev-head ${closedLatest} --head-sha ${HEAD_SHA}`));
   });
@@ -186,10 +178,10 @@ test("the carry-plan refusal prints the dev-loops-run launcher and appends --tmp
     const prior = "a".repeat(40);
     await writeFile(path.join(findingsDir, `${GATE}-${prior}.json`), JSON.stringify({ headSha: prior, repo: REPO, pr: Number(PR), gate: GATE, verdict: "clean", loggedAt: "2026-01-03T00:00:00Z", findings: [] }), "utf8");
     const args = ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA];
-    const plain = JSON.parse(runEmitCli(args, { cwd: repoRoot }).stdout).error;
+    const plain = JSON.parse((await runEmitInProcess(args, { cwd: repoRoot })).stdout).error;
     assert.ok(plain.includes(`Run dev-loops-run scripts/github/resolve-angle-carry-forward.mjs --repo ${REPO} --pr ${PR} --gate ${GATE} --prev-head ${prior} --head-sha ${HEAD_SHA} from`));
     const tmpRoot = path.join(repoRoot, "tmp");
-    const rooted = JSON.parse(runEmitCli([...args, "--tmp-root", tmpRoot], { cwd: repoRoot }).stdout).error;
+    const rooted = JSON.parse((await runEmitInProcess([...args, "--tmp-root", tmpRoot], { cwd: repoRoot })).stdout).error;
     assert.ok(rooted.includes(`--head-sha ${HEAD_SHA} --tmp-root ${tmpRoot} from`));
   });
 });
@@ -207,7 +199,7 @@ test("a closed round written before the latest quarantine and a blocked round ma
     const quarantineDir = path.join(repoRoot, "tmp", "quarantined-gate-findings", "o-r", "pr-7", `${GATE}-q1`);
     await mkdir(quarantineDir, { recursive: true });
     await writeFile(path.join(quarantineDir, "quarantine.json"), JSON.stringify({ status: "complete", quarantinedAt: "2026-01-02T00:00:00Z", prevHead: "b".repeat(40) }), "utf8");
-    const emitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    const emitted = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
     assert.doesNotMatch(emitted.stdout + emitted.stderr, /GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED/);
   });
@@ -226,11 +218,11 @@ for (const [kind, unclosed] of [
       const prior = "a".repeat(40);
       await writeFile(path.join(findingsDir, `${GATE}-${prior}.json`), JSON.stringify({ headSha: prior, repo: REPO, pr: Number(PR), gate: GATE, loggedAt: "2026-01-01T00:00:00Z", findings: [], ...unclosed }), "utf8");
 
-      const emitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+      const emitted = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
       assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
       assert.doesNotMatch(emitted.stdout + emitted.stderr, /GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED/);
 
-      const listed = spawnSync("node", [path.resolve("scripts/loop/gate-prior-heads.mjs"), "--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", tmpRoot], { encoding: "utf8", cwd: repoRoot });
+      const listed = await runInProcess(() => priorHeadsMain(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", tmpRoot]), { cwd: repoRoot });
       assert.equal(listed.status, 0, listed.stderr);
       assert.deepEqual(JSON.parse(listed.stdout).priorHeads, []);
     });
@@ -266,9 +258,9 @@ test("a retired prior-head log gives a fallback plan that emits every unit, with
     const snapshot = async () => Promise.all((await readdir(findingsDir)).sort().map(async (name) => [name, await readFile(path.join(findingsDir, name), "utf8")]));
     const before = await snapshot();
 
-    const resolved = spawnSync("node", [path.resolve("scripts/github/resolve-angle-carry-forward.mjs"), "--repo", REPO, "--pr", PR, "--gate", GATE, "--prev-head", prior, "--head-sha", HEAD_SHA, "--tmp-root", "tmp"], { encoding: "utf8", cwd: repoRoot });
+    const resolved = spawnSync("node", [path.resolve("scripts/github/resolve-angle-carry-forward.mts"), "--repo", REPO, "--pr", PR, "--gate", GATE, "--prev-head", prior, "--head-sha", HEAD_SHA, "--tmp-root", "tmp"], { encoding: "utf8", cwd: repoRoot });
     assert.equal(resolved.status, 1, resolved.stderr);
-    const emitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    const emitted = spawnEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
     const angles = JSON.parse(emitted.stdout).units.flatMap((unit) => unit.angles).sort();
     assert.deepEqual(angles, FANOUT.groups.flatMap((group) => group.angles).sort());
@@ -299,7 +291,7 @@ test("the emitter stops on a changed retained log when it is the only prior ledg
     const log = { headSha: prior, repo: REPO, pr: Number(PR), gate: GATE, verdict: "clean" };
     await writeSealed(retained, JSON.stringify(log));
     await writeFile(retained, JSON.stringify({ ...log, verdict: "findings_present" }), "utf8");
-    const refused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    const refused = spawnEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
     assert.notEqual(refused.status, 0);
     assert.ok((refused.stdout + refused.stderr).includes(OUT_OF_BAND_WRITE), refused.stdout + refused.stderr);
     await assert.rejects(() => readFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.emit-plan.json`), "utf8"));
@@ -319,7 +311,7 @@ test("the carry-plan refusal fails on a retained prior ledger that fails its sea
     // A live prior ledger makes the current head a re-gate.
     const live = "d".repeat(40);
     await writeFile(path.join(findingsDir, `${GATE}-${live}.json`), JSON.stringify({ ...log, headSha: live, loggedAt: "2026-01-02T00:00:00Z" }), "utf8");
-    const refused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    const refused = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
     assert.notEqual(refused.status, 0);
     assert.ok((refused.stdout + refused.stderr).includes(OUT_OF_BAND_WRITE), refused.stdout + refused.stderr);
     assert.ok(!(refused.stdout + refused.stderr).includes("--prev-head"));
@@ -340,7 +332,7 @@ test("re-gate emit refuses without a carry-forward plan artifact, proceeds once 
     }), "utf8");
 
     // No carry-forward plan artifact at head c yet -> refuse, spawn zero reviewers.
-    const refused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    const refused = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
     assert.equal(refused.status, 1, refused.stderr || refused.stdout);
     assert.match(refused.stdout, /GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED/);
     assert.ok(refused.stdout.includes(`--prev-head ${priorHead} --head-sha`), refused.stdout);
@@ -353,21 +345,21 @@ test("re-gate emit refuses without a carry-forward plan artifact, proceeds once 
     // be laundered into "the resolver ran".
     const planPath = path.join(contextDir, `${GATE}-${HEAD_SHA}.carry-forward-plan.json`);
     await writeFile(planPath, JSON.stringify({ ok: false, fallback: true, repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, prevHead: "e".repeat(40), carried: [], mustRerun: [] }), "utf8");
-    const stillRefused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    const stillRefused = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
     assert.equal(stillRefused.status, 1, stillRefused.stderr || stillRefused.stdout);
     assert.match(stillRefused.stdout, /GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED/);
 
     // Record the resolver's plan keyed at head c, naming the REAL prior head ->
     // the guard passes, units emit.
     await writeFile(planPath, JSON.stringify({ ok: true, repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, prevHead: priorHead, carried: [], mustRerun: [] }), "utf8");
-    const emitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    const emitted = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
     const payload = JSON.parse(await readFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.emit-plan.json`), "utf8"));
     assert.ok(payload.count > 0);
 
     // main() reads plan.resolutionDeltaPaths and writes the Resolution scope into each angle suffix (#3284).
     await writeFile(planPath, JSON.stringify({ ok: true, repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, prevHead: priorHead, carried: [], mustRerun: [], resolutionDeltaPaths: ["src/resolved.mjs"], resolutionDeltaFullPaths: ["src/z.mjs"], resolutionDeltaMerges: ["c".repeat(40)] }), "utf8");
-    const scoped = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    const scoped = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
     assert.equal(scoped.status, 0, scoped.stderr || scoped.stdout);
     const scopedUnit = JSON.parse(scoped.stdout).units[0];
     const suffix = await readFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.angle-suffix-${scopedUnit.scope}.txt`), "utf8");
@@ -381,7 +373,7 @@ test("re-gate emit refuses without a carry-forward plan artifact, proceeds once 
 
     // A resolution file with a PR-own edit is listed only for full review: no resolution-hunk limit applies to it.
     await writeFile(planPath, JSON.stringify({ ok: true, repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, prevHead: priorHead, carried: [], mustRerun: [], resolutionDeltaPaths: [], resolutionDeltaFullPaths: ["src/foo.mjs"], resolutionDeltaMerges: ["c".repeat(40)] }), "utf8");
-    const ownEdit = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    const ownEdit = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
     assert.equal(ownEdit.status, 0, ownEdit.stderr || ownEdit.stdout);
     const ownUnit = JSON.parse(ownEdit.stdout).units[0];
     const ownSuffix = await readFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.angle-suffix-${ownUnit.scope}.txt`), "utf8");
@@ -463,7 +455,7 @@ test("re-gate emit refuses a plan artifact that is not a genuine resolver outcom
     // but NO genuine resolver outcome flag, must not satisfy the guard.
     await writeFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.carry-forward-plan.json`),
       JSON.stringify({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, prevHead: priorHead, carried: [], mustRerun: [] }), "utf8");
-    const refused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    const refused = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
     assert.equal(refused.status, 1, refused.stderr || refused.stdout);
     assert.match(refused.stdout, /GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED/);
   });
@@ -527,7 +519,7 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
     // The plan file input; the inline form is gone (issues 3415, 3436).
     const planFile = path.join(repoRoot, "carry-plan-input.json");
     await writeFile(planFile, JSON.stringify(plan), "utf8");
-    const inline = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--pending", "--carry-forward-plan", JSON.stringify(plan)], { cwd: repoRoot });
+    const inline = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--pending", "--carry-forward-plan", JSON.stringify(plan)], { cwd: repoRoot });
     assert.notEqual(inline.status, 0);
     assert.match(inline.stdout + inline.stderr, /Unknown argument: --carry-forward-plan/);
     assert.match(inline.stdout + inline.stderr, /recovery/);
@@ -539,7 +531,7 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
       ["relative", "carry-plan-input.json", /must be an absolute path/],
       ["another head", staleFile, /does not match this round/],
     ]) {
-      const refused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--pending", "--carry-forward-plan-file", badPath], { cwd: repoRoot });
+      const refused = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--pending", "--carry-forward-plan-file", badPath], { cwd: repoRoot });
       assert.notEqual(refused.status, 0, label);
       const out = refused.stdout + refused.stderr;
       assert.match(out, /zero-unit carry proof refused/, label);
@@ -550,10 +542,10 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
     // A malformed plan file names the file flag, not the inline one.
     const shapeFile = path.join(repoRoot, "carry-plan-shape.json");
     await writeFile(shapeFile, JSON.stringify({ carried: "x" }), "utf8");
-    const shapeRefused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--pending", "--carry-forward-plan-file", shapeFile], { cwd: repoRoot });
+    const shapeRefused = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--pending", "--carry-forward-plan-file", shapeFile], { cwd: repoRoot });
     assert.notEqual(shapeRefused.status, 0);
     assert.match(shapeRefused.stdout + shapeRefused.stderr, /--carry-forward-plan-file must have a .{1,3}carried.{1,3} array/);
-    const emitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--pending", "--carry-forward-plan-file", planFile], { cwd: repoRoot });
+    const emitted = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--pending", "--carry-forward-plan-file", planFile], { cwd: repoRoot });
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
     const emitPlan = path.join(contextDir, `${gate}-${HEAD_SHA}.emit-plan.json`);
     const payload = JSON.parse(await readFile(emitPlan, "utf8"));
@@ -608,7 +600,7 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
     });
     const cleanPlanFile = path.join(repoRoot, "carry-plan-clean.json");
     await writeFile(cleanPlanFile, JSON.stringify(cleanPlan), "utf8");
-    const cleanEmitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA,
+    const cleanEmitted = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA,
       "--pending", "--carry-forward-plan-file", cleanPlanFile], { cwd: repoRoot });
     assert.equal(cleanEmitted.status, 0, cleanEmitted.stderr || cleanEmitted.stdout);
     const cleanFanin = await consolidateGateFanin({ ...faninOptions, carryForwardPlan: cleanPlan.carried });
@@ -628,14 +620,14 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
       [{ ...plan.carried[0], carriedFromHead: "bad" }, plan.carried[1]]]) {
       const invalidPlanFile = path.join(repoRoot, "carry-plan-invalid.json");
       await writeFile(invalidPlanFile, JSON.stringify(invalidProof), "utf8");
-      const refused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA,
+      const refused = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA,
         "--pending", "--carry-forward-plan-file", invalidPlanFile], { cwd: repoRoot });
       assert.equal(refused.status, 1, refused.stderr || refused.stdout);
       await assert.rejects(() => readFile(emitPlan), { code: "ENOENT" });
     }
     for (const carriedAngles of [[], ["different-angle"], "coverage"]) {
       await seedBundle(repoRoot, { gate, fanout: { ...fanout, preflight: { carriedAngles, completedAngles: ["coverage"] } } });
-      const refused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--pending"], { cwd: repoRoot });
+      const refused = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--pending"], { cwd: repoRoot });
       assert.equal(refused.status, 1, refused.stderr || refused.stdout);
       await assert.rejects(() => readFile(emitPlan), { code: "ENOENT" });
     }
@@ -661,16 +653,16 @@ test("a fully carried standalone review emits a zero-unit plan for an angle with
       await seedBundle(repoRoot, { gate, fanout: { ...fanout, preflight: { carriedAngles: names, completedAngles: [] } } });
       const planFile = path.join(repoRoot, `carry-plan-${angle}.json`);
       await writeFile(planFile, JSON.stringify(plan), "utf8");
-      const emitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--pending", "--carry-forward-plan-file", planFile], { cwd: repoRoot });
+      const emitted = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--pending", "--carry-forward-plan-file", planFile], { cwd: repoRoot });
       assert.equal(emitted.status, expectedStatus, `${angle}: ${emitted.stderr || emitted.stdout}`);
       if (expectedStatus === 1) assert.match(emitted.stdout, /cannot carry mandatory, always-run, or unknown angles/);
     }
   });
 });
 
-test("requires --repo/--pr/--gate/--head-sha", () => {
-  assert.equal(runEmitCli([]).status, 2);
-  assert.equal(runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE]).status, 2);
+test("requires --repo/--pr/--gate/--head-sha", async () => {
+  assert.equal(spawnEmitCli([]).status, 2); // the one spawned refusal
+  assert.equal((await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE])).status, 2);
 });
 
 // Issue 2180 (Path A) / ADR 0048 reconciliation: a configured group AND an
@@ -680,7 +672,7 @@ test("requires --repo/--pr/--gate/--head-sha", () => {
 test("shares a reviewer for a configured group AND an auto-chunk bundle alike; only a genuine singleton dispatches alone", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir);
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir },
     );
@@ -737,7 +729,7 @@ test("shares a reviewer for a configured group AND an auto-chunk bundle alike; o
 test("fan-in join: sentinels written under the emitted scopes pair with the dispatch-prompt-layout records (verify-dispatch-prompt-layout + verify-briefing-prefixes both pass)", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir);
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir },
     );
@@ -778,7 +770,7 @@ test("fan-in join: consolidateGateFanin consumes per-angle findings artifacts fo
     await seedBundle(tmpDir);
     // A .devloops pins the pull's checkout root to tmpDir, even when TMPDIR sits inside a git checkout.
     await writeFile(path.join(tmpDir, ".devloops"), "version: 1\n", "utf8");
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir },
     );
@@ -802,11 +794,11 @@ test("fan-in join: consolidateGateFanin consumes per-angle findings artifacts fo
     // Reviewers pull first; a result only counts when written after its pull.
     for (const unit of payload.units) {
       assert.match(unit.dispatchPrompt, new RegExp(`^Run \`dev-loops-run --repo-root /\\S+ scripts/github/pull-work-order\\.mjs ${unit.executionIdentity}\`; follow its printed work order exactly\\. Exit 1: report its JSON verbatim, stop\\.$`));
-      const pulled = runPullCli(unit, { cwd: tmpDir });
+      const pulled = await runPullCli(unit, { cwd: tmpDir });
       assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
     }
     // One per-angle findings artifact per emitted angle at the canonical
-    // per-angle path (packages/core/src/loop/gate-fanin.mjs header docs) —
+    // per-angle path (packages/core/src/loop/gate-fanin.mts header docs) —
     // including determinism/state-concurrency, the auto-chunk bundle's own
     // angles, even though that unit's emitted scope is the group form
     // "pre-approval-gate-group-determinism-state-concurrency".
@@ -844,7 +836,7 @@ test("fan-in join: consolidateGateFanin consumes per-angle findings artifacts fo
 test("contradiction-lens's emitted unit leads with the invariant prefix and carries the resolved default prompt", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir);
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir },
     );
@@ -879,7 +871,7 @@ test("emits a unit for a resolved angle the config disables (SECURITY_SENSITIVE_
     );
     const fanout = { groups: [{ name: "threat-model", angles: ["threat-model"] }], pendingGroups: [{ name: "threat-model", angles: ["threat-model"] }] };
     await seedBundle(tmpDir, { fanout });
-    const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
+    const result = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const unit = JSON.parse(result.stdout).units.find((u) => u.scope === "pre-approval-gate-threat-model");
     assert.ok(unit, "threat-model unit must be emitted");
@@ -938,7 +930,7 @@ async function seedRealConfiguredGroupBundle(tmpDir) {
 test("main(): a configured group of 6 angles splits into -part1 (5) and -part2 (1) end-to-end, from a REAL resolveFanoutGroups-routed config", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedRealConfiguredGroupBundle(tmpDir);
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir },
     );
@@ -988,7 +980,7 @@ for (const configured of [true, false]) {
         "--angles", JSON.stringify(angles),
       ]);
       await writeGateContext({ ...options, config, fanoutDispatch: fanout }, { repoRoot });
-      const emitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+      const emitted = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
       assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
       const payload = JSON.parse(emitted.stdout);
       const tmpRoot = path.join(repoRoot, "tmp");
@@ -1066,7 +1058,7 @@ test("issue 2511: a carried angle in an over-cap configured group strips per cap
     const fanout = resolveFanoutDispatch(config, mapGateToConfigKey(GATE), angles, { carriedAngles: ["srp"] });
     const options = parseWriteGateContextCliArgs(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--angles", JSON.stringify(angles)]);
     await writeGateContext({ ...options, config, fanoutDispatch: fanout }, { repoRoot });
-    const emitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--pending"], { cwd: repoRoot });
+    const emitted = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--pending"], { cwd: repoRoot });
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
     const payload = JSON.parse(emitted.stdout);
     // Recorded membership is design-solid-part1 [srp..isp] + part2 [dip]; each
@@ -1098,7 +1090,7 @@ test("issue 2511: --pending without carry keeps group on the over-cap tail unit 
     const fanout = resolveFanoutDispatch(config, mapGateToConfigKey(GATE), angles, {});
     const options = parseWriteGateContextCliArgs(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--angles", JSON.stringify(angles)]);
     await writeGateContext({ ...options, config, fanoutDispatch: fanout }, { repoRoot });
-    const emitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--pending"], { cwd: repoRoot });
+    const emitted = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--pending"], { cwd: repoRoot });
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
     const payload = JSON.parse(emitted.stdout);
     const tail = payload.units.find((unit) => unit.angles.length === 1 && unit.angles[0] === "dip");
@@ -1119,7 +1111,7 @@ test("--pending drops a fully carried group from units and writes no suffix arti
     const fanout = resolveFanoutDispatch(config, mapGateToConfigKey(GATE), ["dry", "kiss", "perf", "memory"], { carriedAngles: ["dry", "kiss"] });
     await writeAnglePrompts(tmpDir, ["perf", "memory"]);
     const dir = await seedBundle(tmpDir, { fanout });
-    const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--pending"], { cwd: tmpDir });
+    const result = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--pending"], { cwd: tmpDir });
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const { units } = JSON.parse(result.stdout);
     assert.deepEqual(units.map((u) => u.angles), [["perf", "memory"]]);
@@ -1160,7 +1152,7 @@ test("main(): a no-config-table angle set dispatches ONE shared reviewer per aut
     const angles = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"];
     await writeAnglePrompts(tmpDir, angles);
     await seedRealAutoChunkOnlyBundle(tmpDir, angles);
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir },
     );
@@ -1186,13 +1178,11 @@ test("main(): a no-config-table angle set dispatches ONE shared reviewer per aut
 // #1971 (cap raised 2 -> 4 by #2366, 4 -> 5 by #2414) — caller-boundary coverage for the
 // Claude-harness concurrency clamp: this CLI is the second (of two)
 // resolveFanoutEffectiveConcurrency call sites, and reads process.env
-// directly rather than through an injectable seam, so a caller-level test
-// here has to pin the env at the OS-process boundary (spawnSync's own `env`
-// option) rather than via a function argument.
+// directly, so a caller-level test sets process.env for the call.
 test("emits maxConcurrent 5 (configured default, unchanged by the cap) under a Claude-harness env (#2366)", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir);
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir, env: { ...process.env, CLAUDECODE: "1" } },
     );
@@ -1211,7 +1201,7 @@ test("emits maxConcurrent clamped to 5 from a higher configured value under a Cl
       "utf8",
     );
     await seedBundle(tmpDir);
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir, env: { ...process.env, CLAUDECODE: "1" } },
     );
@@ -1231,7 +1221,7 @@ test("emits the configured (unclamped) higher maxConcurrent under a non-Claude e
     await seedBundle(tmpDir);
     const nonClaudeEnv = { ...process.env };
     delete nonClaudeEnv.CLAUDECODE;
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir, env: nonClaudeEnv },
     );
@@ -1246,7 +1236,7 @@ test("emits the configured (unclamped) maxConcurrent under a non-Claude env (#19
     await seedBundle(tmpDir);
     const nonClaudeEnv = { ...process.env };
     delete nonClaudeEnv.CLAUDECODE;
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir, env: nonClaudeEnv },
     );
@@ -1272,7 +1262,7 @@ async function composedPrompts(result) {
 test("--pending --retry-crashed <unit> tells only the named unit to pass --same-head-retry with its --scope (#3642)", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir, { fanout: TWO_PENDING });
-    const result = runEmitCli([...RETRY_ARGS, "--pending", "--retry-crashed", "contradiction-lens"], { cwd: tmpDir });
+    const result = await runEmitInProcess([...RETRY_ARGS, "--pending", "--retry-crashed", "contradiction-lens"], { cwd: tmpDir });
     assert.equal(result.status, 0, result.stderr);
     const prompts = await composedPrompts(result);
     assert.match(prompts["contradiction-lens"], /Dispatch scope: `\S+`[\s\S]*Same-head retry: yes/);
@@ -1284,7 +1274,7 @@ test("a plain --pending and a first emission tell no unit to pass --same-head-re
   for (const extra of [["--pending"], []]) {
     await withTmpDir(async (tmpDir) => {
       await seedBundle(tmpDir, { fanout: TWO_PENDING });
-      const result = runEmitCli([...RETRY_ARGS, ...extra], { cwd: tmpDir });
+      const result = await runEmitInProcess([...RETRY_ARGS, ...extra], { cwd: tmpDir });
       assert.equal(result.status, 0, result.stderr);
       for (const text of Object.values(await composedPrompts(result))) assert.equal(text.includes("Same-head retry"), false);
     });
@@ -1294,7 +1284,7 @@ test("a plain --pending and a first emission tell no unit to pass --same-head-re
 test("--retry-crashed without --pending refuses with a recovery (#3642)", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir);
-    const result = runEmitCli([...RETRY_ARGS, "--retry-crashed", "contradiction-lens"], { cwd: tmpDir });
+    const result = await runEmitInProcess([...RETRY_ARGS, "--retry-crashed", "contradiction-lens"], { cwd: tmpDir });
     assert.equal(result.status, 2);
     assert.match(result.stderr, /--retry-crashed applies only to a --pending emission/);
     assert.match(JSON.parse(result.stderr).recovery, /--pending --retry-crashed/);
@@ -1316,13 +1306,13 @@ test("--retry-crashed without --pending leaves a pre-existing keyed emit-plan fi
 test("the --flag=value form of --retry-crashed keeps its refusal and the inline --carry-forward-plan is unknown (AC5)", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir, { fanout: TWO_PENDING });
-    const ok = runEmitCli([...RETRY_ARGS, "--pending", "--retry-crashed=contradiction-lens"], { cwd: tmpDir });
+    const ok = await runEmitInProcess([...RETRY_ARGS, "--pending", "--retry-crashed=contradiction-lens"], { cwd: tmpDir });
     assert.equal(ok.status, 0, ok.stderr);
     assert.equal((await composedPrompts(ok))["contradiction-lens"].includes("Same-head retry: yes"), true);
-    const withoutPending = runEmitCli([...RETRY_ARGS, "--retry-crashed=contradiction-lens"], { cwd: tmpDir });
+    const withoutPending = await runEmitInProcess([...RETRY_ARGS, "--retry-crashed=contradiction-lens"], { cwd: tmpDir });
     assert.equal(withoutPending.status, 2);
     assert.match(withoutPending.stderr, /--retry-crashed applies only to a --pending emission/);
-    const inline = runEmitCli([...RETRY_ARGS, "--carry-forward-plan=x"], { cwd: tmpDir });
+    const inline = await runEmitInProcess([...RETRY_ARGS, "--carry-forward-plan=x"], { cwd: tmpDir });
     assert.notEqual(inline.status, 0);
     assert.match(inline.stdout + inline.stderr, /Unknown argument: --carry-forward-plan/);
   });
@@ -1335,7 +1325,7 @@ test("a flag-like value for --tmp-root exits 2 before any filesystem step (AC5)"
       const planPath = buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: path.join(tmpDir, value) });
       await mkdir(path.dirname(planPath), { recursive: true });
       await writeFile(planPath, '{"keep":true}', "utf8");
-      const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", value], { cwd: tmpDir });
+      const result = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", value], { cwd: tmpDir });
       assert.equal(result.status, 2);
       assert.match(result.stderr, /--tmp-root/);
       assert.equal(await readFile(planPath, "utf8"), '{"keep":true}');
@@ -1355,12 +1345,12 @@ test("--retry-crashed accepts an emitted sub-unit name and refuses its raw paren
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir, { fanout });
     const emitted = ["big-part1", "big-part2"];
-    const ok =runEmitCli([...RETRY_ARGS, "--pending", "--retry-crashed", emitted[0]], { cwd: tmpDir });
+    const ok = await runEmitInProcess([...RETRY_ARGS, "--pending", "--retry-crashed", emitted[0]], { cwd: tmpDir });
     assert.equal(ok.status, 0, ok.stderr);
     assert.deepEqual(JSON.parse(ok.stdout).units.map((unit) => unit.name), emitted);
     const flags = await retryFlags(ok);
     assert.deepEqual(Object.values(flags), [true, false]);
-    const refused = runEmitCli([...RETRY_ARGS, "--pending", "--retry-crashed", "big"], { cwd: tmpDir });
+    const refused = await runEmitInProcess([...RETRY_ARGS, "--pending", "--retry-crashed", "big"], { cwd: tmpDir });
     assert.equal(refused.status, 1);
     assert.match(JSON.parse(refused.stdout).recovery, new RegExp(emitted[0]));
   });
@@ -1370,7 +1360,7 @@ test("--retry-crashed refuses a name that matches two emitted units and names th
   await withTmpDir(async (tmpDir) => {
     const pending = [{ name: "dry", angles: ["kiss", "yagni"] }, { name: "dry", angles: ["dry"] }];
     await seedBundle(tmpDir, { fanout: { groups: pending, pendingGroups: pending } });
-    const result = runEmitCli([...RETRY_ARGS, "--pending", "--retry-crashed", "dry"], { cwd: tmpDir });
+    const result = await runEmitInProcess([...RETRY_ARGS, "--pending", "--retry-crashed", "dry"], { cwd: tmpDir });
     assert.equal(result.status, 1);
     const payload = JSON.parse(result.stdout);
     assert.match(payload.error, /more than one emitted unit/);
@@ -1381,7 +1371,7 @@ test("--retry-crashed refuses a name that matches two emitted units and names th
 test("--retry-crashed naming a unit that is not pending refuses and names the pending units (#3642)", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir);
-    const result = runEmitCli([...RETRY_ARGS, "--pending", "--retry-crashed", "design-simplicity"], { cwd: tmpDir });
+    const result = await runEmitInProcess([...RETRY_ARGS, "--pending", "--retry-crashed", "design-simplicity"], { cwd: tmpDir });
     assert.equal(result.status, 1);
     const payload = JSON.parse(result.stdout);
     assert.equal(payload.ok, false);
@@ -1400,7 +1390,7 @@ test("buildAngleNamingSuffix adds the same-head-retry instruction only when aske
 test("--pending emits only the pendingGroups subset", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir);
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--pending"],
       { cwd: tmpDir },
     );
@@ -1420,7 +1410,7 @@ test("--pending emits only the pendingGroups subset", async () => {
 test("--pending with pending units refuses a missing --carry-forward-plan-file before any unit is emitted (issue 3415)", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir);
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--pending", "--carry-forward-plan-file", path.join(tmpDir, "does-not-exist.json")],
       { cwd: tmpDir },
     );
@@ -1437,7 +1427,7 @@ test("--pending with pending units refuses a malformed --carry-forward-plan-file
     await seedBundle(tmpDir);
     const shapeFile = path.join(tmpDir, "carry-plan-shape.json");
     await writeFile(shapeFile, JSON.stringify({ carried: "x" }), "utf8");
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--pending", "--carry-forward-plan-file", shapeFile],
       { cwd: tmpDir },
     );
@@ -1453,7 +1443,7 @@ test("--pending refuses a pre-upgrade --carry-forward-plan-file whose carried en
     await seedBundle(tmpDir);
     const staleFile = path.join(tmpDir, "carry-plan-stale.json");
     await writeFile(staleFile, JSON.stringify({ carried: [{ angle: "correctness", carriedFromHead: "a".repeat(40), prevVerdict: "findings_present" }] }), "utf8");
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--pending", "--carry-forward-plan-file", staleFile],
       { cwd: tmpDir },
     );
@@ -1513,7 +1503,7 @@ test("end-to-end: write-gate-context.mjs's --carried-angles narrows pendingGroup
 test("a successful run persists the keyed emit-plan artifact with the full result body", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir);
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir },
     );
@@ -1708,7 +1698,7 @@ test("the no-fanout-plan EARLY refusal REMOVES a pre-existing keyed emit-plan to
   await withTmpDir(async (tmpDir) => {
     // 1. A successful run persists the keyed plan.
     await seedBundle(tmpDir);
-    const okRun = runEmitCli(
+    const okRun = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir },
     );
@@ -1720,7 +1710,7 @@ test("the no-fanout-plan EARLY refusal REMOVES a pre-existing keyed emit-plan to
     // 2. The EARLY refusal at the SAME key — artifact with no fanout plan at
     //    all (fanout: null seeds an empty artifact object).
     await seedBundle(tmpDir, { fanout: null });
-    const refused = runEmitCli(
+    const refused = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir },
     );
@@ -1740,7 +1730,7 @@ test("the missing-artifact refusal REMOVES a pre-existing keyed emit-plan too", 
   await withTmpDir(async (tmpDir) => {
     // 1. A successful run persists the keyed plan.
     await seedBundle(tmpDir);
-    const okRun = runEmitCli(
+    const okRun = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir },
     );
@@ -1753,7 +1743,7 @@ test("the missing-artifact refusal REMOVES a pre-existing keyed emit-plan too", 
     //    the emitter refuses with "no gate-context artifact" before reading it.
     const artifactPath = path.join(tmpDir, "tmp", "gate-context", "o-r", "pr-7", `${GATE}-${HEAD_SHA}.json`);
     await rm(artifactPath, { force: true });
-    const refused = runEmitCli(
+    const refused = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir },
     );
@@ -1771,7 +1761,7 @@ test("the missing-artifact refusal REMOVES a pre-existing keyed emit-plan too", 
 test("the missing-artifact recovery drops a --tmp-root outside the working directory", async () => {
   await withTmpDir(async (tmpDir) => {
     await withTmpDir(async (outside) => {
-      const refused = runEmitCli(
+      const refused = await runEmitInProcess(
         ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", outside],
         { cwd: tmpDir },
       );
@@ -1826,7 +1816,7 @@ test("--pending falls back to groups only when pendingGroups is ABSENT", async (
         ],
       },
     });
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--pending"],
       { cwd: tmpDir },
     );
@@ -1849,7 +1839,7 @@ test("--pending falls back to groups only when pendingGroups is ABSENT", async (
 test("--pending with a PRESENT-but-empty pendingGroups refuses (does not re-emit groups)", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir, { fanout: { groups: [{ name: "coverage", angles: ["coverage"] }], pendingGroups: [] } });
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--pending"],
       { cwd: tmpDir },
     );
@@ -1861,7 +1851,7 @@ test("--pending with a PRESENT-but-empty pendingGroups refuses (does not re-emit
 test("--pending fails closed (exit 1) when pendingGroups is present but not an array", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir, { fanout: { groups: [{ name: "coverage", angles: ["coverage"] }], pendingGroups: { bad: true } } });
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--pending"],
       { cwd: tmpDir },
     );
@@ -1872,7 +1862,7 @@ test("--pending fails closed (exit 1) when pendingGroups is present but not an a
 
 test("fails closed (exit 1) when the gate-context artifact is missing", async () => {
   await withTmpDir(async (tmpDir) => {
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir },
     );
@@ -1884,7 +1874,7 @@ test("fails closed (exit 1) when the gate-context artifact is missing", async ()
 test("fails closed (exit 1) when the artifact carries no fanout plan", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir, { fanout: null });
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir },
     );
@@ -1896,7 +1886,7 @@ test("fails closed (exit 1) when the artifact carries no fanout plan", async () 
 test("fails closed (exit 1) when the fanout plan resolves zero units", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir, { fanout: { groups: [] } });
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir },
     );
@@ -1908,7 +1898,7 @@ test("fails closed (exit 1) when the fanout plan resolves zero units", async () 
 test("fails closed (exit 1) on an angle-less dispatch unit", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir, { fanout: { groups: [{ name: "empty", angles: ["", "  "] }] } });
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir },
     );
@@ -1920,7 +1910,7 @@ test("fails closed (exit 1) on an angle-less dispatch unit", async () => {
 test("fails closed (exit 1) when a unit's invariant-prefix record is missing", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir, { fanout: { groups: [{ name: "coverage", angles: ["coverage"] }] }, withPrefix: false });
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir },
     );
@@ -1934,7 +1924,7 @@ test("fails closed (exit 1) when two distinct singleton units derive a colliding
     // Two distinct single-angle units whose angle names sanitize to the same scope segment.
     await writeAnglePrompts(tmpDir, ["foo.bar", "foo-bar"]);
     await seedBundle(tmpDir, { fanout: { groups: [{ name: "foo.bar", angles: ["foo.bar"] }, { name: "foo-bar", angles: ["foo-bar"] }] } });
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir },
     );
@@ -1948,7 +1938,7 @@ test("work-order outputRefs use the canonical sanitized per-angle filename and s
     const angle = "../evil/x";
     await writeAnglePrompts(tmpDir, [angle]);
     await seedBundle(tmpDir, { fanout: { groups: [{ name: "evil", angles: [angle] }] } });
-    const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
+    const result = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const [unit] = JSON.parse(result.stdout).units;
     const [ref] = unit.workOrder.outputRefs;
@@ -1961,7 +1951,7 @@ test("work-order outputRefs use the canonical sanitized per-angle filename and s
 test("fails closed (exit 1) when an angle sanitizes to an empty, invalid scope", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir, { fanout: { groups: [{ name: "u", angles: ["@@@"] }] } });
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir },
     );
@@ -1973,7 +1963,7 @@ test("fails closed (exit 1) when an angle sanitizes to an empty, invalid scope",
 test("normalizes a unit's angles once: a blank angle is filtered, keeping scope/group consistent", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir, { fanout: { groups: [{ name: "coverage", angles: ["coverage", ""] }] } });
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir },
     );
@@ -1988,7 +1978,7 @@ test("normalizes a unit's angles once: a blank angle is filtered, keeping scope/
 test("trims padded angle names so the dispatched angle and scope carry no whitespace", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir, { fanout: { groups: [{ name: "coverage", angles: ["  coverage  "] }] } });
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir },
     );
@@ -2189,7 +2179,7 @@ test("splitSubUnitName bumps an auto-chunk split candidate colliding with a conf
 test("a pre-valid --jq filter does not affect a successful run", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir);
-    const result = runEmitCli(
+    const result = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--jq", ".count"],
       { cwd: tmpDir },
     );
@@ -2211,7 +2201,7 @@ for (const [label, jqValue] of [["an invalid --jq filter", "[unclosed"], ["an em
     await withTmpDir(async (tmpDir) => {
       // 1. A successful run persists the keyed plan and its .prior sidecar (seeds the live round).
       await seedBundle(tmpDir);
-      const okRun = runEmitCli(
+      const okRun = await runEmitInProcess(
         ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
         { cwd: tmpDir },
       );
@@ -2225,7 +2215,7 @@ for (const [label, jqValue] of [["an invalid --jq filter", "[unclosed"], ["an em
       for (const extra of [[], ["--pending"]]) {
         // 2. Re-run at the SAME key with the failing --jq value — the preflight
         //    exits 2 BEFORE the keyed-plan removal, so the live round is untouched.
-        const refused = runEmitCli(
+        const refused = await runEmitInProcess(
           ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--jq", jqValue, ...extra],
           { cwd: tmpDir },
         );
@@ -2254,7 +2244,7 @@ test("a data-invalid --jq filter exits 2 AFTER the persist and REMOVES the keyed
   await withTmpDir(async (tmpDir) => {
     // 1. A successful run persists the keyed plan (seeds a valid plan).
     await seedBundle(tmpDir);
-    const okRun = runEmitCli(
+    const okRun = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA],
       { cwd: tmpDir },
     );
@@ -2266,7 +2256,7 @@ test("a data-invalid --jq filter exits 2 AFTER the persist and REMOVES the keyed
     // 2. Re-run at the SAME key with a data-invalid (syntax-valid) --jq filter:
     //    it passes the preflight, the plan is re-persisted, finish() evaluates
     //    the filter against the payload and exits 2.
-    const failed = runEmitCli(
+    const failed = await runEmitInProcess(
       ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--jq", ".count | length"],
       { cwd: tmpDir },
     );
@@ -2301,7 +2291,7 @@ test("packed identity stays bounded for long member names and the round emits wi
 
     await writeAnglePrompts(tmpDir, angles);
     await seedBundle(tmpDir, { fanout: { groups: [packed], pendingGroups: [packed] } });
-    const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
+    const result = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const payload = JSON.parse(result.stdout);
     assert.equal(payload.count, 1);
@@ -2417,7 +2407,7 @@ test("a packed unit carrying acceptance-criteria emits the verifiedItems instruc
     const [packed] = packDispatchUnits(angles.map((name) => ({ name, angles: [name] })), 1);
     await writeAnglePrompts(tmpDir, angles);
     await seedBundle(tmpDir, { fanout: { groups: [packed], pendingGroups: [packed] } });
-    const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
+    const result = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const payload = JSON.parse(result.stdout);
     const prompt = await readFile(payload.units[0].promptPath, "utf8");
@@ -2509,7 +2499,7 @@ test("emitter: the pinned template carries the merged-config resolved prompt of 
   await withTmpDir(async (tmpDir) => {
     await writeFile(path.join(tmpDir, ".devloops"), "version: 1\ngates:\n  preApproval:\n    angles:\n      - name: kiss\n        persona: review\n        prompt: CUSTOM-KISS-PROMPT from the repo layer\n", "utf8");
     await seedBundle(tmpDir);
-    const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
+    const result = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const payload = JSON.parse(result.stdout);
     const { config } = await loadDevLoopConfig({ repoRoot: tmpDir });
@@ -2528,7 +2518,7 @@ test("emitter: the pinned template carries the merged-config resolved prompt of 
 test("emitter: an angle with no resolvable prompt refuses (exit 1) naming the angle, and leaves no emit-plan", async () => {
   await withTmpDir(async (tmpDir) => {
     const contextDir = await seedBundle(tmpDir, { fanout: { groups: [{ name: "no-such-angle", angles: ["no-such-angle"] }, ...FANOUT.groups] } });
-    const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
+    const result = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
     assert.equal(result.status, 1, result.stderr || result.stdout);
     assert.match(result.stdout, /no-such-angle/);
     assert.match(result.stdout, /no resolvable prompt/);
@@ -2544,7 +2534,7 @@ test("emitter: refuses a composed prompt over the work-order ceiling or carrying
     await withTmpDir(async (tmpDir) => {
       const contextDir = await seedBundle(tmpDir);
       await writeFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.briefing-prefix.txt`), prefix, "utf8");
-      const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
+      const result = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
       assert.equal(result.status, 1, `${label}: ${result.stderr || result.stdout}`);
       assert.match(result.stdout, pattern);
       await assert.rejects(() => readFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.emit-plan.json`), "utf8"), { code: "ENOENT" });
@@ -2556,7 +2546,7 @@ test("emitter: an oversized consumer-configured angle prompt stays in the pinned
   await withTmpDir(async (tmpDir) => {
     await writeFile(path.join(tmpDir, ".devloops"), `version: 1\ngates:\n  preApproval:\n    angles:\n      - name: kiss\n        persona: review\n        prompt: ${"k".repeat(REVIEWER_WORK_ORDER_MAX_BYTES)}\n`, "utf8");
     await seedBundle(tmpDir);
-    const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
+    const result = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
     assert.equal(result.status, 0, result.stderr || result.stdout);
     for (const unit of JSON.parse(result.stdout).units) assert.ok(Buffer.byteLength(await readFile(unit.promptPath, "utf8")) < REVIEWER_WORK_ORDER_MAX_BYTES, unit.scope);
   });
@@ -2578,7 +2568,7 @@ test("each unit's budget scales with the filtered diff it reads; a docs-only uni
         angleScopes: { "contradiction-lens": "docs-only" },
       },
     });
-    const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
+    const result = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const units = JSON.parse(result.stdout).units;
     const docsUnit = units.find((unit) => unit.angles.includes("contradiction-lens"));
@@ -2596,7 +2586,7 @@ test("each unit's budget scales with the filtered diff it reads; a docs-only uni
 test("a thin briefing (scope.diffSource none) gives every unit the floor budget", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir, { artifactExtra: { scope: { diffSource: "none" } } });
-    const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
+    const result = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
     assert.equal(result.status, 0, result.stderr || result.stdout);
     for (const unit of JSON.parse(result.stdout).units) {
       assert.deepEqual([unit.budget.maxToolCalls, unit.budget.maxModelTurns], [50, 45]);
@@ -2646,7 +2636,7 @@ test("--pending emits a mixed unit's work order without the carried angle (issue
     const config = { version: 1, gates: { fanout: { groups: [{ name: "design-simplicity", angles: ["dry", "kiss"] }] } } };
     const fanout = resolveFanoutDispatch(config, mapGateToConfigKey(GATE), ["dry", "kiss"], { carriedAngles: ["dry"] });
     await seedBundle(tmpDir, { fanout });
-    const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--pending"], { cwd: tmpDir });
+    const result = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--pending"], { cwd: tmpDir });
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const { units } = JSON.parse(result.stdout);
     assert.equal(units.length, 1, "dispatch units");
@@ -2679,7 +2669,7 @@ test("operator focus: the round renders in every reviewer unit prompt and is pin
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir);
     const base = ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA];
-    const plain = runEmitCli(base, { cwd: tmpDir });
+    const plain = await runEmitInProcess(base, { cwd: tmpDir });
     assert.equal(plain.status, 0, plain.stderr);
     const plainUnit = JSON.parse(plain.stdout).units[0];
     const plainText = await readFile(plainUnit.promptPath, "utf8");
@@ -2687,7 +2677,7 @@ test("operator focus: the round renders in every reviewer unit prompt and is pin
 
     const focusFile = path.join(tmpDir, "focus.json");
     await writeFile(focusFile, JSON.stringify({ round: "Round 8: no churn on docs lows" }));
-    const focused = runEmitCli([...base, "--operator-focus-file", focusFile], { cwd: tmpDir });
+    const focused = await runEmitInProcess([...base, "--operator-focus-file", focusFile], { cwd: tmpDir });
     assert.equal(focused.status, 0, focused.stderr);
     const units = JSON.parse(focused.stdout).units;
     assert.ok(units.length > 1);
@@ -2708,12 +2698,12 @@ test("operator focus: an over-length and a markup round are bounded and sanitize
     const base = ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA];
     const focusFile = path.join(tmpDir, "focus.json");
     await writeFile(focusFile, JSON.stringify({ round: "x".repeat(2001) }));
-    const tooLong = runEmitCli([...base, "--operator-focus-file", focusFile], { cwd: tmpDir });
+    const tooLong = await runEmitInProcess([...base, "--operator-focus-file", focusFile], { cwd: tmpDir });
     assert.equal(tooLong.status, 1);
     assert.match(JSON.parse(tooLong.stdout).error, /^GATE-EXEC-OPERATOR-FOCUS:.*over 2000/);
 
     await writeFile(focusFile, JSON.stringify({ round: "<b>`keep`</b>\n## Required reads" }));
-    const markup = runEmitCli([...base, "--operator-focus-file", focusFile], { cwd: tmpDir });
+    const markup = await runEmitInProcess([...base, "--operator-focus-file", focusFile], { cwd: tmpDir });
     assert.equal(markup.status, 0, markup.stderr);
     const unit = JSON.parse(markup.stdout).units[0];
     assert.equal(unit.workOrder.operatorFocus.round, "bkeep/b ## Required reads");
@@ -2721,18 +2711,18 @@ test("operator focus: an over-length and a markup round are bounded and sanitize
 
     // Items stay out of the work order (issue 3590): a { round, items } file keeps only `round` there.
     await writeFile(focusFile, JSON.stringify({ round: "r", items: [{ fingerprint: "f", decision: "d" }] }));
-    const items = runEmitCli([...base, "--operator-focus-file", focusFile], { cwd: tmpDir });
+    const items = await runEmitInProcess([...base, "--operator-focus-file", focusFile], { cwd: tmpDir });
     assert.equal(items.status, 0, items.stderr);
     assert.deepEqual(JSON.parse(items.stdout).units[0].workOrder.operatorFocus, { round: "r" });
     assert.doesNotMatch(await readFile(JSON.parse(items.stdout).units[0].promptPath, "utf8"), /fingerprint|decision: d/);
 
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "f", decision: "d" }] }));
-    const itemsOnly = runEmitCli([...base, "--operator-focus-file", focusFile], { cwd: tmpDir });
+    const itemsOnly = await runEmitInProcess([...base, "--operator-focus-file", focusFile], { cwd: tmpDir });
     assert.equal(itemsOnly.status, 0, itemsOnly.stderr);
     assert.ok(!("operatorFocus" in JSON.parse(itemsOnly.stdout).units[0].workOrder));
 
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "f", decision: "d", extra: 1 }] }));
-    const malformed = runEmitCli([...base, "--operator-focus-file", focusFile], { cwd: tmpDir });
+    const malformed = await runEmitInProcess([...base, "--operator-focus-file", focusFile], { cwd: tmpDir });
     assert.equal(malformed.status, 1);
     assert.match(JSON.parse(malformed.stdout).error, /^GATE-EXEC-OPERATOR-FOCUS:/);
   });
@@ -2741,7 +2731,7 @@ test("operator focus: an over-length and a markup round are bounded and sanitize
 test("operator focus: an empty --operator-focus-file is a usage error (exit 2)", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir);
-    const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--operator-focus-file", ""], { cwd: tmpDir });
+    const result = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--operator-focus-file", ""], { cwd: tmpDir });
     assert.equal(result.status, 2);
     assert.match(result.stderr, /--operator-focus-file must not be an empty value/);
   });
@@ -2764,8 +2754,8 @@ test("a PR-body-only edit re-runs only the body-reading unit and the round-1 led
       const options = parseWriteGateContextCliArgs(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--angles", JSON.stringify(angles), "--pr-body", prBody]);
       return writeGateContext({ ...options, config, fanoutDispatch: resolveFanoutDispatch(config, "draft", angles, { completedAngles }) }, { repoRoot });
     };
-    const emit = (pending) => {
-      const out = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, ...(pending ? ["--pending"] : [])], { cwd: repoRoot });
+    const emit = async (pending) => {
+      const out = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, ...(pending ? ["--pending"] : [])], { cwd: repoRoot });
       assert.equal(out.status, 0, out.stderr || out.stdout);
       return JSON.parse(out.stdout);
     };
@@ -2775,7 +2765,7 @@ test("a PR-body-only edit re-runs only the body-reading unit and the round-1 led
       await mkdir(findingsDir, { recursive: true });
       for (const unit of units) {
         await writeFile(path.join(tmpRoot, `${CHECKPOINT_SENTINEL_PREFIX}${unit.scope}-${HEAD_SHA}.json`), JSON.stringify({ scope: unit.scope, prefixHash }), "utf8");
-        const pulled = runPullCli(unit, { cwd: repoRoot });
+        const pulled = await runPullCli(unit, { cwd: repoRoot });
         assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
         for (const angle of unit.angles) await writeFile(path.join(findingsDir, `${angle}.json`), await reviewArtifact(emitPlan, angle), "utf8");
       }
@@ -2787,12 +2777,12 @@ test("a PR-body-only edit re-runs only the body-reading unit and the round-1 led
     };
 
     const first = await build("Original");
-    await review(emit(false).units, first.prefixHash);
+    await review((await emit(false)).units, first.prefixHash);
     await closeRound();
 
     const second = await build("Edited");
     assert.equal(second.prefixHash, first.prefixHash);
-    const pending = emit(true);
+    const pending = await emit(true);
     assert.deepEqual(pending.units.map((unit) => unit.angles), [["scope", "pr-description"]]);
     await review(pending.units, first.prefixHash);
     const written = await closeRound();
@@ -2818,14 +2808,14 @@ test("a pending emit marks no unit resumed for another head or gate, a malformed
       return writeGateContext({ ...options, config, fanoutDispatch: resolveFanoutDispatch(config, "draft", angles, { completedAngles, maxAnglesPerGroup: 6 }) }, { repoRoot });
     };
     const emitArgs = (extra = []) => ["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, ...extra];
-    const emitPending = (extra = []) => runEmitCli(emitArgs(["--pending", ...extra]), { cwd: repoRoot });
+    const emitPending = (extra = []) => runEmitInProcess(emitArgs(["--pending", ...extra]), { cwd: repoRoot });
     const readPlan = async () => JSON.parse(await readFile(planPath, "utf8"));
     const seedRound = async () => {
       await build("Original");
-      const seeded = runEmitCli(emitArgs(), { cwd: repoRoot });
+      const seeded = await runEmitInProcess(emitArgs(), { cwd: repoRoot });
       assert.equal(seeded.status, 0);
       // A delivered unit has a pull receipt and a result newer than it; an undelivered one is pending again.
-      for (const unit of JSON.parse(seeded.stdout).units) assert.equal(runPullCli(unit, { cwd: repoRoot }).status, 0);
+      for (const unit of JSON.parse(seeded.stdout).units) assert.equal((await runPullCli(unit, { cwd: repoRoot })).status, 0);
       await mkdir(findingsDir, { recursive: true });
       for (const angle of angles) await writeFile(path.join(findingsDir, `${angle}.json`), await reviewArtifact(planPath, angle), "utf8");
       await build("Edited");
@@ -2839,14 +2829,14 @@ test("a pending emit marks no unit resumed for another head or gate, a malformed
     for (const foreign of [{ ...full, headSha: "f".repeat(40) }, { ...full, gate: "pre_approval_gate" }]) {
       await writeFile(planPath, JSON.stringify(foreign), "utf8");
       await rm(`${planPath}.prior`, { force: true });
-      const out = emitPending();
+      const out = await emitPending();
       assert.equal(out.status, 0, out.stderr || out.stdout);
       assert.deepEqual(resumedOf(await readPlan()), []);
     }
     // A malformed prior plan falls back to no resumed unit instead of aborting the emission.
     await writeFile(planPath, '{"gate":', "utf8");
     await rm(`${planPath}.prior`, { force: true });
-    const malformed = emitPending();
+    const malformed = await emitPending();
     assert.equal(malformed.status, 0, malformed.stderr || malformed.stdout);
     assert.deepEqual(resumedOf(await readPlan()), []);
 
@@ -2855,7 +2845,7 @@ test("a pending emit marks no unit resumed for another head or gate, a malformed
     await rm(`${planPath}.prior`, { force: true });
     await rm(path.join(findingsDir, "srp.json"));
     await build("Edited");
-    const partly = emitPending();
+    const partly = await emitPending();
     assert.equal(partly.status, 0, partly.stderr || partly.stdout);
     assert.ok(JSON.parse(partly.stdout).units.some((unit) => unit.angles.includes("srp")));
     assert.ok(!(await readPlan()).units.some((unit) => unit.resumed === true && unit.angles.includes("srp")));
@@ -2868,10 +2858,10 @@ test("a pending emit marks no unit resumed for another head or gate, a malformed
     await mkdir(findingsDir, { recursive: true });
     for (const angle of angles.filter((angle) => angle !== "pr-description")) await writeFile(path.join(findingsDir, `${angle}.json`), await reviewArtifact(planPath, angle), "utf8");
     await build("Edited again");
-    const refused = emitPending(["--operator-focus-file", path.join(repoRoot, "missing-focus.json")]);
+    const refused = await emitPending(["--operator-focus-file", path.join(repoRoot, "missing-focus.json")]);
     assert.notEqual(refused.status, 0);
     assert.equal(existsSync(planPath), false, "a refused run leaves no keyed plan");
-    const retried = emitPending();
+    const retried = await emitPending();
     assert.equal(retried.status, 0, retried.stderr || retried.stdout);
     assert.ok(resumedOf(await readPlan()).length > 0, "the prior units survive the refused run");
   });
@@ -2890,20 +2880,20 @@ test("a pending emit keeps the prior plan's unit order when only the tail of a s
       const options = parseWriteGateContextCliArgs(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--angles", JSON.stringify(angles), "--pr-body", prBody]);
       return writeGateContext({ ...options, config, fanoutDispatch: resolveFanoutDispatch(config, "draft", angles, { completedAngles, maxAnglesPerGroup: 6 }) }, { repoRoot });
     };
-    const emit = (pending) => {
-      const out = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, ...(pending ? ["--pending"] : [])], { cwd: repoRoot });
+    const emit = async (pending) => {
+      const out = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, ...(pending ? ["--pending"] : [])], { cwd: repoRoot });
       assert.equal(out.status, 0, out.stderr || out.stdout);
       return JSON.parse(out.stdout);
     };
     await build("Original");
-    const full = emit(false);
+    const full = await emit(false);
     assert.equal(full.units.length, 2, "5 + 1 split");
-    for (const unit of full.units) assert.equal(runPullCli(unit, { cwd: repoRoot }).status, 0);
+    for (const unit of full.units) assert.equal((await runPullCli(unit, { cwd: repoRoot })).status, 0);
     const findingsDir =buildGateReviewsDir({ ...id, tmpRoot: path.join(repoRoot, "tmp") });
     await mkdir(findingsDir, { recursive: true });
     for (const angle of angles) await writeFile(path.join(findingsDir, `${angle}.json`), await reviewArtifact(buildGateEmitPlanPath({ ...id, tmpRoot: path.join(repoRoot, "tmp") }), angle), "utf8");
     await build("Edited");
-    const pending = emit(true);
+    const pending = await emit(true);
     assert.deepEqual(pending.units.map((unit) => unit.angles), [["pr-description"]]);
     const plan = JSON.parse(await readFile(buildGateEmitPlanPath({ ...id, tmpRoot: path.join(repoRoot, "tmp") }), "utf8"));
     assert.deepEqual(plan.units.map((unit) => unit.scope), full.units.map((unit) => unit.scope), "the split siblings keep their order");
@@ -3044,7 +3034,7 @@ test("main(): a recorded bound of 10 emits the same packed unit membership and p
       const env = { ...process.env };
       delete env.CLAUDECODE;
       delete env.CODEX_THREAD_ID;
-      const emitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot, env: { ...env, ...extra } });
+      const emitted = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot, env: { ...env, ...extra } });
       assert.equal(emitted.status, 0, `${harness}: ${emitted.stderr || emitted.stdout}`);
       const payload = JSON.parse(emitted.stdout);
       assert.equal(payload.unitBound, 10, harness);
@@ -3059,7 +3049,7 @@ test("main(): a recorded bound of 10 emits a 6-angle packed unit whole with the 
   await withTmpDir(async (repoRoot) => {
     const groupAngles = BOUND_ANGLES.slice(0, 6);
     await seedBoundBundle(repoRoot, groupAngles, 10, ["pr-checklist"]);
-    const emitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    const emitted = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
     const payload = JSON.parse(emitted.stdout);
     assert.equal(payload.unitBound, 10);
@@ -3095,7 +3085,7 @@ test("main(): a recorded bound of 10 emits a 6-angle packed unit whole with the 
 test("main(): a recorded bound of 10 emits an 11-angle group as 10 + 1 and the emit-plan tail rule reads the recorded bound", async () => {
   await withTmpDir(async (repoRoot) => {
     await seedBoundBundle(repoRoot, BOUND_ANGLES, 10);
-    const emitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    const emitted = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
     const payload = JSON.parse(emitted.stdout);
     assert.deepEqual(payload.units.map((unit) => unit.angles.length), [10, 1]);
@@ -3120,7 +3110,7 @@ test("main(): a missing recorded bound splits the same 6-angle group at 5 and re
     const artifact = JSON.parse(await readFile(artifactPath, "utf8"));
     delete artifact.fanout.unitBound;
     await writeFile(artifactPath, JSON.stringify(artifact));
-    const emitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+    const emitted = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: repoRoot });
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
     const payload = JSON.parse(emitted.stdout);
     assert.equal("unitBound" in payload, false);
@@ -3149,7 +3139,7 @@ for (const gate of ["draft_gate", "pre_approval_gate"]) {
       assert.notEqual(fanout.sizeTier?.tier, null, "the tier applies");
       const options = parseWriteGateContextCliArgs(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--angles", JSON.stringify(TIER_ANGLES)]);
       await writeGateContext({ ...options, config, fanoutDispatch: fanout }, { repoRoot });
-      const emitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA], { cwd: repoRoot });
+      const emitted = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA], { cwd: repoRoot });
       assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
       const payload = JSON.parse(emitted.stdout);
       assert.equal(payload.count, 1);
@@ -3282,7 +3272,7 @@ test("a multi-part filtered diff: the unit prompt lists every diff part with its
     const { artifact } = await writeGateContext(options, { repoRoot: tmpDir });
     const parts = artifact.requiredReads.filter((read) => read.kind === "diff");
     assert.ok(parts.length >= 2);
-    const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
+    const result = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const { units } = JSON.parse(result.stdout);
     assert.equal(units.length, 2, "a full-scope unit and a changed-files scoped unit");
@@ -3302,7 +3292,7 @@ test("a multi-part filtered diff: the unit prompt lists every diff part with its
 test("the unit prompt holds no optional-field procedure (the review role template carries it), under the work-order ceiling", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedRealConfiguredGroupBundle(tmpDir);
-    const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
+    const result = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { cwd: tmpDir });
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const [unit] = JSON.parse(result.stdout).units;
     const prompt = await readFile(path.resolve(tmpDir, unit.promptPath), "utf8");
@@ -3326,7 +3316,7 @@ test("a relative --tmp-root still yields the root form of the dispatch pointer",
   await withTmpDir(async (raw) => {
     const tmpDir = await realpath(raw);
     await seedBundle(tmpDir);
-    const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", "tmp"], { cwd: tmpDir });
+    const result = await runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", "tmp"], { cwd: tmpDir });
     assert.equal(result.status, 0, result.stderr || result.stdout);
     for (const unit of JSON.parse(result.stdout).units) assert.match(unit.dispatchPrompt, new RegExp(`--repo-root ${tmpDir} scripts/github/pull-work-order.mjs`));
   });
@@ -3337,11 +3327,11 @@ test("issue 3416: with a distinct --tmp-root the sentinels under cwd/tmp still r
     await seedBundle(tmpDir);
     await cp(path.join(tmpDir, "tmp", "gate-context"), path.join(tmpDir, "other-tmp", "gate-context"), { recursive: true });
     const args = ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", "other-tmp"];
-    assert.equal(runEmitCli(args, { cwd: tmpDir }).status, 0);
+    assert.equal((await runEmitInProcess(args, { cwd: tmpDir })).status, 0);
     const sentinel = path.join(tmpDir, "tmp", `${CHECKPOINT_SENTINEL_PREFIX}pre-approval-gate-contradiction-lens-${HEAD_SHA}.json`);
     await writeFile(sentinel, "{}", "utf8");
     await writeAngleArtifact(tmpDir, "other-tmp");
-    const second = runEmitCli(args, { cwd: tmpDir });
+    const second = await runEmitInProcess(args, { cwd: tmpDir });
     assert.equal(second.status, 0, second.stderr || second.stdout);
     assert.equal(JSON.parse(second.stdout).retiredRound.findingsDirRetired, true);
     assert.equal(JSON.parse(second.stdout).retiredRound.dispatchPromptRecords.length, 3); // the records follow --tmp-root
@@ -3353,12 +3343,12 @@ test("issue 3416: an exit-2 failure after the retirement still reports retiredRo
   await withTmpDir(async (tmpDir) => {
     const contextDir = await seedBundle(tmpDir);
     const args = ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA];
-    assert.equal(runEmitCli(args, { cwd: tmpDir }).status, 0);
+    assert.equal((await runEmitInProcess(args, { cwd: tmpDir })).status, 0);
     // A directory where the angle-suffix file belongs makes the suffix write fail with exit 2 after the retirement.
     const suffixDir = path.join(contextDir, `${GATE}-${HEAD_SHA}.angle-suffix-pre-approval-gate-contradiction-lens.txt`);
     await rm(suffixDir, { force: true });
     await mkdir(suffixDir, { recursive: true });
-    const second = runEmitCli(args, { cwd: tmpDir });
+    const second = await runEmitInProcess(args, { cwd: tmpDir });
     assert.equal(second.status, 2, second.stderr || second.stdout);
     assert.equal(JSON.parse(second.stderr.trim().split("\n").at(-1)).retiredRound.dispatchPromptRecords.length, 3);
   });
@@ -3371,7 +3361,7 @@ test("issue 3604: a posted round of PR-body act items retires its body-reading u
     const units = [{ name: "contradiction-lens", angles: ["contradiction-lens"] }, { name: "dry", angles: ["dry"] }, { name: "kiss", angles: ["kiss"] }];
     await seedBundle(tmpDir, { fanout: { groups: units, pendingGroups: units }, artifactExtra: { requiredReads: [{ kind: "pr-body", path: "tmp/pr-body.md", sha256: newBody }] } });
     const args = ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA];
-    assert.equal(runEmitCli(args, { cwd: tmpDir }).status, 0);
+    assert.equal((await runEmitInProcess(args, { cwd: tmpDir })).status, 0);
     // All units finished: a sentinel and a valid newer artifact each. The `contradiction-lens` unit reads the PR body, the `dry` and `kiss` units do not.
     const reviews = path.join(tmpDir, buildGateReviewsDir({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: "tmp" }));
     await mkdir(reviews, { recursive: true });
@@ -3384,7 +3374,7 @@ test("issue 3604: a posted round of PR-body act items retires its body-reading u
     const record = path.join(tmpDir, "tmp", `checkpoint-dispatch-prompt-pre-approval-gate-dry-${HEAD_SHA}.json`);
     const addedFiles = [sentinels[1], path.join(reviews, "dry.json"), record];
     const before = await Promise.all(addedFiles.map((file) => readFile(file, "utf8")));
-    const second = runEmitCli(args, { cwd: tmpDir });
+    const second = await runEmitInProcess(args, { cwd: tmpDir });
     assert.equal(second.status, 0, second.stderr || second.stdout);
     const payload = JSON.parse(second.stdout);
     assert.deepEqual(payload.units.map((unit) => unit.name), ["contradiction-lens", "dry"]);
@@ -3412,7 +3402,7 @@ test("issue 3416: re-emission at the same head retires the prior partial round a
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir);
     const args = ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA];
-    const first = runEmitCli(args, { cwd: tmpDir });
+    const first = await runEmitInProcess(args, { cwd: tmpDir });
     assert.equal(first.status, 0, first.stderr);
     assert.equal(JSON.parse(first.stdout).retiredRound, undefined);
     // A reviewer started on the first round: its sentinel stays at this head.
@@ -3421,7 +3411,7 @@ test("issue 3416: re-emission at the same head retires the prior partial round a
     // The reviewer has not written its findings: a full re-emission refuses and points to --pending.
     const planPath = path.join(tmpDir, buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: "tmp" }));
     const livePlan = await readFile(planPath, "utf8");
-    const live = runEmitCli(args, { cwd: tmpDir });
+    const live = await runEmitInProcess(args, { cwd: tmpDir });
     assert.equal(live.status, 1, live.stderr);
     assert.match(JSON.parse(live.stdout).error, /may still be running/);
     assert.match(JSON.parse(live.stdout).recovery, /--pending/);
@@ -3429,7 +3419,7 @@ test("issue 3416: re-emission at the same head retires the prior partial round a
     assert.equal(await readFile(planPath, "utf8"), livePlan, "the refused emission leaves the live round's keyed emit plan in place");
     // Once it finished (a valid artifact newer than the sentinel) the round retires.
     await writeAngleArtifact(tmpDir, "tmp");
-    const second = runEmitCli(args, { cwd: tmpDir });
+    const second = await runEmitInProcess(args, { cwd: tmpDir });
     assert.equal(second.status, 0, second.stderr);
     const retired = JSON.parse(second.stdout).retiredRound;
     assert.equal(retired.retired, 1);
@@ -3440,7 +3430,7 @@ test("issue 3416: re-emission at the same head retires the prior partial round a
     await mkdir(path.dirname(ledger), { recursive: true });
     await writeFile(ledger, "{}", "utf8");
     await writeFile(sentinel, "{}", "utf8");
-    const third = runEmitCli(args, { cwd: tmpDir });
+    const third = await runEmitInProcess(args, { cwd: tmpDir });
     assert.equal(third.status, 1);
     assert.match(JSON.parse(third.stdout).recovery, /retire-gate-round\.mjs/);
     assert.equal(existsSync(sentinel), true);
@@ -3451,9 +3441,9 @@ test("issue 3416: a refusal after a full emission retired the stale round still 
   await withTmpDir(async (tmpDir) => {
     const contextDir = await seedBundle(tmpDir);
     const args = ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA];
-    assert.equal(runEmitCli(args, { cwd: tmpDir }).status, 0);
+    assert.equal((await runEmitInProcess(args, { cwd: tmpDir })).status, 0);
     await writeFile(path.join(contextDir, `${GATE}-${HEAD_SHA}.briefing-prefix.txt`), `${PREFIX_BYTES}diff --git a/x b/x\n`, "utf8");
-    const second = runEmitCli(args, { cwd: tmpDir });
+    const second = await runEmitInProcess(args, { cwd: tmpDir });
     assert.equal(second.status, 1, second.stderr || second.stdout);
     const payload = JSON.parse(second.stdout);
     assert.match(payload.error, /inline diff/);
@@ -3472,7 +3462,7 @@ for (const ciGate of ["draft_gate", "pre_approval_gate"]) for (const [label, ci,
     await withTmpDir(async (tmp) => {
       const ciFile = path.join(tmp, "ci.json");
       await writeFile(ciFile, JSON.stringify(ci));
-      const result = runEmitCli(["--repo", REPO, "--pr", "7", "--gate", ciGate, "--head-sha", HEAD_SHA, "--tmp-root", tmp, "--ci-file", ciFile], { cwd: tmp });
+      const result = await runEmitInProcess(["--repo", REPO, "--pr", "7", "--gate", ciGate, "--head-sha", HEAD_SHA, "--tmp-root", tmp, "--ci-file", ciFile], { cwd: tmp });
       assert.equal(result.status, 1);
       const out = JSON.parse(result.stdout);
       assert.equal(out.ok, false);
@@ -3488,7 +3478,7 @@ for (const ciGate of ["draft_gate", "pre_approval_gate"]) test(`emit-fanout-disp
     await seedBundle(tmp, { gate: ciGate });
     const ciFile = path.join(tmp, "ci.json");
     await writeFile(ciFile, JSON.stringify({ ok: true, status: "success", settled: true, ciStatus: "success", headSha: HEAD_SHA }));
-    const result = runEmitCli(["--repo", REPO, "--pr", "7", "--gate", ciGate, "--head-sha", HEAD_SHA, "--ci-file", ciFile], { cwd: tmp });
+    const result = await runEmitInProcess(["--repo", REPO, "--pr", "7", "--gate", ciGate, "--head-sha", HEAD_SHA, "--ci-file", ciFile], { cwd: tmp });
     assert.equal(result.status, 0, result.stderr);
     const out = JSON.parse(result.stdout);
     assert.equal(out.ok, true);
@@ -3500,7 +3490,7 @@ for (const ciGate of ["draft_gate", "pre_approval_gate"]) test(`emit-fanout-disp
   await withTmpDir(async (tmp) => {
     const ciFile = path.join(tmp, "ci.json");
     await writeFile(ciFile, JSON.stringify({ ok: true, status: "none", settled: true, ciStatus: "none", headSha: HEAD_SHA }));
-    const result = runEmitCli(["--repo", REPO, "--pr", "7", "--gate", ciGate, "--head-sha", HEAD_SHA, "--tmp-root", tmp, "--ci-file", ciFile], { cwd: tmp });
+    const result = await runEmitInProcess(["--repo", REPO, "--pr", "7", "--gate", ciGate, "--head-sha", HEAD_SHA, "--tmp-root", tmp, "--ci-file", ciFile], { cwd: tmp });
     assert.equal(result.status, 1);
     const out = JSON.parse(result.stdout);
     assert.equal(out.refusal, "ci_not_green");
@@ -3514,7 +3504,7 @@ test("emit-fanout-dispatch.mjs --ci-file with an empty value, a missing file or 
     const bad = path.join(tmp, "bad.json");
     await writeFile(bad, "not json");
     for (const [label, value, pattern] of [["empty", "", /Missing value for --ci-file/], ["missing", path.join(tmp, "nope.json"), /not readable JSON/], ["non-JSON", bad, /not readable JSON/]]) {
-      const result = runEmitCli(["--repo", REPO, "--pr", "7", "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", tmp, "--ci-file", value], { cwd: tmp });
+      const result = await runEmitInProcess(["--repo", REPO, "--pr", "7", "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", tmp, "--ci-file", value], { cwd: tmp });
       assert.equal(result.status, 2, label);
       assert.match(result.stderr, pattern, label);
       assert.doesNotMatch(result.stdout, /ci_not_green/, label);
@@ -3527,7 +3517,7 @@ test("emit-fanout-dispatch.mjs pre_approval_gate with gates.preApproval.requireC
     await writeFile(path.join(tmp, ".devloops.json"), JSON.stringify({ version: 1, gates: { preApproval: { requireCi: false } } }));
     const ciFile = path.join(tmp, "ci.json");
     await writeFile(ciFile, JSON.stringify({ ok: true, status: "failure", settled: true, ciStatus: "failure", headSha: HEAD_SHA, failedChecks: [{ name: "build" }] }));
-    const result = runEmitCli(["--repo", REPO, "--pr", "7", "--gate", "pre_approval_gate", "--head-sha", HEAD_SHA, "--tmp-root", tmp, "--ci-file", ciFile], { cwd: tmp, noGreenCi: true });
+    const result = await runEmitInProcess(["--repo", REPO, "--pr", "7", "--gate", "pre_approval_gate", "--head-sha", HEAD_SHA, "--tmp-root", tmp, "--ci-file", ciFile], { cwd: tmp, noGreenCi: true });
     assert.notEqual(JSON.parse(result.stdout).refusal, "ci_not_green");
   });
 });
@@ -3557,7 +3547,7 @@ test("emit-fanout-dispatch.mjs draft_gate without --ci-file reads current-head C
     assert.match(out.error, /no gate-context artifact/);
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0].args.slice(1), ["--repo", REPO, "--pr", "7", "--timeout", "0"]);
-    assert.match(calls[0].args[0], /wait-pr-checks\.mjs$/);
+    assert.match(calls[0].args[0], /wait-pr-checks\.mts$/);
     assert.equal(typeof calls[0].opts.timeoutMs, "number");
   });
 });
@@ -3624,7 +3614,7 @@ test("emit-fanout-dispatch.mjs draft_gate with gates.draft.requireCi false reads
     const ciFile = path.join(tmp, "ci.json");
     await writeFile(ciFile, JSON.stringify({ ok: true, status: "failure", settled: true, ciStatus: "failure", headSha: HEAD_SHA, failedChecks: [{ name: "build" }] }));
     for (const extra of [[], ["--ci-file", ciFile]]) {
-      const optedOut = runEmitCli([...args, ...extra], { cwd: tmp, noGreenCi: true });
+      const optedOut = await runEmitInProcess([...args, ...extra], { cwd: tmp, noGreenCi: true });
       // The run gets past the CI step and fails on the unseeded gate-context artifact.
       assert.equal(optedOut.status, 1);
       assert.match(JSON.parse(optedOut.stdout).error, /no gate-context artifact/);
@@ -3637,7 +3627,7 @@ test("a --pending --retry-crashed emit against a stale context drops finished un
     const round = await setupThreeAngleRound(repoRoot, ["srp", "soc"]);
     const { id, tmpRoot, emitArgs, wave1 } = round;
     await pullFinished(round, repoRoot, ["srp", "soc"]);
-    const retry = runEmitCli([...emitArgs, "--pending", "--retry-crashed", "pr-description"], { cwd: repoRoot });
+    const retry = await runEmitInProcess([...emitArgs, "--pending", "--retry-crashed", "pr-description"], { cwd: repoRoot });
     assert.equal(retry.status, 0, retry.stderr || retry.stdout);
     assert.deepEqual(JSON.parse(retry.stdout).units.map((unit) => unit.angles), [["pr-description"]]);
     const plan = JSON.parse(await readFile(buildGateEmitPlanPath({ ...id, tmpRoot }), "utf8"));
@@ -3655,7 +3645,7 @@ test("issue 3884: --pending --retry-crashed resumes only a unit whose artifact i
     await pullFinished(round, repoRoot, ["srp", "soc"]);
     await writeFile(path.join(findingsDir, "pr-description.json"), JSON.stringify({ angle: "pr-description", verdict: "blocked", headSha: HEAD_SHA, findings: [] }), "utf8");
     const before = await Promise.all(["srp", "soc"].map((angle) => readFile(path.join(findingsDir, `${angle}.json`), "utf8")));
-    const retry = runEmitCli([...emitArgs, "--pending", "--retry-crashed", "pr-description"], { cwd: repoRoot });
+    const retry = await runEmitInProcess([...emitArgs, "--pending", "--retry-crashed", "pr-description"], { cwd: repoRoot });
     assert.equal(retry.status, 0, retry.stderr || retry.stdout);
     assert.deepEqual(JSON.parse(retry.stdout).units.map((unit) => unit.angles), [["pr-description"]]);
     const plan = JSON.parse(await readFile(buildGateEmitPlanPath({ ...id, tmpRoot }), "utf8"));
@@ -3675,10 +3665,10 @@ test("issue 3884: --pending emits a receipt-less unit with newer clean artifacts
     const round = await setupThreeAngleRound(repoRoot, ["srp", "soc"]);
     const { id, tmpRoot, emitArgs } = round;
     await pullFinished(round, repoRoot, ["srp"]);
-    const pending = runEmitCli([...emitArgs, "--pending"], { cwd: repoRoot });
+    const pending = await runEmitInProcess([...emitArgs, "--pending"], { cwd: repoRoot });
     assert.equal(pending.status, 0, pending.stderr || pending.stdout);
     assert.deepEqual(JSON.parse(pending.stdout).units.map((unit) => unit.angles).sort(), [["pr-description"], ["soc"]]);
-    const retry = runEmitCli([...emitArgs, "--pending", "--retry-crashed", "soc"], { cwd: repoRoot });
+    const retry = await runEmitInProcess([...emitArgs, "--pending", "--retry-crashed", "soc"], { cwd: repoRoot });
     assert.equal(retry.status, 0, retry.stderr || retry.stdout);
     const units = JSON.parse(retry.stdout).units;
     const soc = units.find((unit) => unit.angles[0] === "soc");
@@ -3696,9 +3686,9 @@ test("issue 3884: --pending keeps a pulled unit pending when its result predates
     const now = Date.now();
     await utimes(round.contextPath, new Date(now - 20_000), new Date(now - 20_000));
     await utimes(path.join(round.findingsDir, "srp.json"), new Date(now - 10_000), new Date(now - 10_000));
-    const pulled = runPullCli(round.wave1.find((unit) => unit.angles[0] === "srp"), { cwd: repoRoot });
+    const pulled = await runPullCli(round.wave1.find((unit) => unit.angles[0] === "srp"), { cwd: repoRoot });
     assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
-    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    const pending = await runEmitInProcess([...round.emitArgs, "--pending"], { cwd: repoRoot });
     assert.equal(pending.status, 0, pending.stderr || pending.stdout);
     assert.deepEqual(JSON.parse(pending.stdout).units.map((unit) => unit.angles).sort(), [["pr-description"], ["soc"], ["srp"]]);
   });
@@ -3709,12 +3699,12 @@ test("issue 3884: --pending --retry-pending emits each pending unit with --same-
     const round = await setupThreeAngleRound(repoRoot, ["srp"]);
     const { emitArgs } = round;
     await pullFinished(round, repoRoot, ["srp"]);
-    const retry = runEmitCli([...emitArgs, "--pending", "--retry-pending"], { cwd: repoRoot });
+    const retry = await runEmitInProcess([...emitArgs, "--pending", "--retry-pending"], { cwd: repoRoot });
     assert.equal(retry.status, 0, retry.stderr || retry.stdout);
     const units = JSON.parse(retry.stdout).units;
     assert.deepEqual(units.map((unit) => unit.angles).sort(), [["pr-description"], ["soc"]]);
     for (const unit of units) assert.equal(await promptHasSameHeadRetry(unit), true);
-    const usage = runEmitCli([...emitArgs, "--retry-pending"], { cwd: repoRoot });
+    const usage = await runEmitInProcess([...emitArgs, "--retry-pending"], { cwd: repoRoot });
     assert.equal(usage.status, 2);
     assert.match(usage.stderr, /--retry-pending applies only to a --pending emission/);
   });
@@ -3732,10 +3722,10 @@ test("--pending --retry-pending emits only the delivered unit whose verifiedItem
     await pullFinished(round, repoRoot, angles);
     const verified = async (verifiedItems) => writeFile(path.join(findingsDir, "acceptance-criteria.json"), await reviewArtifact(buildGateEmitPlanPath({ ...id, tmpRoot }), "acceptance-criteria", { verifiedItems }), "utf8");
     await verified(["Open label"]);
-    const finished = runEmitCli([...round.emitArgs, "--pending", "--retry-pending"], { cwd: repoRoot });
+    const finished = await runEmitInProcess([...round.emitArgs, "--pending", "--retry-pending"], { cwd: repoRoot });
     assert.equal(finished.status, 1, "exact labels leave every unit finished, so nothing is emitted");
     await verified(["AC9"]);
-    const retry = runEmitCli([...round.emitArgs, "--pending", "--retry-pending"], { cwd: repoRoot });
+    const retry = await runEmitInProcess([...round.emitArgs, "--pending", "--retry-pending"], { cwd: repoRoot });
     assert.equal(retry.status, 0, retry.stderr || retry.stdout);
     assert.deepEqual(JSON.parse(retry.stdout).units.map((unit) => unit.angles), [["acceptance-criteria"]]);
     const plan = JSON.parse(await readFile(buildGateEmitPlanPath({ ...id, tmpRoot }), "utf8"));
@@ -3763,10 +3753,10 @@ test("issue 3884: after a same-head rebuild --pending still emits a receipt-less
     await pullFinished(round, repoRoot, ["srp"]);
     const rebuilt = await rebuildThreeAngleContext(repoRoot, round.id);
     assert.deepEqual(rebuilt.artifact.fanout.pendingGroups.map((unit) => unit.angles), [["pr-description"]], "the receipt-less unit is no longer in the context's pending groups");
-    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    const pending = await runEmitInProcess([...round.emitArgs, "--pending"], { cwd: repoRoot });
     assert.equal(pending.status, 0, pending.stderr || pending.stdout);
     assert.deepEqual(JSON.parse(pending.stdout).units.map((unit) => unit.angles).sort(), [["pr-description"], ["soc"]]);
-    const retry = runEmitCli([...round.emitArgs, "--pending", "--retry-pending"], { cwd: repoRoot });
+    const retry = await runEmitInProcess([...round.emitArgs, "--pending", "--retry-pending"], { cwd: repoRoot });
     assert.equal(retry.status, 0, retry.stderr || retry.stdout);
     const units = JSON.parse(retry.stdout).units;
     assert.deepEqual(units.map((unit) => unit.angles).sort(), [["pr-description"], ["soc"]]);
@@ -3781,15 +3771,15 @@ test("issue 3884: after a full emission from a rebuilt context --pending --retry
     const round = await setupThreeAngleRound(repoRoot);
     const rebuilt = await rebuildThreeAngleContext(repoRoot, round.id);
     assert.deepEqual(rebuilt.artifact.fanout.pendingGroups, [], "every angle has a terminal artifact, so the context lists nothing as pending");
-    const full = runEmitCli(round.emitArgs, { cwd: repoRoot });
+    const full = await runEmitInProcess(round.emitArgs, { cwd: repoRoot });
     assert.equal(full.status, 0, full.stderr || full.stdout);
     const wave = JSON.parse(full.stdout).units;
     assert.equal(wave.length, 3);
-    for (const unit of wave) assert.equal(runPullCli(unit, { cwd: repoRoot }).status, 0);
+    for (const unit of wave) assert.equal((await runPullCli(unit, { cwd: repoRoot })).status, 0);
     await mkdir(round.findingsDir, { recursive: true });
     for (const angle of ["srp", "soc"]) await round.writeArtifact(angle);
     await writeFile(path.join(round.findingsDir, "pr-description.json"), JSON.stringify({ angle: "pr-description", verdict: "blocked", headSha: HEAD_SHA, findings: [] }), "utf8");
-    const retry = runEmitCli([...round.emitArgs, "--pending", "--retry-pending"], { cwd: repoRoot });
+    const retry = await runEmitInProcess([...round.emitArgs, "--pending", "--retry-pending"], { cwd: repoRoot });
     assert.equal(retry.status, 0, retry.stderr || retry.stdout);
     const units = JSON.parse(retry.stdout).units;
     assert.deepEqual(units.map((unit) => unit.angles), [["pr-description"]]);
@@ -3807,7 +3797,7 @@ test("issue 3884: after a same-head rebuild --pending emits each undelivered ang
     await writeFile(path.join(repoRoot, ".devloops"), JSON.stringify({ version: 1, gates: { fanout: { groups: ["srp", "soc", "pr-description"].map((angle) => ({ name: angle, angles: [angle] })), maxAnglesPerGroup: 6 } } }), "utf8");
     const rebuilt = await rebuildThreeAngleContext(repoRoot, round.id);
     assert.deepEqual(rebuilt.artifact.fanout.pendingGroups.flatMap((unit) => unit.angles).sort(), ["pr-description", "soc"], "the context repacks the undelivered angles");
-    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    const pending = await runEmitInProcess([...round.emitArgs, "--pending"], { cwd: repoRoot });
     assert.equal(pending.status, 0, pending.stderr || pending.stdout);
     const emitted = JSON.parse(pending.stdout).units.flatMap((unit) => unit.angles);
     assert.deepEqual([...emitted].sort(), ["pr-description", "soc"], "each undelivered angle appears once and delivered srp is not named");
@@ -3826,7 +3816,7 @@ test("issue 3884: --pending keeps the delivered angle of a prior unit as resumed
     await pullFinished(round, repoRoot, ["srp"]);
     const rebuilt = await rebuildThreeAngleContext(repoRoot, round.id);
     assert.deepEqual(rebuilt.artifact.fanout.pendingGroups.flatMap((unit) => unit.angles), ["pr-description"], "srp and soc both hold a terminal artifact");
-    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    const pending = await runEmitInProcess([...round.emitArgs, "--pending"], { cwd: repoRoot });
     assert.equal(pending.status, 0, pending.stderr || pending.stdout);
     assert.deepEqual(JSON.parse(pending.stdout).units.flatMap((unit) => unit.angles).sort(), ["pr-description", "soc"]);
     const plan = JSON.parse(await readFile(buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot }), "utf8"));
@@ -3847,7 +3837,7 @@ test("issue 3884: a 3-angle group with one delivered angle keeps a distinct resu
     await pullFinished({ ...round, wave1: round.wave1.map((unit) => ({ ...unit, angles: ["srp"] })) }, repoRoot, ["srp"]);
     const rebuilt = await rebuildThreeAngleContext(repoRoot, round.id);
     assert.deepEqual(rebuilt.artifact.fanout.pendingGroups, [], "every angle holds a terminal artifact");
-    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    const pending = await runEmitInProcess([...round.emitArgs, "--pending"], { cwd: repoRoot });
     assert.equal(pending.status, 0, pending.stderr || pending.stdout);
     const units = JSON.parse(pending.stdout).units;
     assert.deepEqual(units.map((unit) => unit.angles), [["soc", "pr-description"]]);
@@ -3863,7 +3853,7 @@ test("issue 3884: a 3-angle group with one delivered angle keeps a distinct resu
     // The provenance check refuses a grouped singleton without a full-cap sibling; this plan has none.
     const rows = [{ angle: "srp", reviewer: "r-srp", model: "m" }, ...["soc", "pr-description"].map((angle) => ({ angle, reviewer: "r-rest", model: "m", group: "trio" }))];
     await verifyEmitPlanProvenance(planPath, { distinctReviewers: 2, perAngle: rows }, { repo: REPO, pr: Number(PR), gate: round.id.gate, headSha: HEAD_SHA }, { repoRoot });
-    assert.equal(runPullCli(units[0], { cwd: repoRoot }).status, 0);
+    assert.equal((await runPullCli(units[0], { cwd: repoRoot })).status, 0);
     for (const angle of ["soc", "pr-description"]) await round.writeArtifact(angle);
     const fanin = await consolidateGateFanin({ repo: REPO, pr: Number(PR), repoRoot, tmpRoot: round.tmpRoot, findingsDir: round.findingsDir, gate: round.id.gate, headSha: HEAD_SHA, emitPlan: planPath, resolvedAngles: ["srp", "soc", "pr-description"] });
     assert.equal(fanin.overallVerdict, "clean", "the delivered angle's receipt is still checked and passes");
@@ -3876,7 +3866,7 @@ test("issue 3884: a re-added one-angle unit with no resumed unit in the plan los
     // The rebuilt context repacks srp as a pending singleton; soc holds a terminal artifact but no pull receipt.
     await writeFile(path.join(repoRoot, ".devloops"), JSON.stringify({ version: 1, gates: { fanout: { groups: ["srp", "soc", "pr-description"].map((angle) => ({ name: angle, angles: [angle] })), maxAnglesPerGroup: 6 } } }), "utf8");
     await rebuildThreeAngleContext(repoRoot, round.id);
-    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    const pending = await runEmitInProcess([...round.emitArgs, "--pending"], { cwd: repoRoot });
     assert.equal(pending.status, 0, pending.stderr || pending.stdout);
     const units = JSON.parse(pending.stdout).units;
     assert.deepEqual(units.flatMap((unit) => unit.angles).sort(), ["pr-description", "soc", "srp"]);
@@ -3900,7 +3890,7 @@ test("issue 3884: trimming a full-cap split part keeps the one-angle same-group 
     const contextArgs = ["--repo", REPO, "--pr", PR, "--gate", id.gate, "--head-sha", HEAD_SHA, "--angles", JSON.stringify(angles), "--pr-body", "Body"];
     await writeGateContext({ ...parseWriteGateContextCliArgs(contextArgs), config, fanoutDispatch: resolveFanoutDispatch(config, "draft", angles, { maxAnglesPerGroup: 6 }) }, { repoRoot });
     const emitArgs = ["--repo", REPO, "--pr", PR, "--gate", id.gate, "--head-sha", HEAD_SHA];
-    const full = runEmitCli(emitArgs, { cwd: repoRoot });
+    const full = await runEmitInProcess(emitArgs, { cwd: repoRoot });
     assert.equal(full.status, 0, full.stderr || full.stdout);
     const wave1 = JSON.parse(full.stdout).units;
     assert.deepEqual(wave1.map((unit) => [unit.angles.length, unit.group]), [[5, "big"], [1, "big"]], "a full-cap part and its one-angle tail");
@@ -3913,11 +3903,11 @@ test("issue 3884: trimming a full-cap split part keeps the one-angle same-group 
       await writeArtifact(angle);
       await utimes(path.join(findingsDir, `${angle}.json`), past, past);
     }
-    for (const unit of wave1) assert.equal(runPullCli(unit, { cwd: repoRoot }).status, 0);
+    for (const unit of wave1) assert.equal((await runPullCli(unit, { cwd: repoRoot })).status, 0);
     for (const angle of ["srp", "soc", "ocp", "dip"]) await writeArtifact(angle);
     const completedAngles = await readCompletedAnglesForHead({ ...id, tmpRoot: "tmp", prBodySha256: createHash("sha256").update(renderPrBodyRead("Body")).digest("hex") }, { repoRoot, config });
     await writeGateContext({ ...parseWriteGateContextCliArgs(contextArgs), config, fanoutDispatch: resolveFanoutDispatch(config, "draft", angles, { completedAngles, maxAnglesPerGroup: 6 }) }, { repoRoot });
-    const pending = runEmitCli([...emitArgs, "--pending"], { cwd: repoRoot });
+    const pending = await runEmitInProcess([...emitArgs, "--pending"], { cwd: repoRoot });
     assert.equal(pending.status, 0, pending.stderr || pending.stdout);
     const units = JSON.parse(pending.stdout).units;
     assert.deepEqual(units.map((unit) => unit.angles), [["lsp", "isp"]]);
@@ -3930,19 +3920,21 @@ test("issue 3884: trimming a full-cap split part keeps the one-angle same-group 
   });
 });
 
-test("issue 3884: --pending counts a prior entry with a non-string work order reference as undelivered and does not throw", async () => {
-  await withTmpDir(async (repoRoot) => {
-    const round = await setupThreeAngleRound(repoRoot, ["srp"]);
-    await pullFinished(round, repoRoot, ["srp"]);
-    await rebuildThreeAngleContext(repoRoot, round.id);
-    const planPath = buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot });
-    const plan = JSON.parse(await readFile(planPath, "utf8"));
-    plan.units[0] = { ...plan.units[0], workOrderRef: 7, workOrderDigest: null };
-    await writeFile(planPath, JSON.stringify(plan), "utf8");
-    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
-    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
-    assert.ok(JSON.parse(pending.stdout).units.some((unit) => unit.angles.includes("srp")), "the malformed entry is undelivered, so srp is emitted again");
-  });
+test("issue 3884: --pending counts a prior entry with a non-string work order reference or an empty executionIdentity as undelivered and does not throw", async () => {
+  for (const patch of [{ workOrderRef: 7, workOrderDigest: null }, { executionIdentity: "" }]) {
+    await withTmpDir(async (repoRoot) => {
+      const round = await setupThreeAngleRound(repoRoot, ["srp"]);
+      await pullFinished(round, repoRoot, ["srp"]);
+      await rebuildThreeAngleContext(repoRoot, round.id);
+      const planPath = buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot });
+      const plan = JSON.parse(await readFile(planPath, "utf8"));
+      plan.units[0] = { ...plan.units[0], ...patch };
+      await writeFile(planPath, JSON.stringify(plan), "utf8");
+      const pending = await runEmitInProcess([...round.emitArgs, "--pending"], { cwd: repoRoot });
+      assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+      assert.ok(JSON.parse(pending.stdout).units.some((unit) => unit.angles.includes("srp")), "the malformed entry is undelivered, so srp is emitted again");
+    });
+  }
 });
 
 test("issue 3884: --pending after a same-head rebuild with every unit delivered restores the keyed plan and returns the fan-in recovery", async () => {
@@ -3953,7 +3945,7 @@ test("issue 3884: --pending after a same-head rebuild with every unit delivered 
     assert.deepEqual(rebuilt.artifact.fanout.pendingGroups, [], "every angle has a terminal artifact, so the context lists nothing as pending");
     const planPath = buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot });
     const before = await readFile(planPath, "utf8");
-    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    const pending = await runEmitInProcess([...round.emitArgs, "--pending"], { cwd: repoRoot });
     assert.equal(pending.status, 1, pending.stderr || pending.stdout);
     const refusal = JSON.parse(pending.stdout);
     assert.match(refusal.error, /already finished at this head/);
@@ -3970,7 +3962,7 @@ test("issue 3884: --pending adds no prior unit whose angles the context carried"
     artifact.fanout.preflight = { ...artifact.fanout.preflight, carriedAngles: ["soc"] };
     artifact.fanout.pendingGroups = [];
     await writeFile(contextPath, JSON.stringify(artifact), "utf8");
-    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    const pending = await runEmitInProcess([...round.emitArgs, "--pending"], { cwd: repoRoot });
     assert.equal(pending.status, 0, pending.stderr || pending.stdout);
     assert.deepEqual(JSON.parse(pending.stdout).units.map((unit) => unit.angles).sort(), [["pr-description"], ["srp"]], "the carried angle is not re-added");
   });
@@ -3984,7 +3976,7 @@ test("issue 3884: --pending keeps a unit pending when no prior plan entry covers
     const plan = JSON.parse(await readFile(planPath, "utf8"));
     plan.units = plan.units.filter((entry) => !entry.angles.includes("srp"));
     await writeFile(planPath, JSON.stringify(plan), "utf8");
-    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    const pending = await runEmitInProcess([...round.emitArgs, "--pending"], { cwd: repoRoot });
     assert.equal(pending.status, 0, pending.stderr || pending.stdout);
     assert.deepEqual(JSON.parse(pending.stdout).units.map((unit) => unit.angles).sort(), [["pr-description"], ["srp"]]);
   });
@@ -4002,7 +3994,7 @@ test("issue 3884: --pending keeps a multi-angle unit pending when its prior entr
     if (pair.workOrder?.outputRefs) pair.workOrder.outputRefs = pair.workOrder.outputRefs.slice(0, 1);
     if (pair.outputRefs) pair.outputRefs = pair.outputRefs.slice(0, 1);
     await writeFile(planPath, JSON.stringify(plan), "utf8");
-    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    const pending = await runEmitInProcess([...round.emitArgs, "--pending"], { cwd: repoRoot });
     assert.equal(pending.status, 0, pending.stderr || pending.stdout);
     assert.deepEqual(JSON.parse(pending.stdout).units.map((unit) => unit.angles).sort(), [["pr-description"], ["srp", "soc"]]);
   });
@@ -4011,7 +4003,7 @@ test("issue 3884: --pending keeps a multi-angle unit pending when its prior entr
 // Pulls each finished unit's work order, then rewrites its artifact so the result is newer than the pull receipt.
 async function pullFinished({ wave1, writeArtifact }, repoRoot, angles) {
   for (const unit of wave1.filter((w) => angles.includes(w.angles[0]))) {
-    const pulled = runPullCli(unit, { cwd: repoRoot });
+    const pulled = await runPullCli(unit, { cwd: repoRoot });
     assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
   }
   for (const angle of angles) await writeArtifact(angle);
@@ -4029,7 +4021,7 @@ async function setupThreeAngleRound(repoRoot, finished = ["srp", "soc", "pr-desc
   const options = parseWriteGateContextCliArgs(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--angles", JSON.stringify(angles), "--pr-body", "Body"]);
   await writeGateContext({ ...options, config, fanoutDispatch: resolveFanoutDispatch(config, "draft", angles, { maxAnglesPerGroup: 6 }) }, { repoRoot });
   const emitArgs = ["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA];
-  const full = runEmitCli(emitArgs, { cwd: repoRoot });
+  const full = await runEmitInProcess(emitArgs, { cwd: repoRoot });
   assert.equal(full.status, 0, full.stderr || full.stdout);
   const wave1 = JSON.parse(full.stdout).units;
   assert.equal(wave1.length, groups ? groups.length : 3);
@@ -4074,23 +4066,21 @@ test("fan-in accepts the resumed units and the retried unit of a --pending --ret
   await withTmpDir(async (repoRoot) => {
     const { id, tmpRoot, emitArgs, wave1, findingsDir, writeArtifact, contextPath } =await setupThreeAngleRound(repoRoot, ["srp", "soc"]);
     // The wave-1 reviewers pulled their work orders before the retry round was emitted.
-    const pull = (unit) => {
-      const pulled = runPullCli(unit, { cwd: repoRoot });
+    const pull = async (unit) => {
+      const pulled = await runPullCli(unit, { cwd: repoRoot });
       assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
     };
-    for (const unit of wave1.filter((w) => w.angles[0] !== "pr-description")) pull(unit);
+    for (const unit of wave1.filter((w) => w.angles[0] !== "pr-description")) await pull(unit);
     for (const angle of ["srp", "soc"]) await writeArtifact(angle);
-    const retry = runEmitCli([...emitArgs, "--pending", "--retry-crashed", "pr-description"], { cwd: repoRoot });
+    const retry = await runEmitInProcess([...emitArgs, "--pending", "--retry-crashed", "pr-description"], { cwd: repoRoot });
     assert.equal(retry.status, 0, retry.stderr || retry.stdout);
-    pull(JSON.parse(retry.stdout).units[0]);
+    await pull(JSON.parse(retry.stdout).units[0]);
     // Results must be newer than their receipts, so they are written after the pulls.
     for (const angle of ["srp", "soc", "pr-description"]) await writeArtifact(angle);
     // The records-floor needs one reviewer sentinel that records the briefing prefix hash.
     const prefixHash = createHash("sha256").update(await readFile(contextPath.replace(/\.json$/, ".briefing-prefix.txt"))).digest("hex");
     await writeFile(path.join(tmpRoot, `checkpoint-context-sentinel-draft-gate-srp-${HEAD_SHA}.json`), JSON.stringify({ scope: "draft-gate-srp", prefixHash }), "utf8");
-    const fanin = spawnSync("node", [path.resolve("scripts/loop/consolidate-fanin.mjs"), "--findings-dir", findingsDir, "--emit-plan", buildGateEmitPlanPath({ ...id, tmpRoot }), "--gate", id.gate, "--head-sha", HEAD_SHA, "--out", path.join(repoRoot, "out", "findings.json"), "--ledger-out", path.join(repoRoot, "out", "ledger.json"), "--tmp-root", tmpRoot], { encoding: "utf8", cwd: repoRoot });
-    assert.equal(fanin.status, 0, fanin.stderr || fanin.stdout);
-    const payload = JSON.parse(fanin.stdout);
+    const payload = await consolidateGateFanin({ ...parseConsolidateFaninCliArgs(["--findings-dir", findingsDir, "--emit-plan", buildGateEmitPlanPath({ ...id, tmpRoot }), "--gate", id.gate, "--head-sha", HEAD_SHA, "--out", path.join(repoRoot, "out", "findings.json"), "--ledger-out", path.join(repoRoot, "out", "ledger.json"), "--tmp-root", tmpRoot]), repoRoot });
     assert.equal(payload.ok, true);
     assert.equal(payload.overallVerdict, "clean");
   });
@@ -4101,7 +4091,7 @@ test("a --pending emit drops nothing when the context was rebuilt after the arti
     const { id, tmpRoot, emitArgs, contextPath } = await setupThreeAngleRound(repoRoot);
     const later = new Date(Date.now() + 60_000);
     await utimes(contextPath, later, later);
-    const pending = runEmitCli([...emitArgs, "--pending"], { cwd: repoRoot });
+    const pending = await runEmitInProcess([...emitArgs, "--pending"], { cwd: repoRoot });
     assert.equal(pending.status, 0, pending.stderr || pending.stdout);
     assert.equal(JSON.parse(pending.stdout).units.length, 3);
     assert.equal(JSON.parse(await readFile(buildGateEmitPlanPath({ ...id, tmpRoot }), "utf8")).units.length, 3);
@@ -4115,7 +4105,7 @@ test("a --pending emit with every unit finished refuses with fan-in recovery and
     await pullFinished(round, repoRoot, ["srp", "soc", "pr-description"]);
     const past = new Date(Date.now() - 60_000);
     await utimes(contextPath, past, past);
-    const pending = runEmitCli([...emitArgs, "--pending"], { cwd: repoRoot });
+    const pending = await runEmitInProcess([...emitArgs, "--pending"], { cwd: repoRoot });
     assert.notEqual(pending.status, 0);
     const refusal = JSON.parse(pending.stdout);
     assert.equal(refusal.ok, false);
@@ -4161,7 +4151,7 @@ test("a full emission whose context has no groups refuses with zero units and do
     const artifact = JSON.parse(await readFile(contextPath, "utf8"));
     artifact.fanout = { ...artifact.fanout, groups: [], pendingGroups: [] };
     await writeFile(contextPath, JSON.stringify(artifact), "utf8");
-    const full = runEmitCli(emitArgs, { cwd: repoRoot });
+    const full = await runEmitInProcess(emitArgs, { cwd: repoRoot });
     assert.notEqual(full.status, 0);
     assert.match(JSON.parse(full.stdout).error, /resolves zero units/);
     assert.equal(existsSync(buildGateEmitPlanPath({ ...id, tmpRoot })), false, "no prior plan is restored outside --pending");
@@ -4185,7 +4175,7 @@ test("emitter re-entry at a head where every angle is completed and no rejudge i
       const options = parseWriteGateContextCliArgs(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--angles", JSON.stringify(angles), "--pr-body", prBody]);
       return writeGateContext({ ...options, config, fanoutDispatch: resolveFanoutDispatch(config, "draft", angles, { completedAngles }) }, { repoRoot });
     };
-    const emit = (extra) => runEmitCli(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, ...extra], { cwd: repoRoot });
+    const emit = (extra) => runEmitInProcess(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, ...extra], { cwd: repoRoot });
     const first = await build();
     assert.equal(first.rejudge, undefined);
     const findingsDir = buildGateReviewsDir({ ...id, tmpRoot: path.join(repoRoot, "tmp") });
@@ -4195,10 +4185,10 @@ test("emitter re-entry at a head where every angle is completed and no rejudge i
     const rebuilt = await build();
     assert.equal(rebuilt.rejudge, undefined);
     assert.deepEqual(rebuilt.artifact.fanout.pendingGroups, []);
-    const pending = emit(["--pending"]);
+    const pending = await emit(["--pending"]);
     assert.equal(pending.status, 1, pending.stdout);
     assert.match(pending.stdout, /resolves zero units/);
-    const full = emit([]);
+    const full = await emit([]);
     assert.equal(full.status, 0, full.stderr || full.stdout);
     const payload = JSON.parse(full.stdout);
     assert.equal(payload.count, 2);
@@ -4223,7 +4213,7 @@ async function postedRerunRound(tmpDir, findings) {
   // Per-angle mode, so the ledger writer's base units are the emitted units.
   await writeFile(path.join(tmpDir, ".devloops"), `${await readFile(path.join(tmpDir, ".devloops"), "utf8")}      - name: pr-checklist\n        enabled: false\n      - name: holistic\n        enabled: false\n  fanout:\n    mode: per-angle\n`, "utf8");
   await seedBundle(tmpDir, { fanout: { groups: RERUN_UNITS, pendingGroups: RERUN_UNITS }, artifactExtra: { requiredReads: [{ kind: "pr-body", path: "tmp/pr-body.md", sha256: "b".repeat(64) }] } });
-  const first = runEmitCli(RERUN_ARGS, { cwd: tmpDir });
+  const first = spawnEmitCli(RERUN_ARGS, { cwd: tmpDir });
   if (first.status !== 0) throw new Error(`first emission: ${first.stderr}${first.stdout}`);
   await mkdir(rerunReviewsDir(tmpDir), { recursive: true });
   for (const { name } of RERUN_UNITS) {
@@ -4257,12 +4247,12 @@ for (const decision of ["defer", "reject: not a defect"]) {
   test(`4819: a mixed ledger with an operator ${decision.split(":")[0]} retires the round and stamps the body-only rerun, which counts no cap round`, async () => {
     await withTmpDir(async (tmpDir) => {
       await postedRerunRound(tmpDir, [RERUN_BODY_ITEM, RERUN_CODE_ITEM]);
-      const without = runEmitCli(RERUN_ARGS, { cwd: tmpDir });
+      const without = spawnEmitCli(RERUN_ARGS, { cwd: tmpDir });
       assert.equal(without.status, 1, without.stdout);
       assert.match(JSON.parse(without.stdout).error, /a verdict is already recorded/);
       // Before the rerun: the poster names round 1 for the posted round (no live read gives 2, the next one).
       assert.deepEqual(await rerunCounts(tmpDir), [1, 2]);
-      const rerun = runEmitCli([...RERUN_ARGS, ...await writeRerunFocus(tmpDir, decision)], { cwd: tmpDir });
+      const rerun = spawnEmitCli([...RERUN_ARGS, ...await writeRerunFocus(tmpDir, decision)], { cwd: tmpDir });
       assert.equal(rerun.status, 0, rerun.stderr || rerun.stdout);
       assert.deepEqual(JSON.parse(rerun.stdout).units.map((unit) => unit.name), ["contradiction-lens", "alpha"]);
       assert.equal((await readRerunPlan(tmpDir)).bodyOnlyRerun, true);
@@ -4275,7 +4265,7 @@ for (const decision of ["defer", "reject: not a defect"]) {
 test("4819: the rerun of a list with only PR-body items gives the same counts as before the rerun", async () => {
   await withTmpDir(async (tmpDir) => {
     await postedRerunRound(tmpDir, [RERUN_BODY_ITEM]);
-    const rerun = runEmitCli(RERUN_ARGS, { cwd: tmpDir });
+    const rerun = spawnEmitCli(RERUN_ARGS, { cwd: tmpDir });
     assert.equal(rerun.status, 0, rerun.stderr || rerun.stdout);
     await writeRerunLog(tmpDir);
     assert.deepEqual(await rerunCounts(tmpDir), [1, 2]);
@@ -4289,7 +4279,7 @@ test("4819: a --pending emission after a stop between the retirement and the new
     for (const { name } of RERUN_UNITS) await rm(path.join(rerunReviewsDir(tmpDir), `${name}.json`));
     const args = [...RERUN_ARGS, "--pending", ...await writeRerunFocus(tmpDir, "defer")];
     for (let run = 1; run <= 2; run++) {
-      const resumed = runEmitCli(args, { cwd: tmpDir });
+      const resumed = spawnEmitCli(args, { cwd: tmpDir });
       assert.equal(resumed.status, 0, resumed.stderr || resumed.stdout);
       assert.equal((await readRerunPlan(tmpDir)).bodyOnlyRerun, true, `run ${run}`);
     }
@@ -4300,10 +4290,10 @@ test("4819: a full round that started before the decision gets no stamp when --p
   await withTmpDir(async (tmpDir) => {
     await postedRerunRound(tmpDir, [RERUN_BODY_ITEM, RERUN_CODE_ITEM]);
     await rename(rerunLogPath(tmpDir), rerunLogPath(tmpDir).replace(/\.json$/, ".round-1.json"));
-    const full = runEmitCli(RERUN_ARGS, { cwd: tmpDir });
+    const full = spawnEmitCli(RERUN_ARGS, { cwd: tmpDir });
     assert.equal(full.status, 0, full.stderr || full.stdout);
     assert.equal((await readRerunPlan(tmpDir)).bodyOnlyRerun, undefined);
-    const resumed = runEmitCli([...RERUN_ARGS, "--pending", ...await writeRerunFocus(tmpDir, "defer")], { cwd: tmpDir });
+    const resumed = spawnEmitCli([...RERUN_ARGS, "--pending", ...await writeRerunFocus(tmpDir, "defer")], { cwd: tmpDir });
     assert.equal(resumed.status, 0, resumed.stderr || resumed.stdout);
     assert.equal((await readRerunPlan(tmpDir)).bodyOnlyRerun, undefined);
     assert.equal((await writeRerunLog(tmpDir)).log.bodyOnlyRerun, undefined);
@@ -4317,7 +4307,7 @@ for (const [name, prior] of [["unreadable", "{"], ["without a roundId", "{}"]]) 
       await rename(rerunLogPath(tmpDir), rerunLogPath(tmpDir).replace(/\.json$/, ".round-1.json"));
       for (const { name: unit } of RERUN_UNITS) await rm(path.join(rerunReviewsDir(tmpDir), `${unit}.json`));
       await writeFile(rerunPlanPath(tmpDir), prior, "utf8");
-      const resumed = runEmitCli([...RERUN_ARGS, "--pending", ...await writeRerunFocus(tmpDir, "defer")], { cwd: tmpDir });
+      const resumed = spawnEmitCli([...RERUN_ARGS, "--pending", ...await writeRerunFocus(tmpDir, "defer")], { cwd: tmpDir });
       assert.equal(resumed.status, 0, resumed.stderr || resumed.stdout);
       assert.equal((await readRerunPlan(tmpDir)).bodyOnlyRerun, undefined);
     });
@@ -4333,7 +4323,7 @@ test("4819: a --pending emission whose prior plan cannot be read, other than abs
     await rm(rerunPlanPath(tmpDir));
     await rm(`${rerunPlanPath(tmpDir)}.prior`, { force: true });
     await mkdir(`${rerunPlanPath(tmpDir)}.prior`);
-    const resumed = runEmitCli([...RERUN_ARGS, "--pending", ...await writeRerunFocus(tmpDir, "defer")], { cwd: tmpDir });
+    const resumed = spawnEmitCli([...RERUN_ARGS, "--pending", ...await writeRerunFocus(tmpDir, "defer")], { cwd: tmpDir });
     assert.equal(resumed.status, 0, resumed.stderr || resumed.stdout);
     assert.equal((await readRerunPlan(tmpDir)).bodyOnlyRerun, undefined);
   });

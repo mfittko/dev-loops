@@ -22,7 +22,7 @@ import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 import {
   provisionWorktree,
   parseProvisionWorktreeCliArgs,
-} from "../../scripts/loop/provision-worktree.mjs";
+} from "../../scripts/loop/provision-worktree.mts";
 
 // ---------------------------------------------------------------------------
 // Fixture: a main checkout with a .devloops and a worktree dir.
@@ -45,10 +45,6 @@ function makeFixture(devloops) {
 test("parseProvisionWorktreeCliArgs: requires --worktree-path and --repo-root", () => {
   assert.throws(() => parseProvisionWorktreeCliArgs(["--repo-root", "/r"]), /worktree-path/);
   assert.throws(() => parseProvisionWorktreeCliArgs(["--worktree-path", "/w"]), /repo-root/);
-});
-
-test("parseProvisionWorktreeCliArgs: --help short-circuits", () => {
-  assert.equal(parseProvisionWorktreeCliArgs(["--help"]).help, true);
 });
 
 // ---------------------------------------------------------------------------
@@ -195,11 +191,10 @@ test("provision: rejects a source that is a symlink escaping the main checkout",
 // need, not a config-driven copy/link entry — so it still runs.
 // ---------------------------------------------------------------------------
 
-test("provision: config with errors yields zero config-driven actions (fail-closed)", async () => {
+test("provision: config with errors refuses before any copy or link", async () => {
   const fx = makeFixture("version: 1\nworktree:\n  entries:\n    - path: config/app.yml\n      mode: copy\n");
   try {
-    // A real, present source — proves the EMPTY treatment is driven by the
-    // config errors, not by a missing file.
+    // A real, present source: the refusal comes from the config errors.
     mkdirSync(path.join(fx.repoRoot, "config"));
     writeFileSync(path.join(fx.repoRoot, "config/app.yml"), "key: value\n");
 
@@ -208,16 +203,10 @@ test("provision: config with errors yields zero config-driven actions (fail-clos
       errors: [{ field: "worktree.entries", reason: "invalid" }],
     });
 
-    const res = await provisionWorktree(
-      { worktreePath: fx.worktreePath, repoRoot: fx.repoRoot },
-      { loadConfig },
+    await assert.rejects(
+      provisionWorktree({ worktreePath: fx.worktreePath, repoRoot: fx.repoRoot }, { loadConfig }),
+      { code: "config_load_failed" },
     );
-    assert.equal(res.ok, true);
-    // Only the unconditional self-link remains (no agents/ sources in the fixture).
-    assert.deepEqual(res.actions.map((a) => a.entry), ["node_modules/@dev-loops/core"]);
-    assert.equal(res.summary.copied, 0);
-    assert.equal(res.summary.linked, 0);
-    assert.ok(res.summary.warnings >= 1, "one WARN about the invalid config");
     assert.ok(!existsSync(path.join(fx.worktreePath, "config/app.yml")));
   } finally {
     fx.cleanup();
@@ -368,6 +357,30 @@ test("provision: workspace self-link never clobbers a real dir/file at the dest"
   }
 });
 
+test("provision: creates a missing gh-wire link and replaces one that points to another checkout", async () => {
+  const fx = makeFixture("version: 1\n");
+  try {
+    const own = path.join(fx.worktreePath, "packages/gh-wire");
+    const other = path.join(fx.repoRoot, "packages/gh-wire");
+    mkdirSync(own, { recursive: true });
+    mkdirSync(other, { recursive: true });
+    const dest = path.join(fx.worktreePath, "node_modules/@dev-loops/gh-wire");
+    const provision = async () => (await provisionWorktree({ worktreePath: fx.worktreePath, repoRoot: fx.repoRoot }))
+      .actions.find((a) => a.entry === "node_modules/@dev-loops/gh-wire");
+
+    assert.equal((await provision()).mode, "link");
+    assert.equal(readlinkSync(dest), path.join("..", "..", "packages", "gh-wire"));
+    assert.equal((await provision()).reason, "exists");
+
+    rmSync(dest);
+    symlinkSync(other, dest);
+    assert.equal((await provision()).mode, "link");
+    assert.equal(realpathSync(dest), realpathSync(own));
+  } finally {
+    fx.cleanup();
+  }
+});
+
 test("provision: workspace self-link fails soft when the worktree has no packages/core", async () => {
   const fx = makeFixture("version: 1\n");
   try {
@@ -396,9 +409,9 @@ test("provision: idempotent on reuse (second run skips)", async () => {
     const second = await provisionWorktree({ worktreePath: fx.worktreePath, repoRoot: fx.repoRoot });
     assert.equal(second.summary.copied, 0);
     assert.equal(second.summary.linked, 0);
-    // 2 config-driven entries (exists) + the workspace self-link (this fixture
-    // has no packages/core, so it's a source-missing skip on both runs).
-    assert.equal(second.summary.skipped, 3);
+    // 2 config-driven entries (exists) + the two workspace self-links (this fixture
+    // has no packages/core or packages/gh-wire, so both are source-missing skips on both runs).
+    assert.equal(second.summary.skipped, 4);
   } finally {
     fx.cleanup();
   }
@@ -546,23 +559,25 @@ test("provision-worktree CLI under Node from a node_modules package layout rende
   try {
     const repoDir = path.resolve(import.meta.dirname, "..", "..");
     const pkg = path.join(fx.base, "node_modules", "dev-loops");
-    mkdirSync(path.join(pkg, "extension"), { recursive: true });
-    cpSync(path.join(repoDir, "scripts"), path.join(pkg, "scripts"), { recursive: true });
-    cpSync(path.join(repoDir, "extension", "pi-agent-render.mjs"), path.join(pkg, "extension", "pi-agent-render.mjs"));
-    cpSync(path.join(repoDir, "packages", "core"), path.join(fx.base, "node_modules", "@dev-loops", "core"), { recursive: true });
+    const built = path.join(fx.base, "built");
+    execFileSync("node", [path.join(repoDir, "scripts", "release", "build-packages.mts"), built], { timeout: 300_000 });
+    cpSync(path.join(built, "dev-loops", "scripts"), path.join(pkg, "scripts"), { recursive: true });
+    const core = path.join(fx.base, "node_modules", "@dev-loops", "core");
+    cpSync(path.join(built, "core"), core, { recursive: true });
+    symlinkSync(path.join(repoDir, "packages", "core", "node_modules"), path.join(core, "node_modules"));
     mkdirSync(path.join(pkg, "agents"));
     writeFileSync(path.join(pkg, "agents", "x.agent.md"), "---\nname: x\ndescription: x\ntools: read, search, execute\n---\nbody\n");
     const wt = fx.worktreePath;
     writeFileSync(path.join(wt, "package.json"), JSON.stringify({ name: "dev-loops" }));
     cpSync(path.join(pkg, "agents"), path.join(wt, "agents"), { recursive: true });
-    const out = execFileSync("node", [path.join(pkg, "scripts", "loop", "provision-worktree.mjs"), "--worktree-path", wt, "--repo-root", fx.repoRoot], { encoding: "utf8" });
+    const out = execFileSync("node", [path.join(pkg, "scripts", "loop", `provision-worktree.mjs`), "--worktree-path", wt, "--repo-root", fx.repoRoot], { encoding: "utf8" });
     assert.ok(JSON.parse(out).actions.some((a) => a.entry === ".pi/agents" && a.mode === "render"), out);
     const tools = readFileSync(path.join(wt, ".pi", "agents", "x.agent.md"), "utf8").match(/^tools: (.+)$/m)[1];
     assert.equal(tools, "read, grep, find, ls, bash");
   } finally {
     fx.cleanup();
   }
-});
+}, 300_000);
 
 // #2854 slice 3: provisioning threads the repo's config into the Pi render.
 test("provisionWorktree: the .pi/agents render pins the model the repo config resolves for the agent's role", async () => {
@@ -591,8 +606,12 @@ test("provisionWorktree: pins .pi/agents models from the worktree's config, not 
     writeFileSync(path.join(fx.worktreePath, "package.json"), JSON.stringify({ name: "dev-loops" }));
     mkdirSync(path.join(fx.worktreePath, "agents"));
     writeFileSync(path.join(fx.worktreePath, "agents", "x.agent.md"), "---\nname: x\ndescription: x\ntools: read\n---\nbody\n");
-    await provisionWorktree({ worktreePath: fx.worktreePath, repoRoot: fx.repoRoot });
+    const clean = await provisionWorktree({ worktreePath: fx.worktreePath, repoRoot: fx.repoRoot });
     assert.match(readFileSync(path.join(fx.worktreePath, ".pi", "agents", "x.agent.md"), "utf8"), /^model: "worktree\/model"$/m);
+    writeFileSync(path.join(fx.worktreePath, ".devloops"), "gates: [");
+    const broken = await provisionWorktree({ worktreePath: fx.worktreePath, repoRoot: fx.repoRoot });
+    assert.equal(broken.summary.warnings, clean.summary.warnings + 1);
+    assert.doesNotMatch(readFileSync(path.join(fx.worktreePath, ".pi", "agents", "x.agent.md"), "utf8"), /^model:/m);
   } finally {
     fx.cleanup();
   }

@@ -9,7 +9,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { loadFixerGrants, parseFixerPullCommand, parseTemplatePullBinding, recordFixerAgentBinding, templateRequirementMet } from "../../.claude/hooks/_fixer-grants.mjs";
 import { decideFixerWriteGuard } from "../../.claude/hooks/_hook-decisions.mjs";
-import { workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+import { workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mts";
 import { runIdFreeEnv, withTempDir } from "../_helpers.mjs";
 
 const BASH_HOOK = path.resolve(".claude/hooks/pre-tool-use-bash-gate.mjs");

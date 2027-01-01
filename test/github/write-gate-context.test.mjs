@@ -5,88 +5,60 @@ import { chmod, link, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, s
 import { existsSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "bun:test";
+import { beforeEach, test } from "bun:test";
+import { installGhBridge } from "../_github-fake.mjs";
 import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 
-import { GATE_ANGLE_SCOPES, loadDevLoopConfig, loadDevLoopConfigStrict, resolveGateAngles, resolveGateAnglesDynamic, resolveReviewerRole } from "@dev-loops/core/config";
-import { buildAngleRequestGroups, composeReviewerPromptText, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES, INHERIT_MODEL_KEY } from "@dev-loops/core/loop/review-dispatch-plan";
-import { isWithinDirectory } from "../../scripts/github/verify-fresh-review-context.mjs";
+import { GATE_ANGLE_SCOPES, loadDevLoopConfig, loadDevLoopConfigStrict } from "@dev-loops/core/config";
+import { resolveReviewerRole } from "@dev-loops/core/config/role-routing";
+import { resolveGateAnglesDynamic } from "@dev-loops/core/loop/gate-angle-selection";
+import { resolveGateAngles } from "@dev-loops/core/loop/gate-dispatch-policy";
+import { composeReviewerPromptText, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES } from "@dev-loops/core/loop/review-dispatch-plan";
+import { isWithinDirectory } from "../../scripts/lib/checkpoint-sentinel.mts";
 import { buildGrantQuestion, ASK_APPROVAL_KEY_RECOVERY } from "@dev-loops/core/github/ask-merge-approval";
-import { initGitFixture, makeGhMock, makeRoundGrantEnv, runGitFixture, trustGhEntries } from "../_helpers.mjs";
-import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { buildPreApprovalVerificationPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mjs";
+import { initGitFixture, makeGhMock, makeRoundGrantEnv, runGitFixture, trustGhEntries, useGhBridge } from "../_helpers.mjs";
+import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
+import { buildPreApprovalVerificationPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mts";
 
+import { assertWorktreeAtHead, captureDiffFromBase, reviewedWorktreeRoot } from "../../scripts/lib/git-delta.mts";
+import { buildGateBriefingEvidencePath, buildGateBriefingPrefixPath, buildGateBriefingScopePath, buildGateBriefingVolatilePath, buildGateContextPath, buildGateDiffPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateRequestPlanPath, buildGateReviewsDir, buildValidationResultsPath, mapGateToConfigKey } from "../../scripts/github/_gate-artifact-paths.mts";
+import { PR_BODY_ABSENT_SENTINEL, dropBodyReadingCarriedAngles, prBodySha256, readCompletedAnglesForHead, readGateContext, readsPrBody, renderPrBodyRead, renderRequiredReadLine } from "../../scripts/github/_gate-context-reader.mts";
 import {
-  assertWorktreeAtHead,
-  reviewedWorktreeRoot,
   BRIEFING_PREFIX_INLINE_DIFF_CAP_BYTES,
-  buildGateBriefingEvidencePath,
-  buildGateFaninLedgerPath,
-  buildGateBriefingPrefixPath,
-  buildGateBriefingScopePath,
-  buildGateBriefingVolatilePath,
   buildGateContextArtifact,
-  buildGateContextPath,
-  buildGateDiffPath,
-  buildGateEmitPlanPath,
-  buildGateRequestPlanPath,
-  buildGateReviewsDir,
-  buildValidationResultsPath,
-  captureDiffFromBase,
   closureDeltaFrom,
-  actFingerprintSet,
-  refusesPastScopedRound,
-  resolveScopedFinalRound,
-  collapsePureSubstitutionRuns,
   prematureGateOrderingRefusal,
   ISSUE_BODY_ABSENT_SENTINEL,
   main as mainImpl,
-  mapGateToConfigKey,
   parseWriteGateContextCliArgs,
-  PR_BODY_ABSENT_SENTINEL,
   rationaleFromResolver,
-  renderRequiredReadLine,
-  readClosedPriorRoundLogs,
-  dropBodyReadingCarriedAngles,
-  prBodySha256,
-  readCompletedAnglesForHead,
-  readsPrBody,
   resolveDiffScope,
   resolveFanoutDispatch,
-  resolveHeadAngles,
   resolvePrSpecContext,
   resolvePriorDispositions,
-  countCompletedRounds,
-  countCapRounds,
-  effectiveRounds,
-  resolveDraftRoundCap,
-  closureFromHeadOf,
-  resolveClosureRound,
-  resolveCapRound,
-  isInRoundRewrite,
-  capRoundActList,
-  readGateContext,
   renderBriefingEvidence,
   renderBriefingPrefix,
   renderBriefingVolatile,
   renderReviewEarlierItems,
-  renderPrBodyRead,
   renderScopedBriefingVariant,
   resolveReviewFollowUp,
   resolveReviewGateAngles,
   writeGateContext,
-  listPriorActItems,
-} from "../../scripts/github/write-gate-context.mjs";
-import { buildSourceTemplate } from "../../scripts/github/_role-template.mjs";
-import { parseChangedFiles } from "../../scripts/lib/git-delta.mjs";
-import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
-import { resolveBodyOnlyRetire, writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
-import { retireGateRound } from "../../scripts/github/retire-gate-round.mjs";
-import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+} from "../../scripts/github/write-gate-context.mts";
+import { resolveHeadAngles } from "../../scripts/github/_gate-angles.mts";
+import { parseDiffFileBlocks } from "@dev-loops/core/analysis/diff-analyzer";
+import { closureFromHeadOf, refusesPastScopedRound, resolveCapRound, resolveClosureRound, resolveDraftRoundCap, resolveScopedFinalRound } from "../../scripts/github/_gate-round-cap.mts";
+import { actFingerprintSet, capRoundActList, countCapRounds, countCompletedRounds, effectiveRounds, isInRoundRewrite, listPriorActItems, readClosedPriorRoundLogs } from "../../scripts/github/_gate-rounds.mts";
+import { buildSourceTemplate } from "../../scripts/github/_role-template.mts";
+import { parseChangedFiles } from "../../scripts/lib/git-delta.mts";
+import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mts";
+import { resolveBodyOnlyRetire, writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
+import { retireGateRound } from "../../scripts/github/_stale-round-retirement.mts";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
 import { workOrderDigest } from "../../packages/core/src/loop/work-order-digest.mjs";
-import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { dispatchUnitScope, expandDispatchUnits, packedUnitName } from "../../scripts/github/_dispatch-units.mjs";
+import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
+import { dispatchUnitScope, expandDispatchUnits, packedUnitName } from "../../scripts/github/_dispatch-units.mts";
 import { specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { RECORDED_BODY, specBody } from "../fixtures/stale-spec-digest-bodies.mjs";
 
@@ -99,21 +71,24 @@ const SKIP_UNDER_ROOT = typeof process.getuid === "function" && process.getuid()
 
 // #1592: a few fixtures below use pre-rename severity spellings
 // ("must-fix"/"worth-fixing-now"/"nice-to-have") as generic example diff text
-// (collapsePureSubstitutionRuns fixtures) or backward-compat INPUT — not
+// or backward-compat INPUT — not
 // stale fixture drift; do not mass-rewrite them to the canonical spelling.
-const contextGuardPath = path.resolve("scripts/github/verify-fresh-review-context.mjs");
-const briefingCheckerPath = path.resolve("scripts/github/verify-briefing-prefixes.mjs");
+const contextGuardPath = path.resolve("scripts/github/verify-fresh-review-context.mts");
+const briefingCheckerPath = path.resolve("scripts/github/verify-briefing-prefixes.mts");
 
 function git(cwd, args) {
   return execFileSync("git", args, { cwd, encoding: "utf8" });
 }
+
+// The issue reads of a case answer from `stubGhRun` unless the case has a stub of its own.
+beforeEach(() => installGhBridge(stubGhRun));
 
 // The CLI resolves the PR body + linked issue from GitHub itself (#1496), so
 // every in-process main() call needs a `gh` reader. This one answers with a PR
 // that has a body and closes no issue — the shape most of these tests assume.
 async function stubGhRun(_command, args) {
   if (args[0] === "pr" && args[1] === "view") {
-    return { code: 0, stdout: JSON.stringify({ body: "stub PR body", closingIssuesReferences: [], baseRefName: "main" }), stderr: "" };
+    return { code: 0, stdout: JSON.stringify({ body: "stub PR body", closingIssuesReferences: [], baseRefName: "main", labels: [] }), stderr: "" };
   }
   if (args[0] === "issue" && args[1] === "view") {
     return { code: 0, stdout: JSON.stringify({ body: "stub issue body" }), stderr: "" };
@@ -372,7 +347,7 @@ async function runMain(input, { repoRoot }) {
 // gh stub whose `pr view --json labels` answer is injectable, for the
 // derive-gate:full-from-live-labels CLI path.
 function stubGhRunWithLabels(labelsAnswer) {
-  return async function run(_command, args) {
+  return useGhBridge(async function run(_command, args) {
     if (args[0] === "pr" && args[1] === "view") {
       const jsonFields = args[args.indexOf("--json") + 1] ?? "";
       if (jsonFields.includes("labels")) {
@@ -387,7 +362,7 @@ function stubGhRunWithLabels(labelsAnswer) {
       return { code: 0, stdout: JSON.stringify({ body: "stub issue body" }), stderr: "" };
     }
     return { code: 1, stdout: "", stderr: `stubGhRunWithLabels: unexpected gh call: ${args.join(" ")}` };
-  };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1262,7 +1237,7 @@ test("CLI fails closed to the untriered set when the labels read errors", async 
 });
 
 // GATE-EXEC-PROPORTIONALITY (checkFloors wiring): a docs-classified diff
-// under a shipped risk-path floor entry (docs/decisions/**) matches the same
+// under a shipped risk-path floor entry (the decision-record entry) matches the same
 // "docs-only" tier makeDocsOnlyDiffRepo's sibling above exercises. The
 // CLI's --base-derived floor check forces full_fanout dispatch but leaves the
 // mandatory-complete tier angle set intact.
@@ -2854,7 +2829,8 @@ test("renderBriefingEvidence: over-cap diff falls back to pointer mode, disclose
   assert.ok(text.includes("pointer"));
   assert.ok(text.includes("tmp/gate-context/owner-repo/pr-9/draft_gate-abc1234567890.diff"));
   assert.ok(!text.includes(bigDiff), "the raw diff body must not be inlined in pointer mode");
-  assert.ok(text.includes(`${diffBytes} bytes`));
+  // The disclosed size is the persisted file's, which adds the final newline.
+  assert.ok(text.includes(`Filtered diff: ${diffBytes + 1} bytes`));
 });
 
 test("renderBriefingEvidence: over-cap diff with no persisted diffPath discloses an explicit unavailable-pointer note (no crash)", () => {
@@ -4194,7 +4170,7 @@ function specStubRun({
   prFails = false,
   issueFails = false,
 } = {}) {
-  return async (_command, args) => {
+  return useGhBridge(async (_command, args) => {
     if (args[0] === "pr" && args[1] === "view") {
       if (prFails) return { code: 1, stdout: "", stderr: "gh: could not resolve PR" };
       return { code: 0, stdout: JSON.stringify({ body: prBody, closingIssuesReferences: closing, baseRefName: "main" }), stderr: "" };
@@ -4211,7 +4187,7 @@ function specStubRun({
       return { code: 0, stdout: JSON.stringify({ body }), stderr: "" };
     }
     return { code: 1, stdout: "", stderr: `unexpected: ${args.join(" ")}` };
-  };
+  });
 }
 
 test("resolvePrSpecContext fetches the live PR body and the closing issue's body+ref when no flags are given (prose-only issue -> linked-issue-unrefined)", async () => {
@@ -4233,7 +4209,7 @@ test("resolvePrSpecContext: a linked issue with a real Acceptance criteria secti
 
 test("resolvePrSpecContext: all three spec flags provided short-circuits before any gh call", async () => {
   const options = { repo: "owner/repo", pr: 7, prBody: "flag body", issueBody: "flag issue", acceptanceCriteria: "docs/plan.md" };
-  const run = async () => { throw new Error("must not call gh"); };
+  const run = useGhBridge(async () => { throw new Error("must not call gh"); });
   await resolvePrSpecContext(options, { run });
   assert.equal(options.prBody, "flag body");
   assert.equal(options.issueBody, "flag issue");
@@ -4279,11 +4255,11 @@ test("main: whitespace-only spec flags resolve as if omitted — live body fetch
 });
 
 test("resolvePrSpecContext: --acceptance-criteria provided without --issue-body never fetches an issue body and keeps source=provided", async () => {
-  const options = { repo: "owner/repo", pr: 7, prBody: "flag body", issueBody: null, acceptanceCriteria: "docs/plan.md" };
-  const run = async (_command, args) => {
+  const options = { repo: "owner/repo", pr: 7, prBody: null, issueBody: null, acceptanceCriteria: "docs/plan.md" };
+  const run = useGhBridge(async (_command, args) => {
     if (args[0] === "issue") throw new Error("must not fetch an issue body when the AC pointer was caller-provided");
     return { code: 0, stdout: JSON.stringify({ body: "unused", closingIssuesReferences: [{ number: 42 }] }), stderr: "" };
-  };
+  });
   await resolvePrSpecContext(options, { run });
   assert.equal(options.acceptanceCriteria, "docs/plan.md", "caller pointer is never overwritten");
   assert.equal(options.issueBody, null, "no issue body attached under an unrelated pointer");
@@ -4334,7 +4310,7 @@ test("resolvePrSpecContext: a resolved linked issue with a genuinely empty body 
   assert.equal(options.acceptanceCriteriaSource, "linked-issue-unrefined");
 });
 
-test("resolvePrSpecContext: a PR whose closing links never registered on GitHub falls back to a Closes/Fixes/Resolves #N body keyword (same detector as the enqueue gate)", async () => {
+test("resolvePrSpecContext: a PR whose closing links never registered on GitHub falls back to a closing keyword with a bare #N outside code in the body (same detector as the enqueue gate)", async () => {
   const options = { repo: "owner/repo", pr: 7, prBody: null, issueBody: null, acceptanceCriteria: null };
   await resolvePrSpecContext(options, {
     run: specStubRun({ prBody: "Closes #99", closing: [], issueBodies: { "owner/repo#99": "## Acceptance criteria\n\n- [ ] a\n\n## Definition of done\n- b\n\n\n## Non-goals\n- none" } }),
@@ -4934,7 +4910,7 @@ test("writeGateContext REFUSES on a broken live-sentinel scan (fail-closed: cann
         assert.match(err.message, /cannot rule out an in-flight fan-out/);
         assert.match(err.message, /existing \(recorded\) prefix hash is [0-9a-f]{64}; the attempted rebuild would write hash [0-9a-f]{64}/);
         assert.match(err.message, /make tmp\/ listable again/);
-        assert.match(err.message, /retire-gate-round\.mjs --gate draft_gate/);
+        assert.match(err.message, /dev-loops-run --repo-root <checkout> scripts\/github\/retire-gate-round\.mjs --gate draft_gate/);
         return true;
       },
     );
@@ -4991,7 +4967,7 @@ test("writeGateContext keeps the unreadable-existing-prefix (readError) case ADV
     await chmod(path.resolve(repoRoot, prefixPath), 0o222);
     const result = await writeGateContext(parseWriteGateContextCliArgs([...baseArgs, "--issue-body", "Corrected body."]), { repoRoot });
     assert.match(result.warning, /Could not read the existing briefing prefix/, "the unreadable-prefix case surfaces an advisory warning");
-    assert.match(result.warning, /retire-gate-round\.mjs --gate draft_gate/);
+    assert.match(result.warning, /dev-loops-run --repo-root <checkout> scripts\/github\/retire-gate-round\.mjs --gate draft_gate/);
     assert.equal(result.ok, true, "the rebuild proceeds (advisory, not a refusal) — bytes cannot be proven to differ");
     // Restore and confirm the new bytes landed (the advisory did not block the write).
     await chmod(path.resolve(repoRoot, prefixPath), 0o644);
@@ -5001,350 +4977,36 @@ test("writeGateContext keeps the unreadable-existing-prefix (readError) case ADV
   }
 });
 
-test("collapsePureSubstitutionRuns: a lone (length-1) pure single-token substitution run stays below the collapse floor and renders in full", () => {
-  const diff = [
-    "diff --git a/a.txt b/a.txt",
-    "index 111..222 100644",
-    "--- a/a.txt",
-    "+++ b/a.txt",
-    "@@ -1,2 +1,2 @@",
-    " context line",
-    "-defer",
-    "+nice-to-have",
-    "",
-  ].join("\n");
-  const collapsed = collapsePureSubstitutionRuns(diff);
-  assert.equal(collapsed, diff, "a single hunk never collapses, regardless of purity — MIN_COLLAPSE_RUN_LENGTH is 2");
-  assert.ok(!collapsed.includes("[collapsed:"));
+test("parseDiffFileBlocks: path and hunks for header-only, rename, deletion and quoted paths", () => {
+  const cases = [
+    ["header-only mode change", ["diff --git a/run.sh b/run.sh", "old mode 100644", "new mode 100755"], "run.sh", []],
+    ["header-only binary", ["diff --git a/r.bin b/r.bin", "index 111..222 100644", "Binary files a/r.bin and b/r.bin differ"], "r.bin", []],
+    ["pure rename", ["diff --git a/old.txt b/new.txt", "similarity index 100%", "rename from old.txt", "rename to new.txt"], "new.txt", []],
+    ["rename with a hunk", ["diff --git a/old.txt b/new.txt", "rename from old.txt", "rename to new.txt", "--- a/old.txt", "+++ b/new.txt"], "new.txt", ["@@ -1 +1 @@\n-a\n+b"]],
+    ["deletion", ["diff --git a/gone.txt b/gone.txt", "deleted file mode 100644", "--- a/gone.txt", "+++ /dev/null"], "gone.txt", ["@@ -1 +0,0 @@\n-a"]],
+    ["quoted non-ASCII path", ['diff --git "a/sp\\303\\244.txt" "b/sp\\303\\244.txt"', '--- "a/sp\\303\\244.txt"', '+++ "b/sp\\303\\244.txt"'], "sp\u00e4.txt", ["@@ -1 +1 @@\n-a\n+b"]],
+    ["quoted path without a +++ line", ['diff --git "a/q\\"t.bin" "b/q\\"t.bin"', 'Binary files "a/q\\"t.bin" and "b/q\\"t.bin" differ'], 'q"t.bin', []],
+    ["unquoted path with a space", ["diff --git a/a b.txt b/a b.txt", "--- a/a b.txt\t", "+++ b/a b.txt\t"], "a b.txt", ["@@ -1 +1 @@\n-a\n+b"]],
+  ];
+  for (const [name, header, expectedPath, hunks] of cases) {
+    const diff = [...header, ...hunks].join("\n");
+    assert.deepEqual(parseDiffFileBlocks(diff), [{ path: expectedPath, hunks }], name);
+  }
 });
 
-test("collapsePureSubstitutionRuns: a run spanning multiple files collapses to one line naming the hunk/file counts and the affected paths", () => {
-  const diff = [
-    "diff --git a/a.txt b/a.txt",
-    "index 111..222 100644",
-    "--- a/a.txt",
-    "+++ b/a.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/b.txt b/b.txt",
-    "index 333..444 100644",
-    "--- a/b.txt",
-    "+++ b/b.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/c.txt b/c.txt",
-    "index 555..666 100644",
-    "--- a/c.txt",
-    "+++ b/c.txt",
-    "@@ -1,2 +1,2 @@",
-    "-defer",
-    "+nice-to-have",
-    "-defer",
-    "+nice-to-have",
-    "",
-  ].join("\n");
-  const collapsed = collapsePureSubstitutionRuns(diff);
-  assert.equal(
-    collapsed,
-    '[collapsed: 3 hunks across 3 files (a.txt, b.txt, c.txt) — pure substitution "defer" → "nice-to-have"; byte-exact diff at scope.diffPath]',
-  );
-});
-
-test("collapsePureSubstitutionRuns (token-boundary purity): grossAmount->netAmount and grossRate->netRate do NOT collapse together despite sharing the character-level run \"gross\"->\"net\"", () => {
-  const diff = [
-    "diff --git a/pay.mjs b/pay.mjs",
-    "index 111..222 100644",
-    "--- a/pay.mjs",
-    "+++ b/pay.mjs",
-    "@@ -1 +1 @@",
-    "-const grossAmount = 1;",
-    "+const netAmount = 1;",
-    "diff --git a/tax.mjs b/tax.mjs",
-    "index 333..444 100644",
-    "--- a/tax.mjs",
-    "+++ b/tax.mjs",
-    "@@ -1 +1 @@",
-    "-const grossRate = 1;",
-    "+const netRate = 1;",
-    "",
-  ].join("\n");
-  const collapsed = collapsePureSubstitutionRuns(diff);
-  assert.equal(collapsed, diff, "neither line is a whole-token substitution (the token butts against a word character), so both hunks fail closed to impure and render unchanged");
-  assert.ok(!collapsed.includes("[collapsed:"));
-});
-
-test("collapsePureSubstitutionRuns: a run of more files than the summary cap truncates the file list with a '+N more' tail", () => {
-  const files = Array.from({ length: 10 }, (_, i) => `f${i}.txt`);
-  const diff = files
-    .map((f) => [
-      `diff --git a/${f} b/${f}`, "index 111..222 100644", `--- a/${f}`, `+++ b/${f}`,
-      "@@ -1 +1 @@", "-defer", "+nice-to-have",
-    ].join("\n"))
-    .join("\n") + "\n";
-  const collapsed = collapsePureSubstitutionRuns(diff);
-  assert.match(collapsed, /^\[collapsed: 10 hunks across 10 files \(f0\.txt, f1\.txt, f2\.txt, f3\.txt, f4\.txt, f5\.txt, f6\.txt, f7\.txt, \+2 more\)/);
-});
-
-test("collapsePureSubstitutionRuns: a hunk with a second, different substitution is not provably pure — renders unchanged", () => {
-  const diff = [
-    "diff --git a/a.txt b/a.txt",
-    "index 111..222 100644",
-    "--- a/a.txt",
-    "+++ b/a.txt",
-    "@@ -1,2 +1,2 @@",
-    "-defer",
-    "+nice-to-have",
-    "-always",
-    "+alwayz",
-    "",
-  ].join("\n");
-  const collapsed = collapsePureSubstitutionRuns(diff);
-  assert.equal(collapsed, diff, "two DIFFERENT substitutions in one hunk fail closed to a full render");
-  assert.ok(!collapsed.includes("[collapsed:"));
-});
-
-test("collapsePureSubstitutionRuns: an unequal add/remove count (a real content addition, not a substitution) is not provably pure — renders unchanged", () => {
-  const diff = [
-    "diff --git a/b.txt b/b.txt",
-    "index 333..444 100644",
-    "--- a/b.txt",
-    "+++ b/b.txt",
-    "@@ -1,2 +1,3 @@",
-    " context",
-    "+brand new line",
-    "+another new line",
-    "",
-  ].join("\n");
-  const collapsed = collapsePureSubstitutionRuns(diff);
-  assert.equal(collapsed, diff);
-});
-
-test("collapsePureSubstitutionRuns: a mixed diff collapses only the qualifying (length >= 2) runs, leaving the impure hunk rendered in full", () => {
-  const diff = [
-    "diff --git a/a.txt b/a.txt",
-    "index 111..222 100644",
-    "--- a/a.txt",
-    "+++ b/a.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/b.txt b/b.txt",
-    "index 222..333 100644",
-    "--- a/b.txt",
-    "+++ b/b.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/c.txt b/c.txt",
-    "index 333..444 100644",
-    "--- a/c.txt",
-    "+++ b/c.txt",
-    "@@ -1,2 +1,3 @@",
-    " context",
-    "+brand new line",
-    "+another new line",
-    "diff --git a/d.txt b/d.txt",
-    "index 444..555 100644",
-    "--- a/d.txt",
-    "+++ b/d.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/e.txt b/e.txt",
-    "index 555..666 100644",
-    "--- a/e.txt",
-    "+++ b/e.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "",
-  ].join("\n");
-  const collapsed = collapsePureSubstitutionRuns(diff);
-  const lines = collapsed.split("\n");
-  assert.equal(
-    lines[0],
-    '[collapsed: 2 hunks across 2 files (a.txt, b.txt) — pure substitution "defer" → "nice-to-have"; byte-exact diff at scope.diffPath]',
-  );
-  assert.ok(collapsed.includes("diff --git a/c.txt b/c.txt"), "the impure hunk keeps its file header");
-  assert.ok(collapsed.includes("brand new line"));
-  const summaryCount = (collapsed.match(/\[collapsed:/g) ?? []).length;
-  assert.equal(summaryCount, 2, "two separate qualifying runs, broken by the impure c.txt hunk in between");
-  assert.match(lines.at(-1), /\[collapsed: 2 hunks across 2 files \(d\.txt, e\.txt\)/);
-});
-
-test("collapsePureSubstitutionRuns: a header-only block (no @@ hunk at all) round-trips byte-identically", () => {
-  const diff = "diff --git a/src/a.mjs b/src/a.mjs\n+line\n";
-  assert.equal(collapsePureSubstitutionRuns(diff), diff);
-});
-
-test("collapsePureSubstitutionRuns: a diff carrying a PREAMBLE before its first 'diff --git ' line (e.g. git show/format-patch output) fails open and round-trips byte-identically", () => {
-  const diff = [
-    "commit deadbeef",
-    "Author: x <x@example.com>",
-    "",
-    "    subject line",
-    "",
-    "diff --git a/a.txt b/a.txt",
-    "index 111..222 100644",
-    "--- a/a.txt",
-    "+++ b/a.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/b.txt b/b.txt",
-    "index 222..333 100644",
-    "--- a/b.txt",
-    "+++ b/b.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "",
-  ].join("\n");
-  assert.equal(collapsePureSubstitutionRuns(diff), diff, "the preamble is preserved by not collapsing at all, rather than silently dropped");
-});
-
-test("collapsePureSubstitutionRuns: a zero-hunk block (binary/rename) between two pure runs breaks them into two summaries, preserving its own header", () => {
-  const diff = [
-    "diff --git a/a.txt b/a.txt",
-    "index 111..222 100644",
-    "--- a/a.txt",
-    "+++ b/a.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/b.txt b/b.txt",
-    "index 222..333 100644",
-    "--- a/b.txt",
-    "+++ b/b.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/r.bin b/r.bin",
-    "Binary files a/r.bin and b/r.bin differ",
-    "diff --git a/c.txt b/c.txt",
-    "index 333..444 100644",
-    "--- a/c.txt",
-    "+++ b/c.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/d.txt b/d.txt",
-    "index 444..555 100644",
-    "--- a/d.txt",
-    "+++ b/d.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "",
-  ].join("\n");
-  const collapsed = collapsePureSubstitutionRuns(diff);
-  assert.ok(collapsed.includes("diff --git a/r.bin b/r.bin"), "the binary block's own header is preserved");
-  assert.ok(collapsed.includes("Binary files a/r.bin and b/r.bin differ"));
-  const summaryCount = (collapsed.match(/\[collapsed:/g) ?? []).length;
-  assert.equal(summaryCount, 2, "the zero-hunk block breaks the run into two separate summaries rather than merging across it");
-});
-
-test("analyzeHunkPurity (via collapsePureSubstitutionRuns): a hunk line with no +/-/space prefix fails closed to impure — renders unchanged", () => {
-  const diff = [
-    "diff --git a/a.txt b/a.txt",
-    "index 111..222 100644",
-    "--- a/a.txt",
-    "+++ b/a.txt",
-    "@@ -1,2 +1,2 @@",
-    " context",
-    "unrecognized line shape",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/b.txt b/b.txt",
-    "index 222..333 100644",
-    "--- a/b.txt",
-    "+++ b/b.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "",
-  ].join("\n");
-  const collapsed = collapsePureSubstitutionRuns(diff);
-  assert.equal(collapsed, diff, "an unrecognized line shape fails the hunk closed to impure, not just the substitution check");
-});
-
-test("renderBriefingEvidence (AC8): a diff over the inline cap raw that collapses under the cap flips prefixMode to inline (measured on the collapsed bytes)", () => {
-  const files = Array.from({ length: 20 }, (_, i) => `f${i}.txt`);
-  const diffOutput = files
-    .map((f) => [
-      `diff --git a/${f} b/${f}`, "index 111..222 100644", `--- a/${f}`, `+++ b/${f}`,
-      "@@ -1 +1 @@", "-defer", "+nice-to-have",
-    ].join("\n"))
-    .join("\n") + "\n";
-  const rawBytes = Buffer.byteLength(diffOutput, "utf8");
-  const collapsedBytes = Buffer.byteLength(collapsePureSubstitutionRuns(diffOutput), "utf8");
-  assert.ok(collapsedBytes < rawBytes, "collapsing must shrink the diff for this fixture to be meaningful");
-  const capBytes = Math.floor((rawBytes + collapsedBytes) / 2); // strictly between raw and collapsed
-  const input = {
-    repo: "owner/repo", pr: 1, gate: "draft_gate", headSha: "abc1234",
-    diffOutput, diffPath: "tmp/x.diff", diffPaths: ["tmp/x.diff"], filteredDiffPaths: ["tmp/x.diff"], capBytes,
-  };
-  const result = renderBriefingEvidence(input);
-  assert.equal(result.prefixMode, "inline", "the raw diff exceeds capBytes but the collapsed diff does not");
-  assert.equal(result.diffBytes, collapsedBytes, "diffBytes is measured on the collapsed text, not the raw diff");
-});
-
-test("collapsePureSubstitutionRuns (AC8): a qualifying (length >= 2) pure substitution run over TRIVIAL headers collapses, absorbing those headers; twice-collapsed bytes are identical (determinism)", () => {
-  const diffOutput = [
-    "diff --git a/a.txt b/a.txt",
-    "index 111..222 100644",
-    "--- a/a.txt",
-    "+++ b/a.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/b.txt b/b.txt",
-    "index 222..333 100644",
-    "--- a/b.txt",
-    "+++ b/b.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "",
-  ].join("\n");
-  const r1 = collapsePureSubstitutionRuns(diffOutput);
-  assert.equal(r1, collapsePureSubstitutionRuns(diffOutput), "deterministic across two collapses");
-  assert.ok(r1.includes(
-    '[collapsed: 2 hunks across 2 files (a.txt, b.txt) — pure substitution "defer" → "nice-to-have"; byte-exact diff at scope.diffPath]',
-  ));
-  assert.ok(!r1.includes("diff --git a/a.txt"), "a TRIVIAL header (diff --git/index/---/+++ only) is absorbed into the collapsed run");
-});
-
-test("collapsePureSubstitutionRuns: a block whose header carries a mode change or a rename is excluded from collapse — its header and hunk render in full", () => {
-  const diff = [
-    "diff --git a/scripts/deploy.sh b/scripts/deploy.sh",
-    "old mode 100644",
-    "new mode 100755",
-    "index 111..222 100644",
-    "--- a/scripts/deploy.sh",
-    "+++ b/scripts/deploy.sh",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "diff --git a/old-name.txt b/new-name.txt",
-    "similarity index 100%",
-    "rename from old-name.txt",
-    "rename to new-name.txt",
-    "index 333..333 100644",
-    "--- a/old-name.txt",
-    "+++ b/new-name.txt",
-    "@@ -1 +1 @@",
-    "-defer",
-    "+nice-to-have",
-    "",
-  ].join("\n");
-  const collapsed = collapsePureSubstitutionRuns(diff);
-  assert.equal(collapsed, diff, "neither block's header is trivial, so nothing about this diff qualifies for collapse");
-  assert.ok(collapsed.includes("old mode 100644") && collapsed.includes("new mode 100755"), "the mode change survives");
-  assert.ok(collapsed.includes("similarity index 100%") && collapsed.includes("rename from old-name.txt") && collapsed.includes("rename to new-name.txt"), "the rename metadata survives");
-  assert.ok(!collapsed.includes("[collapsed:"), "a non-trivial header blocks collapse even though both hunks are pure single-token substitutions");
+test("renderBriefingEvidence: a same-substitution run is measured at its full filtered size", () => {
+  const diffOutput = Array.from({ length: 20 }, (_, i) => [
+    `diff --git a/f${i}.txt b/f${i}.txt`, "@@ -1 +1 @@", "-defer", "+nice-to-have",
+  ].join("\n")).join("\n") + "\n";
+  const bytes = Buffer.byteLength(diffOutput, "utf8");
+  const render = (capBytes) => renderBriefingEvidence({
+    repo: "owner/repo", pr: 1, gate: "draft_gate", headSha: "abc1234", diffOutput, diffPaths: ["tmp/x.diff"], capBytes,
+  });
+  assert.equal(render(bytes).prefixMode, "inline");
+  const over = render(bytes - 1);
+  assert.equal(over.prefixMode, "pointer");
+  assert.equal(over.diffBytes, bytes);
+  assert.ok(over.text.includes(`Filtered diff: ${bytes} bytes, above the ${bytes - 1}-byte inline cap`));
 });
 
 // ---------------------------------------------------------------------------
@@ -5426,7 +5088,7 @@ test("renderBriefingEvidence: an excluded path with a control character is withh
   ]);
 });
 
-test("renderScopedBriefingVariant: the pointer line discloses the uncollapsed filtered diff size", () => {
+test("renderScopedBriefingVariant: the pointer line discloses the filtered diff size", () => {
   const diffOutput = ["diff --git a/docs/a.md b/docs/a.md", "@@ -1 +1 @@", "-old", "+new", ""].join("\n");
   const { text } = renderScopedBriefingVariant("docs-only", {
     repo: "owner/repo", pr: 1, gate: "draft_gate", headSha: "abc1234",
@@ -5545,9 +5207,7 @@ test("writeGateContext (AC3): a docs-only-scoped angle emits a docs-only compani
         },
       },
     };
-    // Both hunks are deliberately NOT pure single-token substitutions
-    // (unequal add/remove counts) so AC8 hunk-collapse never engages here —
-    // this fixture isolates AC3's scope-exclusion behavior.
+    // This fixture isolates AC3's scope-exclusion behavior.
     const diff = {
       nameStatusOutput: "M\tdocs/foo.md\nM\tsrc/a.mjs\n",
       diffOutput: [
@@ -5660,8 +5320,7 @@ test("writeGateContext (AC3): a changed-files-scoped angle's companion points at
         },
       },
     };
-    // Unequal add/remove count so AC8 hunk-collapse never engages — this
-    // fixture isolates AC3's changed-files-scope behavior (full diff, no
+    // This fixture isolates AC3's changed-files-scope behavior (full diff, no
     // adjacent-code bundle).
     const diff = {
       nameStatusOutput: "M\tsrc/changed.mjs\n",
@@ -6621,10 +6280,8 @@ test("writeGateContext request-plan sharedPrefixHash equals the prefix hash actu
     const prefixBytes = await readFile(path.resolve(repoRoot, result.prefixPath));
     const actualPrefixHash = createHash("sha256").update(prefixBytes).digest("hex");
     assert.equal(result.prefixHash, actualPrefixHash, "the top-level, bare-hex prefixHash contract (#1537/verify-fresh-review-context) is unchanged");
-    // sharedPrefixHash is sha256:-prefixed — the same documented format as
-    // requestPrefixFingerprint (one format for both hash fields in this
-    // artifact) — even though it is derived from the same bare-hex digest as
-    // the top-level prefixHash above.
+    // sharedPrefixHash is sha256:-prefixed, although it is derived from the
+    // same bare-hex digest as the top-level prefixHash above.
     assert.equal(result.requestPlan.sharedPrefixHash, `sha256:${actualPrefixHash}`);
     assert.match(result.requestPlan.sharedPrefixHash, /^sha256:[0-9a-f]{64}$/, "pins the documented artifact format");
     assert.equal(result.requestPlan.sharedPrefixPath, result.prefixPath);
@@ -6714,7 +6371,6 @@ test("Codex gate plans inherit while Claude and Pi retain their configured model
       assert.equal(result.artifact.harness, harness);
       assert.equal(result.requestPlan.harness, harness);
       assert.equal(result.requestPlan.requestGroups[0].model, expectedModel, harness);
-      assert.equal(result.requestPlan.capabilities.usageTelemetry, harness === "claude" ? "available" : "unavailable", harness);
     }
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -6766,44 +6422,6 @@ test("CLI selects Codex from the active session for both gate plans", async () =
       assert.deepEqual(plan.requestGroups.map((group) => group.model), ["inherit"]);
     }
   } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("writeGateContext forwards an explicit Codex harness", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-api-codex-"));
-  try {
-    const result = await writeLiteralContext({
-      repo: "owner/repo", pr: 86, gate: "draft_gate", headSha: "abc1234567890", angles: ["correctness"],
-      harness: "codex", config: { gates: { draft: { angles: [{ name: "correctness" }] } } },
-    }, { repoRoot });
-    assert.equal(result.artifact.harness, "codex");
-    assert.equal(result.requestPlan.harness, "codex");
-    assert.deepEqual(result.requestPlan.requestGroups.map((group) => group.model), ["inherit"]);
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("writeGateContext inherits the active Codex harness when omitted", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-api-active-codex-"));
-  const priorThread = process.env.CODEX_THREAD_ID;
-  const priorClaude = process.env.CLAUDECODE;
-  process.env.CODEX_THREAD_ID = "test-codex-thread";
-  delete process.env.CLAUDECODE;
-  try {
-    const result = await writeLiteralContext({
-      repo: "owner/repo", pr: 86, gate: "draft_gate", headSha: "abc1234567890", angles: ["correctness"],
-      config: { gates: { draft: { angles: [{ name: "correctness" }] } } },
-    }, { repoRoot });
-    assert.equal(result.artifact.harness, "codex");
-    assert.equal(result.requestPlan.harness, "codex");
-    assert.deepEqual(result.requestPlan.requestGroups.map((group) => group.model), ["inherit"]);
-  } finally {
-    if (priorThread === undefined) delete process.env.CODEX_THREAD_ID;
-    else process.env.CODEX_THREAD_ID = priorThread;
-    if (priorClaude === undefined) delete process.env.CLAUDECODE;
-    else process.env.CLAUDECODE = priorClaude;
     await rm(repoRoot, { recursive: true, force: true });
   }
 });
@@ -7032,7 +6650,7 @@ function resolveAngleAdditionalSeedPath(artifact, prefixPath, angle) {
   return prefixPath;
 }
 
-test("AC4 contract: two angle requests composed from the same plan are byte-equal through the declared cacheBoundary, diverging only after it", async () => {
+test("AC4 contract: two angle requests composed from the same plan are byte-equal through the shared prefix, diverging only after it", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-cacheboundary-"));
   try {
     const options = parseWriteGateContextCliArgs([
@@ -7045,7 +6663,6 @@ test("AC4 contract: two angle requests composed from the same plan are byte-equa
     const result = await writeGateContext(options, { repoRoot });
 
     const group = result.requestPlan.requestGroups.find((g) => g.model === "opus");
-    assert.equal(group.cacheBoundary, "after_shared_prefix");
     assert.deepEqual(group.angles, ["correctness", "security"]);
 
     // Resolve + independently READ each angle's leading briefing source
@@ -7091,12 +6708,11 @@ test("AC4 scoped-variant coverage: a docs-only-scope angle sharing a model group
 
     const group = result.requestPlan.requestGroups.find((g) => g.model === "opus");
     assert.deepEqual(group.angles, ["correctness", "docs"]);
-    // The group's cacheBoundary claim holds regardless of a member angle's
+    // The shared boundary holds regardless of a member angle's
     // scope: EVERY angle — scoped or not — is mandated (GATE-EXEC-BRIEFING-
     // PREFIX) to read the full shared prefix first; a non-"full" scope's
     // companion file is additional material layered AFTER that boundary,
     // never a replacement of the shared prefix bytes within it.
-    assert.equal(group.cacheBoundary, "after_shared_prefix");
 
     // The docs-only scoped variant is real, on-disk, ADDITIONAL material —
     // never a substitute for the shared prefix within the boundary.
@@ -7128,43 +6744,6 @@ test("AC4 scoped-variant coverage: a docs-only-scope angle sharing a model group
       "the docs-only angle's composed request still begins with the EXACT SAME leading prefix bytes as the full-scope angle — the scoped variant is appended, not substituted",
     );
     assert.notEqual(correctnessRequest, docsRequest, "divergence happens strictly after the shared leading segment (the appended scoped seed)");
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("writeGateContext production call site: on-disk ttlIntent and blockBoundaries are not mutation-survivable", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-mutation-survivable-"));
-  try {
-    const options = parseWriteGateContextCliArgs([
-      "--repo", "owner/repo", "--pr", "93", "--gate", "draft_gate",
-      "--head-sha", "abc1234567890",
-      "--angles", '["correctness"]',
-    ]);
-    const result = await writeGateContext(options, { repoRoot });
-    const group = result.requestPlan.requestGroups[0];
-
-    // The claude harness's default cacheTtlControl ("fixed") drives the
-    // written ttlIntent to "harness_managed" — deleting that wiring at the
-    // call site would flip this to the caller-controlled "5m" default and
-    // this assertion would catch it.
-    assert.equal(group.ttlIntent, "harness_managed");
-
-    // A recomputation with blockBoundaries omitted (buildAngleRequestGroups'
-    // own default, []) must produce a DIFFERENT fingerprint than the one
-    // actually written — proving the production call site's `blockBoundaries:
-    // REQUEST_PLAN_BLOCK_BOUNDARIES` argument is load-bearing, not deletable
-    // without changing the on-disk artifact.
-    const withoutBlockBoundaries = buildAngleRequestGroups({
-      angleModels: group.angles.map((angle) => ({ angle, model: group.model === INHERIT_MODEL_KEY ? null : group.model })),
-      sharedPrefixHash: result.requestPlan.sharedPrefixHash,
-      ttlIntent: group.ttlIntent,
-    });
-    assert.notEqual(
-      withoutBlockBoundaries[0].requestPrefixFingerprint,
-      group.requestPrefixFingerprint,
-      "the written fingerprint must differ from one built without blockBoundaries",
-    );
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -8013,13 +7592,6 @@ test("issue 2511 mixed unit keeps the unit and excludes the carried angle from i
   assert.deepEqual(plan.pendingGroups.map((g) => ({ name: g.name, angles: g.angles })), [{ name: "g", angles: ["b"] }]);
 });
 
-test("issue 2511 per-angle dispatch counts angles: carried angles are never dispatched", () => {
-  const config = { version: 1, gates: { fanout: { mode: "per-angle", maxConcurrent: 8 } } };
-  const plan = resolveFanoutDispatch(config, "draft", ["a", "b", "c"], { carriedAngles: ["b"] });
-  assert.equal(plan.pendingGroups.length, 2, "per-angle dispatch units equal angles");
-  assert.equal(countAngles(plan.pendingGroups), 2, "dispatched angles");
-});
-
 test("issue 2511 a mandatory angle in a mixed unit is never stripped (carry refused)", () => {
   const config = { version: 1, gates: { fanout: { groups: [{ name: "g", angles: ["scope", "gate-evidence"] }] } } };
   assert.throws(() => resolveFanoutDispatch(config, "draft", ["scope", "gate-evidence"], { carriedAngles: ["gate-evidence"] }), /can never legitimately carry forward/);
@@ -8079,7 +7651,7 @@ test("resolvePrSpecContext (review): a closing issue whose body is not formal, s
 
 test("resolvePrSpecContext (review): caller-supplied spec flags leave the formal-spec facts unknown", async () => {
   const options = { gate: "review", repo: "owner/repo", pr: 7, prBody: "flag body", issueBody: "flag issue", acceptanceCriteria: "docs/plan.md" };
-  await resolvePrSpecContext(options, { run: async () => { throw new Error("must not call gh"); } });
+  await resolvePrSpecContext(options, { run: useGhBridge(async () => { throw new Error("must not call gh"); }) });
   assert.equal(options.hasFormalIssueSpec, undefined);
   assert.equal(options.hasFormalPrSpec, undefined);
 });
@@ -8088,6 +7660,8 @@ test("resolvePrSpecContext (review): caller-supplied spec flags leave the formal
 // The stale-base tests below call mainImpl with a real or stale checker instead.
 const currentBase = async ({ base }) => ({ ok: true, status: "base_current", base });
 function main(argv, runtime = {}) {
+  // The PR reads answer from the runner of the case.
+  if (runtime.run) installGhBridge(runtime.run);
   return mainImpl(argv, { checkBaseFreshness: currentBase, ...runtime });
 }
 
@@ -8160,7 +7734,7 @@ test("issue 2885: write-gate-context records baseFreshness on a current base and
 });
 
 test("seamFirstRoundFor: pre_approval is a seam-first round only when no draft_gate round ran threat-model at the head", async () => {
-  const { seamFirstRoundFor } = await import("../../scripts/github/write-gate-context.mjs");
+  const { seamFirstRoundFor } = await import("../../scripts/github/_gate-angles.mts");
   const root = await mkdtemp(path.join(os.tmpdir(), "seam-first-"));
   try {
     const id = { repo: "o/r", pr: 7, headSha: "a".repeat(40), tmpRoot: "tmp" };
@@ -8188,6 +7762,7 @@ async function expectRefusal(argv, runtime, pattern, clone) {
   let errText = "";
   process.stderr.write = (chunk) => { errText += String(chunk); return true; };
   try {
+    installGhBridge(runtime.run);
     await mainImpl(argv, runtime);
     assert.equal(process.exitCode, 1);
     assert.match(errText, pattern);
@@ -9507,7 +9082,7 @@ for (const gate of ["pre_approval_gate", "draft_gate"]) {
       assert.ok(existsSync(retainedLedger(repoRoot, gate, 1)));
       const ciFile = path.join(repoRoot, "ci.json");
       writeFileSync(ciFile, JSON.stringify({ ok: true, status: "success", settled: true, ciStatus: "success", headSha: BODY_RERUN_SHA }));
-      const child = spawnSync("node", [path.resolve("scripts/github/emit-fanout-dispatch.mjs"), "--repo", "owner/repo", "--pr", "90", "--gate", gate, "--head-sha", BODY_RERUN_SHA, "--ci-file", ciFile, "--operator-focus-file", focus], { cwd: repoRoot, encoding: "utf8" });
+      const child = spawnSync("node", [path.resolve("scripts/github/emit-fanout-dispatch.mts"), "--repo", "owner/repo", "--pr", "90", "--gate", gate, "--head-sha", BODY_RERUN_SHA, "--ci-file", ciFile, "--operator-focus-file", focus], { cwd: repoRoot, encoding: "utf8" });
       assert.equal(child.status, 0, child.stderr || child.stdout);
       assert.equal(JSON.parse(child.stdout).units.length, 3);
       assert.equal(JSON.parse(child.stdout).bodyOnlyRerun, true);
@@ -9521,7 +9096,7 @@ test("issue 4716: three PR-body fixes at one head", async () => {
     const emit = () => {
       const ciFile = path.join(repoRoot, "ci.json");
       writeFileSync(ciFile, JSON.stringify({ ok: true, status: "success", settled: true, ciStatus: "success", headSha: BODY_RERUN_SHA }));
-      const child = spawnSync("node", [path.resolve("scripts/github/emit-fanout-dispatch.mjs"), "--repo", "owner/repo", "--pr", "90", "--gate", gate, "--head-sha", BODY_RERUN_SHA, "--pending", "--ci-file", ciFile], { cwd: repoRoot, encoding: "utf8" });
+      const child = spawnSync("node", [path.resolve("scripts/github/emit-fanout-dispatch.mts"), "--repo", "owner/repo", "--pr", "90", "--gate", gate, "--head-sha", BODY_RERUN_SHA, "--pending", "--ci-file", ciFile], { cwd: repoRoot, encoding: "utf8" });
       assert.equal(child.status, 0, child.stderr);
       assert.equal(JSON.parse(child.stdout).units.length, 3);
     };
@@ -9771,7 +9346,8 @@ test("issue 4716: the refusals name a working exit",{ skip: SKIP_UNDER_ROOT }, a
     const refusal = await rebuild("Edited").catch((err) => err);
     assert.match(refusal.recovery, /^wait for the running reviewers/);
     const command = refusal.recovery.match(/operator: run `dev-loops-run (scripts\/github\/retire-gate-round\.mjs[^`]*)`/)[1];
-    execFileSync("sh", ["-c", `node ${path.resolve(".")}/${command}`], { cwd: repoRoot, stdio: "pipe" });
+    // The launcher resolves the command name to the `.mts` source; this direct run does the same.
+    execFileSync("sh", ["-c", `node ${path.resolve(".")}/${command.replace("retire-gate-round.mjs", "retire-gate-round.mts")}`], { cwd: repoRoot, stdio: "pipe" });
     assertAllPending(await rebuild("Edited"));
   });
   await withSpecRoot(gate, async ({ repoRoot, rebuild, first }) => {

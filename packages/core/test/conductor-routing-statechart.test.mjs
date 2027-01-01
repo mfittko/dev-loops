@@ -9,7 +9,7 @@ import {
   ROUTING_GUARDS,
   ROUTING_OUTCOME,
   selectRoutingArrow,
-} from "../src/loop/conductor-routing.mjs";
+} from "../src/loop/conductor-routing.mts";
 import { buildInputs } from "./helpers/conductor-routing-inputs.mjs";
 
 const inputs = buildInputs();

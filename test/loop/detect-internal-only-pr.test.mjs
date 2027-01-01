@@ -6,9 +6,10 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { afterAll, test } from "bun:test";
 import { writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
-import { parseCliArgs, buildPatternMatchers } from "../../scripts/loop/detect-internal-only-pr.mjs";
+import { parseCliArgs } from "../../scripts/loop/detect-internal-only-pr.mts";
+import { buildPatternMatchers } from "../../scripts/loop/_internal-only.mts";
 
-const scriptPath = path.join(import.meta.dirname, "..", "..", "scripts", "loop", "detect-internal-only-pr.mjs");
+const scriptPath = path.join(import.meta.dirname, "..", "..", "scripts", "loop", "detect-internal-only-pr.mts");
 
 // A runNode call without a cwd runs in an empty fixture repo, never in the checkout
 // whose own .devloops would otherwise replace the shipped default patterns.
@@ -33,7 +34,8 @@ async function runNode(args = [], options = {}) {
 }
 
 async function writeGhStub(tempDir, entries) {
-  const { env } = await writeGhStubHelper(tempDir, entries);
+  // The paged file read calls the stub once for each page.
+  const { env } = await writeGhStubHelper(tempDir, entries, { repeatLastOnOverflow: true });
   return env;
 }
 
@@ -49,7 +51,7 @@ async function detect(files, { devloops, extra = [] } = {}) {
     }
     const env = await writeGhStub(tempDir, [
       {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files", "--jq", ".files[].path"],
+        assertArgs: ["pr", "diff", "17", "--repo", "owner/repo", "--name-only"],
         stdout: files,
       },
     ]);
@@ -65,15 +67,6 @@ async function detect(files, { devloops, extra = [] } = {}) {
 // Argument validation
 // ---------------------------------------------------------------------------
 
-test("detect-internal-only-pr --help prints usage", async () => {
-  const result = await runNode(["--help"]);
-  assert.equal(result.code, 0);
-  assert(result.stdout.includes("detect-internal-only-pr.mjs"));
-  assert(result.stdout.includes("--repo"));
-  assert(result.stdout.includes("--pr"));
-  assert(!result.stdout.includes("--config"));
-});
-
 test("detect-internal-only-pr rejects missing arguments", async () => {
   const result = await runNode(["--repo", "owner/repo"]);
   assert.equal(result.code, 1);
@@ -82,14 +75,12 @@ test("detect-internal-only-pr rejects missing arguments", async () => {
   assert(err.error.includes("--pr"));
 });
 
-test("detect-internal-only-pr rejects unknown flags and the removed --config flag", async () => {
-  for (const flag of ["--unknown", "--config"]) {
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17", flag, "x"]);
-    assert.equal(result.code, 1);
-    const err = JSON.parse(result.stderr);
-    assert.equal(err.ok, false);
-    assert(err.error.includes("Unknown argument"));
-  }
+test("detect-internal-only-pr rejects the removed --config flag", async () => {
+  const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--config", "x"]);
+  assert.equal(result.code, 1);
+  const err = JSON.parse(result.stderr);
+  assert.equal(err.ok, false);
+  assert(err.error.includes("Unknown argument"));
 });
 
 test("parseCliArgs parses valid arguments", () => {
@@ -115,7 +106,7 @@ test("an unknown-key .devloops fails closed with config_load_failed and no inter
     await writeFile(path.join(tempDir, ".devloops"), "version: 1\nbogusKey: 1\n");
     const env = await writeGhStub(tempDir, [
       {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files", "--jq", ".files[].path"],
+        assertArgs: ["pr", "diff", "17", "--repo", "owner/repo", "--name-only"],
         stdout: "scripts/x.mjs\n",
       },
     ]);
@@ -139,7 +130,7 @@ test("a run from a repo subdirectory reads the repo-root .devloops override", as
     await writeFile(path.join(tempDir, ".devloops"), "version: 1\ninternalPathPatterns:\n  - \"^tools/\"\n");
     const env = await writeGhStub(tempDir, [
       {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files", "--jq", ".files[].path"],
+        assertArgs: ["pr", "diff", "17", "--repo", "owner/repo", "--name-only"],
         stdout: "scripts/x.mjs\n",
       },
     ]);
@@ -166,7 +157,7 @@ test("removed legacy .pi/dev-loop settings/overrides paths are ignored (removed 
     await writeFile(path.join(piDir, "settings.yaml"), "internalPathPatterns:\n  - \"^good/\"\n");
     const env = await writeGhStub(tempDir, [
       {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files", "--jq", ".files[].path"],
+        assertArgs: ["pr", "diff", "17", "--repo", "owner/repo", "--name-only"],
         // internalOnly=false proves the legacy patterns ("^bad/", "^good/") did NOT load.
         stdout: "bad/foo.mjs\n",
       },
@@ -214,8 +205,9 @@ test("returns internalOnly=false for consumer-facing changes", async () => {
   assert(output.reason.includes("Consumer-facing"));
 });
 
-test("returns internalOnly=false for mixed changes", async () => {
-  assert.equal((await detect("scripts/foo.mjs\npackages/core/src/index.mjs\n")).internalOnly, false);
+test("returns internalOnly=false for mixed changes, also with the consumer file after the first 100", async () => {
+  const files = [...Array.from({ length: 100 }, (_, i) => `scripts/f${i}.mjs`), "packages/core/src/index.mjs"];
+  assert.equal((await detect(`${files.join("\n")}\n`)).internalOnly, false);
 });
 
 test("returns internalOnly=false for empty file list", async () => {

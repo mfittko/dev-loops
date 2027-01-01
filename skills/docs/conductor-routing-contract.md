@@ -5,8 +5,8 @@ Canonical owner for selecting the next loop family and its handoff envelope in a
 ## Overview
 
 This contract starts **after** the active run has been identified (scope/target resolved) and
-the copilot/reviewer inner-loop states have been detected (`copilot-loop-state.mjs`,
-`reviewer-loop-state.mjs`). It interprets them under the lifecycle semantics of
+the copilot/reviewer inner-loop states have been detected (`copilot-loop-state.mts`,
+`reviewer-loop-state.mts`). It interprets them under the lifecycle semantics of
 [PR Lifecycle Contract](./pr-lifecycle-contract.md) without redefining them.
 Ownership/idempotency classification is optional (see
 [Ownership availability note](#ownership-availability-note)).
@@ -25,7 +25,7 @@ This contract decides _which loop family_ gets control. It does **not** define:
 - Copilot request/re-request/watch helper semantics (#34)
 - PR-visible projection or closeout artifacts (#48)
 - inspection, viewer, or steering surfaces (#57/#58/#59)
-- family-local state machines (copilot-loop-state.mjs, reviewer-loop-state.mjs)
+- family-local state machines (copilot-loop-state.mts, reviewer-loop-state.mts)
 - backend discovery, remote polling, or transport coordination
 - a generic multi-family conductor beyond the current Copilot PR outer-loop family
 - board synchronization and queue-column state transitions for tracked items — the conductor's continuous board-sync obligation is owned by [QUEUE-BOARD-SYNC-CONTINUOUS](projects-queue-contract.md#conductor-board-synchronization-responsibility) in the projects queue contract <!-- rule-ref: QUEUE-BOARD-SYNC-CONTINUOUS -->
@@ -36,7 +36,7 @@ Parent umbrella: [#28](https://github.com/mfittko/dev-loops/issues/28).
 
 | Component | Location |
 |---|---|
-| Core routing evaluator | `packages/core/src/loop/conductor-routing.mjs` |
+| Core routing evaluator | `packages/core/src/loop/conductor-routing.mts` |
 | Routing statechart (policy source) | `packages/core/src/loop/conductor-routing-statechart.json` |
 | Statechart structure and coverage tests | `packages/core/test/conductor-routing-statechart.test.mjs` |
 | Golden regression test and fixture | `packages/core/test/conductor-routing-golden.test.mjs`, `packages/core/test/fixtures/conductor-routing-golden.json` |
@@ -56,8 +56,8 @@ extra fields are ignored.
 | Field | Type | Description |
 |---|---|---|
 | `target` | `{ repo: string, pr: number }` | Explicit target identity — already resolved by the caller |
-| `copilotState` | `string` | Already-detected copilot loop lifecycle state (from `STATE` constants in `copilot-loop-state.mjs`) |
-| `reviewerState` | `string` | Already-detected reviewer loop lifecycle state (from `REVIEWER_STATE` constants in `reviewer-loop-state.mjs`) |
+| `copilotState` | `string` | Already-detected copilot loop lifecycle state (from `STATE` constants in `copilot-loop-state.mts`) |
+| `reviewerState` | `string` | Already-detected reviewer loop lifecycle state (from `REVIEWER_STATE` constants in `reviewer-loop-state.mts`) |
 
 ### Target normalization and malformed-target behavior
 
@@ -124,7 +124,7 @@ combination reconciles first per `ROUTING-FAIL-CLOSED-RECONCILE`
 
 ## Required transitions
 
-The outer-loop graph (`OUTER_STATE` / `OUTER_TRANSITIONS` in `conductor-routing.mjs`) is
+The outer-loop graph (`OUTER_STATE` / `OUTER_TRANSITIONS` in `conductor-routing.mts`) is
 stateless per cycle, so every non-terminal outcome can be followed by any of the 7 outcomes
 on the next cycle.
 
@@ -191,13 +191,15 @@ The evaluator **MUST** apply the following first-match-wins priority order:
 | 16 | copilot weak-active | `handoff_to_copilot_loop` |
 | 17 | anything else | `needs_reconcile` (`unknown_state`) |
 
-The states `low_signal_converged`, `round_cap_reached`, `round_cap_clean_fallback`, `internal_tooling_direct_gate` and `copilot_unavailable` are Copilot weak-active: they yield to a reviewer wait and otherwise route to the Copilot loop (rules 15 and 16). At the round cap, the Copilot loop hands the PR to gate coordination (`GATE-EXEC-ROUND-CAP-THREAD-ROUTE`).
+The states `low_signal_converged`, `round_cap_reached`, `round_cap_clean_fallback`, `internal_tooling_direct_gate` and `copilot_unavailable` are Copilot weak-active: they yield to a reviewer wait and otherwise route to the Copilot loop (rules 15 and 16).
 
 `copilot_unavailable` carries `copilotUnavailableReason: "request_not_observable"` (Copilot accepted review requests that never became observable). Gate coordination allows the pre-approval gate in that state; see the `copilot_unavailable` row in [copilot-loop-state-graph.md](copilot-loop-state-graph.md).
 
+At `round_cap_reached` the router sends the PR to the Copilot loop. The next step follows `GATE-EXEC-ROUND-CAP-THREAD-ROUTE` in [gate-review-sub-loop-contract.md](gate-review-sub-loop-contract.md): gate coordination waits for CI, sends open threads to the fixer or reports a blocker.
+
 **Copilot strong-active states** (win over reviewer wait states): `unresolved_feedback_present`, `already_fixed_needs_reply_resolve`
 
-**Copilot weak-active states** (yield to reviewer wait states): `pr_ready_no_feedback`, `ready_to_rerequest_review`, `low_signal_converged`, `round_cap_clean_fallback`, `round_cap_reached`, `internal_tooling_direct_gate`, `copilot_unavailable`
+**Copilot weak-active states** (yield to reviewer wait states): `pr_ready_no_feedback`, `ready_to_rerequest_review`, `low_signal_converged`, `round_cap_reached`, `round_cap_clean_fallback`, `internal_tooling_direct_gate`, `copilot_unavailable`
 
 **Reviewer active states**: `review_requested`, `determine_review_plan`, `reviews_running`, `merge_results`, `draft_review_ready`, `draft_review_posted`, `waiting_for_user_submit`, `review_invalidated`
 
@@ -218,7 +220,7 @@ The priority table above is hand-written. Its policy source is the JSON chart at
 
 - The `route` state holds the `always` arrows in first-match order: pre-checks `0a`, `0b`, `0c`, then rules 1 to 17. The runner takes the first arrow whose guard holds. Rule 17 has no guard and is last.
 - Each arrow targets a final state named after a routing outcome. The final state's `meta` supplies `outerAction`, `loopFamily` and `entrypoint`. The arrow's `meta` supplies `rule`, `stopReason` and `preCheck`.
-- The guard predicates and the reason texts, keyed by rule, live in `packages/core/src/loop/conductor-routing.mjs`. `evaluateConductorRouting` normalizes the input, runs the chart and builds the envelope. Pre-check results carry empty `requiredArgs`.
+- The guard predicates and the reason texts, keyed by rule, live in `packages/core/src/loop/conductor-routing.mts`. `evaluateConductorRouting` normalizes the input, runs the chart and builds the envelope. Pre-check results carry empty `requiredArgs`.
 - Coverage invariants: no arrow is dead over the full input product, and the golden test (`packages/core/test/conductor-routing-golden.test.mjs`) pins every result of that product (27,648 inputs) against the fixture `packages/core/test/fixtures/conductor-routing-golden.json`.
 - A freshness test fails when the `ROUTING-PRIORITY-ORDER` table differs from the chart arrows in row order, rule ids, outcomes or stop reasons.
 

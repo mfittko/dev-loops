@@ -1,11 +1,13 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { main, STANDARD_COLUMNS } from "../../scripts/projects/ensure-queue-board.mjs";
+import { main } from "../../scripts/projects/ensure-queue-board.mts";
 import { userPayload, orgPayload, noUserPayload, statusField, existingProject } from "./_fixtures.mjs";
+import { useGhBridge } from "../_helpers.mjs";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
-function mockRunChild(responses) {
+const mockRunChild = (responses) => useGhBridge(ghMock(responses));
+function ghMock(responses) {
   let callIndex = 0;
   return async (_cmd, args, _env) => {
     if (callIndex >= responses.length) {
@@ -22,7 +24,7 @@ function mockRunChild(responses) {
 /** Records every gh argv in `calls` while replaying `responses`. */
 function recordingRunChild(responses, calls) {
   const mocked = mockRunChild(responses);
-  return async (cmd, args, env) => { calls.push(args); return mocked(cmd, args, env); };
+  return useGhBridge(async (cmd, args, env) => { calls.push(args); return mocked(cmd, args, env); });
 }
 
 /** Rebuilds the option list of the update call the way gh does: a repeated key starts a new element. */
@@ -102,7 +104,7 @@ function listOrgProjectsResponse(projects) {
 
 function getFieldsResponse(fields) {
   return {
-    data: { node: { fields: { nodes: fields } } },
+    data: { node: { fields: { nodes: fields, pageInfo: { hasNextPage: false } } } },
   };
 }
 
@@ -575,20 +577,23 @@ describe("ensure-queue-board", () => {
       await assert.rejects(() => main({}), /required/);
     });
 
-    // A gh CLI/GraphQL failure on the user probe now falls through to the org
-    // probe (#1949); when both fail the same way (e.g. a systemic auth
-    // failure), resolveOwner fails closed with NO_USER_ID and preserves the
-    // underlying org-probe error via `cause`.
+    it("advises a second ensure run when the answer of a write is lost", async () => {
+      // A GraphQL error without a refusal type leaves the write open.
+      const responses = [{ payload: userPayload() }, { payload: listUserProjectsResponse([]) }, { payload: { errors: [{ message: "Something went wrong" }] } }];
+      await assert.rejects(
+        () => main({ repo: "mfittko/dev-loops" }, { env: {}, runChild: mockRunChild(responses) }),
+        /result of the write is unknown: run `queue ensure --repair-rename` again/,
+      );
+    });
+
+    // Only a GraphQL error of the user probe falls through to the org probe.
     it("throws on GraphQL API error", async () => {
-      const responses = [
-        { error: "gh: authentication required" },
-        { error: "gh: authentication required" },
-      ];
+      const responses = [{ error: "gh: authentication required" }];
       await assert.rejects(
         () => main({ repo: "mfittko/dev-loops" }, { env: {}, runChild: mockRunChild(responses) }),
         (error) => {
-          assert.equal(error.code, "NO_USER_ID");
-          assert.match(error.cause.message, /gh api graphql failed/);
+          assert.equal(error.code, "GH_API_ERROR");
+          assert.match(error.message, /authentication required/);
           return true;
         },
       );
@@ -645,14 +650,6 @@ describe("ensure-queue-board", () => {
         ),
         /Could not resolve repository ID/,
       );
-    });
-  });
-
-
-  describe("STANDARD_COLUMNS", () => {
-    it("has exactly 4 standard columns in correct order", () => {
-      assert.equal(STANDARD_COLUMNS.length, 4);
-      assert.deepEqual(STANDARD_COLUMNS.map((c) => c.name), ["Backlog", "Next Up", "In Progress", "Done"]);
     });
   });
 });

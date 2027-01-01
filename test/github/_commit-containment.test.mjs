@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { buildContainmentMap, isCommitContainedByHead } from "../../scripts/github/_commit-containment.mjs";
+import { buildContainmentMap, isCommitContainedByHead } from "../../scripts/github/_commit-containment.mts";
+import { useGhBridge } from "../_helpers.mjs";
 
 const REPO = "owner/repo";
 const COMMIT_SHA = "abc1234def5670000000000000000000000000000";
 const HEAD_SHA = "fedcba9876540000000000000000000000000000";
 
 function stubRunChild({ code = 0, stdout = "{}\n", stderr = "" } = {}, { throwError } = {}) {
-  return async () => {
+  return useGhBridge(async () => {
     if (throwError) throw throwError;
     return { code, stdout, stderr };
-  };
+  });
 }
 
 test("isCommitContainedByHead: identical status is contained", async () => {
@@ -87,12 +88,12 @@ test("isCommitContainedByHead: fails closed on an unexpected status value", asyn
 
 test("buildContainmentMap: computes containment for each unique commit sha", async () => {
   const calls = [];
-  const runChild = async (cmd, args) => {
+  const runChild = useGhBridge(async (cmd, args) => {
     calls.push(args);
     const sha = args[1].split("/compare/")[1].split("...")[0];
     const status = sha === COMMIT_SHA ? "ahead" : "diverged";
     return { code: 0, stdout: `${JSON.stringify({ status })}\n`, stderr: "" };
-  };
+  });
   const map = await buildContainmentMap([COMMIT_SHA, "0000000000000000000000000000000000000000"], { repo: REPO, headSha: HEAD_SHA }, { runChild });
   assert.equal(map[COMMIT_SHA], true);
   assert.equal(map["0000000000000000000000000000000000000000"], false);

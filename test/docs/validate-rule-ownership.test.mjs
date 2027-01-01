@@ -11,19 +11,21 @@ import {
   detectModalityConflicts,
   detectNearDuplicates,
   extractImperativeSentences,
-  extractRuleDefinitions,
-  extractRuleReferences,
   extractTermDefinitions,
   extractTermUses,
-  findEmbeddedRuleBodies,
-  FORWARD_RULE_REFERENCES,
   isImperativeSentence,
   isRefusalPathCitation,
   isRuntimeSourceFile,
+  validateRuleOwnership,
+} from "../../scripts/docs/validate-rule-ownership.mts";
+import {
+  extractRuleDefinitions,
+  extractRuleReferences,
+  findEmbeddedRuleBodies,
+  FORWARD_RULE_REFERENCES,
   normalizeRuleEntry,
   ruleOwnerIndex,
-  validateRuleOwnership,
-} from "../../scripts/docs/validate-rule-ownership.mjs";
+} from "../../scripts/lib/rule-text.mts";
 
 async function fixture(files, requiredRules = [], optOutRules = []) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-rule-ownership-"));

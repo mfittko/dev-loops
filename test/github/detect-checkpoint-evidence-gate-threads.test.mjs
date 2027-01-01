@@ -6,11 +6,12 @@ import { onTestFinished, test } from "bun:test";
 import { runIdFreeEnv, runNode as runNodeHelper, trustGhEntries, writeGhStub as writeGhStubRaw } from "../_helpers.mjs";
 
 const writeGhStubHelper = (tempDir, entries, options) => writeGhStubRaw(tempDir, trustGhEntries(entries), options);
-import { buildFindingMarker, countUnresolvedGateAuthoredThreadsFromRawNodes } from "../../scripts/github/_gate-finding-surface.mjs";
-import { detectCheckpointEvidence } from "../../scripts/github/detect-checkpoint-evidence.mjs";
+import { buildFindingMarker } from "../../scripts/github/_gate-finding-text.mts";
+import { countUnresolvedGateAuthoredThreadsFromRawNodes } from "../../scripts/github/_round-ledger.mts";
+import { detectCheckpointEvidence } from "../../scripts/github/detect-checkpoint-evidence.mts";
 import { RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";
 
-const scriptPath = path.resolve("scripts/github/detect-checkpoint-evidence.mjs");
+const scriptPath = path.resolve("scripts/github/detect-checkpoint-evidence.mts");
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, {
   ...options,
   env: runIdFreeEnv({ ...(options.env ?? {}), DEVLOOPS_RUN_ID: "" }),
@@ -130,7 +131,7 @@ test("#1585: an unreadable thread-fetch state (-1) folds draftGateSatisfied to f
     { stdout: "[]" },
     // Thread-fetch fails → fetchGithubReviewThreadsPayload throws → main()'s catch sets
     // unresolvedThreadCount=-1 AND unresolvedGateThreadCount=-1 → draftGateSatisfied folds to false.
-    { assertArgs: ["api", "graphql"], assertArgContains: ["reviewThreads"], stdout: "", code: 1, stderr: "HTTP 500" },
+    { assertArgs: ["api", "graphql"], assertArgContains: ["reviewThreads"], stdout: "", exitCode: 1, stderr: "HTTP 500" },
   ], { repeatLastOnOverflow: true });
 
   const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: tempDir });
@@ -241,7 +242,7 @@ test("#2381: a login-resolution failure (after a marker-only candidate is found)
         ] } } } },
       }) + "\n",
     },
-    { assertArgs: ["api", "user"], stdout: "", code: 1, stderr: "HTTP 500" },
+    { assertArgs: ["api", "user"], stdout: "", exitCode: 1, stderr: "HTTP 500" },
   ], { repeatLastOnOverflow: true });
 
   const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: tempDir });

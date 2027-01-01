@@ -155,12 +155,12 @@ function collapseWhitespace(value) {
 }
 
 // Entity-encode the two literal delimiters a machine-artifact marker opens/closes
-// on (see packages/core/src/github/copilot-helpers.mjs's isGateMachineArtifactBody)
+// on (see packages/core/src/github/gate-verdict-comment.mts's isGateMachineArtifactBody)
 // so a free-text field can never quote one at column 0 of a rendered verdict comment
 // and get the whole comment mistaken for a machine artifact by the shared summarizers.
-// Hand-copied from scripts/github/upsert-checkpoint-verdict.mjs's
+// Hand-copied from scripts/github/_gate-finding-text.mjs's
 // encodeMachineArtifactMarkerDelimiters — this fallback is zero-dep and cannot import it.
-// ISSUE/PR-ID GUARD (zero-dep inline copy of packages/core/src/github/comment-id-guard.mjs,
+// ISSUE/PR-ID GUARD (zero-dep inline copy of packages/core/src/github/comment-id-guard.mts,
 // which this fallback cannot import — it ships in the plugin without @dev-loops/core). A
 // generated gate verdict body must never carry a raw `#<digits>` token: public comment
 // surfaces auto-link a bare `#<digits>` to that issue/PR, leaking internal cross-references.
@@ -223,7 +223,7 @@ function guardFallbackBodyNoIssuePrIds(body, ctx) {
 }
 
 // Local twin of the OPERATOR_OWNED_LINES registry in
-// packages/core/src/github/operator-owned-lines.mjs (OPERATOR-OWNED-LINE, ADR 0258).
+// packages/core/src/github/operator-owned-lines.mts (OPERATOR-OWNED-LINE, ADR 0258).
 // This fallback is zero-dep and cannot import it, and it has no wrap (ADR 0258
 // wraps only on the full gate writers): a body with an operator-owned line is
 // refused. Regexes and the strip are copied from the core registry and from
@@ -233,7 +233,7 @@ function guardFallbackBodyNoIssuePrIds(body, ctx) {
 // the core registry over shared fixtures, so drift fails CI.
 const OWNED_APPROVE_MERGE_RE = /^[ \t>*-]*approve\s+merge(?:\s|$)/imu;
 const OWNED_APPROVE_LIGHT_TRACK_RE = /^[ \t>*-]*approve\s+light-track(?:\s|$)/imu;
-const OWNED_APPROVE_RELEASE_RE = /\bapprove\s+release\s+v?\d/i;
+const OWNED_APPROVE_RELEASE_RE = /\bapprove\s+release\s+(?:gh-wire\s+)?v?\d/i;
 const OWNED_WAIVER_RE = /^\s*adr-tripwire:allow(?:\s|$)/mu;
 const OWNED_OPERATOR_MARKER_RE = /<!--\s*dev-loops:copilot-body-disposition\s+review=\S+\s+head=[0-9a-fA-F]{40}\s+operator\s*-->/;
 
@@ -280,7 +280,7 @@ function encodeMachineArtifactMarkerDelimiters(value) {
 // column 0 of its own logical line and match a field regex. Applied AFTER
 // truncation/marker-delimiter-encoding so the blockquote markers never count
 // against the field's length budget or get re-encoded. Hand-copied from
-// scripts/github/upsert-checkpoint-verdict.mjs's blockquoteContinuationLines —
+// scripts/github/_gate-finding-text.mjs's blockquoteContinuationLines —
 // this fallback is zero-dep and cannot import it.
 function blockquoteContinuationLines(value) {
   const lines = String(value).split(/\r?\n/u);
@@ -427,7 +427,7 @@ const MAX_FINDINGS_SUMMARY_LENGTH = 2000;
 
 /**
  * Render the visible gate-review comment body in the same parser-stable
- * format used by `scripts/github/upsert-checkpoint-verdict.mjs`'s
+ * format used by `scripts/github/_verdict-body.mts`'s
  * `renderGateReviewCommentBody`. Mirrors that helper's shape so the existing
  * detectors can still parse gate name and head SHA out of fallback comments.
  */

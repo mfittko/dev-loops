@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "bun:test";
-import { summarizeCopilotReviews } from "../src/github/copilot-helpers.mjs";
+import { summarizeCopilotReviews } from "../src/github/copilot-helpers.mts";
 
 import {
   DISPOSITION,
@@ -14,9 +14,40 @@ import {
   isCopilotRoundCapReached,
   toSharedRequestStatus,
   buildSnapshotFromPrFacts,
-} from "../src/loop/copilot-loop-state.mjs";
+  STATE_TABLE,
+  classifyMergeability,
+} from "../src/loop/copilot-loop-state.mts";
+import { LIFECYCLE_STATE } from "../src/loop/lifecycle-state.mts";
 
 const pick = (actual, expected) => Object.fromEntries(Object.keys(expected).map((key) => [key, actual[key]]));
+
+test("each state has one table row with a value in every column", () => {
+  assert.deepEqual(Object.keys(STATE_TABLE).sort(), Object.values(STATE).sort());
+  const routerClasses = ["no_pr", "draft", "weak_active", "strong_active", "review_wait", "wait", "review_unavailable", "blocked", "done"];
+  for (const [state, row] of Object.entries(STATE_TABLE)) {
+    assert.ok(row.nextAction, state);
+    assert.ok(routerClasses.includes(row.routerClass), state);
+    assert.ok(["immediate", "next_point", "terminal"].includes(row.safePoint), state);
+    assert.ok(Object.values(LIFECYCLE_STATE).includes(row.lifecyclePhase), state);
+  }
+});
+
+test("classifyMergeability returns one of five values", () => {
+  for (const [facts, expected] of [
+    [{ mergeable: "CONFLICTING" }, "conflict"],
+    [{ mergeStateStatus: "DIRTY" }, "conflict"],
+    [{ mergeStateStatus: "BEHIND" }, "behind"],
+    [{ mergeStateStatus: "BLOCKED" }, "blocked"],
+    [{ mergeable: "UNKNOWN", mergeStateStatus: "CLEAN" }, "unknown"],
+    [{ mergeable: "MERGEABLE", mergeStateStatus: "UNKNOWN" }, "unknown"],
+    [{ mergeable: "MERGEABLE" }, "clean"],
+    [{ mergeStateStatus: "UNSTABLE" }, "unknown"],
+    [{ mergeStateStatus: "something_else" }, "unknown"],
+    [{}, "unknown"],
+  ]) {
+    assert.equal(classifyMergeability(facts), expected, JSON.stringify(facts));
+  }
+});
 
 // ---------------------------------------------------------------------------
 // normalizeSnapshot

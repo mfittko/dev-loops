@@ -6,7 +6,7 @@ import { test } from "bun:test";
 
 import {
   autoDetectSnapshot,
-} from "../../scripts/loop/detect-copilot-loop-state.mjs";
+} from "../../scripts/loop/_copilot-loop-snapshot.mts";
 import {
   GH_RUNNER,
   runNode,
@@ -333,7 +333,7 @@ test("detect-copilot-loop-state --input returns done for merged PR snapshot", as
 // ---------------------------------------------------------------------------
 
 test("detect-copilot-loop-state auto-detect accepts successful status-context rollup entries", async () => {
-  const { env } = await writeAutoDetectGhStub({ pr: 17, prView: { statusCheckRollup: [{ state: "SUCCESS" }] } });
+  const { env } = await writeAutoDetectGhStub({ pr: 17, prView: { statusCheckRollup: [{ context: "gate", state: "SUCCESS" }] } });
 
   const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
 
@@ -438,24 +438,6 @@ test("detect-copilot-loop-state auto-detect returns done for merged PR", async (
   assert.equal(output.state, "done");
 });
 
-test("detect-copilot-loop-state auto-detect returns no_pr when gh reports PR not found", async () => {
-  const { env } = await writeGhStub([
-    {
-      assertArgs: ["pr", "view", "99", "--repo", "owner/repo"],
-      stderr: "no pull requests found for branch\n",
-      exitCode: 1,
-    },
-  ]);
-
-  const result = await runNode(["--repo", "owner/repo", "--pr", "99"], { env });
-
-  assert.equal(result.code, 0);
-
-  const output = JSON.parse(result.stdout);
-  assert.equal(output.state, "no_pr");
-  assert.equal(output.snapshot.prExists, false);
-});
-
 
 test("detect-copilot-loop-state auto-detect detects CI pending status", async () => {
   const { env } = await writeAutoDetectGhStub({
@@ -519,7 +501,7 @@ test("detect-copilot-loop-state auto-detect fails when the gh stub is missing a 
   assert.equal(result.stdout, "");
   assert.deepEqual(JSON.parse(result.stderr), {
     ok: false,
-    error: "gh command failed: unexpected gh args: api repos/owner/repo/pulls/17/requested_reviewers",
+    error: "no unclaimed gh fixture matched: api repos/owner/repo/pulls/17/requested_reviewers",
   });
 });
 
@@ -534,60 +516,29 @@ test("detect-copilot-loop-state rejects malformed arguments deterministically", 
   const missingPrErr = JSON.parse(missingPr.stderr);
   assert.equal(missingPrErr.ok, false);
   assert.equal(missingPrErr.error, "Auto-detect mode requires both --repo <owner/name> and --pr <number>");
-  assert.equal(missingPrErr.hint, "run with --help for usage");
 
   const zeroPr = await runNode(["--repo", "owner/repo", "--pr", "0"]);
   assert.equal(zeroPr.code, 1);
   const zeroPrErr = JSON.parse(zeroPr.stderr);
   assert.equal(zeroPrErr.ok, false);
   assert.equal(zeroPrErr.error, "--pr must be a positive integer");
-  assert.equal(zeroPrErr.hint, "run with --help for usage");
 
   const noArgs = await runNode([]);
   assert.equal(noArgs.code, 1);
   const noArgsErr = JSON.parse(noArgs.stderr);
   assert.equal(noArgsErr.ok, false);
   assert.equal(noArgsErr.error, "Provide either --input <path> or --repo <owner/name> --pr <number>");
-  assert.equal(noArgsErr.hint, "run with --help for usage");
 
   const mixedSources = await runNode(["--input", "/tmp/snap.json", "--repo", "owner/repo", "--pr", "17"]);
   assert.equal(mixedSources.code, 1);
   const mixedErr = JSON.parse(mixedSources.stderr);
   assert.equal(mixedErr.ok, false);
   assert.equal(mixedErr.error, "Choose exactly one input source: --input <path> or --repo/--pr auto-detect");
-  assert.equal(mixedErr.hint, "run with --help for usage");
-
-  const unknown = await runNode(["--repo", "owner/repo", "--pr", "17", "--wat"]);
-  assert.equal(unknown.code, 1);
-  const unknownErr = JSON.parse(unknown.stderr);
-  assert.equal(unknownErr.ok, false);
-  assert.equal(unknownErr.error, "Unknown argument: --wat");
-  assert.equal(unknownErr.hint, "run with --help for usage");
 
   // --review-request-status removed from CLI; unknown flag now caught as "Unknown argument"
   const badOverride = await runNode(["--repo", "owner/repo", "--pr", "17", "--review-request-status", "bogus"]);
   assert.equal(badOverride.code, 1);
   assert.match(JSON.parse(badOverride.stderr).error, /Unknown argument: --review-request-status/);
-
-  // --review-request-status removed; --input mode rejects it as unknown
-  const overrideWithInput = await runNode(["--input", "/tmp/snap.json", "--review-request-status", "none"]);
-  assert.equal(overrideWithInput.code, 1);
-  assert.match(JSON.parse(overrideWithInput.stderr).error, /Unknown argument: --review-request-status/);
-});
-
-test("detect-copilot-loop-state --help prints usage and exits 0", async () => {
-  const helpLong = await runNode(["--help"]);
-  assert.equal(helpLong.code, 0);
-  assert.equal(helpLong.stderr, "");
-  assert(helpLong.stdout.includes("detect-copilot-loop-state.mjs"), `expected script name in help, got: ${helpLong.stdout}`);
-  assert(helpLong.stdout.includes("--repo"), `expected --repo in help`);
-  assert(helpLong.stdout.includes("--pr"), `expected --pr in help`);
-  assert(helpLong.stdout.includes("--input"), `expected --input in help`);
-
-  const helpShort = await runNode(["-h"]);
-  assert.equal(helpShort.code, 0);
-  assert.equal(helpShort.stderr, "");
-  assert.equal(helpShort.stdout, helpLong.stdout);
 });
 
 test("detect-copilot-loop-state reports gh failures deterministically", async () => {
@@ -605,7 +556,7 @@ test("detect-copilot-loop-state reports gh failures deterministically", async ()
   assert.equal(result.stdout, "");
   assert.deepEqual(JSON.parse(result.stderr), {
     ok: false,
-    error: "gh command failed: gh: authentication required",
+    error: "gh: authentication required",
   });
 });
 
@@ -638,6 +589,6 @@ test("detect-copilot-loop-state fails closed when review threads cannot be fetch
   assert.equal(result.stdout, "");
   assert.deepEqual(JSON.parse(result.stderr), {
     ok: false,
-    error: "Could not determine review-thread state: gh command failed: GraphQL error: reviewThreads unavailable",
+    error: "Could not determine review-thread state: GraphQL error: reviewThreads unavailable",
   });
 });

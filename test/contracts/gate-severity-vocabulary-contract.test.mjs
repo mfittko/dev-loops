@@ -1,8 +1,8 @@
 // Doc- and code-drift guard: the reviewer-facing severity vocabulary is
-// owned by SEVERITY_ORDER (@dev-loops/core/loop/gate-fanin). A partial
+// owned by SEVERITY_ORDER (packages/core/src/loop/finding.mts). A partial
 // future rename (e.g. adding/renaming a severity in code without updating
 // the reviewer agent's own output schema, the sub-loop contract's
-// classification list, or config.mjs's blockCleanOnFindingSeverities enum
+// classification list, or config.mts's blockCleanOnFindingSeverities enum
 // and resolveGateConfig's exact-match guard) must fail CI, not silently
 // drift the vocabulary's surfaces apart.
 import assert from "node:assert/strict";
@@ -12,8 +12,8 @@ import { test } from "bun:test";
 
 import { LEGACY_SEVERITY_ALIASES, NON_DEFECT_SEVERITIES, SEVERITY_ORDER } from "@dev-loops/core/loop/gate-fanin";
 import { BLOCKING_SEVERITY_SPELLINGS } from "@dev-loops/core/config";
-import { VALID_DISPOSITIONS } from "../../scripts/github/write-gate-findings-log.mjs";
-import { parseMarkdownSections } from "../../packages/core/src/loop/issue-refinement-artifact.mjs";
+import { VALID_DISPOSITIONS } from "../../scripts/github/write-gate-findings-log.mts";
+import { parseMarkdownSections } from "../../packages/core/src/loop/markdown-sections.mts";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -62,7 +62,7 @@ test("config.mjs's BLOCKING_SEVERITY_SPELLINGS matches SEVERITY_ORDER's defect s
   // fails here rather than leaving the schema enum and resolveGateConfig's
   // exact-match guard silently stale. A NON-defect severity added to
   // SEVERITY_ORDER must ALSO be added to NON_DEFECT_SEVERITIES (the
-  // hand-listed Set in gate-fanin.mjs) — only then does this pin exclude it
+  // hand-listed Set in gate-fanin.mts) — only then does this pin exclude it
   // from BLOCKING_SEVERITY_SPELLINGS; until that second edit lands, the
   // severity is still classified as a defect below and this pin demands its
   // addition to BLOCKING_SEVERITY_SPELLINGS instead.

@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "bun:test";
 
-import { defaultFetchOrigin, readDefaultBranchConfig } from "../../scripts/loop/standing-authorization.mjs";
+import { defaultFetchOrigin } from "../../scripts/loop/_fetch-origin.mts";
+import { readDefaultBranchConfig } from "../../scripts/loop/standing-authorization.mts";
 
 const noFetch = () => {};
 const CONFIG_YAML = "version: 1\nautonomy:\n  humanMergeOnly: true\n";
@@ -66,6 +67,16 @@ test("an unparsable default-branch .devloops is malformed, an absent one is miss
     assert.equal(readDefaultBranchConfig({ repoRoot: dir, defaultBranch: "nope", fetchOrigin: noFetch }).state, "missing");
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+  for (const source of ["", "# only a comment\n", "text\n", "- item\n"]) {
+    const refused = readDefaultBranchConfig({ repoRoot: ".", defaultBranch: "main", git: fakeGit({ files: { ".devloops": source } }), fetchOrigin: noFetch });
+    assert.equal(refused.state, "malformed", JSON.stringify(source));
+    assert.match(refused.detail, /^\.devloops on origin\/main is not a mapping/);
+  }
+  // The forms the loader accepts, the JSON retry of a bare file included.
+  for (const source of ["version: 1\n", "{\"version\":1,\"queue\":{},\"queue\":{}}"]) {
+    const read = readDefaultBranchConfig({ repoRoot: ".", defaultBranch: "main", git: fakeGit({ files: { ".devloops": source } }), fetchOrigin: noFetch });
+    assert.deepEqual([read.ok, read.parsed?.version], [true, 1], JSON.stringify(source));
   }
 });
 

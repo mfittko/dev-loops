@@ -6,9 +6,9 @@ import { spawn } from "node:child_process";
 import { test } from "bun:test";
 import { runNode as runNodeHelper } from "../_helpers.mjs";
 
-import { parseDetectTrackerPrCliArgs } from "../../scripts/loop/detect-tracker-pr-state.mjs";
+import { parseDetectTrackerPrCliArgs } from "../../scripts/loop/detect-tracker-pr-state.mts";
 
-const scriptPath = path.resolve("scripts/loop/detect-tracker-pr-state.mjs");
+const scriptPath = path.resolve("scripts/loop/detect-tracker-pr-state.mts");
 
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 
@@ -26,28 +26,8 @@ test("parseDetectTrackerPrCliArgs rejects missing --input", () => {
   assert.throws(() => parseDetectTrackerPrCliArgs([]), /--input .* is required/i);
 });
 
-test("parseDetectTrackerPrCliArgs rejects missing value for --input", () => {
-  assert.throws(() => parseDetectTrackerPrCliArgs(["--input"]), /Missing value for --input/);
-});
-
-test("parseDetectTrackerPrCliArgs rejects unknown arguments", () => {
-  assert.throws(() => parseDetectTrackerPrCliArgs(["--unknown"]), /Unknown argument/);
-});
-
 test("parseDetectTrackerPrCliArgs parses --input path", () => {
-  const options = parseDetectTrackerPrCliArgs(["--input", "snapshot.json"]);
-  assert.equal(options.inputPath, "snapshot.json");
-  assert.equal(options.help, false);
-});
-
-test("parseDetectTrackerPrCliArgs parses --help", () => {
-  const options = parseDetectTrackerPrCliArgs(["--help"]);
-  assert.equal(options.help, true);
-});
-
-test("parseDetectTrackerPrCliArgs parses -h", () => {
-  const options = parseDetectTrackerPrCliArgs(["-h"]);
-  assert.equal(options.help, true);
+  assert.equal(parseDetectTrackerPrCliArgs(["--input", "snapshot.json"]).inputPath, "snapshot.json");
 });
 
 // ---------------------------------------------------------------------------
@@ -77,23 +57,6 @@ test("detect-tracker-pr-state CLI emits stable output for ready_no_pr state", as
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
-});
-
-test("detect-tracker-pr-state CLI exits 1 with a usage hint for missing --input", async () => {
-  const result = await runNode([]);
-  assert.equal(result.code, 1);
-  const parsed = JSON.parse(result.stderr.trim());
-  assert.equal(parsed.ok, false);
-  assert.ok(typeof parsed.error === "string");
-  assert.equal(parsed.hint, "run with --help for usage");
-});
-
-test("detect-tracker-pr-state CLI exits 1 with error for unknown argument", async () => {
-  const result = await runNode(["--bogus"]);
-  assert.equal(result.code, 1);
-  const parsed = JSON.parse(result.stderr.trim());
-  assert.equal(parsed.ok, false);
-  assert.ok(/unknown argument/i.test(parsed.error));
 });
 
 test("detect-tracker-pr-state CLI exits 1 when input file does not exist", async () => {
@@ -156,10 +119,4 @@ test("detect-tracker-pr-state CLI emits blocked_needs_user_decision for contradi
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
-});
-
-test("detect-tracker-pr-state CLI --help prints usage and exits 0", async () => {
-  const result = await runNode(["--help"]);
-  assert.equal(result.code, 0, `expected exit 0, got stderr: ${result.stderr}`);
-  assert.ok(result.stdout.includes("--input"), "usage should mention --input");
 });

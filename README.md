@@ -8,13 +8,13 @@ Turn a GitHub issue into a merged PR autonomously, up to a human-approval checkp
 
 ## What is a dev loop?
 
-A dev loop takes a GitHub issue through seven lifecycle phases — from intake to merge — with deterministic routing, self-correcting review gates, and autonomous execution until a human approves. The phase is always consultable from the deterministic state model in `packages/core/src/loop/lifecycle-state.mjs`.
+A dev loop takes a GitHub issue through seven lifecycle phases — from intake to merge — with deterministic routing, self-correcting review gates, and autonomous execution until a human approves. The phase is always consultable from the deterministic state model in `packages/core/src/loop/lifecycle-state.mts`.
 
 | Phase | What happens |
 |---|---|
 | `issue_intake` | Normalize the issue, confirm scope, detect linked PRs |
 | `refinement` | Elaborate the spec, run a bounded audit, harden acceptance criteria |
-| `implementation` | Build the accepted scope on a feature branch or via Copilot |
+| `implementation` | Build the accepted scope on a feature branch and open a draft PR |
 | `draft_gate` | Gate review at the draft→ready boundary before marking the PR ready |
 | `feedback_resolution` | Fix, reply to, and resolve review threads on GitHub |
 | `pre_approval_gate` | Final gate review: verify evidence, CI, and unresolved threads |
@@ -50,7 +50,7 @@ See the canonical shorthand mapping in the [Public Dev Loop Contract](./skills/d
 | info | `/loop-info <issue\|pr>` | `/dev-loops info <issue\|pr>` | Read-only state summary |
 | status | `/loop-status` | `/dev-loops status` | Readiness check (gh auth, git repo, subagent) |
 | enqueue | `/loop-enqueue <issue\|pr\|text>` | — | Queue an issue/PR, or capture an idea as a grilled issue |
-| grill | `/loop-grill <issue\|plan> [--auto]` | — | Socratic Q&A grill of an issue or plan before the loop |
+| grill | `/loop-grill <issue\|pr\|plan> [--auto] [--challenge]` | — | Socratic Q&A grill of an issue, pull request or plan before the loop; challenge mode has a second model attack the design of an issue |
 | queue-status | `/loop-queue-status` | — | Show the queue board grouped by column |
 | review | `/loop-review <pr>` | — | Run a standalone, on-demand review pass over a PR (no gate obligations) |
 | review-ui | `/loop-review-ui <pr>` | — | Review a PR in a running-app UI loop |
@@ -101,7 +101,7 @@ The same mod also changes the label of each row in the built-in agent list. The 
 - `ctx-high` at or above 80 % context use;
 - `idle` for a running agent whose last 4 token samples are equal.
 
-The hooks provide the `gh pr ready` draft-gate guard, an opt-in read-only boundary for the main agent (`DEVLOOPS_MAIN_AGENT_READONLY=1`), and an opt-in coordinator→worker delegation boundary — a dispatched dev-loop coordinator delegates tracked-repo-file mutations and targeted code-verification/build checks to a worker subagent (`DEVLOOPS_COORDINATOR_READONLY=1`). The hook blocks known inline verification commands. Local full-repository validation (`bun run verify`) runs only through `dev-loops gate resolve-validation` or `dev-loops loop validation-record` on a clean commit. Skill references to a consumer repo's own `PLAN.md` / `AGENTS.md` resolve against that repo, by design.
+The hooks provide the `gh pr ready` draft-gate guard, an opt-in read-only boundary for the main agent (`DEVLOOPS_MAIN_AGENT_READONLY=1`), and an opt-in coordinator→worker delegation boundary — a dispatched dev-loop coordinator delegates tracked-repo-file mutations and targeted code-verification/build checks to a worker subagent (`DEVLOOPS_COORDINATOR_READONLY=1`). The hook blocks known inline verification commands. Local full-repository validation (`bun run verify`) runs only through `dev-loops gate resolve-validation` on a clean commit. Skill references to a consumer repo's own `PLAN.md` / `AGENTS.md` resolve against that repo, by design.
 
 The `dev-loop` coordinator agent sets `experimental.cacheTtl: 1h` in its frontmatter. The coordinator often waits more than 5 minutes for its child agents, and the 1-hour prompt cache keeps its context warm across those waits. No other agent sets the key, so short-lived roles keep the cheaper 5-minute default. The key needs Claude Code v2.1.248 or later. Claude Code ignores the key for subagents while a subscription draws on usage credits.
 
@@ -252,17 +252,17 @@ Key surfaces:
 - **Refinement** — fan-out count and mode for parallel review variants; `refinement.maxCopilotRounds` caps Copilot re-review rounds (default `5`). Set `maxCopilotRounds: 0` to disable the Copilot gate entirely — local-harness-only review (`draft_gate → pre_approval_gate`), useful when the repo has no Copilot reviewer configured. One converged Copilot review stands for later heads, and `pre_approval_gate` reviews each head.
 - **Models** — per-role and per-angle model tiers (`models.tiers`, `models.roleTiers`, `models.roles`), including the Pi thinking-level `:level` suffix; see [Model tiers](./extension/README.md#model-tiers-modelstiers--modelsroletiers)
 - **UI review** — the `uiReview` surface configures the `/loop-review-ui` route (per-project run/boot command, login recipe, log/exception patterns)
-- **Post-merge actions** — `postMerge.actions` declares local actions (sync checkout, restart a local service, smoke check) that `merge-pr.mjs` runs sequentially, in order, after the dev-loop's merge succeeds. Each action needs `name` + `run`; optional `onlyIfChanged` scopes it to the merged PR's changed files (plain substring matching: a pattern matches when any changed file path *contains* it, and glob or regex syntax is matched literally), `verify` polls a command until it exits 0, and `timeoutMs`/`verifyTimeoutMs`/`verifyIntervalMs` bound the run/verify/poll timing. Absent (the default) means no action runs. See `packages/core/src/loop/run-post-merge-actions.mjs` for the runner and `scripts/loop/run-post-merge-actions.mjs` for the CLI that `merge-pr.mjs` and the Pi `post-merge-update` hook invoke.
+- **Post-merge actions** — `postMerge.actions` declares local actions (sync checkout, restart a local service, smoke check) that `merge-pr.mjs` runs sequentially, in order, after the dev-loop's merge succeeds. Each action needs `name` + `run`; optional `onlyIfChanged` scopes it to the merged PR's changed files (plain substring matching: a pattern matches when any changed file path *contains* it, and glob or regex syntax is matched literally), `verify` polls a command until it exits 0, and `timeoutMs`/`verifyTimeoutMs`/`verifyIntervalMs` bound the run/verify/poll timing. Absent (the default) means no action runs. See `packages/core/src/loop/run-post-merge-actions.mts` for the runner and `scripts/loop/run-post-merge-actions.mjs` for the CLI that `merge-pr.mjs` and the Pi `post-merge-update` hook invoke.
 - **Autonomy** — which gates require operator confirmation
 - **Workflow defaults** — retrospective enforcement, draft-first posture, dev-mode policy
 
-Full details: the shipped defaults in `packages/core/src/config/extension-defaults.yaml` and the loader in `packages/core/src/config/config.mjs`.
+Full details: the shipped defaults in `packages/core/src/config/extension-defaults.yaml` and the loader in `packages/core/src/config/config.mts`.
 
 ## Stability
 
 From **1.0**, `dev-loops` follows [semantic versioning](https://semver.org/) for its public surface — breaking changes to it bump the major version:
 
-- **The `.devloops` configuration surface** — gate angles, personas, `gates.*` (including each gate's `requireCi` toggle and `gates.preApproval.requireCi`), `refinement.*`, `uiReview.*`, `postMerge.*`, `merge.requireCi`, `autonomy.*`, and `workflow.*`. The authoritative validator is the config loader in `packages/core/src/config/config.mjs`; `schemas/dev-loop-config.schema.json` is generated from it (`node scripts/generate-config-schema.mjs`) and covers the full file-level surface — only cross-field refinements stay zod-only.
+- **The `.devloops` configuration surface** — gate angles, personas, `gates.*` (including each gate's `requireCi` toggle and `gates.preApproval.requireCi`), `refinement.*`, `uiReview.*`, `postMerge.*`, `merge.requireCi`, `autonomy.*`, and `workflow.*`. The authoritative validator is the config loader in `packages/core/src/config/config.mts`; `schemas/dev-loop-config.schema.json` is generated from it (`dev-loops-run scripts/generate-config-schema.mjs`) and covers the full file-level surface — only cross-field refinements stay zod-only.
 - **The public `dev-loop` command and skill surface** — the natural-language `dev-loop` router and the named `/loop-*` entrypoints.
 - **The routing contract** — the [Public Dev Loop Contract](./skills/docs/public-dev-loop-contract.md).
 
@@ -322,9 +322,9 @@ bun install --frozen-lockfile
 bun run test:docs # example targeted check for documentation changes
 ```
 
-Choose targeted checks with `resolveTargetedValidation(changedPaths)` as described in the [validation policy](./skills/docs/validation-policy.md). For an authorized full local PR-gate run, use `node cli/index.mjs loop validation-record` or `node cli/index.mjs gate resolve-validation --profile full-repository --repo <owner/name> --pr <number> --gate <gate> --head-sha <full SHA>` from the PR worktree.
+Choose targeted checks with `resolveTargetedValidation(changedPaths, readValidationPaths(repoRoot))` (`readValidationPaths` from `@dev-loops/core/config`) as described in the [validation policy](./skills/docs/validation-policy.md). For an authorized full local PR-gate run, use `node cli/index.mjs gate resolve-validation --profile full-repository --repo <owner/name> --pr <number> --gate <gate> --head-sha <full SHA>` from the PR worktree.
 
-CI installs the exactly pinned Bun 1.4.1 and uses `bun install --frozen-lockfile`. It splits the complete Bun test inventory into four parallel, timing-balanced shards, runs docs and workflow validators separately, and joins them through a fail-closed `verify` gate. The conditional Playwright/WebKit viewer smoke remains a Node-run browser test and runs only when its bounded viewer surface or smoke-path dependencies change.
+CI installs the exactly pinned Bun 1.4.1 and uses `bun install --frozen-lockfile`. It splits the `bun run test:all` inventory into four parallel, timing-balanced shards, runs docs and workflow validators separately, and joins them through a fail-closed `verify` gate. The conditional `gh-wire` job runs `bun run test:gh-wire`, which is not part of `test:all`, only when the package or its shared inputs change. The conditional Playwright/WebKit viewer smoke remains a Node-run browser test and runs only when its bounded viewer surface or smoke-path dependencies change.
 
 ### Migrating from an earlier release
 

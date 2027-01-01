@@ -8,7 +8,7 @@ import { test } from "bun:test";
 
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 
-const SCRIPT = path.resolve(import.meta.dirname, "../../scripts/loop/check-spawn-timeout.mjs");
+const SCRIPT = path.resolve(import.meta.dirname, "../../scripts/loop/check-spawn-timeout.mts");
 
 // Commits `base` files, then `head` files on a branch, and runs the lint CLI with a failing `gh` stub on PATH.
 async function lint({ base = {}, head, gitConfig = [] }) {
@@ -70,6 +70,12 @@ test("ac:1 blocks each callee without a timeout, with file, line, callee and rec
   assert.match(out.recovery, /timeoutMs/u);
   assert.match(out.recovery, /spawn-timeout:allow/u);
   assert.equal(ghCalled, false);
+});
+
+test("a call without a timeout in a .mts file is reported", async () => {
+  const file = "scripts/loop/thing.mts";
+  const { out } = await lint({ head: { [file]: 'spawnSync("a");\n' } });
+  assert.deepEqual(out.findings, [{ file, line: 1, callee: "spawnSync" }]);
 });
 
 test("ac:1 passes calls with timeout, timeoutMs and multi-line options", async () => {

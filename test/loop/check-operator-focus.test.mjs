@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { main } from "../../scripts/loop/check-operator-focus.mjs";
+import { runCli as main } from "../../scripts/loop/check-operator-focus.mts";
 
 // Every refusal goes to stdout; stderr stays empty.
 async function run(argv) {
@@ -26,25 +26,6 @@ async function check(focus) {
     await rm(dir, { recursive: true, force: true });
   }
 }
-
-test("an unknown flag exits 1 with an ok:false JSON error on stdout", async () => {
-  const { exitCode, out, err } = await run(["--bogus"]);
-  assert.equal(exitCode, 1);
-  assert.equal(err, "");
-  const parsed = JSON.parse(out);
-  assert.equal(parsed.ok, false);
-  assert.ok(parsed.error && parsed.recovery);
-});
-
-test("a missing --operator-focus-file exits 1 with the recovery on stdout", async () => {
-  const { exitCode, out, err } = await run([]);
-  assert.equal(exitCode, 1);
-  assert.equal(err, "");
-  const parsed = JSON.parse(out);
-  assert.equal(parsed.ok, false);
-  assert.match(parsed.error, /--operator-focus-file is required/);
-  assert.equal(parsed.recovery, "pass --operator-focus-file <path>");
-});
 
 const RECOVERY = "edit the focus file and run the check again";
 

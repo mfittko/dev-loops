@@ -8,7 +8,7 @@ import {
   normalizeCheckpointCycleIdentity,
   normalizeRetroProvenance,
   resolveCheckpointStateFromArtifact,
-} from "../src/loop/retrospective-checkpoint.mjs";
+} from "../src/loop/retrospective-checkpoint.mts";
 
 import {
   DEV_LOOP_ACTOR,
@@ -20,8 +20,8 @@ import {
   DEV_LOOP_TARGET_KIND,
   DEV_LOOP_TARGET_PREFERENCE,
   INTERNAL_DEV_LOOP_STRATEGY,
-  evaluatePublicDevLoopRouting,
-} from "../src/loop/public-dev-loop-routing.mjs";
+} from "../src/loop/public-dev-loop-routing.mts";
+import { resolveBundle } from "./public-dev-loop-routing-test-helpers.mjs";
 
 // ---------------------------------------------------------------------------
 // RETROSPECTIVE_CHECKPOINT_STATE constants
@@ -45,9 +45,8 @@ test("RETROSPECTIVE_CHECKPOINT_STATE is frozen", () => {
 
 // Build a minimal valid copilot_pr_followup routing result for gate tests.
 function makeCopilotPrFollowupResult() {
-  return evaluatePublicDevLoopRouting({
+  return resolveBundle({
     intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_ON_PR,
-    target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
     currentState: {
       target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
       ownership: DEV_LOOP_ACTOR.COPILOT,
@@ -115,9 +114,9 @@ test("evaluateRetrospectiveGate: MISSING checkpoint routes a copilot_pr_followup
 });
 
 test("evaluateRetrospectiveGate: MISSING checkpoint routes an issue_intake start unchanged", () => {
-  const proposed = evaluatePublicDevLoopRouting({
+  const proposed = resolveBundle({
     intent: DEV_LOOP_PUBLIC_INTENT.START_ON_ISSUE,
-    target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 112 },
+    issue: 112,
     targetPreference: DEV_LOOP_TARGET_PREFERENCE.PREFER_GITHUB_FIRST,
   });
   assert.equal(proposed.selectedGate, DEV_LOOP_GATE.ISSUE_INTAKE);
@@ -132,9 +131,9 @@ test("evaluateRetrospectiveGate: MISSING checkpoint routes an issue_intake start
 
 test("evaluateRetrospectiveGate: two parallel units both route normally under one MISSING checkpoint", () => {
   const unitA = makeCopilotPrFollowupResult();
-  const unitB = evaluatePublicDevLoopRouting({
+  const unitB = resolveBundle({
     intent: DEV_LOOP_PUBLIC_INTENT.START_ON_ISSUE,
-    target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 113 },
+    issue: 113,
     targetPreference: DEV_LOOP_TARGET_PREFERENCE.PREFER_GITHUB_FIRST,
   });
   for (const proposed of [unitA, unitB]) {
@@ -146,7 +145,7 @@ test("evaluateRetrospectiveGate: two parallel units both route normally under on
 // ── Pass-through for terminal results ────────────────────────────────────────
 
 test("evaluateRetrospectiveGate: stop result passes through regardless of MISSING checkpoint", () => {
-  const proposed = evaluatePublicDevLoopRouting({
+  const proposed = resolveBundle({
     intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT,
     currentState: {
       target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
@@ -168,7 +167,7 @@ test("evaluateRetrospectiveGate: stop result passes through regardless of MISSIN
 });
 
 test("evaluateRetrospectiveGate: needs_reconcile result passes through regardless of MISSING checkpoint", () => {
-  const proposed = evaluatePublicDevLoopRouting({
+  const proposed = resolveBundle({
     intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT,
     // Missing currentState — produces needs_reconcile
   });
@@ -183,7 +182,7 @@ test("evaluateRetrospectiveGate: needs_reconcile result passes through regardles
 });
 
 test("evaluateRetrospectiveGate: inspect result passes through regardless of MISSING checkpoint", () => {
-  const proposed = evaluatePublicDevLoopRouting({
+  const proposed = resolveBundle({
     intent: DEV_LOOP_PUBLIC_INTENT.INSPECT_STATE,
     currentState: {
       target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
@@ -237,7 +236,6 @@ test("evaluateRetrospectiveGate: fail-closed reconcile result keeps stable routi
 
   assert.equal(result.executionMode, "bounded_handoff");
   assert.equal(result.waitSemantics, "default");
-  assert.equal(result.issueAssignmentSeam, "not_applicable");
 });
 
 test("evaluateRetrospectiveGate: called with no arguments returns a fail-closed reconcile result", () => {

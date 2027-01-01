@@ -5,13 +5,14 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { executionIndexPath } from "../../scripts/github/_work-order-protocol.mjs";
+import { executionIndexPath } from "../../scripts/github/_work-order-protocol.mts";
 import { initGitFixture, runNode } from "../_helpers.mjs";
+import { githubPreloadEnv } from "../_github-fake-preload.mjs";
 
 // An explicit --tmp-root inside a LINKED worktree is refused: the fixer grant hook reads
 // plans only from the main checkout's tmp/gate-fixer/, so such a work order grants nothing.
 
-const SCRIPT = path.resolve("scripts/loop/emit-fixer-work-order.mjs");
+const SCRIPT = path.resolve("scripts/loop/emit-fixer-work-order.mts");
 const ARGS = ["--harness", "claude", "--repo", "o/r", "--pr", "7", "--head-sha", "a".repeat(40), "--phase", "full", "--threads-file", "missing.json"];
 
 function makeRepo() {
@@ -44,15 +45,15 @@ test("--tmp-root equal to the main checkout tmp/ emits a work order end to end",
     const tmpRoot = path.join(main, "tmp");
     const bin = path.join(base, "bin");
     mkdirSync(bin);
-    writeFileSync(path.join(bin, "gh"), `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify({ headRefName: "feature", headRefOid: head })}'\n`);
+    writeFileSync(path.join(bin, "gh"), `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify({ headRefName: "feature", headRefOid: head, baseRefName: null, labels: [] })}'\n`);
     chmodSync(path.join(bin, "gh"), 0o755);
     const threads = path.join(tmpRoot, "src", "threads.json");
     mkdirSync(path.dirname(threads), { recursive: true });
     writeFileSync(threads, JSON.stringify({ ok: true, source: { type: "github", repo: "o/r", pr: 7 }, threads: [{ threadId: "T1", path: "src/a.mjs", line: 3, isOutdated: false, bodies: ["fix"] }] }));
     const argv = ["--harness", "claude", "--repo", "o/r", "--pr", "7", "--head-sha", head, "--phase", "full", "--threads-file", threads, "--tmp-root", tmpRoot];
-    const env = { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+    const env = githubPreloadEnv(path.join(bin, "gh"), { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, PATH: `${bin}${path.delimiter}${process.env.PATH}` });
     const result = await runNode(SCRIPT, argv, { cwd: linked, env });
-    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.code, 0, result.stderr || result.stdout);
     assert.doesNotMatch(result.stderr, /linked worktree/);
     const out = JSON.parse(result.stdout);
     assert.equal(out.ok, true);

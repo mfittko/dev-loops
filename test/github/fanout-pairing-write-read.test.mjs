@@ -11,15 +11,18 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "bun:test";
-import { loadDevLoopConfig, resolveFanoutGroups, resolveGateAngleContract } from "@dev-loops/core/config";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { resolveFanoutGroups, resolveGateAngleContract } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
 import { countFreshDispatchUnits, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
-import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
+import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { seedFaninProvenance } from "../_helpers.mjs";
-import { buildFanoutEnforcement, buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { buildCarryForwardPlan } from "../../scripts/github/resolve-angle-carry-forward.mjs";
-import { expandDispatchUnits, packedUnitName } from "../../scripts/github/_dispatch-units.mjs";
-import { buildGateContextPath, parseWriteGateContextCliArgs, readGateContext, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
+import { buildFanoutEnforcement, buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { buildCarryForwardPlan } from "../../scripts/github/resolve-angle-carry-forward.mts";
+import { expandDispatchUnits, packedUnitName } from "../../scripts/github/_dispatch-units.mts";
+import { buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { readGateContext } from "../../scripts/github/_gate-context-reader.mts";
+import { parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mts";
 
 const HEAD_SHA = "d".repeat(40);
 // maxAnglesPerGroup 2 keeps the leftover pool small: the configured "process"

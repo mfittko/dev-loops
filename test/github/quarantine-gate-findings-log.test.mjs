@@ -5,22 +5,22 @@ import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { parseQuarantineArgs, quarantineGateFindingsLog } from "../../scripts/github/quarantine-gate-findings-log.mjs";
-import { listPriorFindingsLogHeads } from "../../scripts/github/emit-fanout-dispatch.mjs";
-import { main as resolveMain } from "../../scripts/github/resolve-angle-carry-forward.mjs";
-import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
-import { buildGateFaninLedgerPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { latestQuarantineMs } from "../../scripts/github/_gate-quarantine-cutoff.mjs";
-import { buildCarryForwardPlanPath } from "../../scripts/github/write-gate-context.mjs";
+import { parseQuarantineArgs, quarantineGateFindingsLog } from "../../scripts/github/quarantine-gate-findings-log.mts";
+import { listPriorFindingsLogHeads } from "../../scripts/github/_gate-rounds.mts";
+import { main as resolveMain } from "../../scripts/github/resolve-angle-carry-forward.mts";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
+import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mts";
+import { buildGateFaninLedgerPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { latestQuarantineMs } from "../../scripts/github/_gate-quarantine-cutoff.mts";
+import { buildCarryForwardPlanPath } from "../../scripts/github/_gate-artifact-paths.mts";
 
 const REPO = "o/r";
 const PR = 7;
 const GATE = "pre_approval_gate";
 const HEAD = "c".repeat(40);
 const PRIOR = "d".repeat(40);
-const quarantineCli = path.resolve("scripts/github/quarantine-gate-findings-log.mjs");
-const emitCli =path.resolve("scripts/github/emit-fanout-dispatch.mjs");
+const quarantineCli = path.resolve("scripts/github/quarantine-gate-findings-log.mts");
+const emitCli =path.resolve("scripts/github/emit-fanout-dispatch.mts");
 
 async function withRepo(fn) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "quarantine-findings-log-"));

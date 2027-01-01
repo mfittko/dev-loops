@@ -5,9 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { autoDetectSnapshot } from "../../scripts/loop/detect-copilot-loop-state.mjs";
+import { autoDetectSnapshot } from "../../scripts/loop/_copilot-loop-snapshot.mts";
+import { useGhBridge } from "../_helpers.mjs";
 import { interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
-import * as unobservableRecord from "../../scripts/loop/_unobservable-review-request-record.mjs";
+import * as unobservableRecord from "../../scripts/loop/_unobservable-review-request-record.mts";
 import {
   GH_RUNNER,
   fixturePath,
@@ -148,7 +149,7 @@ test("detect-copilot-loop-state routes round-cap clean PRs to round_cap_clean_fa
         green("test-core"),
       ],
     },
-    // fallbackCiStatus is now the literal "success" (#1387: gate-evidence-only
+    // The rollup status is the literal "success" (#1387: gate-evidence-only
     // red no longer promotes to crediblyGreen), so the current-head refresh
     // DOES fire here (all reviews are off the current head) — mirror the same
     // gate-evidence-red/rest-green shape at the check-runs layer.
@@ -204,7 +205,7 @@ test("detect-copilot-loop-state keeps a genuinely-failing commit status as failu
       headRefOid: "newsha",
       reviews: [roundReview(1)],
       // Rollup (fallback layer) is clean except gate-evidence — this is what
-      // triggers the current-head refresh below (fallbackCiStatus: "success").
+      // triggers the current-head refresh below (rollup status: "success").
       statusCheckRollup: [{ context: "gate-evidence", state: "FAILURE" }, green("test-scripts")],
     },
     // The head-scoped commit-status refresh surfaces a genuinely failing,
@@ -328,6 +329,7 @@ test("detect-copilot-loop-state refreshes head-scoped CI probes in parallel for 
     }
     return inner(command, args, ...rest);
   };
+  useGhBridge(env[GH_RUNNER]);
 
   const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
 

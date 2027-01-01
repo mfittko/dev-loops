@@ -8,8 +8,8 @@ import {
   parseValidatePrBodySpecCliArgs,
   validatePrBodySpecFromOptions,
   runCli,
-} from "../../scripts/loop/validate-pr-body-spec.mjs";
-import { captureStream, withTempDir } from "../_helpers.mjs";
+} from "../../scripts/loop/validate-pr-body-spec.mts";
+import { captureStream, exitCodeOf, withTempDir } from "../_helpers.mjs";
 
 const COMPLETE_BODY = `Closes #123
 
@@ -37,7 +37,7 @@ const runInput = (body, ...args) => withTempDir(async (dir) => {
   const input = path.join(dir, "body.json");
   await writeFile(input, JSON.stringify({ body }), "utf8");
   const stdout = captureStream();
-  const code = await runCli(["--input", input, ...args], { stdout, stderr: captureStream() });
+  const code = await exitCodeOf(runCli)(["--input", input, ...args], { stdout, stderr: captureStream() });
   return { code, parsed: JSON.parse(stdout.get()) };
 });
 
@@ -110,7 +110,7 @@ test("runCli --input fails closed (exit 1) when the body is missing the DoD", as
   assert.ok(parsed.errors.some((e) => e.code === "missing_definition_of_done"));
 });
 
-test("runCli --input fails closed (exit 1) when the body has no Closes/Fixes/Resolves reference", async () => {
+test("runCli --input fails closed (exit 1) when the body has no closing keyword with a bare #N outside code", async () => {
   const { code, parsed } = await runInput(COMPLETE_BODY.replace("Closes #123\n\n", ""));
   assert.equal(code, 1);
   assert.equal(parsed.ok, false);

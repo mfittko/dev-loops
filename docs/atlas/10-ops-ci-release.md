@@ -54,7 +54,7 @@ flowchart LR
 
 Type: `block-beta`
 
-The job layout of the `CI` workflow. `changes` computes diff scopes and a trusted timing snapshot. Six `verify-suite` matrix legs run in parallel: `test:docs`, `test:workflows` and four `test:all` shards. Three WebKit smoke jobs run on `ubuntu-24.04` only when their scope output is true. `verify` is the single aggregate check and accepts `skipped` only for the smoke jobs. `publish-timings` runs only on a push to the default branch. Derived from the `jobs:` block of `.github/workflows/ci.yml` and the suite list in `scripts/verify.mjs`.
+The job layout of the `CI` workflow. `changes` computes diff scopes and a trusted timing snapshot. Six `verify-suite` matrix legs run in parallel: `test:docs`, `test:workflows` and four `test:all` shards. Three WebKit smoke jobs run on `ubuntu-24.04` only when their scope output is true. The `gh-wire` job runs the package tests of `packages/gh-wire`, also only when its scope output is true. `verify` is the single aggregate check and accepts `skipped` only for the smoke jobs and `gh-wire`. `publish-timings` runs only on a push to the default branch. Derived from the `jobs:` block of `.github/workflows/ci.yml` and the suite list in `scripts/verify.mjs`.
 
 ```mermaid
 block-beta
@@ -62,6 +62,7 @@ block-beta
   ch["changes: diff scope + timing snapshot"]:6
   d["test:docs"] w["test:workflows"] a1["test:all 1/4"] a2["test:all 2/4"] a3["test:all 3/4"] a4["test:all 4/4"]
   vs["viewer-smoke (if scope)"]:2 dk["deck-smoke (if scope)"]:2 ar["article-smoke (if scope)"]:2
+  gw["gh-wire (if scope)"]:6
   ve["verify: aggregate required check"]:6
   pt["publish-timings: main push only"]:6
 ```
@@ -256,7 +257,7 @@ sequenceDiagram
 
 Type: `stateDiagram-v2`
 
-The life of a loop-owned worktree. `ensure-worktree.mjs` fetches, then reuses an existing worktree at the canonical path or creates one. An existing worktree on a different branch is a hard conflict. On create, the branch origin is an existing local branch, a tracked remote branch, or a new branch off the base. A created worktree gets `bun install --frozen-lockfile --ignore-scripts`, and a reused worktree reruns it only when its dependency fingerprint differs from `node_modules/.dev-loops-deps-stamp`. Both paths install the `pre-commit`, `pre-merge-commit` and `pre-push` guard hooks. After a confirmed merge, `scripts/github/merge-pr.mjs` calls `cleanupWorktree`. Cleanup skips a dirty or locked worktree or one that holds `tmp/gate-findings/` files, and never touches a path outside `tmp/worktrees/dev-loops/`. Derived from `skills/docs/worktree-guidance.md` (`WORKTREE-CREATE-PROVISION`, `WORKTREE-CLEANUP`), `scripts/loop/ensure-worktree.mjs`, `packages/core/src/loop/default-branch-guard.mjs` and `scripts/loop/cleanup-worktree.mjs`.
+The life of a loop-owned worktree. `ensure-worktree.mjs` fetches, then reuses an existing worktree at the canonical path or creates one. An existing worktree on a different branch is a hard conflict. On create, the branch origin is an existing local branch, a tracked remote branch, or a new branch off the base. A created worktree gets `bun install --frozen-lockfile --ignore-scripts`, and a reused worktree reruns it only when its dependency fingerprint differs from `node_modules/.dev-loops-deps-stamp`. Both paths install the `pre-commit`, `pre-merge-commit` and `pre-push` guard hooks. After a confirmed merge, `scripts/github/merge-pr.mjs` calls `cleanupWorktree`. Cleanup skips a dirty or locked worktree or one that holds `tmp/gate-findings/` files, and never touches a path outside `tmp/worktrees/dev-loops/`. Derived from `skills/docs/worktree-guidance.md` (`WORKTREE-CREATE-PROVISION`, `WORKTREE-CLEANUP`), `scripts/loop/ensure-worktree.mjs`, `packages/core/src/loop/default-branch-guard.mts` and `scripts/loop/cleanup-worktree.mjs`.
 
 ```mermaid
 stateDiagram-v2

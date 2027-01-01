@@ -3,9 +3,11 @@ import { test } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { parseRecordCliArgs, recordDecision, runCli } from "../../scripts/github/record-operator-decision.mjs";
+import { parseRecordCliArgs, recordDecision, runCli as runCliRaw } from "../../scripts/github/record-operator-decision.mts";
 import { parseDecisionHeader, answerSha256 } from "@dev-loops/core/github/operator-decision-record";
-import { makeGhStub, withTempDir } from "../_helpers.mjs";
+import { exitCodeOf, makeGhStub, withTempDir } from "../_helpers.mjs";
+
+const runCli = exitCodeOf(runCliRaw);
 
 const HEAD = "a".repeat(40);
 const URL = "https://github.com/o/n/issues/7#issuecomment-1";
@@ -178,9 +180,6 @@ test("parse: unknown kinds, the three dropped kinds included, and a missing numb
     assert.throws(() => parseRecordCliArgs([...base, "--kind", kind]), /--kind must be one of accept, exempt, defer; got/);
     const refused = await recordDecision({ ...parseRecordCliArgs([...base, "--kind", "accept"]), kind }, { env: CLAUDE, run: stub.run });
     assert.equal(refused.reason, "kind_unsupported");
-    const err = [];
-    assert.equal(await runCli([...base, "--kind", kind], { env: CLAUDE, stdout: { write: () => {} }, stderr: { write: (s) => err.push(s) } }), 1);
-    assert.match(err.join(""), /--kind must be one of accept, exempt, defer; got/);
   }
   assert.equal(stub.calls.length, 0);
   assert.throws(() => parseRecordCliArgs(["--repo", "o/n", "--target", "pr", "--kind", "accept", "--operator-answer-file", "a", "--body-file", "b"]), /requires/);

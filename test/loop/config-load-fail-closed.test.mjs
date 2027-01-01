@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, test } from "bun:test";
 import { addLocalOrigin, initGitFixture, runIdFreeEnv } from "../_helpers.mjs";
+import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
 
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
@@ -26,6 +27,7 @@ const RELAX_TABLE = [
   ["scripts/loop/build-handoff-envelope.mjs", ["--input", "in.json"]],
   ["scripts/loop/outer-loop.mjs", ["--repo", "o/r", "--pr", "1", "--copilot-input", "in.json"]],
   ["scripts/github/ready-for-review.mjs",["--repo", "o/r", "--pr", "1"]],
+  ["scripts/loop/pre-pr-ready-gate.mjs", ["--repo", "o/r", "--pr", "1"]],
 ];
 
 let fixture;
@@ -46,7 +48,7 @@ afterAll(() => rmSync(fixture, { recursive: true, force: true }));
 describe("a config load error fails closed instead of using defaults", () => {
   for (const [script, args] of RELAX_TABLE) {
     test(script, () => {
-      const result = spawnSync("node", [path.resolve(script), ...args], {
+      const result = spawnSync("node", [resolveScriptPath(script), ...args], {
         cwd: fixture,
         encoding: "utf8",
         // outer-loop rejects without an async context before reaching its config load.

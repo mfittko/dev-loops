@@ -29,8 +29,6 @@ Route-specific companion docs:
 
 ## Operational cookbook
 
-All commands use the resolved skill scripts directory (see [Skill asset path resolution](#skill-asset-path-resolution) below).
-
 **1. Detect current loop state**
 ```sh
 dev-loops-run scripts/loop/detect-copilot-loop-state.mjs --repo <owner/name> --pr <number>
@@ -57,7 +55,7 @@ Persistent async watch/fix loop, not handoff-only behavior: `watch → detect �
 
 > Under the Claude Code harness, the `dev-loops:dev-loop` coordinator runs this loop as one agent. The helper-owned wait tools (`dev-loops-run cli/index.mjs loop watch-cycle`, `gh run watch`, `dev-loops-run cli/index.mjs gate probe-copilot`) block and return. When `cycleDisposition` is `pending` and `terminal` is `false`, the coordinator runs the next watch cycle itself. The coordinator does not exit on the wait boundary for a parent re-dispatch; it drives the loop until a terminal state or the watch budget expires, and it also stops at each run-ending case under `COORDINATOR-ROUND-BOUNDARY-HANDBACK` (the end of a gate round and the end of a fix pass). A bounded fix may still go to the `fixer` agent (Step 6).
 
-Max watch timeout: **30 minutes** (from `policy-constants.mjs` COPILOT_REVIEW_WAIT_TIMEOUT_MS); expired budget + still `waiting_for_copilot_review` = hard stop. If the user explicitly asks for async handoff-only behavior, say that out loud and stop after the handoff boundary.
+Max watch timeout: **30 minutes** (from `policy-constants.mts` COPILOT_REVIEW_WAIT_TIMEOUT_MS); expired budget + still `waiting_for_copilot_review` = hard stop. If the user explicitly asks for async handoff-only behavior, say that out loud and stop after the handoff boundary.
 
 **4. Low-level helpers**
 ```sh
@@ -85,12 +83,12 @@ Verify all material claims against source, tests, configuration, and CI.
 
 ## Skill asset path resolution
 
-Resolve helper and contract paths from the running skill's installation layout, not the target repository.
+Resolve contract paths from the running skill's installation layout, not the target repository.
 
 Use this rule:
 - if the skill is installed as a normalized standalone copy, the required bundled contract docs live under the shared `../docs/` directory next to the installed skill directories. <!-- rule: ASSET-PATH-INSTALLED-NO-ASSUME --> `ASSET-PATH-INSTALLED-NO-ASSUME`: Agents MUST NOT assume helper scripts are bundled unless that installed layout actually contains them.
-- if you are working in the `dev-loops` source repository, this skill file lives under `skills/copilot-pr-followup/`, so source-repo helper scripts live two levels up at `../../scripts/`, while required bundled contract docs live one level up at `../docs/`
-- when in doubt, resolve helper paths relative to this [skill file](./SKILL.md) first, then verify the target file exists before running it
+- if you are working in the `dev-loops` source repository, this skill file lives under `skills/copilot-pr-followup/`, so required bundled contract docs live one level up at `../docs/`
+- when in doubt, resolve contract paths relative to this [skill file](./SKILL.md) first, then verify the target file exists before reading it
 
 Required bundled runtime contract docs for installed copies of this skill:
 - [Public Dev Loop Contract](../docs/public-dev-loop-contract.md)
@@ -110,7 +108,7 @@ dev-loops-run scripts/loop/resolve-verdict-ledger-source.mjs --jq .preferredSour
 ```
 
 - When `preferredSource` is `worktree`, run the verdict/ledger tooling (`upsert-checkpoint-verdict.mjs`, `write-gate-findings-log.mjs`, `detect-checkpoint-evidence.mjs`, and their gate helpers) from the worktree/source `scripts/` layout instead of the installed layout.
-- When `preferredSource` is `installed`, run them from the resolved skill-scripts layout (installed) as usual.
+- When `preferredSource` is `installed`, run them from the `scripts/` folder of the installed dev-loops package, as usual.
 - The helper fails soft to the installed layout when a version cannot be read. The selection changes the tooling source, not gate behavior.
 
 `GATE-EXEC-SOURCE-READ-WORKTREE` and its briefing-prefix wiring are owned by [Gate coordinator fan-out rules](../docs/gate-coordinator-fanout-contract.md).
@@ -131,7 +129,7 @@ Before invoking `resolve-dev-loop-startup.mjs --pr <number>` to continue an exte
 
 Inspect: PR body/title (must satisfy [PR description contract](../docs/copilot-loop-operations.md)), closing reference (operator-controlled; subagents must NOT modify), author, review summaries, unresolved comments, latest commits, CI results.
 
-At the issue-assignment seam, use `detect-initial-copilot-pr-state.mjs` and keep waiting when `waiting_for_initial_copilot_implementation`.
+While a PR that Copilot opened is assigned to Copilot, startup gives no `draftStart` and no `readyStart`, so the follow-up stops. When the coding agent has finished, the operator lets the session remove the assignment with `dev-loops-run scripts/github/edit-pr.mjs --repo <owner/name> --pr <number> --remove-assignee copilot-swe-agent`. Then `loop startup --pr <number> --claim` gives `draftStart` for a draft and `readyStart` for a ready PR.
 
 <!-- rule: COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY -->
 `COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY`: Copilot review requests MUST go through `request-copilot-review.mjs` (see [Operational cookbook](#operational-cookbook)); the agent MUST NOT request Copilot by posting literal `/copilot` or `/copilot re-review` PR comments, and MUST NOT rely solely on `gh pr view --json reviewRequests` to confirm a request. After draft→ready or fix push, explicitly decide whether another pass is desired; if yes, ensure green/credibly green posture first. The helper requirement covers Copilot only: a human reviewer is requested through `gate offer-human-handoff --request-review <login>`, which the orchestrator runs after operator confirmation, and a raw `requested_reviewers` write stays denied for every login.
@@ -140,9 +138,10 @@ At the issue-assignment seam, use `detect-initial-copilot-pr-state.mjs` and keep
 `COPILOT-FOLLOWUP-REQUEST-BRANCHING`: The agent MUST branch on the `request-copilot-review.mjs` machine-readable result exactly as follows, and MUST NOT treat an attempted request as equivalent to a confirmed request:
 - `requested`: if another Copilot pass is actually desired, immediately re-baseline with `detect-copilot-loop-state.mjs` and follow its `nextAction` (enter persistent wait only through `dev-loops-run cli/index.mjs loop watch-cycle` or `gh run watch`)
 - `already-requested`: apply the same detector-first rebasing and wait branching as `requested`
-- `suppressed_same_head_clean`: no request was placed. Refresh canonical handoff state and apply the clean-terminal interpretation below. The tool always enforces same-head suppression, so no flag re-requests Copilot on an unchanged head
+- `suppressed_same_head_clean`: no request was placed. Refresh canonical handoff state and apply the clean-terminal interpretation below. The suppression holds only while the current-head CI is green. When that CI is not green, a run without a flag can still request a review. No flag requests a review on an unchanged head
 - `no_changes_since_last_review`: the PR head has not changed since the last Copilot review, so no request was placed. This status alone does not prove clean completion; refresh canonical handoff state and apply the interpretation below. No flag re-requests Copilot on an unchanged head
 - `suppressed_post_convergence`: the converged-once carry under `COPILOT-STATE-CARRIED-CONVERGENCE` and `COPILOT-STATE-CONVERGED-BELOW-CAP` ([Copilot Loop State Graph](../docs/copilot-loop-state-graph.md)), including at the cap and under `--force-rerequest-review`: the latest Copilot review converged on an earlier head, so no fresh round was opened, whatever the delta. An operator suppression marker also returns this status. Do NOT enter a Copilot wait seam on suppression; refresh canonical handoff state and apply the interpretation below rather than assuming pre-approval permission. An unresolved thread or an outstanding request re-opens the round as normal
+- `suppressed_internal_only`: every changed file matches `internalPathPatterns`, so no request was placed. Do NOT enter a Copilot wait seam; refresh gate coordination, which routes to `pre_approval_gate` without Copilot
 - `unavailable`: report the limitation and stop
 - `copilot_unavailable`: 2 requests on this head were accepted but never observable. Do NOT enter a Copilot wait seam; refresh gate coordination, which routes to `pre_approval_gate` without Copilot
 - `blocked_by_copilot_comment`: no request was placed. Delete the violating `violationCommentIds` (or confirm they only quote the rule inside a code span/fenced block, which does not arm the guard) and re-run; do NOT treat this as a placed request and do NOT enter a wait seam
@@ -227,7 +226,7 @@ Every async dev-loop dispatch task body must include this clause verbatim so fre
 > Before reporting merge-ready or stopping at the human approval checkpoint, you must complete the pre_approval_gate procedure and verify that a visible clean checkpoint verdict comment exists on the PR for the current head SHA. Do not stop or report completion without this evidence.
 
 Key rules:
-- helper-owned sleep inside `dev-loops-run cli/index.mjs loop watch-cycle`, `dev-loops-run cli/index.mjs gate probe-copilot`, or `dev-loops-run cli/index.mjs loop watch-initial` is allowed
+- helper-owned sleep inside `dev-loops-run cli/index.mjs loop watch-cycle` or `dev-loops-run cli/index.mjs gate probe-copilot` is allowed
 - agent-authored shell polling is forbidden: do not use `nohup`, detached shell jobs, `tmux`, `screen`, or ad hoc `for i in $(seq ...)`, `while true`, `until ...; do sleep ...; done`, or `sleep`-retry bash loops (the one exception is the bounded local loop of `COPILOT-FOLLOWUP-WAIT-TOOLS`)
 - do not wrap repeated `gh pr view`, `gh pr checks`, `gh api`, or `detect-copilot-loop-state.mjs` calls inside shell polling loops, and do not bypass session-based async notifications with detached shell automation
 - if the designated async follow-up skill is not appropriate or available, stop and report rather than improvising a shell watcher
@@ -265,7 +264,7 @@ and it closes through the deferral close or the fixed-act close.
 7. if files changed, push the resolving commit before any thread reply claims the fix is present
 8. <!-- rule: COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER --> `COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER`: When a comment or thread is actually addressed, the agent MUST reply on GitHub with a short resolution note that references the resolving commit SHA or commit URL when applicable, using the deterministic helpers below rather than ad hoc thread mutations:
    - each thread's resolving reply states the specific change (file or behavior) that fixed THAT thread, with the resolving commit; a shared body across threads is permitted only when one shared root cause genuinely fixed them all, and the reply must name that shared cause
-   - for one thread, must use the deterministic helper `reply-resolve-review-thread.mjs` from the resolved skill scripts directory with the required `--disposition fixed|deferred|rejected` (a `fixed` reply must contain the full 40-character SHA of the fixing commit, contained in the PR head)
+   - for one thread, must use the deterministic helper `reply-resolve-review-thread.mjs` from the `scripts/` folder of the installed dev-loops package with the required `--disposition fixed|deferred|rejected` (a `fixed` reply must contain the full 40-character SHA of the fixing commit, contained in the PR head)
    - for multiple matching unresolved threads, use `reply-resolve-review-threads.mjs --message-map <path>` (a JSON file mapping threadId to `{ "message": <distinct resolution body>, "disposition": fixed|deferred|rejected }`) instead of ad hoc inline `gh api` / `gh api graphql` mutations; `--message` (with a required `--disposition`) alone is only for the shared-root-cause case above
    - when using the single-thread helper, pair `--comment-id` and `--thread-id` from the same fresh PR thread snapshot rather than mixing ids across review rounds
    - use a body file under `tmp/` rather than inline shell text for the single-thread reply body (via `--message` or stdin); the batch helper takes its per-thread bodies from `--message-map <path>` — a JSON file, never stdin — so there is no separate stdin body file to prefer there

@@ -9,7 +9,7 @@
 // out-of-scope allowlist for the `node scripts/` regex only. The unrouted `dev-loops <ns> <sub>`
 // regex is also enforced on the source tree and the bundled docs/templates (#2648).
 //
-// The two regex sources below are imported from `asset-generation.mjs`, the SAME source
+// The two regex sources below are imported from `asset-generation.mts`, the SAME source
 // `rewriteWrapperInvocation` builds its rewrite regexes from — a shared single source of truth so
 // this guard and the transform can never drift out of sync (a prior version hand-duplicated a
 // stale namespace list here and passed falsely while `issue`/`inspect` invocations stayed bare).
@@ -24,8 +24,8 @@ import {
   BARE_NODE_SCRIPTS_SOURCE,
   splitFrontmatter,
   WRAPPER_NS,
-} from "../../packages/core/src/claude/asset-generation.mjs";
-import { SUBCOMMAND_ROUTES } from "../../cli/index.mjs";
+} from "../../packages/core/src/claude/asset-generation.mts";
+import { SUBCOMMAND_ROUTES } from "../../scripts/lib/command-routes.mts";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 
@@ -135,18 +135,18 @@ test("the bare-node-scripts regex catches a newline-wrapped `node`→`scripts/` 
 });
 
 // Recurrence guard: `WRAPPER_NS` is a hand-maintained string, not derived at runtime from
-// `SUBCOMMAND_ROUTES` (asset-generation.mjs cannot import `cli/index.mjs` — the Claude asset
+// `SUBCOMMAND_ROUTES` (asset-generation.mts cannot import `scripts/lib/command-routes.mjs` — the Claude asset
 // generator ships in `@dev-loops/core`, which must not depend on the CLI package). This test reads
 // the CLI's own route table directly (the same import `referenced-docs-commands-shipped.test.mjs`
 // already uses) and fails the instant a future CLI namespace is added/removed without updating
 // `WRAPPER_NS` to match — the exact drift that produced #2123's bare `dev-loops issue edit`.
-test("WRAPPER_NS matches the real top-level CLI namespaces (SUBCOMMAND_ROUTES keys in cli/index.mjs)", () => {
+test("WRAPPER_NS matches the real top-level CLI namespaces (SUBCOMMAND_ROUTES keys in scripts/lib/command-routes.mjs)", () => {
   const realNamespaces = Object.keys(SUBCOMMAND_ROUTES).sort();
   const wrapperNamespaces = WRAPPER_NS.split("|").sort();
   assert.deepEqual(
     wrapperNamespaces,
     realNamespaces,
-    `WRAPPER_NS (${WRAPPER_NS}) must equal cli/index.mjs SUBCOMMAND_ROUTES keys (${Object.keys(SUBCOMMAND_ROUTES).join(", ")})`,
+    `WRAPPER_NS (${WRAPPER_NS}) must equal scripts/lib/command-routes.mjs SUBCOMMAND_ROUTES keys (${Object.keys(SUBCOMMAND_ROUTES).join(", ")})`,
   );
 });
 

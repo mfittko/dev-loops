@@ -16,7 +16,7 @@ dev-loops runs its own development through the same machinery it ships. A GitHub
 
 Type: `kanban`
 
-The four canonical Status columns from `QUEUE-COLUMN-CANONICAL`, filled with synthetic cards. The driver never picks from Backlog. Promotion to Next Up is the deliberate prioritization step, and a blocked or failed item returns to Backlog. Derived from `skills/docs/projects-queue-contract.md`, `packages/core/src/loop/queue-board-sync.mjs` and `packages/core/src/loop/queue-driver.mjs`.
+The four canonical Status columns from `QUEUE-COLUMN-CANONICAL`, filled with synthetic cards. The driver never picks from Backlog. Promotion to Next Up is the deliberate prioritization step, and a blocked or failed item returns to Backlog. Derived from `skills/docs/projects-queue-contract.md`, `packages/core/src/loop/queue-board-sync.mts` and `packages/core/src/loop/queue-driver.mjs`.
 
 ```mermaid
 kanban
@@ -42,7 +42,7 @@ kanban
 
 Type: `flowchart`
 
-The stateless mapping in `boardColumnForLoopState`. Every loop state resolves to a logical column and then to a display name. `ready_for_review` falls back to In Progress unless the operator configures that opt-in column. An unmapped state lands in In Progress as the safe default. Derived from `packages/core/src/loop/queue-board-sync.mjs` and `skills/docs/projects-queue-contract.md`.
+The stateless mapping in `boardColumnForLoopState`. Every loop state resolves to a logical column and then to a display name. `ready_for_review` falls back to In Progress unless the operator configures that opt-in column. An unmapped state lands in In Progress as the safe default. Derived from `packages/core/src/loop/queue-board-sync.mts` and `skills/docs/projects-queue-contract.md`.
 
 ```mermaid
 flowchart LR
@@ -80,7 +80,7 @@ flowchart LR
 
 Type: `flowchart`
 
-The two pickup paths. The queue driver (`queue run`) checks the Next Up order against the local queue file. Bare `/loop-continue` checks In Progress first, then walks Next Up with an ownership gate that skips items assigned to another human and claims unassigned ones. Both read Next Up by position ascending, and neither falls back to Backlog or local queue order. The reason strings come from the `REASON_*` constants. Derived from `packages/core/src/loop/queue-driver.mjs`, `packages/core/src/loop/queue-board-ordering.mjs`, `scripts/projects/resolve-active-board-item.mjs` and `skills/docs/projects-queue-contract.md`.
+The two pickup paths. The queue driver (`queue run`) checks the Next Up order against the local queue file. Bare `/loop-continue` checks In Progress first, then walks Next Up with an ownership gate that skips items assigned to another human and claims unassigned ones. Both read Next Up by position ascending, and neither falls back to Backlog or local queue order. The reason strings come from the `REASON_*` constants. Derived from `packages/core/src/loop/queue-driver.mjs`, `packages/core/src/loop/queue-board-ordering.mts`, `scripts/projects/resolve-active-board-item.mjs` and `skills/docs/projects-queue-contract.md`.
 
 ```mermaid
 flowchart TD
@@ -151,7 +151,7 @@ stateDiagram-v2
 
 Type: `flowchart`
 
-How startup selects the authoritative artifact. `strategy` in `.devloops` sets only the routing preference. The explicit startup flag selects the artifact for each run. `--lightweight` composes only with `--issue`, is rejected with `--plan-file`, and used alone requires light mode and an in-threshold change unless `localImplementation.issueless` is set. An explicit `--base` must name an existing branch other than the current one on both branches. Derived from `scripts/loop/resolve-dev-loop-startup.mjs`, `packages/core/src/config/config.mjs` and `skills/docs/artifact-authority-contract.md`.
+How startup selects the authoritative artifact. `strategy` in `.devloops` sets only the routing preference. The explicit startup flag selects the artifact for each run. `--lightweight` composes only with `--issue`, is rejected with `--plan-file`, and used alone requires light mode and an in-threshold change unless `localImplementation.issueless` is set. An explicit `--base` must name an existing branch other than the current one on both branches. Derived from `scripts/loop/resolve-dev-loop-startup.mjs`, `packages/core/src/config/config.mts` and `skills/docs/artifact-authority-contract.md`.
 
 ```mermaid
 flowchart TD
@@ -179,7 +179,7 @@ flowchart TD
 
 Type: `requirementDiagram`
 
-The invariants a lightweight PR body must carry under `ARTIFACT-LIGHTWEIGHT-BODY-INVARIANTS`. The closing reference is conditional: required when an issue backs the work, forbidden on the issue-less path. The validator fails closed with a distinct reason per violated invariant. Derived from `scripts/loop/validate-pr-body-spec.mjs`, `packages/core/src/loop/issue-refinement-artifact.mjs` and `skills/docs/artifact-authority-contract.md`.
+The invariants a lightweight PR body must carry under `ARTIFACT-LIGHTWEIGHT-BODY-INVARIANTS`. The closing reference is conditional: required when an issue backs the work, forbidden on the issue-less path. The validator fails closed with a distinct reason per violated invariant. Derived from `scripts/loop/validate-pr-body-spec.mjs`, `packages/core/src/loop/pr-body-spec.mts` and `skills/docs/artifact-authority-contract.md`.
 
 ```mermaid
 requirementDiagram
@@ -221,7 +221,7 @@ requirementDiagram
 
 Type: `sequenceDiagram`
 
-What happens when an issue is enqueued into the pickup column under `QUEUE-ENQUEUE-REFINEMENT-GATE`. The gate reuses `detectIssueRefinementArtifact`, the same check the draft gate uses. Without `--auto` the enqueue throws `MISSING_REFINEMENT_ARTIFACT` (exit 4). With `--auto` it diverts the issue to the `queue.nonSuccessStatus` park column, which must differ from Next Up. The grill and re-enqueue steps belong to the orchestration layer: the contract requires them, and `add-queue-item.mjs` does not run them. Derived from `scripts/projects/add-queue-item.mjs`, `packages/core/src/projects/move-queue-item.mjs`, `packages/core/src/loop/issue-refinement-artifact.mjs` and `skills/docs/projects-queue-contract.md`.
+What happens when an issue is enqueued into the pickup column under `QUEUE-ENQUEUE-REFINEMENT-GATE`. The gate reuses `detectIssueRefinementArtifact`, the same check the draft gate uses. Without `--auto` the enqueue throws `MISSING_REFINEMENT_ARTIFACT` (exit 4). With `--auto` it diverts the issue to the `queue.nonSuccessStatus` park column, which must differ from Next Up. The grill and re-enqueue steps belong to the orchestration layer: the contract requires them, and `add-queue-item.mjs` does not run them. Derived from `scripts/projects/add-queue-item.mjs`, `packages/core/src/projects/move-queue-item.mts`, `packages/core/src/loop/pickup-refinement-gate.mts`, `packages/core/src/loop/issue-refinement-artifact.mts` and `skills/docs/projects-queue-contract.md`.
 
 ```mermaid
 sequenceDiagram
@@ -255,7 +255,7 @@ sequenceDiagram
 
 Type: `stateDiagram-v2`
 
-The bounded grill state machine. Iteration lives in the transition graph: synthesis always re-grills until it reaches a fixed point or hands off. The three terminal states have no outgoing edges. Derived from `packages/core/src/loop/refinement-grill-state.mjs`, `scripts/loop/detect-refinement-grill-state.mjs` and `skills/loop-grill/SKILL.md`.
+The bounded grill state machine. Iteration lives in the transition graph: synthesis always re-grills until it reaches a fixed point or hands off. The three terminal states have no outgoing edges. Derived from `packages/core/src/loop/refinement-grill-state.mts`, `scripts/loop/detect-refinement-grill-state.mjs` and `skills/loop-grill/SKILL.md`.
 
 ```mermaid
 stateDiagram-v2
@@ -319,7 +319,7 @@ mindmap
 
 Type: `flowchart`
 
-How a fresh session maps `.pi/dev-loop-retrospective-checkpoint.json` to a checkpoint state. The whole check runs only when `workflow.requireRetrospective` is true. An absent file never blocks. The identity and newer-merge checks live in `resolvePendingRetrospectives`, which startup and `merge-pr` share. Any broken, stale, identity-less or inline record maps to MISSING. Startup routes a MISSING state normally and reports `pendingRetrospectives`; `merge-pr` refuses the next merge until the cycle is discharged. Derived from `packages/core/src/loop/retrospective-checkpoint.mjs`, `scripts/loop/resolve-dev-loop-startup.mjs`, `scripts/github/merge-pr.mjs` and `skills/docs/retrospective-checkpoint-contract.md`.
+How a fresh session maps `.pi/dev-loop-retrospective-checkpoint.json` to a checkpoint state. The whole check runs only when `workflow.requireRetrospective` is true. An absent file never blocks. The identity and newer-merge checks live in `resolvePendingRetrospectives`, which startup and `merge-pr` share. Any broken, stale, identity-less or inline record maps to MISSING. Startup routes a MISSING state normally and reports `pendingRetrospectives`; `merge-pr` refuses the next merge until the cycle is discharged. Derived from `packages/core/src/loop/retrospective-checkpoint.mts`, `scripts/loop/resolve-dev-loop-startup.mjs`, `scripts/loop/_retrospective-checkpoint.mts`, `scripts/github/merge-pr.mjs` and `skills/docs/retrospective-checkpoint-contract.md`.
 
 ```mermaid
 flowchart TD
@@ -346,7 +346,7 @@ flowchart TD
 
 Type: `flowchart`
 
-The fixed sequence after every stable release (spec-only: the rules live in the release runbook and a contract test pins the prose; no script drives the order). A combined retro runs first and folds the per-merge retros. Then the orchestrator files five issues in the next milestone and drives them in order. Issues get a milestone through the `--milestone` flag of the issue wrapper. The operator keeps the tag, publish and approval decisions. Derived from `skills/docs/release-runbook.md`, `test/contracts/release-post-release-steps-contract.test.mjs` and `scripts/github/create-issue.mjs`.
+The fixed sequence after every stable release (spec-only: the rules live in the release runbook and a contract test pins the rule IDs and their order; no script drives the order). A combined retro runs first and folds the per-merge retros. Then the orchestrator files five issues in the next milestone and drives them in order. Issues get a milestone through the `--milestone` flag of the issue wrapper. The operator keeps the tag, publish and approval decisions. Derived from `skills/docs/release-runbook.md`, `test/contracts/release-post-release-steps-contract.test.mjs` and `scripts/github/create-issue.mjs`.
 
 ```mermaid
 flowchart LR
@@ -416,7 +416,7 @@ xychart-beta
 
 Type: `erDiagram`
 
-The artifacts the process connects. An issue or plan file is the spec in tracker-first and local-planning modes; on the lightweight path the PR body is the spec. A board item tracks an issue or PR. A local queue entry mirrors a board item only when a board is configured. A merged PR creates one retrospective checkpoint cycle, and a gate audit reads both verdict surfaces of a PR. Derived from `skills/docs/artifact-authority-contract.md`, `packages/core/src/loop/queue-state.mjs`, `packages/core/src/loop/retrospective-checkpoint.mjs` and `scripts/github/audit-gate-evidence.mjs`.
+The artifacts the process connects. An issue or plan file is the spec in tracker-first and local-planning modes; on the lightweight path the PR body is the spec. A board item tracks an issue or PR. A local queue entry mirrors a board item only when a board is configured. A merged PR creates one retrospective checkpoint cycle, and a gate audit reads both verdict surfaces of a PR. Derived from `skills/docs/artifact-authority-contract.md`, `packages/core/src/loop/queue-state.mjs`, `packages/core/src/loop/retrospective-checkpoint.mts` and `scripts/github/audit-gate-evidence.mjs`.
 
 ```mermaid
 erDiagram

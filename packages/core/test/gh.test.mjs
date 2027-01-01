@@ -4,9 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeEach, describe, test } from "bun:test";
 
-import { runChild } from "../src/cli/primitives.mjs";
-import { ghCommandFailed, ghJson, ghGraphql, isGhTransportError, isRateLimitError, isSecondaryRateLimitError, rateLimitedResult, resolveOwner, SECONDARY_RATE_LIMIT_BACKOFF_MS, withGraphqlRateLimitWait, withSecondaryLimitBackoff } from "../src/github/gh.mjs";
-import { GRAPHQL_RATE_LIMIT_MAX_WAIT_MS } from "../src/loop/policy-constants.mjs";
+import { runChild } from "../src/cli/primitives.mts";
+import { ghCommandFailed, ghJson, ghGraphql, isGhTransportError, isRateLimitError, isSecondaryRateLimitError, rateLimitedResult, resolveOwner, SECONDARY_RATE_LIMIT_BACKOFF_MS, withGraphqlRateLimitWait, withSecondaryLimitBackoff } from "../src/github/gh.mts";
+import { GRAPHQL_RATE_LIMIT_MAX_WAIT_MS } from "../src/loop/policy-constants.mts";
+import { useGhBridge } from "../../../test/_helpers.mjs";
 
 function stubRunChild(result) {
   return async () => result;
@@ -302,12 +303,13 @@ describe("withGraphqlRateLimitWait", () => {
       if (outcome instanceof Error) throw outcome;
       return outcome;
     };
+    // The reset read is a request of the client; the bridge answers it from `runChild`.
+    useGhBridge(runChild);
     const run = () => withGraphqlRateLimitWait(operation, {
       maxWaitMs,
       sleep: async (ms) => { calls.sleeps.push(ms); },
       now: () => NOW,
       env: {},
-      runChild,
     });
     return { calls, run };
   }

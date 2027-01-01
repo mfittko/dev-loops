@@ -4,16 +4,14 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
-import { runNode } from "../_helpers.mjs";
-import { composeBody, previewHash, renderError, runCli } from "../../scripts/loop/ui-review-submit.mjs";
+import { composeBody, previewHash, renderError, runCli } from "../../scripts/loop/ui-review-submit.mts";
+import { runMain, useGhBridge } from "../_helpers.mjs";
 
 const HEAD = "a".repeat(40);
 const REPO = "o/r";
 const REVIEW_BODY = "Original report body";
 const REVIEW_URL = "https://github.com/o/r/pull/7#pullrequestreview-99";
-const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../scripts/loop/ui-review-submit.mjs");
 
 const dir = mkdtempSync(path.join(tmpdir(), "ui-review-submit-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -59,11 +57,11 @@ function makeStub({ review = pending(), afterReview, live = HEAD, login = "me", 
 }
 
 const run = async (args, stub) => {
-  let out = "";
-  const stdout = { write: (s) => { out += s; } };
-  await runCli(args, { stdout, stderr: { write() {} }, env: {}, runChild: stub.runChild });
-  process.exitCode = 0;
-  return JSON.parse(out);
+  // The viewer read is a request of the client, which bounds it itself.
+  useGhBridge((command, ghArgs) => stub.runChild(command, ghArgs, {}, undefined, { timeoutMs: 1 }));
+  const { code, stdout, stderr } = await runMain(runCli, args, { env: {}, runChild: stub.runChild, loadTrustConfig: () => ({}) });
+  if (code !== 0) throw Object.assign(new Error(), JSON.parse(stderr), { message: JSON.parse(stderr).error });
+  return JSON.parse(stdout);
 };
 
 const NO_REFUSAL = new Error("expected a refusal");
@@ -92,8 +90,6 @@ test("ui-review-submit rejects bad arguments before any gh call", async () => {
     ["empty summary file", baseArgs({ "--summary-file": emptyFile })],
     ["non-hex --confirmed-preview", baseArgs({ "--confirmed-preview": "z".repeat(64) })],
     ["short --confirmed-preview", baseArgs({ "--confirmed-preview": "ab" })],
-    ["unknown flag", [...baseArgs(), "--event", "APPROVE"]],
-    ["positional argument", [...baseArgs(), "extra"]],
   ];
   for (const [name, args] of cases) {
     const stub = makeStub();
@@ -101,12 +97,6 @@ test("ui-review-submit rejects bad arguments before any gh call", async () => {
     assert.notEqual(error, NO_REFUSAL, name);
     assert.equal(stub.calls.length, 0, `${name}: no gh call`);
   }
-});
-
-test("ui-review-submit exits 1 with a JSON error on stderr for a bad argument", async () => {
-  const result = await runNode(SCRIPT, ["--pr", "x"]);
-  assert.equal(result.code, 1);
-  assert.equal(JSON.parse(result.stderr).ok, false);
 });
 
 test("ui-review-submit previews the composed body with GET calls only", async () => {

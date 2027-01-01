@@ -5,8 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { buildFanoutEnforcement, buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mjs";
-import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
+import { buildFanoutEnforcement, buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { initGitFixture, seedFaninProvenance } from "../_helpers.mjs";
 
 function git(cwd, args) {

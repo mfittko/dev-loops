@@ -44,7 +44,7 @@ const PUSH_REASON = "git push blocked: a subagent does not run a force push, a d
 const MAIN_PUSH_REASON = "git push blocked (MAIN-AGENT-ORCHESTRATOR-PUSH): a main agent push never bypasses the default-branch guard, so drop `DEVLOOPS_ALLOW_MAIN=`, `--no-verify` and any `core.hooksPath` override. Push a release tag with `git push origin v<version>`. The operator runs the push of a rewritten lane branch.";
 const MAIN_PUSH_STOP = "stop: escalate; MAIN-AGENT-ORCHESTRATOR-PUSH; authority: a main agent push never bypasses the default-branch guard, and the operator runs the push of a rewritten lane branch.";
 const REQUEST_HELPER_REASON = "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY: ad-hoc review requests are blocked. Request Copilot via scripts/github/request-copilot-review.mjs. The orchestrator requests a human reviewer via `dev-loops-run cli/index.mjs gate offer-human-handoff --request-review <login> --repo <owner/name> --pr <n>` after operator confirmation. Do not write requested_reviewers or post a literal /copilot comment.";
-const API_MERGE_REASON = "gh api merge blocked: a merge runs only through `scripts/github/merge-pr.mjs`, which the orchestrator runs. The `pulls/<n>/merge` and `merges` endpoints and the `mergePullRequest`, `enablePullRequestAutoMerge`, `enqueuePullRequest` and `mergeBranch` mutations bypass its preconditions (RAW-GH-PR-MERGE-BYPASS).";
+const API_MERGE_REASON = "gh api merge blocked: a merge runs only through `dev-loops-run --repo-root <checkout> scripts/github/merge-pr.mjs`, which the orchestrator runs. The `pulls/<n>/merge` and `merges` endpoints and the `mergePullRequest`, `enablePullRequestAutoMerge`, `enqueuePullRequest` and `mergeBranch` mutations bypass its preconditions (RAW-GH-PR-MERGE-BYPASS).";
 
 /**
  * One triggering fixture per registered rule, in EVALUATION ORDER — one entry per reason VARIANT, so
@@ -137,12 +137,12 @@ const RULE_FIXTURES = [
   {
     id: "OPS-DRAFT-FIRST-PR",
     facts: { ...BASE, command: "gh pr create --fill" },
-    reason: "gh pr create blocked: open PRs via the canonical wrapper `node scripts/github/create-pr.mjs` (a.k.a. `dev-loops-run cli/index.mjs pr create`), which always creates a draft and self-assigns. Raw `gh pr create` defaults to ready-for-review and bypasses the draft-first contract (workflow.requireDraftFirst).",
+    reason: "gh pr create blocked: open PRs via the canonical wrapper `dev-loops-run --repo-root <checkout> cli/index.mjs pr create`, which always creates a draft and self-assigns. Raw `gh pr create` defaults to ready-for-review and bypasses the draft-first contract (workflow.requireDraftFirst).",
   },
   {
     id: "RAW-GH-PR-MERGE-BYPASS",
     facts: { ...BASE, command: "gh pr merge 5" },
-    reason: "gh pr merge is forbidden: route the merge through the sanctioned wrapper `node scripts/github/merge-pr.mjs --repo <owner/name> --pr 5 --human-approved-by <login>` (add `--standing-authorization` only when a standing merge authorization is recorded for this repo in an accepted decision record (see Recorded standing authorization in skills/docs/merge-preconditions.md)), which runs the full precondition set fail-closed (mandatory approver, merge class, fresh approval) — a raw `gh pr merge` bypasses those (RAW-GH-PR-MERGE-BYPASS).",
+    reason: "gh pr merge is forbidden: route the merge through the sanctioned wrapper `dev-loops-run --repo-root <checkout> scripts/github/merge-pr.mjs --repo <owner/name> --pr 5 --human-approved-by <login>` (add `--standing-authorization` only when a standing merge authorization is recorded for this repo in an accepted decision record (see Recorded standing authorization in skills/docs/merge-preconditions.md)), which runs the full precondition set fail-closed (mandatory approver, merge class, fresh approval) — a raw `gh pr merge` bypasses those (RAW-GH-PR-MERGE-BYPASS).",
   },
   {
     id: "RAW-GH-PR-MERGE-BYPASS",
@@ -152,7 +152,7 @@ const RULE_FIXTURES = [
   {
     id: "GATE-COMMENT-DRAFT-REQUIREMENTS",
     facts: { ...BASE, command: "gh pr ready 5" },
-    reason: "gh pr ready blocked: no visible clean draft_gate checkpoint verdict comment found for PR #5.",
+    reason: "gh pr ready blocked: the readiness checks did not pass for PR #5. Run `dev-loops-run --repo-root <checkout> scripts/loop/pre-pr-ready-gate.mjs --repo <owner/name> --pr 5` to print the refusal.",
   },
   {
     // The same rule's PROBED-FAILURE variant: when the draft-gate guard ran and reported an error, the
@@ -179,7 +179,7 @@ const RULE_FIXTURES = [
     id: "RAW-GH-PR-MERGE-BYPASS",
     facts: { ...BASE, command: "gh pr merge 5", readyGate: { passed: false, error: "draft-gate guard unavailable" } },
     reason:
-      "gh pr merge is forbidden: route the merge through the sanctioned wrapper `node scripts/github/merge-pr.mjs --repo <owner/name> --pr 5 --human-approved-by <login>` (add `--standing-authorization` only when a standing merge authorization is recorded for this repo in an accepted decision record (see Recorded standing authorization in skills/docs/merge-preconditions.md)), which runs the full precondition set fail-closed (mandatory approver, merge class, fresh approval) — a raw `gh pr merge` bypasses those (RAW-GH-PR-MERGE-BYPASS)." +
+      "gh pr merge is forbidden: route the merge through the sanctioned wrapper `dev-loops-run --repo-root <checkout> scripts/github/merge-pr.mjs --repo <owner/name> --pr 5 --human-approved-by <login>` (add `--standing-authorization` only when a standing merge authorization is recorded for this repo in an accepted decision record (see Recorded standing authorization in skills/docs/merge-preconditions.md)), which runs the full precondition set fail-closed (mandatory approver, merge class, fresh approval) — a raw `gh pr merge` bypasses those (RAW-GH-PR-MERGE-BYPASS)." +
       " (pre-merge gate evidence check also failed: draft-gate guard unavailable)",
   },
   {
@@ -190,7 +190,7 @@ const RULE_FIXTURES = [
     id: "RAW-GH-PR-MERGE-BYPASS",
     facts: { ...BASE, command: "node scripts/loop/write-gate-findings-log.mjs --pr 5 && gh pr merge 5" },
     reason:
-      "gh pr merge is forbidden: route the merge through the sanctioned wrapper `node scripts/github/merge-pr.mjs --repo <owner/name> --pr 5 --human-approved-by <login>` (add `--standing-authorization` only when a standing merge authorization is recorded for this repo in an accepted decision record (see Recorded standing authorization in skills/docs/merge-preconditions.md)), which runs the full precondition set fail-closed (mandatory approver, merge class, fresh approval) — a raw `gh pr merge` bypasses those (RAW-GH-PR-MERGE-BYPASS)." +
+      "gh pr merge is forbidden: route the merge through the sanctioned wrapper `dev-loops-run --repo-root <checkout> scripts/github/merge-pr.mjs --repo <owner/name> --pr 5 --human-approved-by <login>` (add `--standing-authorization` only when a standing merge authorization is recorded for this repo in an accepted decision record (see Recorded standing authorization in skills/docs/merge-preconditions.md)), which runs the full precondition set fail-closed (mandatory approver, merge class, fresh approval) — a raw `gh pr merge` bypasses those (RAW-GH-PR-MERGE-BYPASS)." +
       " This command also writes gate evidence, but hooks evaluate before the command runs — never chain an evidence write with the merge.",
   },
   {
@@ -204,7 +204,7 @@ const RULE_FIXTURES = [
       readyGate: { passed: false, error: "draft-gate guard unavailable" },
     },
     reason:
-      "gh pr merge is forbidden: route the merge through the sanctioned wrapper `node scripts/github/merge-pr.mjs --repo <owner/name> --pr 5 --human-approved-by <login>` (add `--standing-authorization` only when a standing merge authorization is recorded for this repo in an accepted decision record (see Recorded standing authorization in skills/docs/merge-preconditions.md)), which runs the full precondition set fail-closed (mandatory approver, merge class, fresh approval) — a raw `gh pr merge` bypasses those (RAW-GH-PR-MERGE-BYPASS)." +
+      "gh pr merge is forbidden: route the merge through the sanctioned wrapper `dev-loops-run --repo-root <checkout> scripts/github/merge-pr.mjs --repo <owner/name> --pr 5 --human-approved-by <login>` (add `--standing-authorization` only when a standing merge authorization is recorded for this repo in an accepted decision record (see Recorded standing authorization in skills/docs/merge-preconditions.md)), which runs the full precondition set fail-closed (mandatory approver, merge class, fresh approval) — a raw `gh pr merge` bypasses those (RAW-GH-PR-MERGE-BYPASS)." +
       " (pre-merge gate evidence check also failed: draft-gate guard unavailable)" +
       " This command also writes gate evidence, but hooks evaluate before the command runs — never chain an evidence write with the merge.",
   },
@@ -748,7 +748,8 @@ const READY_PROBE = { ...BASE, command: "gh pr ready 5" };
 test("readyGate accepts null, its 'not probed' value", () => {
   const decision = decideBashGateDeny({ ...READY_PROBE, readyGate: null });
   assert.equal(decision.ruleId, "GATE-COMMENT-DRAFT-REQUIREMENTS");
-  assert.equal(decision.reason, withHookMarker("GATE-COMMENT-DRAFT-REQUIREMENTS", "gh pr ready blocked: no visible clean draft_gate checkpoint verdict comment found for PR #5."));
+  assert.match(decision.reason, /gate order: every readiness check must pass before the PR leaves draft\./);
+  assert.equal(decision.reason, withHookMarker("GATE-COMMENT-DRAFT-REQUIREMENTS", "gh pr ready blocked: the readiness checks did not pass for PR #5. Run `dev-loops-run --repo-root <checkout> scripts/loop/pre-pr-ready-gate.mjs --repo <owner/name> --pr 5` to print the refusal."));
 });
 
 test("readyGate accepts an absent key, its other 'not probed' value", () => {
@@ -756,7 +757,7 @@ test("readyGate accepts an absent key, its other 'not probed' value", () => {
   delete noReadyGate.readyGate;
   const decision = decideBashGateDeny(noReadyGate);
   assert.equal(decision.ruleId, "GATE-COMMENT-DRAFT-REQUIREMENTS");
-  assert.equal(decision.reason, withHookMarker("GATE-COMMENT-DRAFT-REQUIREMENTS", "gh pr ready blocked: no visible clean draft_gate checkpoint verdict comment found for PR #5."));
+  assert.equal(decision.reason, withHookMarker("GATE-COMMENT-DRAFT-REQUIREMENTS", "gh pr ready blocked: the readiness checks did not pass for PR #5. Run `dev-loops-run --repo-root <checkout> scripts/loop/pre-pr-ready-gate.mjs --repo <owner/name> --pr 5` to print the refusal."));
 });
 
 test("readyGate accepts a well-formed passing probe", () => {

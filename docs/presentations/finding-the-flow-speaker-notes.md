@@ -342,7 +342,7 @@ Read the table as two alternative branches, each with two steps.
 
 First branch: the wrapper reads candidate A, but the evidence read returns B because a new push landed. The mismatch fails the precondition, so the process must read and assess the current revision again.
 
-Second branch: candidate and evidence both match A. The wrapper pins the merge command to A with `--match-head-commit`. If B appears before the merge runs, that command refuses the unchecked replacement.
+Second branch: candidate and evidence both match A. The wrapper sends the merge request with head SHA A. If B appears before the merge runs, GitHub refuses the moved head.
 
 This closes a timing gap between observing permission and executing the action. It still relies on the behavior of the underlying merge API and configured repository protections. These checks apply within the sanctioned wrapper. Other tools or credentials may bypass that boundary.
 

@@ -3,12 +3,18 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { main, enqueueBoardItem, enqueueIssuelessLightweightPr } from "../../scripts/github/create-pr.mjs";
-import { initGitFixture, runGitFixture, runNodeWithPrePrRecord, writeGhStub } from "../_helpers.mjs";
+import { createPr } from "../../scripts/github/create-pr.mts";
+import { enqueueBoardItem as enqueueWith, enqueueIssuelessLightweightPr as enqueueIssuelessWith } from "../../scripts/lib/enqueue-board-item.mts";
+import { main as addItem } from "../../scripts/projects/add-queue-item.mts";
+import { initGitFixture, runGitFixture, runNodeWithPrePrRecord, useGhBridge, writeGhStub } from "../_helpers.mjs";
+
+const enqueueBoardItem = (target) => enqueueWith({ addItem, ...target });
+const enqueueIssuelessLightweightPr = (target) => enqueueIssuelessWith({ addItem, ...target });
+const main = (argv, runtime) => createPr(argv, { stdout: process.stdout, stderr: process.stderr, ...runtime });
 
 // ADR-TRIPWIRE-EARLY-SURFACE appends one `{adrTripwire,sizeBudget}` JSON line after gh stdout.
 const withoutEarlySurface = (stdout) => stdout.split("\n").filter((line) => !line.startsWith("{\"adrTripwire\"")).join("\n");
-const scriptPath = path.resolve("scripts/github/create-pr.mjs");
+const scriptPath = path.resolve("scripts/github/create-pr.mts");
 const runNode = (args = [], options = {}) => runNodeWithPrePrRecord(scriptPath, args, options);
 
 // #1629: linked-PR guard response with NO open linked PR — the happy path a
@@ -31,7 +37,8 @@ function graphqlNoLinkedPrPayload() {
 
 // mockRunChild mirrors test/projects/add-queue-item.test.mjs's fixture style: a
 // sequential list of canned gh-graphql responses, bypassing any real subprocess.
-function mockRunChild(responses) {
+const mockRunChild = (responses) => useGhBridge(ghMock(responses));
+function ghMock(responses) {
   let callIndex = 0;
   return async () => {
     if (callIndex >= responses.length) {

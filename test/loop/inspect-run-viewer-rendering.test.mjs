@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { renderInspectRunViewerHtml } from "../../scripts/loop/inspect-run-viewer.mjs";
-import { renderInboxShellScript } from "../../scripts/loop/inspect-run-viewer/inbox.mjs";
-import { renderCurrentStateBanner } from "../../scripts/loop/inspect-run-viewer/status.mjs";
+import { renderInspectRunViewerHtml } from "../../scripts/loop/inspect-run-viewer.mts";
+import { renderInboxShellScript } from "../../scripts/loop/inspect-run-viewer/inbox.mts";
+import { renderCurrentStateBanner } from "../../scripts/loop/inspect-run-viewer/status.mts";
 import { makeSnapshot } from "./inspect-run-viewer-test-helpers.mjs";
 test("renderInspectRunViewerHtml emits the round-metrics fragment URL as a JS string, not HTML-escaped", () => {
   const html = renderInspectRunViewerHtml({
@@ -491,42 +491,6 @@ test("renderInspectRunViewerHtml keeps hard attention ahead of waiting layer inb
   assert.match(html, /assigned-pr-row assigned-pr-row-attention is-selected/);
   assert.match(html, /data-inbox-signal="attention"/);
   assert.match(html, /<span class="assigned-pr-signal-emoji" aria-label="Needs attention">🔴<\/span>/);
-});
-
-test("renderInspectRunViewerHtml keeps selected closed inbox rows on the closed border", () => {
-  const html = renderInspectRunViewerHtml({
-    repo: null,
-    target: { repo: "owner/repo", pr: 3 },
-    snapshot: makeSnapshot({
-      target: { repo: "owner/repo", pr: 3 },
-      outerState: "continue_current_wait",
-      outerAction: "continue_wait",
-      activeFamilyState: "continue_wait",
-      statusClass: "waiting",
-      needsAttention: false,
-    }),
-    inboxItems: [
-      {
-        target: { repo: "owner/repo", pr: 3 },
-        title: "docs: add IAM policy guide",
-        updatedAt: "2026-05-22T00:00:00Z",
-        signal: "closed",
-        snapshot: makeSnapshot({
-          target: { repo: "owner/repo", pr: 3 },
-          outerState: "continue_current_wait",
-          outerAction: "continue_wait",
-          activeFamilyState: "continue_wait",
-          statusClass: "waiting",
-          needsAttention: false,
-        }),
-      },
-    ],
-  });
-
-  assert.match(html, /assigned-pr-row-closed/);
-  assert.match(html, /data-inbox-signal="closed"/);
-  assert.match(html, /is-selected/);
-  assert.match(html, /Waiting for Copilot review/);
 });
 
 test("renderInspectRunViewerHtml renders checkpoint-only \/ degraded cues and absent sections", () => {

@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { parseViewPrCliArgs, viewPr, runCli } from "../../scripts/github/view-pr.mjs";
-import { captureStream, makeJsonGhStub as stubGh } from "../_helpers.mjs";
+import { parseViewPrCliArgs, viewPr, runCli as commandCli } from "../../scripts/github/view-pr.mts";
+import { readFullLabel } from "../../scripts/github/_gate-angles.mts";
+import { defaultReadCi } from "../../scripts/loop/resolve-validation.mts";
+import { captureStream, exitCodeOf, makeJsonGhStub as stubGh } from "../_helpers.mjs";
+
+const runCli = exitCodeOf(commandCli);
 
 const PR = {
   number: 88,
@@ -13,6 +17,11 @@ const PR = {
   baseRefName: "main",
   headRefOid: "abc123",
   mergeStateStatus: "CLEAN",
+  author: { login: "mfittko" },
+  body: "b",
+  mergeable: "MERGEABLE",
+  mergedAt: null,
+  url: "https://github.com/o/n/pull/88",
 };
 
 test("parseViewPrCliArgs: defaults include the loop field set", () => {
@@ -35,45 +44,44 @@ test("parseViewPrCliArgs: --json overrides fields and rejects junk", () => {
   assert.throws(() => parseViewPrCliArgs(["--repo", "o/n", "--pr", "1", "--json", " "]), /at least one field/);
 });
 
-test("viewPr: passes the field list to gh and returns the object", async () => {
+test("viewPr: reads the named fields and returns them as gh pr view does", async () => {
   const { run, calls } = stubGh(PR);
   const result = await viewPr({ repo: "o/n", pr: 88, fields: "number,state,mergeStateStatus" }, { run });
-  assert.equal(result.ok, true);
-  assert.equal(result.pr.number, 88);
-  assert.deepEqual(calls[0], ["pr", "view", "88", "--repo", "o/n", "--json", "number,state,mergeStateStatus"]);
+  assert.deepEqual(result, { ok: true, pr: { mergeStateStatus: "CLEAN", number: 88, state: "OPEN" } });
+  assert.deepEqual(calls, [["pr", "view", "88", "--repo", "o/n", "--json", "number,state,mergeStateStatus"]]);
 });
 
-test("viewPr: throws when gh fails", async () => {
-  const { run } = stubGh(null, { code: 1, stderr: "no such PR" });
-  await assert.rejects(() => viewPr({ repo: "o/n", pr: 88, fields: "state" }, { run }), /gh pr view failed: no such PR/);
+test("readFullLabel and defaultReadCi pass their time limit to the read", async () => {
+  stubGh({ labels: [], headRefOid: "abc123", statusCheckRollup: [] });
+  const timeout = AbortSignal.timeout;
+  // Only the two limits of the callers: 30 s for the label, 10 s for the CI status.
+  AbortSignal.timeout = (ms) => (ms === 30_000 || ms === 10_000 ? AbortSignal.abort(new Error(`limit ${ms}`)) : timeout.call(AbortSignal, ms));
+  try {
+    assert.equal((await readFullLabel({ repo: "o/n", pr: 88 })).error?.message, "limit 30000");
+    await assert.rejects(defaultReadCi({ repo: "o/n", pr: 88 }), /limit 10000/);
+  } finally {
+    AbortSignal.timeout = timeout;
+  }
 });
 
-test("viewPr: throws when gh returns a non-object", async () => {
-  const { run } = stubGh([1, 2]);
-  await assert.rejects(() => viewPr({ repo: "o/n", pr: 88, fields: "state" }, { run }), /did not return a JSON object/);
+test("viewPr: a failed read and an answer without the pull request throw", async () => {
+  stubGh(null, { code: 1, stderr: "no such PR" });
+  await assert.rejects(() => viewPr({ repo: "o/n", pr: 88, fields: "state" }), /no such PR/);
+  stubGh([1, 2]);
+  await assert.rejects(() => viewPr({ repo: "o/n", pr: 88, fields: "state" }), /no field state/);
 });
 
-// Wiring: this command's parser + viewPr operation compose through the shared
-// runReadCommandCli shell to produce the `.pr.*` result shape. The generic shell
-// matrix (--silent, invalid-filter refusal, parse-vs-runtime errors) is covered
-// once in test/lib/run-read-command-cli.test.mjs (#2037).
-test("runCli: parser + viewPr wire through the shared shell (--jq extracts mergeStateStatus)", async () => {
-  const { run } = stubGh(PR);
-  const stdout = captureStream();
-  const code = await runCli(["--repo", "o/n", "--pr", "88", "--jq", ".pr.mergeStateStatus"], { run, stdout });
-  assert.equal(code, 0);
-  assert.equal(stdout.get().trim(), "CLEAN");
+test("viewPr: reads files beside a plain field and refuses another field with the available ones", async () => {
+  stubGh({ title: "t", files: [{ path: "a" }] });
+  assert.deepEqual((await viewPr({ repo: "o/n", pr: 88, fields: "title,files" })).pr, { title: "t", files: [{ path: "a" }] });
+  await assert.rejects(() => viewPr({ repo: "o/n", pr: 88, fields: "title,commits" }), /Unknown pull request field: commits\. Available fields: .*files.*statusCheckRollup/);
 });
 
-test("runCli: --json body --jq .body resolves against the requested field; a missing path exits non-zero (AC1, AC2)", async () => {
+// Wiring: the command's parser, viewPr and its `.pr` root key. The shell rules are proved
+// once in test/lib/run-read-command-cli.test.mjs.
+test("runCli: --json body --jq .body resolves against the requested field (AC1, AC2)", async () => {
   const { run } = stubGh({ body: "pr body" });
   const stdout = captureStream();
   assert.equal(await runCli(["--repo", "o/n", "--pr", "7", "--json", "body", "--jq", ".body"], { run, stdout }), 0);
   assert.equal(stdout.get().trim(), "pr body");
-
-  const { run: run2 } = stubGh({ title: "t" });
-  const stderr = captureStream();
-  const code = await runCli(["--repo", "o/n", "--pr", "7", "--json", "title", "--jq", ".body"], { run: run2, stdout: captureStream(), stderr });
-  assert.notEqual(code, 0);
-  assert.match(stderr.get(), /\.pr\.title/);
 });

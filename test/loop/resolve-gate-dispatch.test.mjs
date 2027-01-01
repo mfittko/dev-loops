@@ -6,12 +6,13 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
-import { buildLightTrackQuestion, extractYesLightTrack, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
+import { buildLightTrackQuestion, extractYesAnswer, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
 
-import { parseSeverities, run as runDispatchIn } from "../../scripts/loop/resolve-gate-dispatch.mjs";
+import { parseSeverities, runCli } from "../../scripts/loop/resolve-gate-dispatch.mts";
+import { useGhBridge } from "../_helpers.mjs";
 
 const SCRIPT = fileURLToPath(
-  new URL("../../scripts/loop/resolve-gate-dispatch.mjs", import.meta.url)
+  new URL("../../scripts/loop/resolve-gate-dispatch.mts", import.meta.url)
 );
 
 /** Minimal isolated git fixture with a light-mode-enabled `.devloops`, one
@@ -150,7 +151,8 @@ test("a version-only release diff resolves inline, and a manifest that also chan
 });
 
 test("resolveGateDispatchMode without versionOnlyManifests returns risk_path_touch for the version-only release files", async () => {
-  const { loadDevLoopConfig, resolveGateDispatchMode } = await import("@dev-loops/core/config");
+  const { loadDevLoopConfig } = await import("@dev-loops/core/config");
+  const { resolveGateDispatchMode } = await import("@dev-loops/core/loop/gate-dispatch-policy");
   const { tmp, fixture } = await makeFixture({ devloops: LIGHT_DEVLOOPS, headFiles: { "docs/note.md": "x\n" } });
   try {
     const { config } = await loadDevLoopConfig({ repoRoot: fixture });
@@ -304,8 +306,10 @@ async function runLive(fixture, extraArgs, stub, env = process.env) {
   process.stdout.write = (chunk) => { out += chunk; return true; };
   process.stderr.write = (chunk) => { err += chunk; return true; };
   process.exitCode = undefined;
+  // The label read is a PR read: it answers from the same stub.
+  useGhBridge(stub);
   try {
-    await runDispatchIn(["--gate", "draft", "--base", "base", "--head", "HEAD", ...extraArgs], { run: stub, env });
+    await runCli(["--gate", "draft", "--base", "base", "--head", "HEAD", ...extraArgs], { run: stub, env });
   } finally {
     process.stdout.write = write;
     process.stderr.write = errWrite;
@@ -412,7 +416,7 @@ function grantEnv(grants) {
   for (const { targetType, pr, repo = "o/n", tamper = false } of grants) {
     const text = buildLightTrackQuestion({ repo, targetType, pr });
     const q = { question: text, header: "Light track", options: GRANT_OPTIONS, multiSelect: false };
-    const { id } = writeApprovalRecord({ approval: extractYesLightTrack({ tool_input: { questions: [q] }, tool_response: { questions: [q], answers: { [text]: "Yes" } } }), session: "s1" }, { ...process.env, ...env });
+    const { id } = writeApprovalRecord({ approval: extractYesAnswer({ tool_input: { questions: [q] }, tool_response: { questions: [q], answers: { [text]: "Yes" } } }, "lightTrack"), session: "s1" }, { ...process.env, ...env });
     if (tamper) {
       const file = path.join(dir, `${id}.json`);
       writeFileSync(file, readFileSync(file, "utf8").replace("Yes", "Yes "));

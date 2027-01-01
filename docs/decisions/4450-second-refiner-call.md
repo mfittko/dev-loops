@@ -4,6 +4,8 @@
 
 Accepted — 2026-12-24 ([issue 4450](https://github.com/mfittko/dev-loops/issues/4450)). Amends [ADR 4177](./4177-second-model-review-wrapper.md) and [ADR 3796](./3796-label-allowlist.md).
 
+Amended by [4508](./4508-challenge-mode.md): challenge mode adds start conditions, the interactive mode and one repeat of a failed call.
+
 ## Context
 
 An open technical question of an `--auto` grill goes to the operator. ADR 4177 authorizes one model process, for a PR review only.

@@ -4,9 +4,10 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "bun:test";
-import { expandDispatchUnits, isPackedUnitName } from "../../scripts/github/_dispatch-units.mjs";
-import { resolveFanoutDispatch } from "../../scripts/github/write-gate-context.mjs";
-import { DevLoopConfigSchema, loadDevLoopConfig, resolveFanoutGroups, resolveFanoutSizeTier, resolveGateAngleContract } from "@dev-loops/core/config";
+import { expandDispatchUnits, isPackedUnitName } from "../../scripts/github/_dispatch-units.mts";
+import { resolveFanoutDispatch } from "../../scripts/github/write-gate-context.mts";
+import { DevLoopConfigSchema, loadDevLoopConfig } from "@dev-loops/core/config";
+import { resolveFanoutGroups, resolveFanoutSizeTier, resolveGateAngleContract } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { fanoutReviewerPairingError } from "@dev-loops/core/loop/gate-fanin";
 import { NEUTRAL_RUN_ID_VAR, RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";
 
@@ -83,7 +84,7 @@ describe("resolveFanoutSizeTier eligibility (AC4, AC5)", () => {
   });
   // The six former floors no longer refuse a configured tier (AC 5).
   for (const [label, gate, over] of [
-    ["a risk-path touch", "draft", { changedFiles: ["packages/core/src/config/config.mjs"] }],
+    ["a risk-path touch", "draft", { changedFiles: ["packages/core/src/config/config.mts"] }],
     ["a config-source touch", "preApproval", { changedFiles: [".devloops"] }],
     ["an unclassifiable file", "draft", { changedFiles: ["docs/a.md", "mystery.zzz"] }],
     ["a size outcome other than pass", "draft", { sizeOutcome: SIZE(10, { outcome: "escalate" }) }],
@@ -138,7 +139,7 @@ describe("tier packing in resolveFanoutDispatch (AC1, AC4, AC6, AC7, AC9)", () =
   });
 
   for (const [label, over] of [
-    ["a risk-path touch", { changedFiles: ["packages/core/src/config/config.mjs"] }],
+    ["a risk-path touch", { changedFiles: ["packages/core/src/config/config.mts"] }],
     ["a config-source touch", { changedFiles: [".devloops"] }],
     ["an unclassifiable file", { changedFiles: ["docs/a.md", "mystery.zzz"] }],
     ["a size outcome other than pass", { sizeOutcome: SIZE(10, { outcome: "escalate" }) }],

@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
 import { ensureTrustConfigCheckout, resolverTestEnv } from "../_helpers.mjs";
-import { OPERATOR_BRIEFING } from "../../scripts/loop/resolve-dev-loop-startup.mjs";
-import { SANCTIONED_COMMANDS } from "../../scripts/loop/sanctioned-commands.mjs";
+import { OPERATOR_BRIEFING } from "../../scripts/loop/resolve-dev-loop-startup.mts";
+import { SANCTIONED_COMMANDS } from "../../scripts/loop/sanctioned-commands.mts";
 
 // The orchestrator is briefed on the sanctioned tooling surface
 // through (1) a shared `## Sanctioned tooling` section in the main-agent
@@ -17,7 +17,7 @@ import { SANCTIONED_COMMANDS } from "../../scripts/loop/sanctioned-commands.mjs"
 // startup result. Per-mode presence is asserted in test/loop/resolve-dev-loop-startup*.test.mjs.
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
-const cliPath = path.join(repoRoot, "scripts", "loop", "resolve-dev-loop-startup.mjs");
+const cliPath = path.join(repoRoot, "scripts", "loop", "resolve-dev-loop-startup.mts");
 const INDEX_PATH = "scripts/loop/sanctioned-commands.mjs";
 const CONTRACT_ANCHOR = "skills/docs/main-agent-contract.md#sanctioned-tooling";
 
@@ -122,7 +122,6 @@ test("operatorBriefing is rendered in startup stdout and via --jq; requiredReads
       artifactState: "not_applicable",
       issueLinkageResolution: "resolved_no_open_pr",
       issueReadiness: "ready",
-      issueAssignmentState: "unassigned",
       loopState: "active",
     }));
     ensureTrustConfigCheckout(tmpDir, cliPath);

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { onTestFinished, test } from "bun:test";
 
-import { SUBMITTED_REVIEW_STATES, summarizeCopilotReviews } from "../src/github/copilot-helpers.mjs";
-import { summarizeCopilotLoopIterations } from "../src/loop/copilot-loop-iterations.mjs";
-import { normalizeReviewerSnapshot } from "../src/loop/reviewer-loop-state.mjs";
+import { SUBMITTED_REVIEW_STATES, summarizeCopilotReviews } from "../src/github/copilot-helpers.mts";
+import { summarizeCopilotLoopIterations } from "../src/loop/copilot-loop-iterations.mts";
+import { normalizeReviewerSnapshot } from "../src/loop/reviewer-loop-state.mts";
 
 // The submitted-review-state whitelist has one canonical declaration
 // (copilot-helpers). The two importing loop modules and copilot-helpers' own

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "bun:test";
 
-import * as fanin from "../src/loop/gate-fanin.mjs";
+import * as fanin from "../src/loop/gate-fanin.mts";
 import {
   consolidateFanin,
   composeReviewVerdict,
@@ -22,7 +22,6 @@ import {
   ledgerAngleNames,
   scheduleFanoutWaves,
   backoffMaxConcurrent,
-  planDispatchRetry,
   reviewerBudgetPreflight,
   normalizeSeverity,
   applyJudgeDispositions,
@@ -36,12 +35,12 @@ import {
   NON_DEFECT_SEVERITIES,
   resolveFindingFile,
   hasLocatableShape,
-} from "../src/loop/gate-fanin.mjs";
+} from "../src/loop/gate-fanin.mts";
 import {
   assertCleanImpliesNoBlockingAct,
   clusterFindings,
   dedupeActListByCluster,
-} from "../src/loop/finding-cluster.mjs";
+} from "../src/loop/finding-cluster.mts";
 
 // SEVERITY_ORDER, VALID_SEVERITIES, and NON_DEFECT_SEVERITIES must be frozen
 // like this file's other exported vocabulary constants (GATE_CONFIG_KEY,
@@ -523,7 +522,7 @@ describe("ledgerAngleNames", () => {
     const names = ledgerAngleNames(perAngle, catalog);
     assert.deepEqual(names, catalog, "the delta spelling occupies its base angle's catalog rank");
 
-    const { resolveFanoutGroups } = await import("../src/config/config.mjs");
+    const { resolveFanoutGroups } = await import("../src/loop/gate-dispatch-policy.mts");
     const config = { version: 1, gates: { fanout: { groups: [{ name: "configured", angles: ["group-a", "group-b"] }] } } };
     assert.deepEqual(resolveFanoutGroups(config, "draft", names), [
       { name: "configured", angles: ["group-a", "group-b"] },
@@ -649,7 +648,7 @@ describe("fanoutReviewerPairingError (#1431 — one scoped reviewer per fresh an
     // into DIFFERENT auto-chunk bundles still fails closed, so removing the
     // emitter's singleton-split does not reopen the #2100/#2101 fail-open.
     test("(issue 2180 / ADR 0048) accepts a shared identity for a REAL resolveFanoutGroups auto-chunk bundle (positive)", async () => {
-      const { resolveFanoutGroups } = await import("../src/config/config.mjs");
+      const { resolveFanoutGroups } = await import("../src/loop/gate-dispatch-policy.mts");
       // No configured groups; default maxAnglesPerGroup (5) auto-chunks
       // ["a", "b"] into ONE leftover bundle "group:a+b".
       const config = { version: 1 };
@@ -666,7 +665,7 @@ describe("fanoutReviewerPairingError (#1431 — one scoped reviewer per fresh an
     });
 
     test("(issue 2180 / ADR 0048) rejects a fabricated group label spanning angles resolveFanoutGroups auto-chunked into DIFFERENT leftover bundles (adversarial fail-closed)", async () => {
-      const { resolveFanoutGroups } = await import("../src/config/config.mjs");
+      const { resolveFanoutGroups } = await import("../src/loop/gate-dispatch-policy.mts");
       // maxAnglesPerGroup: 1 forces every leftover angle into its OWN
       // single-angle bundle, so "a" and "b" resolve to DIFFERENT units.
       const config = { version: 1, gates: { fanout: { maxAnglesPerGroup: 1 } } };
@@ -716,8 +715,8 @@ describe("fanoutReviewerPairingError × the shipped preApproval grouping (light-
     const os = await import("node:os");
     const { mkdtemp, rm } = await import("node:fs/promises");
     const path = await import("node:path");
-    const { loadDevLoopConfig } = await import("../src/config/config.mjs");
-    const { resolveFanoutGroups } = await import("../src/config/config.mjs");
+    const { loadDevLoopConfig } = await import("../src/config/config.mts");
+    const { resolveFanoutGroups } = await import("../src/loop/gate-dispatch-policy.mts");
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-gatefanin-preapproval-"));
     try {
       const { config } = await loadDevLoopConfig({ repoRoot: tmpDir });
@@ -863,42 +862,6 @@ describe("backoffMaxConcurrent (#1601 — adaptive 429 backoff)", () => {
     const backed = scheduleFanoutWaves(groups, backoffMaxConcurrent(4));
     assert.equal(original.length, 1); // one wave of 4
     assert.equal(backed.length, 2); // two waves of 2 after backoff
-  });
-});
-
-describe("planDispatchRetry (#1971 — GATE-EXEC-DISPATCH-RETRY-BACKOFF as a pure, testable policy)", () => {
-  test("transient 429: retries the same unit on the 30s/60s/120s schedule", () => {
-    assert.deepEqual(planDispatchRetry(0, "429"), { retry: true, delayMs: 30000, reduceConcurrency: false });
-    assert.deepEqual(planDispatchRetry(1, "429"), { retry: true, delayMs: 60000, reduceConcurrency: false });
-    assert.deepEqual(planDispatchRetry(2, "429"), { retry: true, delayMs: 120000, reduceConcurrency: true });
-  });
-
-  test("transient 5xx is classified the same as 429", () => {
-    assert.deepEqual(planDispatchRetry(0, "500"), { retry: true, delayMs: 30000, reduceConcurrency: false });
-    assert.deepEqual(planDispatchRetry(1, "503"), { retry: true, delayMs: 60000, reduceConcurrency: false });
-    assert.deepEqual(planDispatchRetry(2, "5xx"), { retry: true, delayMs: 120000, reduceConcurrency: true });
-  });
-
-  test("active batch reduces only after ~3 failed attempts on a unit, and the round is never aborted on a transient failure", () => {
-    // Attempts 0 and 1 keep the full batch (reduceConcurrency: false); only the
-    // 3rd exhausted attempt (index 2) signals the halve — the halving itself is
-    // deferred to backoffMaxConcurrent, this policy only signals when to call it.
-    assert.equal(planDispatchRetry(0, "429").reduceConcurrency, false);
-    assert.equal(planDispatchRetry(1, "429").reduceConcurrency, false);
-    assert.equal(planDispatchRetry(2, "429").reduceConcurrency, true);
-    // Never a terminal abort on a transient failure — retry stays true throughout,
-    // including beyond the 3rd attempt (the conductor keeps retrying at the
-    // reduced batch, per GATE-EXEC-DISPATCH-RETRY-BACKOFF).
-    for (const attempt of [0, 1, 2, 3, 10]) {
-      const plan = planDispatchRetry(attempt, "429");
-      assert.equal(plan.retry, true);
-      assert.equal("escalate" in plan, false);
-    }
-  });
-
-  test("a hard 4xx (e.g. 402) never retries into the same wall — escalates instead", () => {
-    assert.deepEqual(planDispatchRetry(0, "402"), { retry: false, escalate: true });
-    assert.deepEqual(planDispatchRetry(2, "404"), { retry: false, escalate: true });
   });
 });
 
@@ -1740,6 +1703,18 @@ describe("recorded reviewer-unit bound in fan-in (missing means 5)", () => {
     assert.equal(reviewerBudgetPreflight(five, null).pendingGroups[1].group, "big");
     assert.equal(reviewerBudgetPreflight(five, null, { unitBound: 10 }).pendingGroups[1].group, null);
   });
+});
+
+test("a ledger written before the words of a finding got their own module is read as before", () => {
+  // Output of write-gate-findings-log.mjs at commit d7d0922ea, fingerprints included.
+  const { findings, overallVerdict } = JSON.parse('{"overallVerdict":"findings_present","findings":[{"severity":"high","angle":"renderer-security-delta-at-d7d0922","summary":"unescaped title","recommendation":"escape it","files":["a.mjs"],"line":3,"disposition":"unjudged","judgeDisposition":"act","judgeRationale":"r","fingerprint":"29fc98a50ebfef70"},{"severity":"nit","angle":"dry","summary":"copy","disposition":"unjudged","judgeDisposition":"reject","judgeRationale":"r","fingerprint":"2082b1f26cdccb65"}]}');
+  assert.deepEqual(listOpenActItems(findings), [findings[0]]);
+  assert.equal(composeReviewVerdict(overallVerdict, findings), "findings_present");
+  assert.equal(resolveFindingFile(findings[0]), "a.mjs");
+  assert.deepEqual(tallySeverities(findings), { high: 1, question: 0, medium: 0, low: 0, nit: 1 });
+  assert.deepEqual(fanin.pastCapBlockers(findings, { round: 3, cap: 2 }), [
+    { kind: "round_cap_reached", reason: "new_act", item: "[high] unescaped title (new_act)" },
+  ]);
 });
 
 describe("angle matching and finding lines (issue 3471)", () => {

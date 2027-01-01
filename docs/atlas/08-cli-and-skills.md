@@ -40,7 +40,6 @@ flowchart LR
   loop --> l1["startup"] --> s5["scripts/loop/resolve-dev-loop-startup.mjs"]
   loop --> l2["build-envelope"] --> s6["scripts/loop/build-handoff-envelope.mjs"]
   loop --> l3["info"] --> s7["scripts/loop/info.mjs"]
-  loop --> l4["validation-record"] --> s8["scripts/loop/validation-record.mjs"]
   pr --> p1["create"] --> s9["scripts/github/create-pr.mjs"]
   pr --> p2["ready-for-review"] --> s10["scripts/github/ready-for-review.mjs"]
   pr -.->|"alias, deprecated"| p3["create-draft"] -.-> p1
@@ -194,7 +193,7 @@ flowchart LR
 
 Type: `mindmap`
 
-The skills tree. `dev-loop` is the only public entry. It loads a route pack only after the startup resolver has chosen `selectedStrategy`. The route table lists 8 strategies. The code enum `INTERNAL_DEV_LOOP_STRATEGY` also has `ui_review` and `ux_refine`, which the route table does not list; the `ui-review` pack is reached through the `/loop-review-ui` intent, and `ux_refine` runs the UX persona study of the `loop-grill` skill. `final-approval` is a stub, because its procedure now lives in `copilot-pr-followup`. `review`, `loop-grill`, `usability` and `pi-session-audit` are standalone and run outside the gate lifecycle. `pi-session-audit` is not copied to `.claude/skills`. Derived from `skills/*/SKILL.md` (frontmatter and the route table in `skills/dev-loop/SKILL.md`), `packages/core/src/loop/public-dev-loop-routing-contract.mjs`, `ls skills/dev-loop` and `ls .claude/skills`.
+The skills tree. `dev-loop` is the only public entry. It loads a route pack only after the startup resolver has chosen `selectedStrategy`. The route table lists 8 strategies. The code enum `INTERNAL_DEV_LOOP_STRATEGY` also has `ui_review` and `ux_refine`, which the route table does not list; the `ui-review` pack is reached through the `/loop-review-ui` intent, and `ux_refine` runs the UX persona study of the `loop-grill` skill. `final-approval` is a stub, because its procedure now lives in `copilot-pr-followup`. `review`, `loop-grill`, `usability` and `pi-session-audit` are standalone and run outside the gate lifecycle. `pi-session-audit` is not copied to `.claude/skills`. Derived from `skills/*/SKILL.md` (frontmatter and the route table in `skills/dev-loop/SKILL.md`), `packages/core/src/loop/public-dev-loop-routing-contract.mts`, `ls skills/dev-loop` and `ls .claude/skills`.
 
 ```mermaid
 mindmap
@@ -309,7 +308,6 @@ journey
   section Work
     loop ensure-worktree: 4: Coordinator
     Dispatch developer or fixer: 3: Coordinator
-    loop validation-record: 3: Coordinator
   section Gate
     pr create as draft: 4: Coordinator
     gate wait-for-units: 3: Coordinator
@@ -365,7 +363,7 @@ stateDiagram-v2
 
 Type: `sequenceDiagram`
 
-The routes the local viewer server answers. `/healthz` answers from memory and never calls `gh`; the managed launcher polls it. The page and the JSON and fragment routes take the target from their own `?repo=&pr=` query. The envelope routes run the startup resolver with `--no-reconcile`, so the viewer stays read-only. Any other path gets 404, and a non-GET method gets 405. The viewer binds to `127.0.0.1` by default, refuses a non-loopback `--host` unless `--allow-non-localhost` is set, and rejects a `--pr` flag. Derived from `scripts/loop/inspect-run-viewer/server.mjs`, `scripts/loop/inspect-run-viewer/cli.mjs` and `scripts/loop/inspect-run-viewer/constants.mjs`. The repo and PR values are synthetic.
+The routes the local viewer server answers. `/healthz` answers from memory and never calls `gh`; the managed launcher polls it. The page and the JSON and fragment routes take the target from their own `?repo=&pr=` query. The envelope routes run the startup resolver with `--no-reconcile`, so the viewer stays read-only. Any other path gets 404, and a non-GET method gets 405. The viewer binds to `127.0.0.1` by default, refuses a non-loopback `--host` unless `--allow-non-localhost` is set, and rejects a `--pr` flag. Derived from `scripts/loop/inspect-run-viewer/server.mjs`, `scripts/loop/inspect-run-viewer/cli.mjs`, `scripts/loop/inspect-run-viewer/constants.mjs` and `scripts/loop/inspect-run-viewer/snapshot-loader.mjs`. The repo and PR values are synthetic.
 
 ```mermaid
 sequenceDiagram

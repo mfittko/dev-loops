@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { READONLY_SUBAGENT_ROLES, decideBashGate } from "@dev-loops/core/claude/hook-decisions";
+import { READONLY_SUBAGENT_ROLES, decideBashGate, isRootPullLineWithIndexEntry } from "@dev-loops/core/claude/hook-decisions";
 import { POLICY_HOOK_COMPLIANT_FORMS, TERMINAL_STOP_REASONS, withHookMarker } from "@dev-loops/core/loop/bash-gate-decisions";
 import { NATIVE_PI_PARENT_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import extension from "../extension/index.ts";
@@ -75,7 +75,7 @@ test("Pi judge and reviewer run the root pull form only when the root holds the 
     assert.equal((await callAs("judge", line(`${root}/missing`))).block, true);
     assert.deepEqual(await callAs("review", line(root, "r1-0123abcd")), { block: false });
     assert.equal((await callAs("review", line(`${root}/missing`, "r1-0123abcd"))).block, true);
-    assert.equal(decideBashGate({ command: line(root), agentType: "judge" }).decision, "allow");
+    assert.equal(decideBashGate({ command: line(root), agentType: "judge", rootPullIndexed: isRootPullLineWithIndexEntry(line(root)) }).decision, "allow");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

@@ -43,7 +43,8 @@ Defaults: `enabled: true`, `thresholdMinutes: 5`, `laneThresholdMinutes: 120`. R
 `lane` object in `--json` output (`lastActivityAt`, `ageMinutes`, `thresholdMinutes`, `stale`, `resume`).
 Last activity is the newer of the lane worktree's run-context `lastHeartbeatAt` (else `mintedAt`) and
 the PR runner claim `activeRun.updatedAt`. Every `loop startup` run in the lane worktree whose resolved
-run id equals the file's `runId` refreshes `lastHeartbeatAt`. When no activity is newer than
+run id equals the file's `runId` refreshes `lastHeartbeatAt`, except a read-only start
+(`--no-reconcile` or `DEVLOOPS_OWNERSHIP_BYPASS=1`, without `--claim`). When no activity is newer than
 `laneThresholdMinutes`, `loop info` also prints `Stale lane: ... Resume: loop startup --issue <n>` (or `--pr <n>`).
 A lane with no timestamp prints `Last activity: unknown` and is never stale. `enabled: false` prints no lane line, and `--json` output carries `lane: null`.
 The lane check reports only: it never refreshes the heartbeat, dispatches or resumes a lane, and dev-loops ships no watchdog.
@@ -66,7 +67,7 @@ The deterministic detector is a pure, harness-agnostic function in
 
 ## CLI probe
 
-`node scripts/loop/detect-agent-stall.mjs --repo <owner/name> [--pr <n>]
+`node <dev-loops-package-root>/scripts/loop/detect-agent-stall.mjs --repo <owner/name> [--pr <n>]
 [--status <path> | --session <path>] [--threshold-min <n>]
 [--pending-request] [--pending-marker <path>] [--run-id <id>] [--cwd <path>]
 [--last-action <text>]`

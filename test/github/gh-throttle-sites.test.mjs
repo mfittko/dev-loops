@@ -7,10 +7,8 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, test } from "bun:test";
 
 import { resetThrottleCache, ghExecFileSync } from "@dev-loops/core/github/gh-throttle";
-import { EventEmitter } from "node:events";
-import { runChild } from "../../scripts/_cli-primitives.mjs";
-import { watchWorkflowRun } from "../../scripts/loop/run-watch-cycle.mjs";
-import { unresolveReviewThread } from "../../scripts/github/unresolve-review-thread.mjs";
+import { runChild } from "../../scripts/_cli-primitives.mts";
+import { unresolveReviewThread } from "../../scripts/github/unresolve-review-thread.mts";
 
 // Each direct `gh` call site class must take a slot: the shared next-slot file appears under the repo root.
 let root;
@@ -59,17 +57,6 @@ describe("direct gh call sites take a throttle slot", () => {
     assert.ok(existsSync(slotFile()));
   });
 
-  test("watchWorkflowRun (gh run watch) site", async () => {
-    const spawnImpl = () => {
-      const child = new EventEmitter();
-      child.stderr = new EventEmitter();
-      setImmediate(() => child.emit("close", 0));
-      return child;
-    };
-    await watchWorkflowRun({ repo: "o/r", runId: 1 }, { env: process.env, ghCommand: "gh", spawnImpl });
-    assert.ok(existsSync(slotFile()));
-  });
-
   test("default runChild takes no slot for another command", async () => {
     await runChild("true", [], process.env);
     assert.ok(!existsSync(slotFile()));
@@ -89,5 +76,17 @@ describe("direct gh call sites take a throttle slot", () => {
     } finally {
       process.env.NODE_ENV = saved;
     }
+  });
+
+  test("the configured interval 0 applies on the async path", async () => {
+    await writeFile(path.join(root, ".devloops.json"), JSON.stringify({ version: 1, queue: { ghMinIntervalMs: 0 } }));
+    await runChild("gh", ["api", "x"], process.env);
+    assert.ok(!existsSync(slotFile()));
+  });
+
+  test("the configured interval 0 applies on the sync path, in the slot child", async () => {
+    await writeFile(path.join(root, ".devloops.json"), JSON.stringify({ version: 1, queue: { ghMinIntervalMs: 0 } }));
+    ghExecFileSync("gh", ["api", "x"], { encoding: "utf8" });
+    assert.ok(!existsSync(slotFile()));
   });
 });

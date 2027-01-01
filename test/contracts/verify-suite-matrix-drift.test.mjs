@@ -1,5 +1,5 @@
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
-import { VERIFY_SUITES } from "../../scripts/verify.mjs";
+import { VERIFY_SUITES } from "../../scripts/verify.mts";
 
 // Guards against the CI verify-suite matrix drifting from the test:* suites
 // that compose the canonical verifier. Adding a gating suite without

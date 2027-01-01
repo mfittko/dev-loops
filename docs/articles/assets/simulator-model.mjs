@@ -27,7 +27,7 @@ export function createModel() {
     nodes:[
       ["request","request","operator or queue",290,30,{a:"human,code",s:"queue",src:"AGENTS.md; skills/docs/main-agent-contract.md (E0)",L:["people","The operator asks for the work. The main agent only dispatches the dev-loop subagent. It never runs startup and never writes tracked files."]}],
       ["startup","startup","loop startup",290,120,{a:"code",s:"startup",src:"scripts/loop/resolve-dev-loop-startup.mjs",L:["router","Startup reads GitHub and the local files and builds one canonical state. Every later decision reads that state, not the chat."]}],
-      ["route","routeForState","first match wins",290,210,{a:"code",s:"rules",src:"packages/core/src/loop/public-dev-loop-routing.mjs routeForState",L:["onestate","One canonical state gives one strategy. The dev-loop agent loads only the reads that strategy needs."]}],
+      ["route","routeForState","first match wins",290,210,{a:"code",s:"rules",src:"packages/core/src/loop/public-dev-loop-routing.mts routeForState",L:["onestate","One canonical state gives one strategy. The dev-loop agent loads only the reads that strategy needs."]}],
       ["reconcile","needs_reconcile","stop, fix the cause",30,120,{k:"exit",a:"code",src:"public-dev-loop-routing.mjs resolveAuthoritativeStartupResumeBundle; STOP-RECONCILE-001",L:["pause","needs_reconcile is a correct result. Nothing is dispatched, and the record names the cause."]}],
       ["refine","grill","AC / DoD + Non-goals",30,210,{a:"agent,human",s:"grill",src:"skills/loop-grill/SKILL.md; refinement-grill-state.mjs",L:["goal","The grill turns the issue into testable criteria before any code is written."]}],
       ["epic","epic tree","refinement only",30,30,{a:"agent,code",s:"epic",src:"skills/docs/sub-issue-tree-contract.md",L:["nested","An umbrella issue is split into a verified tree. Each refined child then takes the normal issue path."]}],
@@ -87,15 +87,15 @@ export function createModel() {
   startup:{name:"startup", desc:"loop startup: parse, build the canonical input, check ownership, route, then the retro and worktree guards. Source: scripts/loop/resolve-dev-loop-startup.mjs.", vb:[690,540], w:180, cw:240, rh:70, x0:20, y0:30,
     nodes:[
       ["E1","parse args","E1 one target flag",0,0,{a:"code",src:"resolve-dev-loop-startup.mjs parseResolveDevLoopStartupCliArgs",L:["contract","Exactly one target flag is allowed. A bad combination exits 1 before anything is read."]}],
-      ["E2","build input","E2 canonical bundle",0,1,{a:"code",src:"resolve-dev-loop-startup.mjs buildAutoResolvedInput, buildPlanFileInput, buildSpikeInput, buildLightweightIssuelessInput",L:["facts","Startup reads GitHub or the local file and builds one in-memory bundle. A failed read throws; it never fabricates a state."]}],
+      ["E2","build input","E2 canonical bundle",0,1,{a:"code",src:"resolve-dev-loop-startup.mjs buildAutoResolvedInput, buildLightweightIssuelessInput; _local-startup-input.mts buildPlanFileInput, buildSpikeInput",L:["facts","Startup reads GitHub or the local file and builds one in-memory bundle. A failed read throws; it never fabricates a state."]}],
       ["E3","ownership gate","E3 assignee check",0,2,{k:"gate",a:"code",src:"resolve-dev-loop-startup.mjs enforceOwnershipGate, STRATEGY_OWNERSHIP_GATE",L:["people","Work runs only on an artifact assigned to the operator's own login."]}],
-      ["E4","route","E4 routeForState",0,3,{a:"code",s:"rules",src:"packages/core/src/loop/public-dev-loop-routing.mjs routeForState",L:["router","The router reads only canonical fields and takes the first rule that matches."]}],
+      ["E4","route","E4 routeForState",0,3,{a:"code",s:"rules",src:"packages/core/src/loop/public-dev-loop-routing.mts routeForState",L:["router","The router reads only canonical fields and takes the first rule that matches."]}],
       ["E5","retro gate","E5 checkpoint state",0,4,{k:"gate",a:"code",src:"applyRetrospectiveCheckpointGate; retrospective-checkpoint.mjs evaluateRetrospectiveGate",L:["nested","The outer loop refuses new work while the previous merge lacks its retro checkpoint."]}],
       ["E6","worktree guard","E6 isolation class",0,5,{k:"gate",a:"code",src:"packages/core/src/loop/worktree-guard.mjs classifyWorktreeIsolation",L:["failclosed","Local implementation must run in an isolated worktree. The main checkout is refused."]}],
       ["E7","emit result","E7 bundleKind",0,6,{a:"code",src:"buildResolveDevLoopStartupResult, buildAsyncStartRejection",L:["facts2","Startup prints one JSON result: bundleKind, selectedStrategy, requiredReads and the next action."]}],
       ["E8","board self-heal","E8 best effort, 20 s",1,6,{a:"code",src:"resolve-dev-loop-startup.mjs runCli, shouldRunStartupReconcile (STARTUP_RECONCILE_BUDGET_MS = 20000)",L:["facts","The board is repaired on a best-effort basis within 20 s. A failure here does not block the run."]}],
       ["E9","required reads","E9 load the strategy",2,6,{a:"agent",src:"STRATEGY_REQUIRED_READS",L:["next","The agent loads only the files the strategy names. Every strategy includes public-dev-loop-contract.md."]}],
-      ["E10","handoff envelope","E10 job card",2,5,{a:"code",src:"packages/core/src/loop/handoff-envelope.mjs buildDevLoopHandoffEnvelope",L:["jobcard","The envelope is the job card: target, current gate, stop rules, cwd, acceptance and budgets."]}],
+      ["E10","handoff envelope","E10 job card",2,5,{a:"code",src:"packages/core/src/loop/handoff-envelope.mts buildDevLoopHandoffEnvelope",L:["jobcard","The envelope is the job card: target, current gate, stop rules, cwd, acceptance and budgets."]}],
       ["ret_ok","resolved","back to the lifecycle",2,4,{k:"ret"}],
       ["ret_rec","needs_reconcile","back, then stop",1,5,{k:"ret exit"}],
       ["ret_end","startup ends","throw, exit 1, no route",1,1.5,{k:"ret exit"}],
@@ -199,7 +199,7 @@ export function createModel() {
       ["G17","fixer","G17 act list only",2,1,{a:"agent",src:"scripts/loop/emit-fixer-work-order.mjs FIXER_PHASES",L:["jobcard","The fixer gets only the act list. The full phase commits."]}],
       ["G18","push, CI wait, handoff","G18 push and handoff",2,2,{a:"agent,code",src:"scripts/loop/emit-fixer-work-order.mjs full phase",L:["output","The fixer pushes, confirms the remote head, waits for CI and writes a handoff (ADR 0337). No delta review runs."]}],
       ["G19","reply / resolve","G19 dispositions",2,3,{a:"agent,code",src:"reply-resolve-review-thread.mjs; verify-fixer-disposition.mjs; GATE-EXEC-FIXER-DISPOSITION-BOUNDARY",L:["evidence","Each thread gets a disposition. fixed needs a contained 40-character SHA."]}],
-      ["G20","gate close","G20 close threads",2,4,{k:"gate",a:"code",src:"scripts/github/close-gate-findings.mjs; _gate-finding-surface.mjs isDeferredAtRound",L:["budget","Threads close by severity and round. A medium closes only after the fix window."]}],
+      ["G20","gate close","G20 close threads",2,4,{k:"gate",a:"code",src:"scripts/github/close-gate-findings.mjs; _gate-finding-text.mjs isDeferredAtRound",L:["budget","Threads close by severity and round. A medium closes only after the fix window."]}],
       ["exit_escalate","escalate","stop for a human",3,1,{k:"ret exit",w:150}],
       ["exit_clean","clean","next boundary",3,4,{k:"ret",w:150}],
       ["exit_new_head","new head","fresh round from G1",3,5,{k:"ret",w:150}],
@@ -285,7 +285,7 @@ export function createModel() {
       ["p1","human_approver","M4 1 of 8",0,1,{a:"code"}],["p2","mergeable","M4 2 of 8",0,2,{a:"code"}],["p3","ci_green","M4 3 of 8",0,3,{a:"code"}],["p4","title_markers","M4 4 of 8",0,4,{a:"code"}],
       ["p5","gate_evidence","M4 5 of 8",1,4,{a:"code"}],["p6","size approval","size_budget_human_approval",1,3,{a:"code"}],["p7","copilot_convergence","M4 7 of 8",1,2,{a:"code"}],["p8","merge_approval","M4 8 of 8",1,1,{k:"gate",a:"code"}],
       ["M5","merge class","M5 escalated or drain",2,1,{a:"code",src:"merge-approval.mjs resolveMergeClass, resolveMergeApprovalDecision",L:["auth","An escalated merge needs a fresh approval. A drain merge may use a standing authorization."]}],
-      ["M6","merge","M6 --match-head-commit",2,2,{a:"code",src:"merge-pr.mjs; MERGE-POSTMERGE-FULL-SHA-REPORT",L:["version","gh pr merge --match-head-commit pins the merge to the checked head. A moved head fails closed."]}],
+      ["M6","merge","M6 merge at head SHA",2,2,{a:"code",src:"merge-pr.mjs; MERGE-POSTMERGE-FULL-SHA-REPORT",L:["version","The merge request carries the checked head SHA. GitHub refuses a moved head."]}],
       ["ret_merged","merged","full 40-hex SHA",2,3,{k:"ret"}],
       ["ret_refuse","refused","no merge",2,0,{k:"ret exit"}],
     ],
@@ -325,7 +325,7 @@ export function createModel() {
 
   ui:{name:"UI review", desc:"Five CLI stages prove the change in the running app. The route never auto-fixes and never auto-submits. Source: skills/ui-review/SKILL.md; ui-review-*.mjs.", vb:[500,390], w:190, cw:250, rh:70, x0:20, y0:30,
     nodes:[
-      ["U1","provision","U1 boot the app",0,0,{k:"gate",a:"code",src:"packages/core/src/loop/ui-review-provision.mjs provisionAndBoot",L:["failclosed","Provision needs uiReview.run in .devloops. Each missing piece is a must-fix stop."]}],
+      ["U1","provision","U1 boot the app",0,0,{k:"gate",a:"code",src:"packages/core/src/loop/ui-review-provision.mts provisionAndBoot",L:["failclosed","Provision needs uiReview.run in .devloops. Each missing piece is a must-fix stop."]}],
       ["U2","drive","U2 headless WebKit",0,1,{a:"code",src:"ui-review-drive.mjs DEFAULT_DRIVE_CAPS",L:["budget","Caps: 40 screenshots, 12 flows, 20 steps per flow, 0 retries. A project can only tighten them."]}],
       ["U3","diagnose","U3 anchor findings",0,2,{a:"code",src:"ui-review-diagnose.mjs diagnoseFailures",L:["output","Findings are anchored on added lines and ranked must-fix or note."]}],
       ["U4","report","U4 pending review",0,3,{k:"gate",a:"code",src:"ui-review-report.mjs; stage-reviewer-draft.mjs",L:["render","If the live head moved past the diagnosed head, the report fails closed and diagnose runs again."]}],
@@ -337,7 +337,7 @@ export function createModel() {
 
   spike:{name:"spike", desc:"A spike file with Question, Approach and Findings. The exit is discard or graduate. Source: spike-intake-contract.mjs SPIKE_INTAKE_STATE; spike-exit-contract.mjs.", vb:[500,390], w:190, cw:250, rh:70, x0:20, y0:30,
     nodes:[
-      ["S1","start","S1 --spike <path>",0,0,{k:"gate",a:"code",src:"resolve-dev-loop-startup.mjs buildSpikeInput; SPIKE-STARTUP-SCAFFOLD-GATE",L:["contract","An invalid scaffold exits 1. The Recommendation section decides the intake state."]}],
+      ["S1","start","S1 --spike <path>",0,0,{k:"gate",a:"code",src:"_local-startup-input.mts buildSpikeInput; SPIKE-STARTUP-SCAFFOLD-GATE",L:["contract","An invalid scaffold exits 1. The Recommendation section decides the intake state."]}],
       ["in_prog","in progress","spike_in_progress",0,1,{a:"code"}],
       ["S2","explore","S2 fill Findings",0,2,{a:"agent",src:"isSpikeRun; SPIKE-RELAXED-GATE-PROFILE",L:["budget","The time box is prose only. No duration or enforcement code exists."]}],
       ["ready_exit","ready for exit","spike_ready_for_exit",1,2,{a:"code"}],
@@ -378,11 +378,11 @@ export function createModel() {
     ],
     edges:[["L0","L1",""],["L1","L2",""],["L2","L3",""],["L3","L3","check fails",{l:1,side:"l"}],["L3","L4","green"],["L4","L5",""],["L5","L6",""],["L6","L7","clean"],["L7","L7","findings",{l:1,side:"r"}],["L7","L8","push"],["L8","ret_pr","tracker-backed",{c:1}],["L8","ret_merge","phase doc",{c:1,h:1,ox:0,oy:-4}],["L8","ret_await","unauthorized",{c:1}]]},
 
-  light:{name:"lightweight PR body", desc:"On the lightweight path the PR body is the spec of record (canonicalSpecSource pr_body). Source: artifact-authority-contract.md \"Lightweight\"; validate-pr-body-spec.mjs.", vb:[500,390], w:190, cw:250, rh:70, x0:20, y0:30,
+  light:{name:"lightweight PR body", desc:"On the lightweight path the PR body is the spec of record (canonicalSpecSource pr_body). Source: artifact-authority-contract.md \"Lightweight\"; validate-pr-body-spec.mts.", vb:[500,390], w:190, cw:250, rh:70, x0:20, y0:30,
     nodes:[
       ["lw_entry","entry","--lightweight [--issue n]",0,0,{a:"code",src:"resolve-dev-loop-startup.mjs",L:["contract","--lightweight cannot combine with --plan-file, --pr, --input or --spike."]}],
       ["lw_elig","eligibility","issue-less only",0,1,{k:"gate",a:"code",src:"resolveIssuelessLightweightEligibility",L:["budget","Alone, --lightweight needs light mode on and a diff within maxFiles and maxLines, unless issueless is true."]}],
-      ["lw_body","body check","validatePrBodySpec",0,2,{k:"gate",a:"code",src:"issue-refinement-artifact.mjs; scripts/loop/validate-pr-body-spec.mjs; ARTIFACT-LIGHTWEIGHT-BODY-INVARIANTS",L:["evidence","The body needs Objective, In scope, Explicit non-goals, Open questions, AC and DoD as checkboxes. The same check runs at create-pr, ready-for-review and pre-pr-ready-gate."]}],
+      ["lw_body","body check","validatePrBodySpec",0,2,{k:"gate",a:"code",src:"pr-body-spec.mts; scripts/loop/validate-pr-body-spec.mts; ARTIFACT-LIGHTWEIGHT-BODY-INVARIANTS",L:["evidence","The body needs Objective, In scope, Explicit non-goals, Open questions, AC and DoD as checkboxes. The same check runs at create-pr, ready-for-review and pre-pr-ready-gate."]}],
       ["lw_close","Closes rule","required when issue-backed",0,3,{k:"gate",a:"code",src:"ARTIFACT-LIGHTWEIGHT-BODY-INVARIANTS",L:["contract","Closes #N is required when issue-backed and must be absent when issue-less."]}],
       ["lw_board","board","issue-less: auto-enqueue",0,4,{a:"code",src:"create-pr.mjs",L:["facts","With no closing reference the PR is added to the board. A failure here is non-fatal."]}],
       ["lw_refuse","refused","code from the validator",1,2,{k:"ret exit"}],
@@ -734,7 +734,7 @@ export function createModel() {
     L1(s,w,f){ return {next:"L2", title:"L1 resume point", note:"The earliest unfinished phase is the first one.", pill:["phase 1","info"], tr:"L1: resume at the first open phase"}; },
     L2(s,w,f){ return {next:"L3", title:"L2 plan", note:"The refiner writes 2 or 3 variants and a merged plan. The merged plan passes an adversarial review.", pill:["plan ok","yes"], tr:"L2: merged plan reviewed"}; },
     L3(s,w,f){
-      if (w.stall && !f.stall){ f.stall = 1; return {next:"L3", noEdge:true, title:"interrupt: agent stall", note:"The developer child's last activity is older than the 5 min threshold, and no watch heartbeat is fresh. detectAgentStall returns stalled.", pill:["stalled","no"], set:{stallVerdict:"stalled (stale turn)"}, reply:{cls:"fixed",lbl:"Runtime interrupt",txt:"Agent stall: no activity for more than 5 min."}, tr:"interrupt: developer stalled (> 5 min)", L:["interrupt","Stall detection is an overlay on any agent node, not a step on the main path."], src:"packages/core/src/loop/agent-stall.mjs detectAgentStall; skills/docs/agent-stall-detection.md"}; }
+      if (w.stall && !f.stall){ f.stall = 1; return {next:"L3", noEdge:true, title:"interrupt: agent stall", note:"The developer child's last activity is older than the 5 min threshold, and no watch heartbeat is fresh. detectAgentStall returns stalled.", pill:["stalled","no"], set:{stallVerdict:"stalled (stale turn)"}, reply:{cls:"fixed",lbl:"Runtime interrupt",txt:"Agent stall: no activity for more than 5 min."}, tr:"interrupt: developer stalled (> 5 min)", L:["interrupt","Stall detection is an overlay on any agent node, not a step on the main path."], src:"packages/core/src/loop/agent-stall.mts detectAgentStall; skills/docs/agent-stall-detection.md"}; }
       if (w.stall && f.stall === 1){ f.stall = 2; return {next:"L3", noEdge:true, title:"stall recovery", note:"Recovery checks status, transcript and process, bails the child and starts a fresh-context child with buildAgentStallRecoveryBrief.", pill:["fresh child","info"], set:{stallVerdict:"recovered: fresh-context child"}, tr:"recovery: bail child, fresh-context child", L:["interrupt","A stalled child is replaced, not nudged. The new child starts from the record, with a recovery brief."], src:"skills/docs/agent-stall-detection.md; buildAgentStallRecoveryBrief"}; }
       f.h = 0;
       return {next:"L4", title:"L3 implement", note:"Tests first, then code. The narrowest targeted check passes; an empty check never counts as a pass. The commit-msg guard checks the conventional subject.", pill:["commit A","info"], set:{headSha:"A (local)", dirty:"no", roleBudgets:"coordinator_phase 40 turns / 50 tools / 20k out"}, tr:"L3: test-first change, commit A", src:"LOCAL-TEST-FIRST-COVERAGE; VALIDATE-TARGETED-FIRST; commit-msg-guard.mjs"};
@@ -952,7 +952,7 @@ export function createModel() {
       if (esc && w.auth.startsWith("standing")){ f.mergeWhy = "The merge class is escalated by size. An escalated merge needs a fresh approval; a standing authorization is not enough."; return {next:{up:"refused",via:"ret_refuse"}, title:"merge class: escalated", note:f.mergeWhy, pill:["needs fresh","no"], set:{mergeClass:"escalated"}, read:["sizeOutcome","mergeAuthorization"], tr:"merge class escalated, standing auth → refuse"}; }
       return {next:"M6", title:"merge class", note: esc ? "Escalated by size. The fresh approval covers it." : "Not escalated. " + (w.auth.startsWith("standing") ? "A drain merge may use the standing authorization." : "The fresh approval covers it."), pill:[esc ? "escalated" : "drain","info"], set:{mergeClass: esc ? "escalated" : "drain"}, read:["sizeOutcome","mergeAuthorization"], tr:"merge class: " + (esc ? "escalated" : "drain")};
     },
-    M6(s,w,f){ return {next:{up:"merged",via:"ret_merged"}, title:"merge", note:"gh pr merge --match-head-commit " + s.headSha + ". gh exits 0 and the PR state is MERGED.", pill:["MERGED","yes"], read:["headSha"], tr:"merge: --match-head-commit " + s.headSha + " → MERGED"}; },
+    M6(s,w,f){ return {next:{up:"merged",via:"ret_merged"}, title:"merge", note:"The merge request carries the checked head SHA " + s.headSha + ". The answer holds the merge commit, which confirms the merge.", pill:["MERGED","yes"], read:["headSha"], tr:"merge: request with head SHA " + s.headSha + " → MERGED"}; },
   },
 
   retro:{

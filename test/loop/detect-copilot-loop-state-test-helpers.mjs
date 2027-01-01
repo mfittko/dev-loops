@@ -6,13 +6,9 @@ import {
   captureStream,
   makeGhMock,
   runIdFreeEnv,
-  runNode as runNodeHelper,
   writeJson as writeJsonHelper,
 } from "../_helpers.mjs";
-import { runCli } from "../../scripts/loop/detect-copilot-loop-state.mjs";
-import { formatCliError } from "../../scripts/_core-helpers.mjs";
-
-const scriptPath = path.resolve("scripts/loop/detect-copilot-loop-state.mjs");
+import { runCli } from "../../scripts/loop/detect-copilot-loop-state.mts";
 
 // Config-hermeticity (issue #2055): resolve the Copilot round cap from a fixture
 // repoRoot that mirrors the real .devloops with maxCopilotRounds pinned to 2,
@@ -35,7 +31,6 @@ export const fixturePath = path.resolve(
 export const GH_RUNNER = Symbol("detect-copilot-loop-state-gh-runner");
 
 export const runNode = async (args = [], options = {}) => {
-  if (args.some((arg) => arg === "--help" || arg === "-h")) return runNodeHelper(scriptPath, args, options);
   const stdout = captureStream();
   const stderr = captureStream();
   const env = runIdFreeEnv(options.env);
@@ -53,8 +48,6 @@ export const runNode = async (args = [], options = {}) => {
       repoRoot: options.cwd ?? capFixtureRepoRoot,
     });
     return { code: process.exitCode ?? 0, stdout: stdout.get(), stderr: stderr.get() };
-  } catch (error) {
-    return { code: 1, stdout: stdout.get(), stderr: `${stderr.get()}${formatCliError(error)}\n` };
   } finally {
     process.exitCode = previousExitCode;
   }
