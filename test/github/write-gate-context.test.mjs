@@ -11983,7 +11983,7 @@ test("4819: a stamped log without an earlier log of its head counts as a round",
 const retiredTree = async (root) => (await readdir(root, { recursive: true, withFileTypes: true }).catch(() => []))
   .filter((entry) => entry.isFile()).map((entry) => path.relative(root, path.join(entry.parentPath, entry.name))).sort();
 
-async function bodyRow({ input = bodyRerunInput, scopes, arrange = async () => {}, edit = "Edited" }) {
+async function bodyRow({ input = bodyRerunInput, scopes, arrange = async () => {}, edit = "Edited", inspect = async () => {} }) {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-row-"));
   try {
     await runMain(input("Original"), { repoRoot });
@@ -12001,6 +12001,7 @@ async function bodyRow({ input = bodyRerunInput, scopes, arrange = async () => {
       row = { error: text(error.message), recovery: text(error.recovery) };
     }
     await chmod(path.join(repoRoot, "tmp"), 0o755);
+    await inspect();
     return { ...row, moved: await retiredTree(path.join(repoRoot, "tmp", "retired-gate-rounds")) };
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -12044,8 +12045,13 @@ test("body-only record, rebuild: a scan failure names the tmp/ recovery", { skip
 
 // tmp/ without write permission stops the move after the findings files: the first sentinel rename fails.
 test("body-only record, rebuild: a retirement stopped between two files is completed by the next call, which reruns every unit", { skip: SKIP_UNDER_ROOT }, async () => {
+  // A posted log whose only open item is a PR-body item, recorded against the original body.
+  let log;
   const stopped = async ({ repoRoot }) => {
     const tmpDir = path.join(repoRoot, "tmp");
+    log = path.resolve(repoRoot, buildLogPath({ repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA, tmpRoot: "tmp" }));
+    await mkdir(path.dirname(log), { recursive: true });
+    await writeFile(log, JSON.stringify({ repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA, verdict: "findings_present", loggedAt: "2026-11-01T00:00:00.000Z", prBodySha256: prBodySha256(bodyRerunInput("Original").prBody), findings: [COUNT_BODY_ITEM] }), "utf8");
     // The running-reviewer check reads a group unit's angles from the keyed emit plan, which a real fan-out writes.
     const plan = path.resolve(repoRoot, buildGateEmitPlanPath({ repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA }));
     await mkdir(path.dirname(plan), { recursive: true });
@@ -12059,8 +12065,10 @@ test("body-only record, rebuild: a retirement stopped between two files is compl
     }
     for (const unit of Object.values(bodyRerunUnits)) assert.equal(existsSync(path.join(tmpDir, `checkpoint-context-sentinel-${unit}-${BODY_RERUN_SHA}.json`)), true, unit);
   };
-  const row = await bodyRow({ arrange: stopped });
+  let kept;
+  const row = await bodyRow({ arrange: stopped, inspect: async () => { kept = await readdir(path.dirname(log)); } });
   assert.equal(row.error, undefined);
+  assert.deepEqual(kept, [path.basename(log).replace(".json", ".round-1.json")]);
   // Every unit's sentinel moved, also the units the body edit does not touch.
   for (const unit of Object.values(bodyRerunUnits)) assert.ok(row.moved.some((file) => file.endsWith(`checkpoint-context-sentinel-${unit}-${BODY_RERUN_SHA}.json`)), unit);
 });

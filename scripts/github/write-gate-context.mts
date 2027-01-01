@@ -2473,7 +2473,7 @@ async function writeGateContextBody(options: GateContextOptions, { repoRoot = pr
   // A retirement an earlier call stopped retires the whole round here, before any guard reads the sentinels.
   const [stoppedRetirement] = await findStoppedRetirements({ gate: options.gate, headSha: options.headSha, roots: [scanRoot, findingsRoot] });
   if (stoppedRetirement) {
-    const stale = await retireStaleRound({ ...staleRoundArgs, headSha: stoppedRetirement.headSha });
+    const stale = await retireStaleRound({ ...staleRoundArgs, ...loadedSpecDigests(options), currentPrBodySha256: options.prefixFile ? null : prBodySha256(options.prBody), headSha: stoppedRetirement.headSha });
     if (stale.refusal) throw Object.assign(new Error(`${stale.refusal.error} recovery: ${stale.refusal.recovery}`), { recovery: stale.refusal.recovery });
     retiredRound = state.retiredRound = stale.retiredRound;
   }
