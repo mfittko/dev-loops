@@ -393,9 +393,12 @@ records, never failed moves. A partial audit also holds the planned moves
 (`planned`). The next `write-gate-context.mjs` rebuild or full
 `emit-fanout-dispatch.mjs` emission at that head completes them first, and leaves
 a file that changed since the plan in place. It skips a record whose keyed emit
-plan is newer than its `retiredAt` (that round continued), and a record with a
+plan is newer than its `retiredAt` (that round continued; a full emission also
+checks the plan that it removed), and a record with a
 malformed move or a `to` outside its retirement directory. A move it cannot make
-stops the command with an `operator:` recovery that names the record.
+stops the command with an `operator:` recovery that names the record. A full
+emission that completes a scoped record dispatches the recorded units, and each
+unit with a moved artifact and no artifact left.
 
 The caller MUST pass `--findings-dir` whenever the retired round wrote artifacts:
 same-head stamps alone would otherwise let stale findings enter the new fan-in.

@@ -1104,7 +1104,8 @@ for (const [name, setup] of Object.entries(RECORD_ROWS)) {
 }
 
 // tmp/ without write permission stops the move after the ledger and the findings file: the sentinel rename fails.
-test("body-only record, retirement: a retirement stopped between two files is completed by the next call", { skip: process.getuid?.() === 0 }, async () => {
+// `allMoved`: every planned file is then at its destination, as after a stop between the last rename and the last record write.
+for (const allMoved of [false, true]) test(`body-only record, retirement: a retirement stopped between two files is completed by the next call${allMoved ? ", also when every planned file already moved" : ""}`, { skip: process.getuid?.() === 0 }, async () => {
   await withPostedRound("pre_approval_gate", [bodyItem], async ({ key, tmpRoot, prefix, dir, bodyReadingUnits }) => {
     const call = () => retireStaleRound({ ...key, tmpRoot, currentPrBodySha256: NEW_BODY, bodyReadingUnits });
     await mkdir(path.join(tmpRoot, "retired-gate-rounds", HEAD), { recursive: true });
@@ -1113,6 +1114,10 @@ test("body-only record, retirement: a retirement stopped between two files is co
       await assert.rejects(call(), /partial retirement: 0\/1 sentinel\(s\).* 1\/1 findings file\(s\)/s);
     } finally {
       await chmod(tmpRoot, 0o755);
+    }
+    if (allMoved) {
+      const round = path.join(tmpRoot, "retired-gate-rounds", HEAD, "round-1");
+      for (const { from, to } of JSON.parse(await readFile(path.join(round, "retirement.json"), "utf8")).planned) if (existsSync(from)) await rename(from, to);
     }
     const result = await call();
     assert.equal(result.refusal, undefined);
@@ -1125,6 +1130,24 @@ test("body-only record, retirement: a retirement stopped between two files is co
     ]);
     // The unit the body edit did not touch keeps all three files.
     for (const file of [path.join(tmpRoot, `checkpoint-context-sentinel-${prefix}-coverage-${HEAD}.json`), path.join(tmpRoot, `checkpoint-dispatch-prompt-${prefix}-coverage-${HEAD}.json`), path.join(dir, "coverage.json")]) assert.equal(existsSync(file), true);
+  });
+});
+
+// The context rebuild's record names only the units with a sentinel, but also moves the artifact of a unit without one.
+test("a resumed scoped retirement also returns a unit whose artifact moved without a sentinel", { skip: process.getuid?.() === 0 }, async () => {
+  await withPostedRound("pre_approval_gate", [bodyItem], async ({ key, tmpRoot, log, prefix, dir, bodyReadingUnits }) => {
+    await rm(log);
+    await rm(path.join(tmpRoot, `checkpoint-context-sentinel-${prefix}-coverage-${HEAD}.json`));
+    const units = [...bodyReadingUnits, { scope: `${prefix}-coverage`, angles: ["coverage"] }, { scope: `${prefix}-dry`, angles: ["dry"] }];
+    await mkdir(path.join(tmpRoot, "retired-gate-rounds", HEAD), { recursive: true });
+    await chmod(tmpRoot, 0o555);
+    try {
+      await assert.rejects(retireGateRound({ gate: key.gate, headSha: HEAD, reason: "test", scopes: [`${prefix}-scope`], findingsFiles: [path.join(dir, "scope.json"), path.join(dir, "coverage.json")], noFindingsArtifacts: true, tmpRoot }), /partial retirement/);
+    } finally {
+      await chmod(tmpRoot, 0o755);
+    }
+    const result = await retireStaleRound({ ...key, tmpRoot, units });
+    assert.deepEqual(result.bodyOnlyScopes, [`${prefix}-scope`, `${prefix}-coverage`]);
   });
 });
 

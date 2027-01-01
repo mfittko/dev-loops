@@ -2473,7 +2473,7 @@ async function writeGateContextBody(options: GateContextOptions, { repoRoot = pr
   const resumed = await resumeStoppedRetirement({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, roots: [scanRoot, findingsRoot] });
   let retiredRound = null as unknown;
   if (resumed && !resumed.scopes) {
-    const { scopes: _unscoped, ...resumedRound } = resumed;
+    const { scopes: _unscoped, findingsFiles: _moved, ...resumedRound } = resumed;
     retiredRound = state.retiredRound = resumedRound;
   }
   let rejudge = null as unknown;

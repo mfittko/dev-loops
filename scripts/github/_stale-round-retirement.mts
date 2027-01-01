@@ -252,7 +252,7 @@ interface PlannedMove { kind: "findingsFile" | "sentinel" | "dispatchRecord" | "
 interface RetirementHeader { gate: string; headSha: string; reason: string; retiredAt: string; findingsDir: string | null; roundId?: string; scopes?: string[] }
 
 // -1 for a missing path only; any other error propagates, so an unreadable file never reads as "changed".
-const mtimeOf = (file: string) => lstat(file).then((stats) => stats.mtimeMs, (err) => {
+export const mtimeOf = (file: string) => lstat(file).then((stats) => stats.mtimeMs, (err) => {
   if (err?.code === "ENOENT") return -1;
   throw err;
 });
@@ -316,15 +316,16 @@ async function moveRetired(retirementDir: string, header: RetirementHeader, plan
 /**
  * Completes every stopped retirement of this gate at this head (a full SHA or a prefix of it) under `roots`.
  * A record whose round continued (a keyed emit plan newer than its `retiredAt`) or whose planned moves are malformed stays as it is.
- * Returns what the completed retirements hold, or null when no file was left to move. `scopes` is null when any of them was unscoped.
+ * A caller that removed the keyed plan passes its modification time as `removedPlanMtimeMs`.
+ * Returns what the completed retirements hold, or null when no planned file is at its destination. `scopes` is null when any of them was unscoped.
  */
-export async function resumeStoppedRetirement({ repo, pr, gate, headSha, roots }: { repo: string; pr: number | string; gate: string; headSha: string; roots: string[] }) {
+export async function resumeStoppedRetirement({ repo, pr, gate, headSha, roots, removedPlanMtimeMs = -1 }: { repo: string; pr: number | string; gate: string; headSha: string; roots: string[]; removedPlanMtimeMs?: number }) {
   const head = String(headSha).trim().toLowerCase();
   const list = (dir: string) => readdir(dir).catch((err) => {
     if (err?.code === "ENOENT") return [] as string[];
     throw err;
   });
-  let resumed = null as { retirementDir: string; retired: number; sentinels: string[]; dispatchPromptRecords: string[]; findingsDirRetired: boolean; scopes: string[] | null } | null;
+  let resumed = null as { retirementDir: string; retired: number; sentinels: string[]; dispatchPromptRecords: string[]; findingsDirRetired: boolean; findingsFiles: string[]; scopes: string[] | null } | null;
   for (const root of new Set(roots.map((r) => path.resolve(r)))) {
     const retiredRoot = path.join(root, "retired-gate-rounds");
     for (const sha of (await list(retiredRoot)).filter((name) => head !== "" && name.startsWith(head))) {
@@ -339,14 +340,16 @@ export async function resumeStoppedRetirement({ repo, pr, gate, headSha, roots }
         const inside = path.resolve(retirementDir) + path.sep;
         if (!stopped.planned.every((move: any) => typeof move?.source === "string" && typeof move.from === "string" && typeof move.to === "string" && path.resolve(move.to).startsWith(inside))) continue;
         const planTimes = await Promise.all(roots.map((planRoot) => mtimeOf(buildGateEmitPlanPath({ repo, pr, gate, headSha: sha, tmpRoot: planRoot }))));
-        if (planTimes.some((time) => time > Date.parse(stopped.retiredAt))) continue;
+        if ([removedPlanMtimeMs, ...planTimes].some((time) => time > Date.parse(stopped.retiredAt))) continue;
         const done: PlannedMove[] = [];
         try {
-          if (await moveRetired(retirementDir, stopped, stopped.planned, done, true) === 0) continue;
+          await moveRetired(retirementDir, stopped, stopped.planned, done, true);
         } catch (err: any) {
           const recovery = `operator: move each file that "planned" in ${path.join(retirementDir, "retirement.json")} names from "from" to "to" (a missing "from" has moved), then rerun this command`;
           throw Object.assign(new Error(`could not complete the stopped retirement in ${retirementDir}: ${err.message} recovery: ${recovery}`), { recovery });
         }
+        // A file that moved before this call counts too: a retirement can stop after its last rename.
+        if (done.length === 0) continue;
         const record = retirementRecord(stopped, stopped.planned, done);
         resumed = {
           retirementDir,
@@ -354,6 +357,7 @@ export async function resumeStoppedRetirement({ repo, pr, gate, headSha, roots }
           sentinels: [...(resumed?.sentinels ?? []), ...record.sentinels],
           dispatchPromptRecords: [...(resumed?.dispatchPromptRecords ?? []), ...record.dispatchPromptRecords],
           findingsDirRetired: record.findingsDirRetired || (resumed?.findingsDirRetired ?? false),
+          findingsFiles: [...(resumed?.findingsFiles ?? []), ...done.filter((move) => move.kind === "findingsFile").map((move) => move.from)],
           scopes: !record.scopes || (resumed && !resumed.scopes) ? null : [...new Set([...(resumed?.scopes ?? []), ...record.scopes])],
         };
       }
@@ -577,22 +581,31 @@ export function bodyOnlySupersededDigest(log: any, currentPrBodySha256: unknown,
 type StaleRoundArgs = RoundKey & {
   verdictRoots?: string[]; findingsTmpRoot?: string; recordsTmpRoot?: string; liveOnly?: boolean;
   currentSpecDigest?: string | null; otherSpecDigests?: string[]; specDecisionOnly?: boolean; currentPrBodySha256?: string | null;
-  bodyReadingUnits?: RoundUnit[] | null; units?: RoundUnit[]; wholeRound?: boolean; operatorClosed?: Set<string>;
+  bodyReadingUnits?: RoundUnit[] | null; units?: RoundUnit[]; wholeRound?: boolean; operatorClosed?: Set<string>; removedPlanMtimeMs?: number;
 };
 
 // `otherSpecDigests` are further digests the spec source could have; the stop needs the pinned digest to differ from all of them and from `currentSpecDigest`.
-async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdictRoots = [tmpRoot], findingsTmpRoot = tmpRoot, recordsTmpRoot = tmpRoot, liveOnly = false, currentSpecDigest = null, otherSpecDigests = [], specDecisionOnly = false, currentPrBodySha256 = null, bodyReadingUnits = null, units = [], wholeRound = false, operatorClosed = new Set() }: StaleRoundArgs) {
+async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdictRoots = [tmpRoot], findingsTmpRoot = tmpRoot, recordsTmpRoot = tmpRoot, liveOnly = false, currentSpecDigest = null, otherSpecDigests = [], specDecisionOnly = false, currentPrBodySha256 = null, bodyReadingUnits = null, units = [], wholeRound = false, operatorClosed = new Set(), removedPlanMtimeMs = -1 }: StaleRoundArgs) {
   const head = String(headSha).trim().toLowerCase();
   if (!FULL_SHA_RE.test(head)) return { retiredRound: null };
   // A stopped scoped retirement is this call's rerun: retiring further would rerun the units it keeps. A `specDecisionOnly` call retires nothing.
   // shortcut: a stop between the two roots of a distinct --tmp-root leaves the second root's dispatch records, which the next retirement sweeps.
   if (!specDecisionOnly) {
-    const resumed = await resumeStoppedRetirement({ repo, pr, gate, headSha: head, roots: [tmpRoot, recordsTmpRoot, findingsTmpRoot] });
+    const resumed = await resumeStoppedRetirement({ repo, pr, gate, headSha: head, roots: [tmpRoot, recordsTmpRoot, findingsTmpRoot], removedPlanMtimeMs });
     // A verdict posted at this head still needs the posted-verdict guard below.
     const posted = async () => (await Promise.all(verdictRoots.map((root) => exists(buildLogPath({ repo, pr, gate, headSha: head, tmpRoot: root }))))).some(Boolean);
-    if (resumed?.scopes?.length && !wholeRound && !(await posted())) {
-      const { scopes: bodyOnlyScopes, ...retiredRound } = resumed;
-      return { bodyOnlyScopes, retiredRound };
+    if (resumed?.scopes && !wholeRound && !(await posted())) {
+      const { scopes, findingsFiles, ...retiredRound } = resumed;
+      // The context rebuild also moves the artifact of a unit without a sentinel, which `scopes` does not name.
+      const reviewsDir = path.resolve(buildGateReviewsDir({ repo, pr, gate, headSha: head, tmpRoot: findingsTmpRoot }));
+      const moved = new Set(findingsFiles);
+      const lost: string[] = [];
+      for (const unit of units) {
+        const artifacts = unit.angles.map((angle) => path.join(reviewsDir, `${sanitizeScopeSegment(angle) || "angle"}.json`));
+        if (artifacts.some((file) => moved.has(file)) && !(await Promise.all(artifacts.map(exists))).some(Boolean)) lost.push(unit.scope);
+      }
+      const bodyOnlyScopes = [...new Set([...scopes, ...lost])];
+      if (bodyOnlyScopes.length > 0) return { bodyOnlyScopes, retiredRound };
     }
   }
   const findingsDir = buildGateReviewsDir({ repo, pr, gate, headSha: head, tmpRoot: findingsTmpRoot });

@@ -3385,6 +3385,15 @@ for (const stopped of [false, true]) test(`issue 3604: a posted round of PR-body
       } finally {
         await chmod(path.join(tmpDir, "tmp"), 0o755);
       }
+      // A plan newer than the record shows that the round continued: its unfinished reviewers stay live.
+      const plan = path.join(tmpDir, buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: "tmp" }));
+      await writeFile(plan, "{}", "utf8");
+      const continued = await runEmitInProcess(args, { cwd: tmpDir });
+      assert.equal(continued.status, 1, continued.stderr || continued.stdout);
+      assert.match(JSON.parse(continued.stdout).error, /may still be running/);
+      assert.equal(await readFile(plan, "utf8"), "{}");
+      for (const file of [sentinels[1], record]) assert.equal(existsSync(file), true);
+      await rm(plan);
     }
     const second = await runEmitInProcess(args, { cwd: tmpDir });
     assert.equal(second.status, 0, second.stderr || second.stdout);
