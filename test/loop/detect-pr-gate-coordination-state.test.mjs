@@ -913,7 +913,7 @@ const PASS_EARLY_SURFACE = async () => ({
 });
 
 // ADR-TRIPWIRE-EARLY-SURFACE: one draft/non-draft PR fixture carrying clean draft_gate evidence.
-async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurface, linkedIssues = [], runtimeExtra = {}, ci = null, load = detectPrGateCoordinationState }) {
+async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurface, linkedIssues = [], runtimeExtra = {}, ci = null, load = detectPrGateCoordinationState, state = "OPEN" }) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-early-surface-"));
   try {
     const headSha = "abc1234567";
@@ -922,7 +922,7 @@ async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurfa
       {
         stdout: JSON.stringify({
           number: 10,
-          state: "OPEN",
+          state,
           isDraft,
           ...(baseRefName === undefined ? {} : { baseRefName }),
           headRefOid: headSha,
@@ -958,6 +958,17 @@ test("replaced-run rule: gate coordination reads ciStatus success and a passed U
   assert.equal(context.snapshot.ciStatus, "success");
   assert.equal(deriveUiE2ePassed(context.prData), true);
 });
+
+for (const state of ["MERGED", "CLOSED"]) {
+  test(`replaced-run rule: gate coordination makes no further CI read for a ${state} PR`, async () => {
+    const calls = [];
+    await runEarlySurfaceFixture({ isDraft: false, baseRefName: "main", evaluateEarlySurface: PASS_EARLY_SURFACE, state, load: async (options, runtime) => {
+      const base = runtime.runChild;
+      return loadPrGateCoordinationContext(options, { ...runtime, runChild: async (cmd, args, ...rest) => { calls.push(args.join(" ")); return base(cmd, args, ...rest); } });
+    } });
+    assert.deepEqual(calls.filter((call) => call.includes("/actions/runs") || call.endsWith("--json headRefOid,statusCheckRollup")), []);
+  });
+}
 
 for (const [name, expected] of [["replaced", CI_NOT_BLOCKING], ["unfinished", CI_PENDING], ["failed", BLOCKED_BY_CI], ["unreadable", CI_PENDING], ["moved", CI_PENDING]]) {
   test(`replaced-run rule: gate coordination answers ${expected[0]} for the ${name} CI case`, async () => {
