@@ -85,6 +85,7 @@ async function mergeCheck({ env, reviews = [], maxCopilotRounds = 0, compare, gr
       return graphql ?? json({ data: { repository: { pullRequest: { reviewRequests: { nodes: [] }, reviews: { nodes: [] } } } } });
     }
     if (String(args[1]).includes("/compare/")) return compare ?? json({ status: "ahead", files: [] });
+    if (String(args.at(-1)).includes("/actions/runs?head_sha=")) return json([{ workflow_runs: [] }]);
     if (args.includes("--slurp")) return { stdout: "[[]]\n", stderr: "", code: 0 };
     return { stdout: "", stderr: "", code: 0 };
   };

@@ -70,6 +70,10 @@ function fakeGitHub(answer, command) {
     if (line.includes("/check-suites?")) return read("suites", { check_suites: [] });
     if (line.includes("/status?")) return read("statuses", { statuses: statuses.map(([context, state]) => ({ context, state })) });
     if (args[0] === "run" && args[1] === "list") return read("runs", answer.runs ?? runs);
+    // The run list of the replaced-run rule holds the same runs in the REST form.
+    if (line.includes("/actions/runs?head_sha=")) {
+      return read("runs", [{ workflow_runs: (answer.runs ?? runs).map((run) => ({ id: run.databaseId, workflow_id: run.workflowDatabaseId, run_number: 1, event: "pull_request", name: run.workflowName, status: run.status, conclusion: run.conclusion })) }]);
+    }
     if (args[0] === "run" && args[1] === "view") return ok({ jobs: runs.map((run) => ({ databaseId: run.databaseId, name: run.name, conclusion: run.conclusion })) });
     if (args[0] === "run" && args[1] === "rerun") { writes.push("rerun"); return ok(""); }
     if (args[0] === "pr" && args[1] === "view" && line.endsWith("--json headRefOid")) return ok({ headRefOid: HEAD });

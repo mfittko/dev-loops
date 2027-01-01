@@ -140,6 +140,7 @@ const posterCleanPost = (kind, { openThread = false } = {}) => withRepo(async (d
     if (a.includes("issues/17/comments")) return json(trustCommentFixtures([{ id: 91, body: draftComment, html_url: "https://github.com/owner/repo/pull/17#issuecomment-91", updated_at: "2026-06-01T19:55:00Z" }]));
     if (a.includes("pulls/17/reviews") && a.includes("-X POST")) return json({ id: 101, html_url: "https://github.com/owner/repo/pull/17#pullrequestreview-101" });
     if (a.includes("requested_reviewers")) return json({ users: [], teams: [] });
+    if (a.includes("/actions/runs?head_sha=")) return json([{ workflow_runs: [] }]);
     if (a.includes("api") && a.includes("user")) return json({ login: "gate-bot" });
     if (a.includes("/replies")) return json({ id: 9, html_url: "https://github.com/owner/repo/pull/17#discussion_r9" });
     if (a.includes("resolveReviewThread")) return json({ data: { resolveReviewThread: { thread: { id: "PRRT_1", isResolved: true } } } });
@@ -291,6 +292,7 @@ const convergedPost = async (dir, kind, { head, currentHead, findings, fixedHead
     if (a.includes("pulls/17/reviews/55") && a.includes("PUT")) return json({ id: 55, html_url: review.html_url });
     if (a.includes("pulls/17/reviews")) return json([review]);
     if (a.includes("requested_reviewers")) return json({ users: [], teams: [] });
+    if (a.includes("/actions/runs?head_sha=")) return json([{ workflow_runs: [] }]);
     if (a.includes("baseRefOid,labels")) return json({ baseRefOid: "main", labels: [] });
     if (a.startsWith("pr view") && a.includes("--json")) return json(prView);
     return threads(cmd, args, env, stdin);
@@ -386,6 +388,7 @@ const nextAction = (kind) => withRepo(async (dir) => {
       return json({ id: 101, html_url: "https://github.com/owner/repo/pull/17#pullrequestreview-101" });
     }
     if (a.includes("requested_reviewers")) return json({ users: [], teams: [] });
+    if (a.includes("/actions/runs?head_sha=")) return json([{ workflow_runs: [] }]);
     if (a.includes("pulls/17/files")) return json([]);
     if (a.includes("baseRefOid,labels")) return json({ baseRefOid: head, labels: [] });
     if (a.startsWith("issue view")) return json({ number: 900, body: "## AC / DoD matrix\n\n| Criterion | Evidence |\n|---|---|\n| it works | tests pass |\n\n## Non-goals\n\n- n/a\n" });
