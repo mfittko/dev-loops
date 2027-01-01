@@ -461,7 +461,7 @@ describe("resolve-active-board-item Next Up single-contributor ownership gate (#
       }
       return child(cmd, argv);
     };
-    await assert.rejects(() => runArgs(wrapped), /gh issue view 7 failed/);
+    await assert.rejects(() => runArgs(wrapped), /assignees of issue #7 failed/);
     // Original error still fails the run closed, but the cleanup attempt ran.
     assert.deepEqual(claims, [
       { kind: "issue", number: 7, action: "add-assignee", logins: ["@me"] },

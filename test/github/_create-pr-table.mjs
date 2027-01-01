@@ -147,7 +147,7 @@ export const ROWS = [
   row("issue matrix that adds another closing reference", text("Closes #5", ["--issue", "5"]), refused(MISMATCH(9), [ISSUE_BODY]), {
     gh: { issueBody: "## AC / DoD matrix\n\n| Criterion | Evidence |\n|---|---|\n| the change fixes #9 | a test pins it |\n" },
   }),
-  row("failed linked PR read", text("Closes #5"), refused("FACADE-LINKED-PR-SINGLE-ARTIFACT: could not verify whether issue #5 already has an open linked PR because the GitHub API was unavailable (gh command failed: api down) — refusing on ambiguity (fail closed).", [ISSUE_BODY, LINKED_READ]), { gh: { linkedFail: true } }),
+  row("failed linked PR read", text("Closes #5"), refused("FACADE-LINKED-PR-SINGLE-ARTIFACT: could not verify whether issue #5 already has an open linked PR because the GitHub API was unavailable (api down) — refusing on ambiguity (fail closed).", [ISSUE_BODY, LINKED_READ]), { gh: { linkedFail: true } }),
   row("open linked PR", text("Closes #5"), refused(linkedPr(7), [ISSUE_BODY, LINKED_READ]), { gh: LINKED }),
   row("--allow-replacement-pr that names another PR", text("Closes #5", ["--allow-replacement-pr", "9"]), refused(linkedPr(7), [ISSUE_BODY, LINKED_READ]), { gh: LINKED }),
   row("failed gh pr create", text("x"), printed([created("x")], { exit: 1, stderr: [SKIP, "boom"], stdout: [] }), { gh: { create: "fail" }, dry: printed([["create", "--dry-run", ...created("x").slice(1)]], { exit: 1, stderr: [SKIP, "boom"], stdout: [] }) }),

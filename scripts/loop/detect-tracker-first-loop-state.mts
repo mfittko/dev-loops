@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import process from "node:process";
-import { ghSync } from "@dev-loops/core/github/gh-call-log";
+import { createGitHubClient, listPullRequests } from "@dev-loops/core/github/rest-reads";
 import { viewIssue } from "@dev-loops/core/github/issue-ops";
 import { interpretTrackerLoopState } from "@dev-loops/core/loop/tracker-first-loop-state";
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
@@ -52,20 +52,18 @@ async function detectTrackerState({ repo, issue }: Options, { env }: { env: Node
   try {
     // cast: the parser refuses a call without a repository and an issue.
     rawState = (await viewIssue({ repo: repo as string, issue: issue as number, fields: "state" }, { env })).issue.state;
-    try {
-      const prJson = String(ghSync(
-        // cast: the parser refuses a call without a repository.
-        ["pr", "list", "--repo", repo as string, "--search", `${issue} in:body`, "--state", "open", "--json", "number,state,headRefName", "--jq", ".[0]"],
-        { encoding: "utf8", stdio: ["pipe", "pipe", "ignore"], env }
-      )).trim();
-      if (prJson) prContext = JSON.parse(prJson);
-    } catch (err) {
-      // A failed search reads as no linked PR; a missing gh program is an error.
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") throw err;
-    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(`gh command failed: ${message}`);
+  }
+  try {
+    const { owner, name } = parseRepoSlug(repo as string);
+    const [found] = await listPullRequests(await createGitHubClient({ env }), {
+      owner, repo: name, state: "open", search: `${issue} in:body`, fields: ["number", "state", "headRefName"], limit: 1,
+    });
+    prContext = (found ?? null) as Parameters<typeof interpretTrackerLoopState>[0]["prContext"];
+  } catch {
+    // A failed search reads as no linked PR.
   }
   return interpretTrackerLoopState({ trackerState: rawState, prContext });
 }

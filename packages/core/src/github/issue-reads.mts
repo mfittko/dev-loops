@@ -2,25 +2,7 @@
  * Raw issue reads. This module imports only the GitHub transport; callers apply dev-loops policy to the result.
  */
 import { parseRepoSlug } from "./repo-slug.mts";
-import { createGitHubClient, getIssue, listIssues, listSubIssues } from "./ci-issue-transport.mts";
-
-export const ISSUE_PARENT_QUERY = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){parent{number repository{nameWithOwner}}}}}";
-
-/**
- * gh args for one read of an issue's sub-issue parent; `gh issue view --json` has no parent field.
- * No `--jq`: gh prints empty output for a null parent, which is not JSON.
- * The one caller runs synchronously, so this read stays on `gh`.
- */
-export function buildIssueParentGhArgs({ repo, number }: { repo: string; number: number | string }) {
-  const { owner, name } = parseRepoSlug(repo);
-  return [
-    "api", "graphql",
-    "-f", `query=${ISSUE_PARENT_QUERY}`,
-    "-f", `owner=${owner}`,
-    "-f", `name=${name}`,
-    "-F", `number=${number}`,
-  ];
-}
+import { createGitHubClient, getIssue, getIssueParent, getSpecChangeFacts, listIssues, listSubIssues } from "./ci-issue-transport.mts";
 
 export const VIEW_ISSUE_DEFAULT_FIELDS = "number,title,body,state,author,labels,url,createdAt,updatedAt";
 
@@ -46,6 +28,18 @@ export async function viewIssue(options: { repo: string; issue: number | string;
   const fields = (options.fields ?? VIEW_ISSUE_DEFAULT_FIELDS).split(",");
   const { client, target } = await open(options.repo, runtime);
   return { ok: true, issue: await getIssue(client, { ...target, number: Number(options.issue), fields }) };
+}
+
+/** The parent of one issue, as `{ data: { repository: { issue: { parent } } } }`; `gh issue view --json` has no parent field. */
+export async function readIssueParent(options: { repo: string; number: number | string }, runtime: Runtime = {}) {
+  const { client, target } = await open(options.repo, runtime);
+  return getIssueParent(client, { ...target, number: Number(options.number) });
+}
+
+/** The body, `lastEditedAt` and last 100 comments of an issue or pull request. The result holds the text of every author. */
+export async function readSpecChangeNode(options: { repo: string; number: number | string }, runtime: Runtime = {}) {
+  const { client, target } = await open(options.repo, runtime);
+  return getSpecChangeFacts(client, { ...target, number: Number(options.number) });
 }
 
 export async function readSubIssues(options: { repo: string; issue: number }, runtime: Runtime = {}) {

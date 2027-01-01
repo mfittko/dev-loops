@@ -27,6 +27,12 @@ import { gitEnvNoDirOverrides, resolveRepoRoot } from "../lib/repo-root.mts";
 
 export { gitEnvNoDirOverrides, resolveRepoRoot };
 
+/** Whether a host of the origin remote is GitHub: the `GH_HOST` host, or an SSH host alias (no dot, or `github.com-…`). */
+export function originHostTest(env: NodeJS.ProcessEnv = process.env): (host: string) => boolean {
+  const ghHost = env.GH_HOST?.trim().toLowerCase() || "github.com";
+  return (host) => host === ghHost || !host.includes(".") || host.startsWith("github.com-") || (ghHost === "github.com" && host === "ssh.github.com");
+}
+
 /**
  * Resolve the PRIMARY (main) git worktree root for `cwd`, independent of which
  * linked worktree `cwd` sits in. `git worktree list`'s first entry is always
