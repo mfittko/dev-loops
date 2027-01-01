@@ -28,19 +28,17 @@ and starts no \`gh\` for the create. Every PR opened through this tool is ALWAYS
 self-assigned by default. Never call raw \`gh pr create\`.
 Behavior:
   - injects exactly one \`--draft\` when absent (draft is the only mode)
-  - defaults \`--base\` (when neither \`--base\`/\`--base=\` nor \`-B\` is given) to
-    \`resolveBaseBranch(config)\` so a repo that configures \`workflow.baseBranch\` in
-    \`.devloops\` targets that branch instead of \`gh\`'s repository-default fallback;
-    an unset \`workflow.baseBranch\` resolves to the auto-detected default branch
-    (unchanged targeting). An explicit \`--base\`/\`-B\` always wins and is forwarded
-    unchanged. A missing settings file auto-detects; a broken one refuses the
+  - uses an explicit \`--base\`/\`--base=\` or \`-B\` unchanged. Otherwise the base is
+    \`workflow.baseBranch\` from \`.devloops\`, or the auto-detected default branch
+    when the setting or file is absent. A broken settings file refuses the
     create, with or without \`--base\`.
   - defaults \`--assignee @me\` when no assignee is given (self-assigned by default)
   - honors an explicit \`--assignee <login>\` / \`-a <login>\` when supplied (no default injected)
-  - rejects \`--ready\` before invoking \`gh\`
-  - accepts \`--issue <n>\` (consumed here, never forwarded to \`gh\`): declares the
-    tracker link this PR closes and makes a missing or mismatched closing
-    reference in \`--body\`/\`--body-file\` FATAL (refused before \`gh\` is invoked). A non-final slice PR
+  - rejects \`--ready\` before creating the PR
+  - handles \`--issue\`, \`--allow-cross-issue\`, \`--allow-replacement-pr\`, \`--lightweight\`,
+    \`--spike-file\` and \`--allow-empty-body\` locally without sending these flags to GitHub
+  - \`--issue <n>\` declares the issue this PR closes. A missing or mismatched closing
+    reference in \`--body\`/\`--body-file\` stops the create. A non-final slice PR
     names its issue with a lone \`Refs #<n> [slice: <id>]\` line instead, which satisfies \`--issue <n>\`.
     The closing reference is recognized across GitHub's full closing-keyword
     vocabulary (\`close\`/\`closes\`/\`closed\`, \`fix\`/\`fixes\`/\`fixed\`,
@@ -51,19 +49,18 @@ Behavior:
     reference DISAGREES with it is refused (a swapped body cannot silently
     re-point the PR at the wrong issue); a body with no closing reference and an
     issue-less branch both pass (issue-less \`--lightweight\` PRs intentionally
-    carry none). \`--allow-cross-issue\` (consumed here, never forwarded to \`gh\`)
+    carry none). \`--allow-cross-issue\`
     waives that branch-derived mismatch check for a deliberate cross-issue
     reference.
   - refuses opening a PR whose closing keyword/\`--issue\` names an issue that already
     has an open same-repo linked PR (FACADE-LINKED-PR-SINGLE-ARTIFACT), naming the prior
-    PR; \`--allow-replacement-pr <prior>\` (consumed here, never forwarded to \`gh\`)
+    PR; \`--allow-replacement-pr <prior>\`
     records a deliberate replacement and lets the create through when <prior> matches the
     detected open linked-PR number. This same-repo linked-PR
     probe follows the base fetch; when it cannot run (no \`--repo\`, or the GitHub
     API unavailable) the guard FAILS CLOSED on ambiguity rather than silently risking a
     duplicate.
-  - \`--lightweight\` (consumed here in every form — bare or \`=true/1/false/0\`, last
-    occurrence wins — never forwarded to \`gh\`): when an explicit \`--body\`/
+  - \`--lightweight\` (bare or \`=true/1/false/0\`, last occurrence wins): when an explicit \`--body\`/
     \`--body-file\` also carries no \`Closes #N\`/\`Fixes #N\`, the new PR is issue-less
     lightweight and is auto-enqueued as a board PR item in the configured In Progress column
     (reuses \`tracker.board\` number / title from \`.devloops\`, same as the queue
@@ -74,8 +71,8 @@ Behavior:
     carries a closing keyword (tracker-backed), never calls the board.
   - refuses with \`pre_pr_review_missing\` unless a pre-PR review record covers the branch head (PRE-PR-BEFORE-FIRST-PUSH); the writer command is in that rule.
   - refuses with \`head_unresolvable\` (a defensive fallback; the earlier pre-PR record guard normally refuses the same input with \`pre_pr_review_missing\`, which also names \`git fetch origin\`) when \`origin/<base>\` resolves but \`--head\` resolves neither locally nor as \`origin/<branch>\`; run \`git fetch origin\` and retry
-  - refuses any \`adr-tripwire:allow\` line in the body, and \`--fill\`/\`--fill-verbose\`/\`--fill-first\` without \`--body\`/\`--body-file\`, and \`--recover\`/\`--editor\`/\`--web\`/\`--template\`/\`-T\` always (gh would source a body this wrapper cannot check, and rejects \`--template\` beside a body); add a decision record instead (the operator writes a waiver in the GitHub UI)
-  - refuses an empty, whitespace-only or literal \`null\` \`--body\`/\`--body-file\` (a failed read written back); \`--allow-empty-body\` (boolean: bare or \`=value\`, never a space-separated value; consumed here, never forwarded to \`gh\`) overrides all of these refusals
+  - refuses any \`adr-tripwire:allow\` line in the body, and \`--fill\`/\`--fill-verbose\`/\`--fill-first\` without \`--body\`/\`--body-file\`, and \`--recover\`/\`--editor\`/\`--web\`/\`--template\`/\`-T\` always (the wrapper cannot validate a body from these sources); add a decision record instead (the operator writes a waiver in the GitHub UI)
+  - refuses an empty, whitespace-only or literal \`null\` \`--body\`/\`--body-file\` (a failed read written back); \`--allow-empty-body\` (boolean: bare or \`=value\`, never a space-separated value) allows these empty or null bodies
   - on a tracker-backed PR (a closing reference or a \`Refs #N [slice: <id>]\` line), reads the issue (a tracker-backed create without \`--repo\` is refused; rerun with \`--repo <owner/name>\`) and replaces or inserts the \`## Acceptance criteria\` and \`## Definition of done\` sections and the issue's \`Merge conditions, outside the checklist:\` line in the body from the issue's AC / DoD matrix before the PR-body spec check; a \`Slice\` column limits the rows to the PR's \`[slice: <id>]\` line, and a \`Refs\` slice PR on a matrix with no \`Slice\` column, or any slice PR whose id no \`Slice\` cell names, is refused before any write, and a \`pr-<N>\` slice id renders every row (recovery: add or fix the \`Slice\` cell with \`issue edit\`, or fix the \`[slice: <id>]\` line in the \`--body-file\` and rerun)
   - with \`--issue <n>\`, adds \`--label gate:adversarial\` when that issue carries the label; a failed label read warns and creates the PR without it
   - accepts these \`gh pr create\` options: \`--title\`/\`-t\`, \`--body\`/\`-b\`, \`--body-file\`/\`-F\` (sent as \`--body\`), \`--base\`/\`-B\`, \`--head\`/\`-H\`, \`--repo\`/\`-R\`, \`--assignee\`/\`-a\`, \`--label\`/\`-l\`, \`--milestone\`/\`-m\`, \`--project\`/\`-p\`, \`--reviewer\`/\`-r\`, \`--draft\`/\`-d\`, \`--fill\`/\`-f\`, \`--fill-verbose\`, \`--fill-first\`, \`--no-maintainer-edit\`, \`--dry-run\`

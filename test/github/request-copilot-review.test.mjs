@@ -1467,7 +1467,7 @@ test("request-copilot-review wraps invalid gh JSON deterministically", async () 
   assert.equal(result.stdout, "");
   assert.deepEqual(JSON.parse(result.stderr), {
     ok: false,
-    error: "requested reviewers payload has no users array",
+    error: "gh requested reviewers payload has no users array",
     recovery: "re-run this command after `gh api repos/owner/repo/pulls/17/requested_reviewers` returns a `users` array",
   });
 });

@@ -118,7 +118,7 @@ Request statuses:
 Error output (stderr, JSON):
   Argument/usage errors:
     { "ok": false, "error": "...", "usage": "..." }
-  GitHub/runtime failures:
+  gh/runtime failures:
     { "ok": false, "error": "...", "recovery"?: "..." }
 ${JQ_OUTPUT_USAGE}
 Status contract: "ok": true means the helper ran without error, NOT that a
@@ -292,8 +292,8 @@ async function detectRoundCapAutoRerequestEligibility(options: PrTarget, runtime
 }
 async function requestCopilotReview({ repo, pr, headSha }: PrTarget & { headSha: string | null }, { env, runChild }: Runtime) {
   // REST requested_reviewers with the app-style `[bot]`-suffixed login:
-  // The GraphQL requestReviews
-  // mutation silently registers no reviewer on repos whose Copilot reviewer is
+  // `gh pr edit --add-reviewer @copilot` / the GraphQL requestReviews
+  // mutation silently register no reviewer on repos whose Copilot reviewer is
   // the bot, and the plain (non-`[bot]`) login 422s. A genuine 422 (Copilot
   // truly unavailable) is still classified `unavailable` below.
   try {

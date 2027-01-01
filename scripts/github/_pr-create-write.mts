@@ -43,7 +43,7 @@ function repairs(repo: string, number: number, missing: CreatePart[]): string {
   const people = flags("reviewer", "--request-review");
   const at = `--repo ${shellQuote(repo)}`;
   return [
-    labels && `\`edit-issue.mjs ${at} --issue ${number}${labels}\``,
+    labels && `\`edit-issue.mjs ${at} --issue ${number}${labels}\` (if the label is outside workflow.labelAllowlist or the PR is assigned to someone else, edit-issue.mjs refuses it; the operator then adds the label in the GitHub UI)`,
     edit && `\`edit-pr.mjs ${at} --pr ${number}${edit}\``,
     people && `\`offer-human-handoff.mjs ${at} --pr ${number}${people}\``,
     // The human handoff cannot request Copilot, and the request is a no-op on a draft.

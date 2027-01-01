@@ -22,7 +22,7 @@ import { SECOND_MODEL_LABEL } from "./_second-model-review.mts";
 
 export const BASE_FETCH_FAILED_BEFORE_PR = "base_fetch_failed_before_pr";
 export const HEAD_UNRESOLVABLE = "head_unresolvable";
-// Consumed by the wrapper, never forwarded to gh (which rejects unknown flags).
+// The wrapper consumes these options before building the create request.
 const WRAPPER_OPTIONS = ["lightweight", "allow-cross-issue", "allow-empty-body", "issue", "spike-file", "allow-replacement-pr"];
 const PR_URL_NUMBER_PATTERN = /\/pull\/(\d+)(?:\D|$)/u;
 const DEFAULT_ASSIGNEE = "@me";
@@ -68,7 +68,7 @@ function assertStringValues(args: readonly string[], parseError: ParseError) {
   }
 }
 
-// pflag-style scan of forwarded `gh pr create` flags, including effective
+// pflag-style scan of supported `gh pr create` flags, including effective
 // repo/head/base/title/body values (last occurrence wins; space, `=`, attached
 // and bundled short forms), only in flag position, so a flag VALUE that merely starts
 // with `-b`/`-F` (for example `--title -bump`) is never read as the body. The inline
@@ -106,7 +106,7 @@ function assertSupportedOptions(argv: readonly string[], parseError: ParseError)
 }
 
 // Rewrites every `--body-file`/`-F` occurrence (space, `=`, attached and
-// bundled short forms) into one inline `--body <text>`, so gh writes exactly
+// bundled short forms) into one inline `--body <text>`, so the client writes exactly
 // the bytes the waiver guard checked instead of re-reading the path.
 function inlineBodyFile(args: string[], text: string) {
   const next: Array<string | null> = [...args];
@@ -142,8 +142,7 @@ export function buildCreatePrArgs(argv: readonly string[], { baseDefault = null,
   const lastDraftSuppliesDraft = lastDraft !== undefined && booleanFlagValue(lastDraft.value);
   const hasAssignee = flags.some((token) => token.name === "assignee");
   // Inject the resolved base default only when the caller gave no explicit
-  // `--base`/`-B` — an explicit base always wins and is forwarded unchanged, so
-  // exactly one `--base` ever reaches gh. A null/empty baseDefault injects nothing.
+  // `--base`/`-B` — an explicit base always wins. A null/empty baseDefault injects nothing.
   const base = scanPrFlags(args).base;
   if (base !== null && base.trim().length === 0) {
     throw parseError("--base requires a non-empty literal branch name (omit the flag to use the default)");
@@ -266,8 +265,7 @@ function decide(facts: Facts, out: { stdout: string[]; stderr: string[] }): Step
   const parseError = buildParseError(facts.usage);
   const need = (name: Need, input: Input = {}): Step => ({ ...out, need: name, ...input });
   // Each boolean flag: bare enables, `=false`/`=0` disables, last occurrence wins. --allow-cross-issue and
-  // --allow-empty-body refuse a space-form value, which would BOTH leak the stray token to `gh` AND (bare
-  // token present) wrongly enable the flag, a fail-open on the guard's own escape hatch.
+  // --allow-empty-body refuse a space-form value so a bare flag followed by `false` cannot enable a waiver.
   const flags = flagTokens(argv);
   const booleanFlags: Record<string, boolean> = {};
   for (const [name, refuseSpaceValue] of [["lightweight", false], ["allow-cross-issue", true], ["allow-empty-body", true]] as const) {
@@ -336,7 +334,7 @@ function decide(facts: Facts, out: { stdout: string[]; stderr: string[] }): Step
   }
   // `!`: a --body-file resolves to text or refuses.
   if (sources.bodyFile !== null) ghArgs = createArgs(inlineBodyFile(forwardedArgv, body!));
-  // No body source: pass an explicit empty body so gh never prompts for one.
+  // No body source: create the PR with an empty body.
   if (body === null) ghArgs = [...ghArgs, "--body", ""];
   // The marker belongs to --spike-file PRs only: a body that carries it otherwise could never be readied or merged.
   if (spikeFile === null && hasSpikePrMarker(body)) {
@@ -382,7 +380,7 @@ function decide(facts: Facts, out: { stdout: string[]; stderr: string[] }): Step
   if (!facts.review.ok) {
     throw Object.assign(parseError(`${facts.review.code}: ${facts.review.detail}`), { code: facts.review.code });
   }
-  // LOCAL-COMMENT-DISCIPLINE preflight: warn before gh is invoked when the diff about to become the PR
+  // LOCAL-COMMENT-DISCIPLINE preflight: warn before the create when the diff about to become the PR
   // adds a runtime comment the ready boundary would block. Only an unresolvable base skips it.
   let resolvedHead = "HEAD";
   // Create-time findings the ready flip re-checks (or CI owns) report as warnings, not refusals (ADR 4129).
@@ -442,7 +440,7 @@ function decide(facts: Facts, out: { stdout: string[]; stderr: string[] }): Step
     if (facts.rendered.error !== undefined) throw parseError(facts.rendered.error);
     const rendered = facts.rendered.body!;
     if (rendered !== body) {
-      // The render adds issue-authored text: rerun the closing reference guard on the body that reaches gh.
+      // The render adds issue-authored text: rerun the closing reference guard on the body sent to GitHub.
       if (!sources.head && facts.currentBranch === undefined) return need("currentBranch");
       const renderedRefusal = resolveClosingRefMismatch({
         body: rendered,

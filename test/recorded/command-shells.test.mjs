@@ -205,14 +205,12 @@ const HELP_CHANGES = {
   "scripts/github/resolve-handoff-candidates.mjs": (help) => selectorExit(help).replace("1  Argument error", "1  Argument error, config load failure or a failed operation"),
   "scripts/loop/validate-coordinator-handback.mjs": (help) => help.replace("or {ok:false, error} for a usage error", "or {ok:false, error[, recovery on an unknown option or argument]} for a usage error"),
   "scripts/loop/info.mjs": (help) => help.replace("(--jq/--silent only apply together with --json; the default text output is unaffected.)", "(A valid filter and --silent change only the --json output. A wrong --jq or --fields exits 2 with or without --json.)"),
-  "scripts/github/probe-copilot-review.mjs": (help) => help.replace("\n  3  Comment trust", "\n  2  Invalid --jq filter\n  3  Comment trust")
-    .replace("gh/runtime failures:", "GitHub/runtime failures:"),
+  "scripts/github/probe-copilot-review.mjs": (help) => help.replace("\n  3  Comment trust", "\n  2  Invalid --jq filter\n  3  Comment trust"),
   // The request command also has the status for internal-only files (issue 4625).
   "scripts/github/request-copilot-review.mjs": (help) => help.replace('{ "ok": false, "error": "..." }', '{ "ok": false, "error": "...", "recovery"?: "..." }')
     .replace('|"suppressed_draft",', '|"suppressed_draft"|"suppressed_internal_only",')
     .replace("marked ready for review\n", "marked ready for review\n  suppressed_internal_only      Every changed file matches internalPathPatterns; no request is made. Run pre_approval_gate.\n                                --force-rerequest-review still requests\n")
-    .replace("suppressed_draft. Without", "suppressed_draft/suppressed_internal_only. Without")
-    .replace("gh/runtime failures:", "GitHub/runtime failures:"),
+    .replace("suppressed_draft. Without", "suppressed_draft/suppressed_internal_only. Without"),
   "scripts/github/withdraw-copilot-review-request.mjs": (help) => help.replace("On success\nthis also writes", "Before the\nremoval this writes")
     .replace("invalidates the marker.", "invalidates the marker. When the request is still\nthere afterwards, the marker is deleted. When it is not readable, the marker\nstays."),
   "scripts/loop/emit-coordinator-work-order.mjs": (help) => help.replace("A failure ignores --fields and --jq.", "A malformed or conflicting --fields/--jq selector exits 2 before the command runs. A failure ignores a well-formed selector.")

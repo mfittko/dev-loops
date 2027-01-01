@@ -8,5 +8,6 @@
 - `pr create` writes through the GitHub client; a missing title now refuses, also in a terminal, and a failed create exits 1 (#4628)
 - `pr create` resolves every name before the create; a failed later write lists what landed, what did not and the commands that set the rest (#4628)
 - `pr create --project` no longer matches a closed project (#4628)
+- When `pr create` fails with recovery steps, `promote-plan` prints them and explains how to link the plan to an existing PR. It returns `prNumber` when the failure identifies the created PR (#4628)
 - `--repo` and `GH_REPO` of `pr create` accept only `OWNER/REPO`, and `pr create` ignores `gh repo set-default` (#4628)
 - The run rows of `gh read runs` and `gh read run` also hold `workflowDatabaseId` (#4628)

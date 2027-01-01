@@ -2,7 +2,7 @@
  "exceptions": {
   "scripts/docs/docs-validators.mjs": "--help runs all validators, among them the help sweep of every command",
   "scripts/docs/lint-command-usage.mjs": "--help runs every other command",
-  "scripts/github/create-pr.mjs": "most calls stop at the pre-PR review record check, and past that check the command calls gh to create the PR",
+  "scripts/github/create-pr.mjs": "most calls stop at the pre-PR review record check, and past that check the command can create a PR on GitHub",
   "scripts/loop/claude-launch.mjs": "passes a wrong option on to claude and starts it",
   "scripts/pages/build-state-atlas.mjs": "library, no command line entry",
   "scripts/pages/render-article.mjs": "on the record base, --help and a wrong option wrote the articles",

@@ -6,7 +6,7 @@
 // loop-grill --auto) and then promote into the pickup column (via `queue move`;
 // an already-parked item is on the board, so `add-queue-item` is a no-op for it).
 // It is PURE-DETERMINISTIC: it reads the
-// board (list-queue-items) and each issue body (one issue read each) and runs the
+// board (list-queue-items) and each issue body (gh issue view) and runs the
 // single-source refinement-completeness module (detectIssueRefinementArtifact).
 // It NEVER grills, NEVER synthesizes ACs, and runs NO LLM / inline interpreter —
 // synthesizing the missing artifact is an orchestration-layer responsibility,

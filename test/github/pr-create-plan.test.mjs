@@ -97,14 +97,15 @@ function run(row, step, argv, state, want) {
       // A create that may have landed leaves a linked pull request for the repeated call.
       state.linked = !ghArgs.includes("--dry-run") && gh.create !== "lost-unlanded" && /(Closes|Fixes) #5/.test(body);
       const enqueued = (want.stdout ?? []).some((line) => line.includes('"enqueued":true'));
-      const writes = want.calls.slice(calls.length, want.calls.length - (enqueued ? 2 : 0));
-      const sent = writes.find((call) => call[0] === "create");
+      const start = want.calls.findIndex(([name]) => name === "create");
+      const writes = start < 0 ? [] : want.calls.slice(start, enqueued ? -2 : undefined);
+      const sent = writes[0];
       if (sent) assert.equal(body, sent[sent.indexOf("--body") + 1]);
       calls.push(...writes);
       const stdout = (want.stdout ?? []).filter((line) => !isJson(line)).map((line) => `${line}\n`).join("");
       streams.stdout += stdout;
-      for (const line of (want.stderr ?? []).slice(streams.stderr.split("\n").filter(Boolean).length)) {
-        if (!line.includes("Board note")) streams.stderr += `${line}\n`;
+      for (const line of want.stderr ?? []) {
+        if (!line.startsWith("[create-pr]") || line.startsWith("[create-pr] read-back:")) streams.stderr += `${line}\n`;
       }
       // As `writePullRequest`: a dry run prints its text and returns none.
       return { code: want.exit, stdout: ghArgs.includes("--dry-run") ? "" : stdout };

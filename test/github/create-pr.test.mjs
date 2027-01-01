@@ -28,7 +28,7 @@ function writeFeatureRecord(cwd, ref) {
   runGitFixture(cwd, ["checkout", "-q", "main"]);
 }
 
-// ADR-TRIPWIRE-EARLY-SURFACE appends one `{adrTripwire,sizeBudget}` JSON line after gh stdout.
+// ADR-TRIPWIRE-EARLY-SURFACE appends one `{adrTripwire,sizeBudget}` JSON line after the PR URL.
 const withoutEarlySurface = (stdout) => stdout.split("\n").filter((line) => !line.startsWith("{\"adrTripwire\"")).join("\n");
 // `pr create` reports changelog, comment-discipline and PR-body findings as stderr warnings (ADR 4129).
 const CHANGELOG_WARNING = /\[create-pr\] warning: LIFECYCLE-CHANGELOG-COMPLETENESS/;
@@ -491,7 +491,7 @@ function issueViewPayload(body = "## AC / DoD matrix\n\n| Criterion | Evidence |
 
 // #1629: linked-PR guard response with NO open linked PR — the happy path a
 // closing-keyword create hits first (detectLinkedIssuePr graphql call) before
-// the `gh pr create` call.
+// the create request.
 function graphqlNoLinkedPrPayload() {
   return `${JSON.stringify({
     data: {
@@ -602,7 +602,7 @@ test("create-pr --issue <n> with a matching Closes #n succeeds and forwards args
     assert.equal(result.code, 0, result.stderr);
     const ghCalls = await readGhCalls(ghLogPath);
     assert.equal(ghCalls.length, 4);
-    // --issue is consumed by the wrapper, never forwarded to gh.
+    // The wrapper consumes --issue before the create.
     assert.equal(ghCalls.every((call) => call.includes("--issue") === false), true);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -637,7 +637,7 @@ for (const [title, labelRead, forwarded, warned] of [
   });
 }
 
-test("create-pr --issue <n> refuses a missing closing reference before invoking gh (#1626)", async () => {
+test("create-pr --issue <n> refuses a missing closing reference before the create (#1626)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-issue-missing-"));
   try {
     const { env, counterPath, ghLogPath } = await writeGhStub(tempDir, []);
@@ -660,7 +660,7 @@ test("create-pr --issue <n> refuses a missing closing reference before invoking 
   }
 });
 
-test("create-pr --issue <n> refuses a mismatched closing reference before invoking gh (#1626)", async () => {
+test("create-pr --issue <n> refuses a mismatched closing reference before the create (#1626)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-issue-mismatch-"));
   try {
     const { env, counterPath, ghLogPath } = await writeGhStub(tempDir, []);
@@ -872,7 +872,7 @@ test("create-pr --body-file without closing keyword emits no warning when --issu
   }
 });
 
-test("create-pr --body-file with an unreadable file fails closed: nonzero exit, clear error, gh never invoked", async () => {
+test("create-pr --body-file with an unreadable file fails closed: nonzero exit, clear error, no GitHub call", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-bodyfile-missing-"));
 
   try {
@@ -896,7 +896,7 @@ test("create-pr --body-file with an unreadable file fails closed: nonzero exit, 
   }
 });
 
-test("create-pr refuses a literal null body (inline, padded and file) and --allow-empty-body overrides without reaching gh (#3305)", async () => {
+test("create-pr refuses a literal null body (inline, padded and file) and checks --allow-empty-body overrides before the create (#3305)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-null-body-"));
   try {
     const nullFile = path.join(tempDir, "null.md");
@@ -909,7 +909,7 @@ test("create-pr refuses a literal null body (inline, padded and file) and --allo
       assert.match(result.stderr, /only `null`/);
       assert.equal((await readGhCalls(ghLogPath)).length, 0);
     }
-    // An empty inline --body is refused too, with no gh call.
+    // An empty inline --body is refused too, with no GitHub call.
     const { env: emptyEnv, ghLogPath: emptyLog } = await writeGhStub(tempDir, []);
     const empty = await runNode([...base, "--body", ""], { env: emptyEnv, cwd: tempDir, noRecord: true });
     assert.notEqual(empty.code, 0);
@@ -921,7 +921,7 @@ test("create-pr refuses a literal null body (inline, padded and file) and --allo
     assert.notEqual(off.code, 0);
     assert.match(off.stderr, /only `null`/);
     assert.equal((await readGhCalls(fLog)).length, 0);
-    // --allow-empty-body is boolean: a space-form value is refused before gh.
+    // --allow-empty-body is boolean: a space-form value is refused before the create.
     for (const value of ["false", "true"]) {
       const { env: spEnv, ghLogPath: spLog } = await writeGhStub(tempDir, []);
       const sp = await runNode([...base, "--body", "null", "--allow-empty-body", value], { env: spEnv, cwd: tempDir, noRecord: true });
@@ -934,7 +934,7 @@ test("create-pr refuses a literal null body (inline, padded and file) and --allo
   }
 });
 
-test("create-pr --allow-empty-body lets a null body through and is not forwarded to gh (#3305)", async () => {
+test("create-pr --allow-empty-body lets a null body through and is absent from the write (#3305)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-allow-empty-"));
   try {
     await initBareFixtureRepo(tempDir, { headFiles: [{ path: "src/code.mjs", content: "export const a = 1;\n" }] });
@@ -945,8 +945,8 @@ test("create-pr --allow-empty-body lets a null body through and is not forwarded
       assert.equal(result.code, 0, result.stderr);
     }
     const calls = await readGhCalls(ghLogPath);
-    assert.ok(calls.length > 0, "gh must be reached");
-    for (const args of calls) assert.ok(!args.some((a) => a.startsWith("--allow-empty-body")), "--allow-empty-body must not be forwarded to gh");
+    assert.ok(calls.length > 0, "expected a GitHub call");
+    for (const args of calls) assert.ok(!args.some((a) => a.startsWith("--allow-empty-body")), "--allow-empty-body must not be sent to GitHub");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -1037,7 +1037,7 @@ test("buildCreatePrArgs avoids adding a duplicate --draft", () => {
   );
 });
 
-test("buildCreatePrArgs rejects --ready before gh is invoked", () => {
+test("buildCreatePrArgs rejects --ready before the create", () => {
   assert.throws(
     () => buildCreatePrArgs(["--repo", "owner/repo", "--ready"]),
     /rejects --ready.*scripts\/github\/ready-for-review\.mjs/i,
@@ -1127,7 +1127,7 @@ test("create-pr injects the configured workflow.baseBranch when --base is omitte
       { stdout: "https://github.com/owner/repo/pull/1\n" },
     ]);
     // No --issue and no closing keyword -> the linked-PR probe never runs, so
-    // the only gh call is the create itself.
+    // the first call is the create itself.
     const result = await runNode([
       "--repo", "owner/repo",
       "--assignee", "@me",
@@ -1146,7 +1146,7 @@ test("create-pr injects the configured workflow.baseBranch when --base is omitte
   }
 });
 
-test("create-pr with an explicit --base is forwarded unchanged and appears exactly once even with a configured baseBranch (#2062)", async () => {
+test("create-pr uses an explicit --base unchanged exactly once even with a configured baseBranch (#2062)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-base-explicit-"));
   try {
     await writeDevloops(tempDir, "version: 1\nworkflow:\n  baseBranch: release-x\n");
@@ -1296,13 +1296,14 @@ test("create-pr --help documents draft-only behavior, default self-assign, and -
   // The help text must not overstate self-assignment as unconditional (it is the
   // default, but an explicit --assignee/-a is honored). (#894 / Copilot review)
   assert.doesNotMatch(result.stdout, /ALWAYS self-assigned/i);
-  assert.match(result.stdout, /rejects `--ready` before invoking `gh`/i);
+  assert.match(result.stdout, /rejects `--ready` before creating the PR/i);
+  assert.doesNotMatch(result.stdout, /invoking `gh`|`gh` is invoked|forwarded to `gh`|gh would source/i);
   assert.match(result.stdout, /Run `scripts\/github\/ready-for-review\.mjs` later to leave draft state/);
   assert.match(result.stdout, /a refusal of GitHub or of a name is a message on stderr with exit code 1/i);
   assert.match(result.stdout, /dev-loops-run --repo-root <checkout> scripts\/github\/create-pr\.mjs --repo owner\/repo/);
 });
 
-test("create-pr forwards args in order and preserves gh stdout on success", async () => {
+test("create-pr preserves argument order and prints the PR URL on success", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-success-"));
 
   try {
@@ -1346,7 +1347,7 @@ test("create-pr forwards args in order and preserves gh stdout on success", asyn
   }
 });
 
-test("create-pr rejects --ready without invoking gh", async () => {
+test("create-pr rejects --ready without a GitHub call", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-ready-reject-"));
 
   try {
@@ -1403,7 +1404,7 @@ test("create-pr refuses a closing keyword whose issue already has an open linked
     const stderrPayload = JSON.parse(result.stderr);
     assert.match(stderrPayload.error, /FACADE-LINKED-PR-SINGLE-ARTIFACT/);
     assert.match(stderrPayload.error, /already has an open linked PR #90/);
-    // The create never reached gh: only the issue read and the one linked-PR probe ran.
+    // No create was sent: only the issue read and the one linked-PR probe ran.
     assert.equal((await readGhCalls(ghLogPath)).length, 2);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -1432,7 +1433,7 @@ test("create-pr --allow-replacement-pr <prior> matching the open linked PR lets 
     assert.match(result.stderr, /replacing linked PR #90/);
     const ghCalls = await readGhCalls(ghLogPath);
     assert.equal(ghCalls.length, 3);
-    // --allow-replacement-pr is consumed, never forwarded to gh.
+    // The wrapper consumes --allow-replacement-pr before the create.
     assert.equal(ghCalls.every((call) => call.includes("--allow-replacement-pr") === false), true);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -1464,7 +1465,7 @@ test("create-pr --allow-replacement-pr that does not match the open linked PR is
   }
 });
 
-test("create-pr rejects a non-integer --allow-replacement-pr value before invoking gh (#1629)", async () => {
+test("create-pr rejects a non-integer --allow-replacement-pr value before the create (#1629)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-replacement-invalid-"));
   try {
     const { env, counterPath, ghLogPath } = await writeGhStub(tempDir, []);
@@ -1489,7 +1490,7 @@ test("create-pr rejects a non-integer --allow-replacement-pr value before invoki
 test("create-pr fails closed on ambiguity when the linked-PR probe has no --repo (#1629)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-no-repo-guard-"));
   try {
-    // repo probe cannot run without --repo; the create must not reach gh.
+    // repo probe cannot run without --repo; the create must not be sent.
     const { env, counterPath, ghLogPath } = await writeGhStub(tempDir, []);
     const result = await runNode([
       "--assignee", "@me",
@@ -1579,7 +1580,7 @@ test("create-pr fails closed on ambiguity when the GitHub API is unavailable for
   }
 });
 
-test("create-pr refuses a failed issue read with a recovery and makes no further gh call", async () => {
+test("create-pr refuses a failed issue read with a recovery and makes no further GitHub call", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-issue-read-down-"));
   try {
     const { env, ghLogPath } = await writeGhStub(tempDir, [{ stdout: "", stderr: "gh: API down", exitCode: 1 }]);
@@ -1595,7 +1596,7 @@ test("create-pr refuses a failed issue read with a recovery and makes no further
   }
 });
 
-test("create-pr refuses a tracker-backed create without --repo, naming the recovery, before any gh call", async () => {
+test("create-pr refuses a tracker-backed create without --repo, naming the recovery, before any GitHub call", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-no-repo-"));
   try {
     const { env, ghLogPath } = await writeGhStub(tempDir, []);
@@ -1631,7 +1632,7 @@ test("create-pr refuses a body whose closing reference disagrees with the --head
     assert.match(stderrPayload.error, /CLOSING-REF-BRANCH-MISMATCH/);
     assert.match(stderrPayload.error, /#2071/);
     assert.match(stderrPayload.error, /#2092/);
-    // The mismatch is refused before any gh call (linked-PR probe never runs).
+    // The mismatch is refused before any GitHub call (linked-PR probe never runs).
     assert.equal((await readGhCalls(ghLogPath)).length, 0);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -1698,11 +1699,11 @@ test("create-pr --allow-cross-issue waives the branch-derived mismatch for a del
       "--allow-cross-issue",
     ], { env });
     assert.equal(result.code, 0);
-    // The waiver flag is consumed by the wrapper and MUST NOT be forwarded to gh.
+    // The wrapper consumes the waiver before the create.
     const calls = await readGhCalls(ghLogPath);
     const createCall = calls.find((args) => args.includes("create"));
-    assert.ok(createCall, "expected a gh pr create call");
-    assert.ok(!createCall.includes("--allow-cross-issue"), "--allow-cross-issue must not be forwarded to gh");
+    assert.ok(createCall, "expected a create request");
+    assert.ok(!createCall.includes("--allow-cross-issue"), "--allow-cross-issue must not be sent to GitHub");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -1728,7 +1729,7 @@ test("create-pr --allow-cross-issue=false keeps the branch-derived mismatch guar
   }
 });
 
-test("create-pr refuses a space-form --allow-cross-issue value (boolean flag; fail closed rather than leak it to gh and wrongly enable the waiver)", async () => {
+test("create-pr refuses a space-form --allow-cross-issue value to avoid enabling the waiver", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-xissue-spaceform-"));
   try {
     const { env, ghLogPath } = await writeGhStub(tempDir, [{ stdout: graphqlNoLinkedPrPayload() }]);
@@ -2269,8 +2270,7 @@ test("create-pr never applies the spec check to an issue-less --lightweight PR (
       "--body", "A lightweight PR with no closing reference and no spec sections.",
     ], { env, cwd: tempDir });
     assert.equal(result.code, 0, result.stderr);
-    // No closing keyword -> no linked-PR probe; the create is the only gh call
-    // (the isolated cwd has no configured board, so no enqueue gh call either).
+    // No closing keyword or configured board: no linked-PR probe or board request.
     assert.equal((await readGhCalls(ghLogPath)).length, 1);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -2333,7 +2333,7 @@ test("create-pr fails closed when the resolvability probe errors for a reason ot
       "--body", "no closing keyword",
     ], { env, cwd: tempDir });
     assert.notEqual(result.code, 0);
-    // The rethrown probe error names the exit-13 git probe, not a body or gh refusal.
+    // The rethrown probe error names the exit-13 git probe, not a body or GitHub refusal.
     assert.match(result.stderr, /rev-parse --verify --quiet origin\/malformed-base/);
     assert.deepEqual(await readGhCalls(ghLogPath), []);
   } finally {
@@ -2341,7 +2341,7 @@ test("create-pr fails closed when the resolvability probe errors for a reason ot
   }
 });
 
-test("create-pr refuses any adr-tripwire:allow line in the body before invoking gh and names the decision record and the operator's GitHub UI edit", async () => {
+test("create-pr refuses any adr-tripwire:allow line in the body before the create and names the decision record and the operator's GitHub UI edit", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-waiver-"));
   try {
     const { env, counterPath, ghLogPath } = await writeGhStub(tempDir, []);
@@ -2869,13 +2869,13 @@ test("create-pr refuses a Refs slice PR that no Slice cell names before any writ
     const result = await runNode(sliceCreateArgs(bareBody("Refs #77 [slice: nobody]")), { env });
     assert.equal(result.code, 1);
     assert.match(JSON.parse(result.stderr).error, /Recovery: add or fix the Slice cell with `issue edit`, or fix the `\[slice: <id>\]` line in the --body-file and rerun `pr create`/u);
-    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue"], "no gh pr create call");
+    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue"], "no create request");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
 });
 
-test("create-pr refuses a rendered body whose issue matrix cell closes another issue, with no gh pr create call", async () => {
+test("create-pr refuses a rendered body whose issue matrix cell closes another issue, without sending a create request", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-render-closing-ref-"));
   try {
     const { env, ghLogPath } = await writeGhStub(tempDir, [
@@ -2884,7 +2884,7 @@ test("create-pr refuses a rendered body whose issue matrix cell closes another i
     const result = await runNode([...sliceCreateArgs(bareBody("Closes #77")), "--issue", "77"], { env });
     assert.equal(result.code, 1);
     assert.match(JSON.parse(result.stderr).error, /CLOSING-REF-BRANCH-MISMATCH: the body closes #4321/u);
-    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue"], "no gh pr create call");
+    assert.deepEqual((await readGhCalls(ghLogPath)).map((call) => call[0]), ["issue"], "no create request");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

@@ -231,7 +231,7 @@ export const ROWS = [
     ["label", { edit: "fail-label" }, [],
       "the write of its labels, assignees and milestone failed: edit failed after edits were applied: add-assignee: no edit. Not applied: add-label. Read it before a retry.",
       "assignee @me. Not landed: label good first, reviewer u, reviewer @copilot, project Queue",
-      "`edit-issue.mjs --repo owner/repo --issue 1 --add-label 'good first'`; `offer-human-handoff.mjs --repo owner/repo --pr 1 --request-review u`; `request-copilot-review.mjs --repo owner/repo --pr 1` (works only after the PR is marked ready for review); `add-queue-item.mjs --repo owner/repo --project PVT_1 --item 1` (needs a Backlog column; else add the PR in the GitHub UI)"],
+      "`edit-issue.mjs --repo owner/repo --issue 1 --add-label 'good first'` (if the label is outside workflow.labelAllowlist or the PR is assigned to someone else, edit-issue.mjs refuses it; the operator then adds the label in the GitHub UI); `offer-human-handoff.mjs --repo owner/repo --pr 1 --request-review u`; `request-copilot-review.mjs --repo owner/repo --pr 1` (works only after the PR is marked ready for review); `add-queue-item.mjs --repo owner/repo --project PVT_1 --item 1` (needs a Backlog column; else add the PR in the GitHub UI)"],
     ["lost reviewer", { review: "lost" }, [["review request"]],
       "the write of its reviewers failed: review request failed: GraphQL: Something went wrong while executing your query. Read it before a retry.",
       "assignee @me, label good first. Unconfirmed: reviewer u, reviewer @copilot. Not landed: project Queue",
