@@ -490,6 +490,39 @@ test("a run for the merge order does not start over a held wait, and `stop` and 
   assert.equal((await loop.stop(PR)).name, "no_run");
 }, 60_000);
 
+test("`resume` without the run that it confirms starts nothing over a run that waits", async () => {
+  const site = checkout();
+  manage(site.store, PR);
+  const { loop } = loopOn(site, { mode: "silent" });
+  await loop.pass();
+  await loop.settled();
+  const [waiting] = site.store.pendingRuns();
+  assert.equal(await loop.resume(PR), null);
+  assert.equal(await loop.resume(PR, "another"), null);
+  assert.equal(site.store.runs().length, 1);
+  assert.equal(await loop.resume(PR, waiting.runId), null);
+  assert.equal(site.store.runs().length, 2);
+  await loop.settled();
+}, 60_000);
+
+test("a run for the merge order does not count toward the repeat limit", async () => {
+  const site = checkout();
+  manage(site.store, PR);
+  const { loop } = loopOn(site, { github: { pr: { closingIssuesReferences: [], body: "", headRefOid: "one" } } });
+  for (const start of [() => loop.pass(), () => loop.startRun(PR), () => loop.pass()]) {
+    await start();
+    await loop.settled();
+  }
+  assert.equal(site.store.runs().length, 3);
+}, 60_000);
+
+test("`manage` writes one claim without an active run, so a crash cannot leave one behind", async () => {
+  const site = checkout();
+  const { loop } = loopOn(site, { store: { ...site.store, handoff: down } });
+  assert.equal(loop.manage(PR), null);
+  assert.equal(site.store.read(PR).activeRun, null);
+});
+
 test("`manage` takes a target into the controller once, and the next pass starts it", async () => {
   const site = checkout();
   const { loop } = loopOn(site);
@@ -513,7 +546,9 @@ test("a shutdown names each run whose end could not be recorded, and `resume` do
   await loop.stopRuns();
   await loop.settled();
   assert.equal(await loop.resume(PR), null);
-  assert.deepEqual(names(await loop.pass()), ["run_failed", "run_failed"]);
+  const waits = await loop.pass();
+  assert.deepEqual(names(waits), ["run_failed", "run_failed"]);
+  assert.match(waits[0].recovery, /Ctrl-C.*controller run.*`resume`/);
   const error = await loop.shutdown("wait").then(() => null, (thrown) => thrown);
   for (const part of [...runs, "PR o/r#7", "PR o/r#8", "interrupted"]) assert.match(error.message, new RegExp(part));
   assert.match(error.recovery, /controller run.*`resume`/);

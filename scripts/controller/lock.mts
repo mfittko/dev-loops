@@ -17,23 +17,25 @@ export const operatorRefusal = (message: string, action: string, options?: Error
 /** True when another process holds the lock. The read takes no lock that lasts. */
 export function controllerLockHeld(file: string): boolean {
   if (!existsSync(file)) return false;
-  const db = new DatabaseSync(file, { timeout: 0 });
+  let db: DatabaseSync | undefined;
   try {
+    db = new DatabaseSync(file, { timeout: 0 });
     db.prepare("SELECT 1 FROM sqlite_master").get();
     return false;
   } catch (error) {
     if (sqliteCode(error) === SQLITE_BUSY) return true;
     throw operatorRefusal(`The controller lock ${file} cannot be read (${(error as Error).message}).`, "When no controller runs, delete this file and start the controller again.");
   } finally {
-    db.close();
+    db?.close();
   }
 }
 
-/** Returns the release function, or null at once when another process holds the lock. */
+/** Returns the release function, or null when another process holds the lock. */
 export function acquireControllerLock(file: string): (() => void) | null {
   let db: DatabaseSync | undefined;
   try {
-    db = new DatabaseSync(file, { timeout: 0 });
+    // The read of `controllerLockHeld` holds a shared lock for a moment, so a short wait outlasts it.
+    db = new DatabaseSync(file, { timeout: 1000 });
     db.exec("BEGIN EXCLUSIVE");
   } catch (error) {
     db?.close();

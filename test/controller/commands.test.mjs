@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "bun:test";
 import { runCli as cli } from "../../cli/index.mjs";
-import { runCli } from "../../scripts/controller/commands.mts";
+import { liveDeps, runCli } from "../../scripts/controller/commands.mts";
 import { startController } from "../../scripts/controller/store.mts";
-import { runIdFreeEnv } from "../_helpers.mjs";
+import { removeGhBridge } from "../_github-fake.mjs";
+import { runIdFreeEnv, useGhBridge } from "../_helpers.mjs";
 import { checkout, commands, onCleanup } from "./_harness.mjs";
 
 const PR = { repo: "o/r", pr: 7 };
@@ -70,9 +72,9 @@ const row = async (made) => (await call(made.root, ["status"])).json.targets[0];
 test("another platform than macOS refuses `run` before a lock or a claim, and names the platform and the manual run", async () => {
   const made = checkout();
   made.controller.release();
-  const before = existsSync(path.join(made.root, ".pi/controller/controller.db"));
+  rmSync(path.join(made.root, ".pi"), { recursive: true });
   const refused = await call(made.root, ["run"], { platform: "linux" });
-  assert.deepEqual([refused.code, refused.json.error, before], [1, "unsupported_platform", true]);
+  assert.deepEqual([refused.code, refused.json.error, existsSync(path.join(made.root, ".pi/controller"))], [1, "unsupported_platform", false]);
   assert.match(refused.json.message, /not on linux/);
   assert.match(refused.json.recovery, /run the lane by hand/);
 });
@@ -156,16 +158,21 @@ test("status names for each wait who must act and the next command", async () =>
     ["start_failed", "operator", "resume --pr 7"],
     ["repeated_run", "operator", "resume --pr 7"],
     ["run_failed", "operator", "run"],
-    ["coordinator_required", "operator", "resume --pr 7"],
-    ["ci_failed", "operator", "resume --pr 7"],
-    ["base_changed", "operator", "resume --pr 7"],
-    ["refresh_refused", "operator", "resume --pr 7"],
-    ["merge_refused", "operator", "resume --pr 7"],
-    ["merge_unknown", "operator", "resume --pr 7"],
+    ["coordinator_required", "operator", "status"],
+    ["ci_failed", "operator", "status"],
+    ["base_changed", "operator", "permit --pr 7 --base <branch> --approved-by <login>"],
+    ["refresh_refused", "operator", "status"],
+    ["merge_refused", "operator", "status"],
+    ["merge_unknown", "operator", "status"],
     ["after_merge_unproven", "operator", "resume --pr 7"],
-    ["push_unknown", "operator", "resume --pr 7"],
-    ["read_failed", "operator", "resume --pr 7"],
-    ["report_blocked", "operator", "resume --pr 7"],
+    ["push_unknown", "operator", "status"],
+    ["rerun_unknown", "operator", "status"],
+    ["read_failed", "operator", "status"],
+    ["several_closing_issues", "operator", "status"],
+    ["report_blocked", "operator", "status"],
+    ["not_managed", "operator", "start --pr 7"],
+    ["no_run", "operator", "status"],
+    ["unconfirmed_runs", "operator", "resume"],
     ["await_final_human_approval", "operator", "permit --pr 7 --base <branch> --approved-by <login>"],
     ["declare_merge_ready", "operator", "permit --pr 7 --base <branch> --approved-by <login>"],
   ];
@@ -175,9 +182,91 @@ test("status names for each wait who must act and the next command", async () =>
     assert.deepEqual([target.mustAct, target.next, target.waits], [mustAct, `dev-loops controller ${next}`, [{ name, message: `why ${name}` }]], name);
   }
   made.store.grantMerge(PR, { base: "main", approvedBy: "human" });
-  const permitted = await row(made);
-  assert.deepEqual([permitted.permission, permitted.next], [{ base: "main", approvedBy: "human" }, "dev-loops controller withdraw --pr 7"]);
+  for (const name of ["await_final_human_approval", "declare_merge_ready"]) {
+    made.store.saveWaits([{ repo: "o/r", issue: null, pr: 7, name, message: "ready" }]);
+    const permitted = await row(made);
+    assert.deepEqual([permitted.permission, permitted.mustAct, permitted.next], [{ base: "main", approvedBy: "human" }, "controller", "dev-loops controller withdraw --pr 7"], name);
+  }
 });
+
+test("a pull request that the run of its linked issue blocks names `resume` for that issue", async () => {
+  const made = site({ lock: true });
+  assert.equal(made.store.controllerClaim(PR, { runId: "seed" }).ok, true);
+  assert.equal(made.store.handoff(PR, { runId: "seed" }).ok, true);
+  assert.equal(made.store.beginRun({ repo: "o/r", issue: 5 }, { runId: "of-issue", worktree: made.root, linkedIssue: null, startCommit: "a", clean: true }).ok, true);
+  made.store.endRun("of-issue", "crashed");
+  made.store.saveWaits([{ repo: "o/r", issue: null, pr: 7, name: "unconfirmed_run", message: made.store.pendingRuns()[0].message }]);
+  const { targets } = (await call(made.root, ["status"])).json;
+  assert.equal(targets.find((target) => target.pr === 7).next, "dev-loops controller resume --issue 5");
+});
+
+test("an upper-case origin names the same repository", async () => {
+  const made = site({ lock: true });
+  made.git("remote", "set-url", "origin", "https://github.com/O/R.git");
+  assert.equal(made.store.beginRun(PR, { runId: "live", worktree: made.root, linkedIssue: null, startCommit: "a", clean: true }).ok, true);
+  assert.equal((await call(made.root, ["stop", "--pr", "7"])).json.ok, true);
+});
+
+test("`resume` confirms only the run that waited when the operator gave it", async () => {
+  const made = site({ lock: true });
+  assert.equal(made.store.beginRun(PR, { runId: "late", worktree: made.root, linkedIssue: null, startCommit: "a", clean: true }).ok, true);
+  await call(made.root, ["resume", "--pr", "7"]);
+  made.store.endRun("late", "crashed");
+  await call(made.root, ["resume", "--pr", "7"]);
+  assert.deepEqual(made.store.takeRequests().map((request) => request.runId), [null, "late"]);
+});
+
+test("the recovery of a harness refusal repeats the flags, quoted for a shell", async () => {
+  const made = site();
+  const env = { ...TERMINAL, CLAUDECODE: "1" };
+  assert.match((await call(made.root, ["resume", "--pr", "7"], { env })).json.recovery, /`dev-loops controller resume --pr 7`/);
+  const { recovery } = (await call(made.root, ["permit", "--pr", "7", "--base", "x; rm y", "--approved-by", "human"], { env })).json;
+  assert.match(recovery, /`dev-loops controller permit --pr 7 --base 'x; rm y' --approved-by human`/);
+});
+
+test("a merged pull request gets no new worktree, and a broken settings file stops the board order", async () => {
+  const made = site();
+  const view = { state: "MERGED", headRefName: "gone", baseRefName: "main", headRefOid: "a".repeat(40), closingIssuesReferences: [], body: "" };
+  useGhBridge(async () => ({ code: 0, stdout: JSON.stringify(view), stderr: "" }));
+  onCleanup(removeGhBridge);
+  const env = { ...TERMINAL, GH_TOKEN: "test" };
+  assert.equal(await liveDeps(made.root, env).loop.worktreeOf(PR), made.root);
+  writeFileSync(path.join(made.root, ".devloops"), "queue: [");
+  await assert.rejects(liveDeps(made.root, env).merge.boardOrder("o/r"), (error) => /settings cannot be read/.test(error.message) && /^operator: /.test(error.recovery));
+});
+
+test("while it stops, the controller carries out `stop` and refuses each other request", async () => {
+  const made = site();
+  const { signals, done, log } = controllerOn(made, { mode: "sleep" });
+  await until(async () => (await call(made.root, ["status"])).json.controller === "running");
+  await call(made.root, ["start", "--pr", "7"]);
+  await until(() => made.store.runs().length === 1);
+  signals.emit("SIGINT");
+  await call(made.root, ["start", "--issue", "5"]);
+  await until(() => log().includes("controller_stopping"));
+  const refused = (await call(made.root, ["status"])).json.targets.find((target) => target.issue === 5);
+  assert.deepEqual(refused.waits.map((wait) => wait.name), ["controller_stopping"]);
+  assert.match(refused.waits[0].message, /controller run`, then repeat/);
+  assert.equal((await call(made.root, ["stop", "--pr", "7"])).json.ok, true);
+  assert.deepEqual(await done, { ok: true, stopped: "wait" });
+  assert.equal(made.store.runs()[0].result, "stopped");
+}, 60_000);
+
+test("a request that fails is a wait of its target, and the next one of its batch still runs", async () => {
+  const made = site();
+  // A long pass interval, so the wait of the request is still there when the case reads it.
+  controllerOn(made, { io: { passMs: 10_000 } });
+  await until(async () => (await call(made.root, ["status"])).json.controller === "running");
+  const db = new DatabaseSync(path.join(made.root, ".pi/controller/controller.db"));
+  db.exec("INSERT INTO claims (repo, pr, kind) VALUES ('o/r', 9, 'bogus')");
+  db.close();
+  made.store.addRequest({ action: "start", target: { repo: "o/r", pr: 9 } });
+  made.store.addRequest({ action: "start", target: PR });
+  await until(() => made.store.runs().length === 1);
+  const failed = await until(async () => (await call(made.root, ["status"])).json.targets.find((target) => target.pr === 9));
+  assert.deepEqual([failed.waits.map((wait) => wait.name), failed.next], [["request_failed"], "dev-loops controller status"]);
+  assert.match(failed.waits[0].message, /corrupt/);
+}, 60_000);
 
 test("`run` takes requests: a crash waits in status, `resume` starts one new run, `stop` waits again", async () => {
   const made = site();

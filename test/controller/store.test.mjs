@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, test } from "bun:test";
 import { claimRule, controllerClaimRule } from "../../scripts/loop/_pr-claim-rules.mts";
 import { STALE_RUNNER_DEFAULT_MAX_AGE_MS } from "../../scripts/loop/_stale-runner-detection.mts";
-import { openClaimStore, startController } from "../../scripts/controller/store.mts";
+import { controllerRuns, openClaimStore, startController } from "../../scripts/controller/store.mts";
 
 // The live and stale rows must not depend on the shell of the caller.
 const previousMaxAge = process.env.DEVLOOPS_STALE_RUNNER_MAX_AGE_MS;
@@ -294,7 +294,21 @@ test("a damaged or unreadable lock file refuses the start and names the recovery
     mkdirSync(path.dirname(dbFile(root)), { recursive: true });
     damage(path.join(path.dirname(dbFile(root)), "controller.lock.db"));
     assert.throws(() => startController(root), /controller\.lock\.db cannot be taken.*delete this file/s);
+    assert.throws(() => controllerRuns(root), { message: /controller\.lock\.db cannot be read.*delete this file/s, recovery: /^operator: / });
   }
+});
+
+test("the read of `status` holds the lock file for a moment, and a start waits for it", async () => {
+  const root = tempRoot();
+  start(root).release();
+  const reader = await child(`import { DatabaseSync } from "node:sqlite";
+const db = new DatabaseSync(process.argv[1]);
+db.exec("BEGIN");
+db.prepare("SELECT 1 FROM sqlite_master").get();
+console.log("held");
+setTimeout(() => db.exec("COMMIT"), 200);`, path.join(path.dirname(dbFile(root)), "controller.lock.db"));
+  assert.equal(reader.first, "held");
+  start(root);
 });
 
 test("store: a corrupt claim row and an unknown schema version refuse with their recovery", () => {

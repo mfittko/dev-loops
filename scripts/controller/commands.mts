@@ -3,7 +3,7 @@
 // and `stop` write a request that it carries out, and `status` only reads.
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { parseCommandArgs, parsePositiveInteger } from "@dev-loops/core/cli/primitives";
-import { detectRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/gate-actions";
 import { gitEnvNoDirOverrides } from "@dev-loops/core/loop/git-env";
@@ -13,6 +13,7 @@ import { main as listQueueItems } from "@dev-loops/core/projects/list-queue-item
 import { applyDevloopsBoard, readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
 import { resolveOperatorPathRefusal } from "../github/_operator-path-commits.mts";
+import { shellQuote } from "../lib/checkout-delegation-refusal.mts";
 import { defaultPostMergeComment, mergePr } from "../github/merge-pr.mts";
 import { watchCiStatus } from "../github/probe-ci-status.mts";
 import { reconcileGateEvidenceStatus } from "../github/reconcile-gate-evidence-status.mts";
@@ -28,6 +29,7 @@ import { runCli as emitWorkOrder } from "../loop/emit-coordinator-work-order.mts
 import { ensureWorktree } from "../loop/ensure-worktree.mts";
 import { refreshPrBase } from "../loop/refresh-pr-base.mts";
 import { runCli as checkHandback } from "../loop/validate-coordinator-handback.mts";
+import { operatorRefusal } from "./lock.mts";
 import { createControllerLoop, type LoopOptions, type Wait } from "./loop.mts";
 import { createMergeOrder, type MergeOrderOptions } from "./merge-order.mts";
 import { controllerRuns, openClaimStore, startController, type ControllerRequest, type WaitText } from "./store.mts";
@@ -46,6 +48,7 @@ One controller for one checkout. The repository is the origin of the checkout.
   status    Show for each target who must act, what runs, the last result, the permission and the next command.
   start     Ask the running controller to manage an issue or pull request.
   resume    Confirm that no command of an earlier run is left, and release the waits of the target.
+            It confirms the run that waits when you give the command, not a later one.
             Without a target: confirm the same for a new claim database.
   stop      Ask the running controller to stop the coordinator of a target.
   permit    Give the permission to merge one pull request into one base branch.
@@ -70,6 +73,8 @@ const TERMINAL_ONLY = new Set(["run", "resume", "permit"]);
 /** The controller waits these out itself. */
 const AUTOMATIC: string[] = [PR_CHECKPOINT_ACTION.WAIT_FOR_CI, PR_CHECKPOINT_ACTION.WAIT_FOR_COPILOT_REVIEW, "run_active", "parked"];
 const MERGE_READY: string[] = [PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL, PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY];
+/** Waits that only `resume` ends: the holds of the loop, the repeat limit, a run to confirm and a write that only a release ends. */
+const RESUMABLE = ["open_questions", "pre_pr_handback", "coordinator_not_started", "start_failed", "active_run_exists", "nothing_to_confirm", "repeated_run", "unconfirmed_run", "after_merge_unproven"];
 const PASS_MS = 60_000;
 const REQUEST_MS = 1000;
 const READ_LIMIT_MS = 5 * 60_000;
@@ -125,11 +130,12 @@ function platformRefusal(platform: NodeJS.Platform): Refusal | null {
   );
 }
 
-function harnessRefusal(command: string, env: NodeJS.ProcessEnv): Refusal | null {
+function harnessRefusal({ command, issue, pr, base, approvedBy }: Options, env: NodeJS.ProcessEnv): Refusal | null {
   const inSession = resolveRuntimeHarness(env) !== "pi" || Boolean(env[NATIVE_PI_SESSION_MARKER]) || env.PI_CODING_AGENT === "true" || env.PI_SESSION === "1";
-  return TERMINAL_ONLY.has(command) && inSession
-    ? refusal("harness_session", `\`controller ${command}\` does not run inside a harness session.`, `run \`dev-loops controller ${command}\` in a terminal.`)
-    : null;
+  if (!TERMINAL_ONLY.has(command) || !inSession) return null;
+  // The recovery repeats the flags: a bare `resume` confirms the whole database.
+  const flags = Object.entries({ issue, pr, base, "approved-by": approvedBy }).flatMap(([flag, value]) => (value === undefined ? [] : [` --${flag} ${shellQuote(String(value))}`]));
+  return refusal("harness_session", `\`controller ${command}\` does not run inside a harness session.`, `run \`dev-loops controller ${command}${flags.join("")}\` in a terminal.`);
 }
 
 const withLimit = <T,>(read: Promise<T>, what: string): Promise<T> => {
@@ -138,16 +144,19 @@ const withLimit = <T,>(read: Promise<T>, what: string): Promise<T> => {
   return Promise.race([read, limit]).finally(() => clearTimeout(timer));
 };
 
-function liveDeps(root: string, env: NodeJS.ProcessEnv): Deps {
+export function liveDeps(root: string, env: NodeJS.ProcessEnv): Deps {
   const readPr = async ({ repo, pr }: { repo: string; pr: number }) =>
     (await viewPr({ repo, pr, fields: "state,baseRefName,headRefOid,headRefName,closingIssuesReferences,body" }, { env })).pr as Awaited<ReturnType<MergeOrderOptions["readPr"]>>;
   const readState: LoopOptions["readState"] = (target, worktree) =>
     withLimit(detectPrGateCoordinationState(target, { env: gitEnvNoDirOverrides(env), ghCommand: "gh", repoRoot: worktree }) as ReturnType<LoopOptions["readState"]>, "The state read");
   const worktreeOf = async (target: Target): Promise<string> => {
-    const branch = target.pr === undefined ? undefined : (await readPr({ repo: target.repo, pr: target.pr })).headRefName;
+    const view = target.pr === undefined ? undefined : await readPr({ repo: target.repo, pr: target.pr });
+    const branch = view?.headRefName;
     // The first entry is the main checkout, which no run works in.
     const present = branch && listWorktreeEntries(root).slice(1).find((entry) => entry.branch === `refs/heads/${branch}`);
     if (present) return present.path as string;
+    // A merged or closed pull request gets no new worktree. The main checkout serves the read that drops its claim.
+    if (view && view.state !== "OPEN") return root;
     const { config } = await loadDevLoopConfigStrict({ repoRoot: root });
     const base = `origin/${resolveBaseBranch(config as Parameters<typeof resolveBaseBranch>[0], { cwd: root })}`;
     return (await ensureWorktree({ repoRoot: root, issue: target.issue, pr: target.pr, branch, base })).path as string;
@@ -158,6 +167,8 @@ function liveDeps(root: string, env: NodeJS.ProcessEnv): Deps {
       env, readState, readPr, worktreeOf,
       boardOrder: async (repo) => {
         const config = readDevloopsSettings(root);
+        // Without the settings the board order is unknown, and no order must not replace it.
+        if (config.error) throw operatorRefusal(`The .devloops settings cannot be read (${config.error}).`, "Fix the settings file; the next pass reads it again.");
         if (config.tracker?.board === undefined) return [];
         const request: { repo: string; project?: string; projectTitle?: string } = { repo };
         await applyDevloopsBoard(request, root, config);
@@ -209,38 +220,76 @@ async function runController(root: string, { env, stderr, signals = process, dep
     signals.on("SIGTERM", onSignal);
     say(notice ?? "The controller runs.");
 
-    const carryOut = async ({ action, target }: ControllerRequest): Promise<Wait | null> =>
-      action === "start" ? live.manage(target) : action === "stop" ? live.stop(target) : live.resume(target);
-    let requests: ControllerRequest[] = [];
+    const carryOut = async ({ action, target, runId }: ControllerRequest): Promise<Wait | null> =>
+      action === "start" ? live.manage(target) : action === "stop" ? live.stop(target) : live.resume(target, runId);
+    const waitFor = ({ target }: ControllerRequest, name: string, detail: string, recovery: string): Wait =>
+      ({ repo: target.repo, issue: target.issue ?? null, pr: target.pr ?? null, name, detail, recovery });
+    const whileStopping = async (request: ControllerRequest): Promise<Wait | null> => (request.action === "stop" ? carryOut(request)
+      : waitFor(request, "controller_stopping", `The controller is stopping, so it refused \`${request.action}\`.`, "operator: start it with `controller run`, then repeat the command."));
+    const requests: ControllerRequest[] = [];
+    /** The waits of requests, kept until a save holds them. */
+    let answers: Wait[] = [];
+    let passed: Wait[] = [];
+    const take = (): void => {
+      try {
+        requests.push(...store.takeRequests());
+      } catch (error) {
+        say(`The requests cannot be read: ${(error as Error).message}`);
+      }
+    };
+    /** Each request leaves the list before its own try, so a failure drops no other one and repeats none. */
+    const handle = async (run: (request: ControllerRequest) => Promise<Wait | null>): Promise<void> => {
+      const request = requests.shift()!;
+      let wait: Wait | null;
+      try {
+        wait = await run(request);
+      } catch (error) {
+        wait = waitFor(request, "request_failed", `\`${request.action}\` failed: ${(error as Error).message}`, "operator: fix the cause, then repeat the command.");
+      }
+      if (wait) answers.push(wait);
+      say(`${request.action} ${JSON.stringify(request.target)}: ${wait ? `${wait.name}. ${wait.detail} ${wait.recovery ?? ""}` : "done."}`);
+    };
+    const save = (): void => {
+      // A later wait of the same target and name is the present one.
+      store.saveWaits([...new Map([...answers, ...passed].map((wait) => [`${wait.pr}:${wait.issue}:${wait.name}`, textOf(wait)])).values()]);
+      answers = [];
+    };
     while (!mode) {
       try {
-        const waits: Wait[] = [];
-        for (const request of requests) {
-          if (mode) break;
-          const wait = await carryOut(request);
-          if (wait) waits.push(wait);
-          say(`${request.action} ${JSON.stringify(request.target)}: ${wait ? `${wait.name}. ${wait.detail} ${wait.recovery ?? ""}` : "done."}`);
-        }
-        requests = [];
-        waits.push(...(await live.pass()));
+        while (!mode && requests.length > 0) await handle(carryOut);
+        const waits = await live.pass();
         if (!mode) waits.push(...(await order.pass()));
-        // A later wait of the same target and name is the present one.
-        store.saveWaits([...new Map(waits.map((wait) => [`${wait.pr}:${wait.issue}:${wait.name}`, textOf(wait)])).values()]);
+        passed = waits;
+        save();
       } catch (error) {
         say(`The pass failed: ${(error as Error).message}`);
       }
       for (let waited = 0; !mode && waited < passMs; waited += REQUEST_MS) {
         await sleep(Math.min(REQUEST_MS, passMs));
-        try {
-          requests = store.takeRequests();
-        } catch (error) {
-          say(`The requests cannot be read: ${(error as Error).message}`);
-        }
+        take();
         if (requests.length > 0) break;
       }
     }
     try {
-      await live.shutdown(mode);
+      let ended = false;
+      const end = live.shutdown(mode).finally(() => { ended = true; wake(); });
+      // Awaited below; this keeps an early failure from being unhandled during the polls.
+      end.catch(() => {});
+      // `stop` still works while the coordinators end.
+      while (!ended) {
+        await sleep(Math.min(REQUEST_MS, passMs));
+        take();
+        if (requests.length === 0) continue;
+        while (requests.length > 0) await handle(whileStopping);
+        try {
+          const kept = answers;
+          save();
+          passed = [...passed, ...kept];
+        } catch (error) {
+          say(`The waits cannot be saved: ${(error as Error).message}`);
+        }
+      }
+      await end;
     } catch (error) {
       return { ok: false, error: "run_end_not_recorded", message: (error as Error).message, recovery: (error as Error & { recovery?: string }).recovery };
     }
@@ -282,14 +331,23 @@ function status(root: string, env: NodeJS.ProcessEnv) {
         if (!waits.some((wait) => wait.name === "unconfirmed_run")) waits.push({ name: "unconfirmed_run", message: run.message });
       }
       const permission = permissions.find((entry) => entry.repo === target.repo && entry.pr === target.pr);
-      const blocked = waits.filter((wait) => !AUTOMATIC.includes(wait.name));
-      const flag = target.pr === null ? `--issue ${target.issue}` : `--pr ${target.pr}`;
+      // With a permission, the merge order acts on a ready pull request itself.
+      const blocked = waits.filter((wait) => !AUTOMATIC.includes(wait.name) && !(permission && MERGE_READY.includes(wait.name)));
+      const has = (...names: string[]) => blocked.some((wait) => names.includes(wait.name));
+      const flagOf = ({ issue, pr }: Item) => (pr === null ? `--issue ${issue}` : `--pr ${pr}`);
+      const flag = flagOf(target);
+      // A run of the linked issue can block this target, and only its own target confirms it. The message names it.
+      const confirm = (has("unconfirmed_run") && !pending.some((run) => same(target, run))
+        && pending.find((run) => blocked.some((wait) => wait.message.includes(`Run ${run.runId} `)))) || target;
       const next = !alive ? "run"
         : running ? `stop ${flag}`
-          : blocked.some((wait) => wait.name === "run_failed") ? "run"
-            : blocked.some((wait) => MERGE_READY.includes(wait.name)) ? (permission ? `withdraw ${flag}` : `permit ${flag} --base <branch> --approved-by <login>`)
-              : blocked.length > 0 ? `resume ${flag}`
-                : permission ? `withdraw ${flag}` : "status";
+          : has("unconfirmed_runs") ? "resume"
+            : has("run_failed") ? "run"
+              : has("base_changed", ...MERGE_READY) ? `permit ${flag} --base <branch> --approved-by <login>`
+                : has(...RESUMABLE) ? `resume ${flagOf(confirm)}`
+                  : has("not_managed") ? `start ${flag}`
+                    // Every other wait is read again at each pass, and its message carries the recovery.
+                    : blocked.length === 0 && permission ? `withdraw ${flag}` : "status";
       return {
         ...target,
         // While a run works, a text can be from the pass before it started.
@@ -307,14 +365,16 @@ function status(root: string, env: NodeJS.ProcessEnv) {
 async function operate(options: Options, context: CommandContext & Seams) {
   const { command } = options;
   const { env, platform = process.platform, cwd = process.cwd() } = context;
-  const refused = (command === "run" ? platformRefusal(platform) : null) ?? harnessRefusal(command, env);
+  const refused = (command === "run" ? platformRefusal(platform) : null) ?? harnessRefusal(options, env);
   if (refused) return refused;
   const root = resolveRepoCoordinationRoot(cwd);
   if (command === "run") return runController(root, context);
   if (command === "status") return status(root, env);
 
   const store = openClaimStore(root);
-  const repo = detectRepoSlug(root);
+  // The store holds the normalized slug, and `stop` compares with it.
+  const slug = detectRepoSlug(root);
+  const repo = slug && normalizeRepoSlug(slug);
   const target: Target | null = !repo ? null : options.pr !== undefined ? { repo, pr: options.pr } : options.issue !== undefined ? { repo, issue: options.issue } : null;
   if (!repo && (options.pr !== undefined || options.issue !== undefined)) return refusal("no_repository", "The origin of this checkout names no GitHub repository.", "set the origin remote, then run the command again.");
   if (command === "permit") {

@@ -28,7 +28,7 @@ const SCHEMA = `
   CREATE TABLE writes (id INTEGER PRIMARY KEY, repo TEXT NOT NULL, pr INTEGER NOT NULL, base TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('merge', 'push', 'rerun', 'after_merge')), head TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('sent', 'confirmed', 'already satisfied', 'rejected', 'partial', 'unknown')), detail TEXT);
-  CREATE TABLE requests (id INTEGER PRIMARY KEY, action TEXT NOT NULL CHECK (action IN ('start', 'resume', 'stop')), repo TEXT NOT NULL, issue INTEGER, pr INTEGER);
+  CREATE TABLE requests (id INTEGER PRIMARY KEY, action TEXT NOT NULL CHECK (action IN ('start', 'resume', 'stop')), repo TEXT NOT NULL, issue INTEGER, pr INTEGER, run_id TEXT);
   CREATE TABLE waits (repo TEXT NOT NULL, issue INTEGER, pr INTEGER, name TEXT NOT NULL, message TEXT NOT NULL);
   PRAGMA user_version = ${SCHEMA_VERSION};`;
 const DAMAGE_CODES = [11, 26]; // SQLITE_CORRUPT, SQLITE_NOTADB
@@ -83,8 +83,11 @@ const lockPath = (cwd: string): string => path.join(path.dirname(databasePath(cw
 /** True while a controller of this checkout runs. */
 export const controllerRuns = (cwd: string = process.cwd()): boolean => controllerLockHeld(lockPath(cwd));
 
-/** What `start`, `resume` and `stop` ask the running controller to do. */
-export type ControllerRequest = { action: "start" | "resume" | "stop"; target: Target };
+/**
+ * What `start`, `resume` and `stop` ask the running controller to do. `runId` of a `resume` is the run that waited for
+ * its confirmation when the operator gave it, or null.
+ */
+export type ControllerRequest = { action: "start" | "resume" | "stop"; target: Target; runId?: string | null };
 /** A wait of the last pass of the controller, as text for `status`. The controller never reads it. */
 export type WaitText = { repo: string; issue: number | null; pr: number | null; name: string; message: string };
 export type RunLine = { runId: string; repo: string; issue: number | null; pr: number | null; endedAt: string | null; result: RunResult | null };
@@ -226,6 +229,11 @@ export function openClaimStore(cwd: string = process.cwd()) {
   return {
     claim: apply(claimRule),
     controllerClaim: apply(controllerClaimRule),
+    /** The claim of `start`: held by the controller, with no active run. One write, so no crash leaves a run behind. */
+    controllerManage: apply((claim, request) => {
+      const decision = controllerClaimRule(claim, request);
+      return decision.next ? { ...decision, next: { ...decision.next, activeRun: null } } : decision;
+    }),
     assertOwner: apply(assertRule),
     release: apply(releaseRule),
     handoff: apply(handoffRule),
@@ -360,14 +368,21 @@ export function openClaimStore(cwd: string = process.cwd()) {
     confirmNoEarlierRuns: (): void => withDatabase(file, (db) => setMeta(db, "runs_confirmed", "1")),
     earlierRunsConfirmed: (): boolean => withDatabase(file, (db) => meta(db, "runs_confirmed") === "1", "DEFERRED"),
     addRequest: ({ action, target }: ControllerRequest): void => {
-      const { repo, issue, pr } = normalizeTarget(target);
-      withDatabase(file, (db) => void db.prepare("INSERT INTO requests (action, repo, issue, pr) VALUES (?, ?, ?, ?)").run(action, repo, issue ?? null, pr ?? null));
+      const normalized = normalizeTarget(target);
+      const { repo, issue, pr } = normalized;
+      withDatabase(file, (db) => {
+        // A confirmation holds for the runs that the operator could see, so it names the run of this moment.
+        const claim = action === "resume" ? find(db, file, normalized) : null;
+        const run = claim && db.prepare(`SELECT run_id FROM runs WHERE repo = ? AND (issue = ? OR pr = ?) AND ${UNCONFIRMED} ORDER BY started_at, run_id LIMIT 1`)
+          .get(repo, claim.issue, claim.pr) as { run_id: string } | undefined;
+        db.prepare("INSERT INTO requests (action, repo, issue, pr, run_id) VALUES (?, ?, ?, ?, ?)").run(action, repo, issue ?? null, pr ?? null, run?.run_id ?? null);
+      });
     },
     /** The requests in their order. Each one is taken once. */
     takeRequests: (): ControllerRequest[] => withDatabase(file, (db) => {
-      const rows = db.prepare("SELECT action, repo, issue, pr FROM requests ORDER BY id").all() as { action: ControllerRequest["action"]; repo: string; issue: number | null; pr: number | null }[];
+      const rows = db.prepare("SELECT action, repo, issue, pr, run_id AS runId FROM requests ORDER BY id").all() as { action: ControllerRequest["action"]; repo: string; issue: number | null; pr: number | null; runId: string | null }[];
       db.exec("DELETE FROM requests");
-      return rows.map(({ action, repo, issue, pr }) => ({ action, target: pr === null ? { repo, issue: issue as number } : { repo, pr } }));
+      return rows.map(({ action, repo, issue, pr, runId }) => ({ action, target: pr === null ? { repo, issue: issue as number } : { repo, pr }, ...(action === "resume" && { runId }) }));
     }),
     /** Replaces the texts of the last pass. */
     saveWaits: (waits: WaitText[]): void => withDatabase(file, (db) => {

@@ -44,9 +44,9 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
   let current: Promise<Wait[]> | null = null;
   let closed = false;
 
-  function track(key: string, claim: Managed, run: Started): void {
-    const hold = (name: string, detail: string) => void held.set(key, waitOf(claim, name, detail));
-    const count = repeats.get(key);
+  /** `count` is the repeat count that this run adds to. A run for the merge order or a resume has none. */
+  function track(key: string, claim: Managed, run: Started, count?: { ended: number }): void {
+    const hold = (name: string, detail: string, recovery?: string) => void held.set(key, waitOf(claim, name, detail, recovery));
     const settled = run.done.then(
       (outcome: Outcome) => {
         // A run without a packet waits in the store, so it needs no hold here.
@@ -56,7 +56,8 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
         if (packet.openQuestions?.length) hold("open_questions", JSON.stringify(packet.openQuestions));
         else if (claim.pr === null && packet.pr == null) hold("pre_pr_handback", `Run ${outcome.runId} handed back without a pull request (next action ${packet.nextAction}).`);
       },
-      (error: Error) => hold("run_failed", `The end of run ${run.runId} of ${claim.pr === null ? `issue ${claim.repo}#${claim.issue}` : `PR ${claim.repo}#${claim.pr}`} could not be recorded: ${error.message}.`),
+      (error: Error) => hold("run_failed", `The end of run ${run.runId} of ${claim.pr === null ? `issue ${claim.repo}#${claim.issue}` : `PR ${claim.repo}#${claim.pr}`} could not be recorded: ${error.message}.`,
+        "operator: stop the controller with Ctrl-C, start it with `dev-loops controller run`, then confirm with `resume`."),
     ).finally(() => void running.delete(key));
     running.set(key, { run, settled });
   }
@@ -137,7 +138,7 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
         return wait;
       }
       if (at !== null && repeats.get(key)?.at !== at) repeats.set(key, { at, ended: 0 });
-      track(key, claim, run);
+      track(key, claim, run, at === null ? undefined : repeats.get(key));
       return null;
     } catch (error) {
       return hold("start_failed", (error as Error).message);
@@ -185,23 +186,22 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
     manage: (target: Target): Wait | null => {
       if (claimOf(target)) return null;
       const runId = `ctl-start-${randomUUID()}`;
-      const claimed = store.controllerClaim(target, { runId });
-      if (!claimed.ok) return refused(target, claimed.error as string, claimed.message as string, claimed.recovery);
-      store.handoff(target, { runId });
-      return null;
+      const claimed = store.controllerManage(target, { runId });
+      return claimed.ok ? null : refused(target, claimed.error as string, claimed.message as string, claimed.recovery);
     },
     /**
      * The operator confirms. It releases the open writes, the repeat count and each held wait of the target, except
-     * the wait for an end that could not be recorded. A run that waits for its confirmation starts one new run.
+     * the wait for an end that could not be recorded. `runId` is the run that the operator confirms: when it still
+     * waits for its confirmation, one new run starts. A run that came to wait later is not confirmed.
      */
-    resume: async (target: Target): Promise<Wait | null> => {
+    resume: async (target: Target, runId: string | null = null): Promise<Wait | null> => {
       const claim = claimOf(target);
       if (!claim) return notManaged(target);
       const key = keyOf(claim);
       if (claim.pr !== null) store.releaseWrites({ repo: claim.repo, pr: claim.pr });
       repeats.delete(key);
       if (held.get(key)?.name !== "run_failed") held.delete(key);
-      const pending = pendingOf(claim, store.pendingRuns());
+      const pending = pendingOf(claim, store.pendingRuns().filter((run) => run.runId === runId));
       return pending && !running.has(key) && !held.has(key) ? act(key, claim, { resumes: pending.runId }) : null;
     },
     /** A run for the merge order, outside the next-action routing. A held wait and an unconfirmed run start nothing. */
