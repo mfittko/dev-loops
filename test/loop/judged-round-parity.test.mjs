@@ -222,12 +222,11 @@ test("emit plan: only the log requires its fan-in ledger and refuses an unreadab
   }
 });
 
-test("an earlier pending mark: only the log clears it", async () => {
+test("an earlier pending mark: both commands drop it", async () => {
   const findings = [finding({ pendingHumanDecision: true })];
-  assert.deepEqual(differences(await run({ findings, dispositions: [disposed()] })), {
-    ...stamp(0, findings[0]),
-    "0.pendingHumanDecision": [true, undefined],
-  });
+  const result = await run({ findings, dispositions: [disposed()] });
+  assert.deepEqual(differences(result), stamp(0, findings[0]));
+  assert.equal(result.judge.value.findings[0].pendingHumanDecision, undefined);
 });
 
 test("an unknown resurfaces fingerprint: only the log drops it", async () => {
@@ -341,7 +340,7 @@ test("a ledger that holds the pinned appended cluster: judge-pass refuses it, th
   assert.equal(log.value.findings.length, 2);
 });
 
-test("an acted evidence_only appended finding of a clean ledger: only the log raises the verdict", async () => {
+test("an acted evidence_only appended finding of a clean ledger: neither command raises the verdict", async () => {
   const appended = async (extra) => {
     const body = async (dir) => {
       const file = copilotBodyJudgePath({ tmpRoot: path.join(dir, "tmp"), repo: REPO, pr: PR, headSha: HEAD });
@@ -354,8 +353,8 @@ test("an acted evidence_only appended finding of a clean ledger: only the log ra
     });
     return [judge.value.overallVerdict, log.value.overallVerdict, log.value.verdict];
   };
-  assert.deepEqual(await appended({ remedyKind: "evidence_only" }), ["clean", "findings_present", "findings_present"]);
-  assert.deepEqual(await appended({}), ["findings_present", "findings_present", "findings_present"]);
+  assert.deepEqual(await appended({ remedyKind: "evidence_only" }), ["clean", "clean", "clean"]);
+  assert.deepEqual(await appended({}),["findings_present", "findings_present", "findings_present"]);
 });
 
 test("a blocking evidence_only act of a clean ledger with a compliant remedy without a kind: only judge-pass refuses", async () => {

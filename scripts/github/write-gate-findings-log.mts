@@ -1197,7 +1197,7 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
       : await readSiblingSpecOutcomes(disposed.enriched.slice(0, prefixLength), judgePath, specAuthorityIdentity, judgePlan?.workOrder, parseError);
     findings = settleJudgedRound(disposed.enriched, { spec, specCount: prefixLength, closingRefIssues: judgePlan?.workOrder?.sliceLinkageIssues, judgedInput: rawFindings }, FINDINGS_LOG_RULES).findings;
     // Read after the settle, as judge-pass does: a Copilot act coerced to reject raises no verdict.
-    copilotActedSeverities = actsAtInputSeverity(findings, pinnedFindings, judgeVerdict, FINDINGS_LOG_RULES).filter((a) => a.i >= prefixLength).map((a) => a.f.severity);
+    copilotActedSeverities = actsAtInputSeverity(findings, pinnedFindings, judgeVerdict).filter((a) => a.i >= prefixLength).map((a) => a.f.severity);
   }
   // An open record lets through only a judged round that still holds work for the fixer (SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT).
   if (specAuthorityIdentity !== undefined && options.gate !== "review" && !(options.judgeVerdict && findings.some(isFixerActItem))) await refuseOpenHumanDecision(options, repoRoot, specAuthorityIdentity.specDigest);

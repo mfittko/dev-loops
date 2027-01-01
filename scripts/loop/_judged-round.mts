@@ -1,5 +1,5 @@
 // One application of a judge verdict to the findings of a round. `judge-pass` and the findings-log writer both use it.
-// Where the dispose step, the settle step or the acts for the verdict give another result per command,
+// Where the dispose step or the settle step give another result per command,
 // `JUDGE_PASS_RULES` and `FINDINGS_LOG_RULES` name the difference. `readSiblingSpecOutcomes` states those of the spec verdict.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -28,22 +28,14 @@ type ParseError = (message: string) => Error;
 export type JudgedRoundRules = {
   /** `judge-pass` turns the verdict into the fixer act list, so it refuses a verdict of another head. The log does not check the head of the verdict. */
   refuseStaleVerdict: boolean;
-  /** The log may read an earlier judged ledger, and a new judgment drops its pending marks. `judge-pass` reads the fan-in ledger, which holds none. */
-  clearPendingMarks: boolean;
   /** `judge-pass` hands the fixer the remedy scope and the rejected remedies. The log records only the remedy kinds that name no site. */
   remedySiteScope: boolean;
   /** `judge-pass` applies the closing-reference rule to its own verdict. The log takes that rejection only from an input that `judge-pass` judged. */
   closingRefs: "reject" | "from_judged_input";
-  /**
-   * The log raises a clean verdict for each acted appended finding of a blocking severity, also an `evidence_only` one:
-   * this keeps the result the log had before the shared function. `judge-pass` counts open act items only, because an
-   * `evidence_only` act gives the fixer nothing to change.
-   */
-  raiseOnEvidenceOnlyAct: boolean;
 };
 
-export const JUDGE_PASS_RULES: JudgedRoundRules = { refuseStaleVerdict: true, clearPendingMarks: false, remedySiteScope: true, closingRefs: "reject", raiseOnEvidenceOnlyAct: false };
-export const FINDINGS_LOG_RULES: JudgedRoundRules = { refuseStaleVerdict: false, clearPendingMarks: true, remedySiteScope: false, closingRefs: "from_judged_input", raiseOnEvidenceOnlyAct: true };
+export const JUDGE_PASS_RULES: JudgedRoundRules = { refuseStaleVerdict: true, remedySiteScope: true, closingRefs: "reject" };
+export const FINDINGS_LOG_RULES: JudgedRoundRules = { refuseStaleVerdict: false, remedySiteScope: false, closingRefs: "from_judged_input" };
 
 type DisposeOptions = { headSha: string; pastCap?: boolean; round?: number; operatorDeferred?: string[]; operatorRejected?: string[] };
 
@@ -66,7 +58,8 @@ export function disposeJudgedRound(findings: Json[], judgeVerdict: Json, { headS
   const enriched: Json[] = projectClusterDisposition(applied.findings, clusters);
   // The never-deferred rule also holds after projection: a defer on one member must not reach a high or an all-nit cluster.
   assertNoProjectedForbiddenDefer(enriched, clusters);
-  if (rules.clearPendingMarks) for (const f of enriched) delete f.pendingHumanDecision;
+  // A new judgment drops every earlier pending mark; only its own spec verdict sets one again (issue 3056).
+  for (const f of enriched) delete f.pendingHumanDecision;
   return { enriched, clusters, scopeDrift: applied.scopeDrift, headSha: validated.headSha };
 }
 
@@ -152,12 +145,10 @@ export function settleJudgedRound(enriched: Json[], { spec, specCount = enriched
 
 /**
  * The acts the verdict rules read, each with the severity it had before a failOpen promotion (ADR 0188): the
- * consolidator weighed that one. They are the open act items, plus `evidence_only` acts under `raiseOnEvidenceOnlyAct`.
- * `i` is the position in the pinned findings.
+ * consolidator weighed that one. They are the open act items. `i` is the position in the pinned findings.
  */
-export function actsAtInputSeverity(findings: Json[], pinned: Json[], judgeVerdict: Json, rules: JudgedRoundRules): { i: number; f: Json }[] {
-  const counts = rules.raiseOnEvidenceOnlyAct ? (f: Json) => f?.judgeDisposition === "act" : isOpenActItem;
-  return findings.flatMap((f, i) => (counts(f) ? [{ i, f: { ...f, severity: severityBeforePromotion(pinned[i], judgeVerdict, f.severity) } }] : []));
+export function actsAtInputSeverity(findings: Json[], pinned: Json[], judgeVerdict: Json): { i: number; f: Json }[] {
+  return findings.flatMap((f, i) => (isOpenActItem(f) ? [{ i, f: { ...f, severity: severityBeforePromotion(pinned[i], judgeVerdict, f.severity) } }] : []));
 }
 
 /** Read and parse a sealed JSON artifact, failing closed with an actionable message. */
