@@ -16,7 +16,7 @@ import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveRepoRoot } fro
 export const PRE_PR_REVIEW_VERDICTS = Object.freeze(["clean", "findings_fixed"]);
 export const PRE_PR_REVIEW_DISPOSITIONS = Object.freeze(["none", "all_applied", "rationale_recorded"]);
 export const PRE_PR_REVIEW_MISSING = "pre_pr_review_missing";
-export const RECORD_COMMAND = "dev-loops loop pre-pr-review --verdict <clean|findings_fixed> --disposition <none|all_applied|rationale_recorded> (--body-file <file> --issue <n> | --no-linked-issue) [--rationale-file <file>, required with rationale_recorded]";
+export const RECORD_COMMAND = "dev-loops loop pre-pr-review --verdict <clean|findings_fixed> --disposition <none|all_applied|rationale_recorded> (--body-file <file> --issue <n> | --no-linked-issue) [--rationale-file <file>, required with rationale_recorded]; --no-linked-issue is refused when the checked-out branch names an issue ([<prefix>/]issue-<n>[-<slug>])";
 
 const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: gitEnvNoDirOverrides() }).trim();
 const recordDir = (cwd: string) => path.join(resolveGateArtifactTmpRoot(cwd), "pre-pr-review");
