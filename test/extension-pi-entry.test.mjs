@@ -224,7 +224,7 @@ test.each([
   ["another repository in the attached -R form", "gh pr merge 5 -Rx/y", false],
   ["another repository in GH_REPO", "export GH_REPO=x/y; gh pr merge 5", false],
   ["a preceding cd", "cd ../other && gh pr merge 5", false],
-  ["a preceding cd and the origin slug", "cd ../other && gh pr merge 5 --repo o/n", true],
+  ["a preceding cd and the origin slug", "cd ../other && gh pr merge 5 --repo o/n", false],
   ["a cd after an echoed merge call", 'echo "gh pr merge 5" && cd ../other && gh pr merge 5', false],
   ["a cd after a merge call in a comment", "# gh pr merge for the docs repo\ncd ../docs\ngh pr merge 5", false],
   ["-r before the number", "gh pr merge -r 5", true],
@@ -239,16 +239,22 @@ test.each([
   // The first read resolves the repository, the second one reads for the merge.
   ["unreadable remotes", "gh pr merge 5", false, { fail: ((reads) => (c) => c === REMOTES && ++reads > 1 && { code: 1 })(0) }],
   ["an upstream remote and the origin slug", "gh pr merge 5 --repo o/n", true, { remotes: UPSTREAM }],
-  ["a numeric subject after the number", "gh pr merge 5 -t 2026", true],
-  ["a numeric subject before the number", "gh pr merge -t 2026 5", true],
-  ["a quoted subject", 'gh pr merge --subject "Release 2026" 5', true],
-  ["a numeric body", "gh pr merge --squash --body 7 5", true],
+  // A flag with a value other than the repository is outside the plain form.
+  ["a numeric subject after the number", "gh pr merge 5 -t 2026", false],
+  ["a numeric subject before the number", "gh pr merge -t 2026 5", false],
+  ["a quoted subject", 'gh pr merge --subject "Release 2026" 5', false],
+  ["a numeric body", "gh pr merge --squash --body 7 5", false],
   ["a numeric subject and no number", "gh pr merge -t 2026", false],
+  ["an attached quoted subject and the origin slug", 'gh pr merge --repo o/n -t"Release 7 notes" 5', false],
+  ["a clustered quoted subject and the origin slug", 'gh pr merge --repo o/n -dt"Release 7 notes" 5', false],
+  ["a partly quoted subject and the origin slug", 'gh pr merge --repo o/n -t Release" 7 notes" 5', false],
+  ["the --repo= form and clustered switches", "gh pr merge --repo=o/n -sd 5", true],
+  ["two numbers", "gh pr merge 5 6 --repo o/n", false],
   // Without the origin slug, only one plain `gh pr merge` call counts.
   ["env -C", "env -C ../other gh pr merge 5", false],
   ["env --chdir", "env --chdir=../other gh pr merge 5", false],
   ["GIT_DIR", "GIT_DIR=../other/.git gh pr merge 5", false],
-  ["env -C and the origin slug", "env -C ../other gh pr merge 5 --repo o/n", true],
+  ["env -C and the origin slug", "env -C ../other gh pr merge 5 --repo o/n", false],
   ["a second command on a new line", "gh pr merge 5\ncd ../other", false],
   ["a redirect", "gh pr merge 5 > log", false],
   ["a preceding command", "true; gh pr merge 5", false],
@@ -284,24 +290,42 @@ test.each([
 const OWN = "remote.origin.url git@github.com:mfittko/dev-loops.git\n";
 
 test.each([
-  ["an unproven target gives the warning and nothing else", "env -C ../other gh pr merge 5", []],
-  ["a proven target gets the typed later steps only", "env -C ../other gh pr merge 5 --repo mfittko/dev-loops", STEPS],
-])("a typed merge behind env with %s", async (_name, command, expected) => {
-  fakePr(MERGED);
+  "env -C ../other gh pr merge 5",
+  "env -C ../other gh pr merge 5 --repo mfittko/dev-loops",
+])("a typed merge behind env gives the warning and nothing else: %s", async (command) => {
   const { steps, ran } = recordingSteps();
   const session = typedHook({ postMergeSteps: steps, remotes: OWN });
-  // The later steps compare the merged slug with the real origin of the main checkout.
-  const setOrigin = (slug) => execFileSync("git", ["config", "remote.origin.url", `git@github.com:${slug}.git`], { cwd: managed, env: gitEnvNoDirOverrides() });
+  await session.hook.onUserBash({ command, cwd: managed }, session.ctx);
+  await session.hook.onAgentEnd({}, session.ctx);
+  assert.deepEqual(ran, []);
+  // No `pi update`, older fast-forward, older cleanup or `postMerge.actions` command.
+  assert.deepEqual(session.commands, [...RESOLVE, command]);
+  assert.match(session.notes.at(-1)[1], /run `gh pr merge <number> --repo mfittko\/dev-loops` again/);
+});
+
+// The later steps compare the merged slug with the real origin of the main checkout.
+const setOrigin = (slug) => execFileSync("git", ["config", "remote.origin.url", `git@github.com:${slug}.git`], { cwd: managed, env: gitEnvNoDirOverrides() });
+
+test.each([
+  ["alone repeats no fast-forward", [], false],
+  ["beside a git merge keeps the older fast-forward", ["git merge feature"], true],
+])("a second typed merge in the dev-loops repository %s", async (_name, others, fastForwards) => {
+  fakePr(MERGED);
+  const { steps, ran, heal } = recordingSteps("board");
+  const session = typedHook({ postMergeSteps: steps, remotes: OWN });
   setOrigin("mfittko/dev-loops");
   try {
-    await session.hook.onUserBash({ command, cwd: managed }, session.ctx);
-    await session.hook.onAgentEnd({}, session.ctx);
+    await typedMerge(session);
+    heal();
+    ran.length = 0;
+    session.commands.length = 0;
+    for (const command of others) await session.hook.onUserBash({ command, cwd: managed }, session.ctx);
+    await typedMerge(session);
   } finally {
     setOrigin("o/n");
   }
-  assert.deepEqual(ran, expected);
-  // No `pi update`, older fast-forward, older cleanup or `postMerge.actions` command.
-  assert.deepEqual(session.commands, [...RESOLVE, command, ...(expected.length ? ["git worktree list"] : [REMOTES])]);
+  assert.deepEqual(ran, ["board"]);
+  assert.equal(session.commands.some((command) => command.endsWith(" fetch origin main")), fastForwards, session.commands.join("\n"));
 });
 
 // No command reader sees these forms: Pi runs them, the entry queues nothing, and only the text test warns.
@@ -319,10 +343,23 @@ test.each([
   if (warnings) assert.match(session.notes[0][1], /run `gh pr merge <number> --repo o\/n` again/);
 });
 
-test("a second typed merge of one command is named as not handled", async () => {
-  const session = typedHook();
-  await session.hook.onUserBash({ command: "gh pr merge 5 && gh pr merge 6", cwd: managed }, session.ctx);
-  assert.match(session.notes.at(-1)[1], /not run for `gh pr merge 6`/);
+// A command with more than one merge gets no later steps, and one warning when a merge may target this repository.
+test.each([
+  ["two merges of this repository", "gh pr merge 5 && gh pr merge 6", 1],
+  ["this repository, then another one", "gh pr merge 5 && gh pr merge 1 --repo x/y", 1],
+  ["another repository, then this one", "gh pr merge 1 --repo x/y && gh pr merge 5 --repo o/n", 1],
+  ["another repository, then an unseen merge", "gh pr merge 1 --repo x/y && (gh pr merge 5)", 1],
+  ["two merges of another repository", "gh pr merge 1 --repo x/y && gh pr merge 2 --repo x/y", 0],
+  ["a failed command after a merge", "gh pr merge 5; false", 1, () => ({ code: 1 })],
+])("a typed command with %s queues no later step", async (_name, command, warnings, result) => {
+  const { steps, ran } = recordingSteps();
+  const session = typedHook({ postMergeSteps: steps, fail: (c) => c === command && result?.() });
+  await session.hook.onUserBash({ command, cwd: managed }, session.ctx);
+  const notes = [...session.notes];
+  await session.hook.onAgentEnd({}, session.ctx);
+  assert.deepEqual(ran, []);
+  assert.equal(notes.length, warnings, notes.join("\n"));
+  if (warnings) assert.match(notes[0][1], /run `gh pr merge <number> --repo o\/n` again/);
 });
 
 test.each([

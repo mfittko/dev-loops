@@ -4,7 +4,7 @@
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { commandContainsGhApiMerge, commandContainsGhPrMerge, explicitRepoProvenForeign, deriveInManagedRepo, extractPrNumberFromGhPrMergeAnywhere, extractRepoFlagFromGhPrMergeAnywhere, trimToNull, waitUntilProbeCommands } from '@dev-loops/core/loop/bash-command-classify';
+import { commandContainsGhApiMerge, commandContainsGhPrMerge, explicitRepoProvenForeign, deriveInManagedRepo, extractRepoFlagsFromGhPrMergeSegments, trimToNull, waitUntilProbeCommands } from '@dev-loops/core/loop/bash-command-classify';
 import { withHookMarker } from '@dev-loops/core/loop/bash-gate-decisions';
 
 export type PiDenial = { block: true; reason: string };
@@ -180,15 +180,6 @@ export function readyGateRefusal(stderr: string | undefined, prNumber: number): 
   return `gh pr ready blocked: the readiness checks did not pass for PR #${prNumber}. Run \`dev-loops-run --repo-root <checkout> scripts/loop/pre-pr-ready-gate.mjs --repo <owner/name> --pr ${prNumber}\` to print the refusal.`;
 }
 
-// Each `gh pr merge` flag that takes a value, with its value. `-R`/`--repo` stay: the shared reader skips them.
-const MERGE_VALUE_FLAG = /(?<=\s)(?:-[dmrs]*[AbFt]|--(?:author-email|body|body-file|match-head-commit|subject))(?:=|\s+)(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s;&|]+)/g;
-
-/** The PR number of a `gh pr merge` the Pi hook saw, where the value of another flag is no PR number. */
-export function typedMergePrNumber(command: string): number | null {
-  // `-r` is `--rebase` and takes no value; the shared reader compares flags in lower case and reads it as `-R`.
-  return extractPrNumberFromGhPrMergeAnywhere(command.replace(MERGE_VALUE_FLAG, '').replace(/(?<=\s)-r(?=[\s;&|]|$)/g, ''));
-}
-
 // `gh` takes its default repository from a `gh repo set-default` marker, else from `upstream` before `origin`.
 function ghSelectsOrigin(remoteConfig: string, repoSlug: string): boolean {
   const remotes = new Map<string, string | undefined>();
@@ -202,41 +193,65 @@ function ghSelectsOrigin(remoteConfig: string, repoSlug: string): boolean {
     && (marker === 'base' || (remotes.size === 1 && marker!.toLowerCase() === repoSlug.toLowerCase()));
 }
 
-// A value flag with its value, plain or quoted without expansions and escapes. An unquoted value is consumed
-// too, so that flags and values are read from left to right as `gh` reads them (`-t -b` is a subject).
-const PLAIN_FLAG_VALUE = /(?<=[ \t])(?:-[dmrs]*[AbFt]|--(?:author-email|body|body-file|match-head-commit|subject))(?:=|[ \t]+)(?:"[^"$`\\]*"|'[^']*'|[\w.,/@=+-]+)(?=[ \t]|$)/g;
-// One `gh pr merge` call of words and flags. No `:`, so no URL that selects another repository.
-const PLAIN_MERGE = /^gh[ \t]+pr[ \t]+merge(?:[ \t]+[\w.,/@=+-]+)*$/;
+// The flags of `gh pr merge` that take no value.
+const MERGE_SWITCH = /^(?:--(?:admin|auto|delete-branch|merge|rebase|squash)|-[dmrs]+)$/;
+
+export type PlainMerge = { pr: number; repo: string | null };
 
 /**
- * True when a typed `gh pr merge` surely targets `repoSlug`. With an explicit slug, only that slug decides.
- * Without one, the command must be one plain `gh pr merge` call (no other command, prefix, assignment, operator,
- * expansion, subshell or repo flag), and `GH_REPO` or else the git remote config (`null` when unreadable) must
- * select this repository.
+ * The one strict rule for a typed merge: the command is exactly one `gh pr merge <number>` call of words, with
+ * flags that take no value and at most one `--repo`/`-R`. Every other form reads as null.
  */
-export function typedMergeTargetsRepo(command: string, repoSlug: string, envRepo: string | undefined, remoteConfig: string | null): boolean {
-  const explicit = extractRepoFlagFromGhPrMergeAnywhere(command);
-  if (explicit !== null) return explicit.toLowerCase() === repoSlug.toLowerCase();
-  const rest = command.trim().replace(PLAIN_FLAG_VALUE, '').trim();
-  if (!PLAIN_MERGE.test(rest) || /[ \t](?:--repo|-[A-Za-z]*R)/.test(rest)) return false;
-  if (envRepo) return envRepo.toLowerCase() === repoSlug.toLowerCase();
+export function readPlainMerge(command: string): PlainMerge | null {
+  const [gh, group, verb, ...words] = command.trim().split(/[ \t]+/);
+  if (`${gh} ${group} ${verb}` !== 'gh pr merge') return null;
+  const numbers: string[] = [];
+  const repos: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    if (word === '-R' || word === '--repo') repos.push(words[++i] ?? '');
+    else if (word.startsWith('--repo=')) repos.push(word.slice('--repo='.length));
+    else if (/^[1-9]\d*$/.test(word)) numbers.push(word);
+    else if (!MERGE_SWITCH.test(word)) return null;
+  }
+  return numbers.length === 1 && repos.length <= 1 ? { pr: Number(numbers[0]), repo: repos[0] ?? null } : null;
+}
+
+/**
+ * True when a plain merge surely targets `repoSlug`. With `--repo`, only that slug decides. Without it,
+ * `GH_REPO` or else the git remote config (`null` when unreadable) must select this repository.
+ */
+export function plainMergeTargetsRepo({ repo }: PlainMerge, repoSlug: string, envRepo: string | undefined, remoteConfig: string | null): boolean {
+  const named = repo ?? (envRepo || null);
+  if (named !== null) return named.toLowerCase() === repoSlug.toLowerCase();
   return remoteConfig !== null && ghSelectsOrigin(remoteConfig, repoSlug);
 }
+
+// `gh pr merge` as words, with no help request after them.
+const MERGE_TEXT = /\bgh\s+pr\s+merge\b(?!\s+(?:--help|-h)\b)/g;
 
 /**
  * True when the command text holds `gh pr merge` as words and no help request follows them. It also sees a
  * merge in a subshell or behind `sudo`, which the command readers miss. Use it for a warning only.
  */
 export function commandTextHoldsGhPrMerge(command: string): boolean {
-  return /\bgh\s+pr\s+merge\b(?!\s+(?:--help|-h)\b)/.test(command);
+  return command.match(MERGE_TEXT) !== null;
 }
 
-/** The warning after a typed merge that gets no later steps: a command that the check above accepts. */
+/** True when one of the merges of a typed command may target this checkout. A merge that no reader sees may. */
+export function mayMergeHere(command: string, repo: { inManagedContext: boolean; repoSlug: string | null }): boolean {
+  if (passesThrough(null, repo)) return false;
+  const seen = extractRepoFlagsFromGhPrMergeSegments(command);
+  return (command.match(MERGE_TEXT)?.length ?? 0) > seen.length
+    || seen.some(({ explicitRepo }) => !passesThrough(explicitRepo, repo));
+}
+
+/** The warning after a typed merge that gets no later steps: it names a command that the strict rule accepts. */
 export function unqueuedMergeWarning(repoSlug: string | null): string {
   const recovery = repoSlug
     ? `For a pull request of ${repoSlug}, run \`gh pr merge <number> --repo ${repoSlug}\` again.`
     : 'Repair remote.origin.url first, then run `gh pr merge <number> --repo <owner/name>` again.';
-  return `Post-merge steps (worktree cleanup, deferred findings, board card) need the PR number and proof that the merge targets the origin repository. ${recovery}`;
+  return `Post-merge steps (worktree cleanup, deferred findings, board card) run only for one plain \`gh pr merge <number>\` call that surely targets the origin repository. ${recovery}`;
 }
 
 /** The result of the actions runner, read as the default `actions` step of the merge command reads it. */
