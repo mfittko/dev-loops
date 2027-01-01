@@ -10230,7 +10230,7 @@ function makeAcRunChild({
   const issueBodies = { ...issueBodyByNumber };
   let currentPrBody = prBody;
   const prJson = () => JSON.stringify({
-    number: 17, state: "OPEN", isDraft, headRefOid: headSha,
+    headRefName: "feature", number: 17, state: "OPEN", isDraft, headRefOid: headSha,
     body: currentPrBody, closingIssuesReferences: closingIssues,
     reviews, statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: ciSuccess ? "SUCCESS" : "FAILURE", name: "ci" }],
   }) + "\n";

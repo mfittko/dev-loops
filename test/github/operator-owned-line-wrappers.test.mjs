@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { runCli as commentIssueCommand, parseCommentIssueCliArgs } from "../../scripts/github/comment-issue.mts";
 import { runCli as editCommentCommand, parseEditCommentCliArgs } from "../../scripts/github/edit-comment.mts";
 import { OPERATOR_OWNED_LINES } from "../../packages/core/src/github/operator-owned-lines.mts";
-import { captureStream, exitCodeOf, makeGhStub } from "../_helpers.mjs";
+import { captureStream, exitCodeOf, makeGhStub, useGhBridge } from "../_helpers.mjs";
 
 const runCommentIssue = exitCodeOf(commentIssueCommand);
 const runEditComment = exitCodeOf(editCommentCommand);
@@ -30,9 +30,9 @@ async function invoke(post, extra, ok) {
   const stub = makeGhStub(ok ? [post.ok] : []);
   const { calls } = stub;
   // edit-comment reads the current comment before its PATCH; that read is not a write.
-  const run = (cmd, args, env) => post.name === "edit-comment" && !args.includes("PATCH")
-    ? { code: 0, stdout: JSON.stringify({ body: "" }), stderr: "" }
-    : stub.run(cmd, args, env);
+  const run = useGhBridge((cmd, args, env) => post.name === "edit-comment" && !args.includes("PATCH")
+    ? Promise.resolve({ code: 0, stdout: JSON.stringify({ body: "" }), stderr: "" })
+    : stub.run(cmd, args, env));
   const stderr = captureStream();
   // env carries no Claude hook context: the refusal is wrapper-level (Pi parity).
   const code = await post.run([...post.args, ...extra], { run, stderr, stdout: captureStream(), env: { PATH: process.env.PATH } });
