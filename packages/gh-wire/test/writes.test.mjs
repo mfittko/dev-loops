@@ -259,9 +259,12 @@ for (const name of ["@copilot", "copilot-swe-agent"]) {
       assert.equal((await wire.editIssue(client, { ...one, addAssignees: [name] })).result, result);
       assert.deepEqual(sent, [`${route} {"assignees":["copilot-swe-agent[bot]"]}`]);
     }
-    const both = await github({ ...listed, "GET /repos/o/r/assignees/me": {}, [route]: { assignees: [{ login: "me" }] } });
-    const some = await wire.editIssue(both.client, { ...one, addAssignees: ["me", name] });
-    assert.deepEqual([some.result, some.reason, some.applied], ["partial", "blocked by policy", ["add-assignee me"]]);
+    for (const [login, applied, missing] of [["alice", "@me", name], ["Copilot", name, "@me"]]) {
+      const both = await github({ ...listed, "GET /user": { login: "alice" }, "GET /repos/o/r/assignees/alice": {}, [route]: { assignees: [{ login }] } });
+      const some = await wire.editPullRequest(both.client, { ...one, addAssignees: ["@me", name] });
+      assert.deepEqual(both.sent, [`${route} {"assignees":["alice","copilot-swe-agent[bot]"]}`]);
+      assert.deepEqual([some.result, some.reason, some.applied, some.missing], ["partial", "blocked by policy", [`add-assignee ${applied}`], [`add-assignee ${missing}`]]);
+    }
     const absent = await github({ suggestedActors: actors("me") });
     for (const outcome of [await wire.createIssue(absent.client, { ...at, title: "t", body: "b", assignees: [name] }), await wire.editIssue(absent.client, { ...one, title: "t", addAssignees: [name] })]) {
       assert.deepEqual([outcome.result, outcome.reason], ["rejected", "blocked by policy"]);

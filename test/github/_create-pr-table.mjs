@@ -52,6 +52,8 @@ const LIST = ["list", "--repo", "owner/repo", "--state", "open", "--head", "feat
 
 // --- printed lines ---
 const URL = "https://github.com/owner/repo/pull/1";
+const CHECK_REPAIRS = "Check each unconfirmed value on owner/repo#1 in GitHub, including project membership. Repair only values you verify are missing. Omit present or uncertain values from combined commands. If you cannot verify a value, leave it unconfirmed and do not retry it. Repairs:";
+const FAILED_ASSIGNMENT = `Do not rerun pr create. Landed: the pull request. Not landed: assignee @me. ${CHECK_REPAIRS} \`edit-pr.mjs --repo owner/repo --pr 1 --add-assignee @me\`.`;
 const LABEL_FALLBACK = "if edit-issue.mjs refuses the command, the operator adds all still-missing labels in the GitHub UI";
 const SKIP = "[create-pr] changelog completeness check skipped: changelog.required is not set (LIFECYCLE-CHANGELOG-COMPLETENESS)";
 const SPEC_WARNING = "[create-pr] warning: tracker-backed PR body fails the PR-description contract (validate-pr-body-spec: missing_objective, missing_in_scope, missing_explicit_non_goals); the ready flip refuses until the body independently carries Objective, In scope, Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #5/Fixes #5 reference (or a Refs #5 [slice: <id>] line). Recovery: run `dev-loops-run --repo-root <checkout> cli/index.mjs pr edit --repo <owner/name> --pr <n> --body-file <file>` so the body carries the sections named in the error (skeleton: skills/dev-loop/templates/pr-body.md), then rerun the ready flip";
@@ -226,7 +228,7 @@ export const ROWS = [
     { dry: printed([], { stdout: ["Would have created a Pull Request with:", "title:\tt", "draft:\ttrue", "base:\tmain", "head:\tfeature", "labels:\ta, b", "reviewers:\tu", "assignees:\tu", "milestones:\tv1", "projects:\tQueue", "maintainerCanModify:\tfalse", "body:", "x"] }) }),
   row("failed write after the create", text("x"), { exit: 1, stderr: [SKIP], calls: created("x"), refusal: {
     error: "PR #1 was created (https://github.com/owner/repo/pull/1), but the write of its labels, assignees and milestone failed: edit failed: no edit",
-    recovery: "Do not rerun pr create. Landed: the pull request. Not landed: assignee @me. Read PR #1 with view-pr.mjs, then run: `edit-pr.mjs --repo owner/repo --pr 1 --add-assignee @me`.",
+    recovery: FAILED_ASSIGNMENT,
   } }, { gh: { edit: "fail" }, dry: dryRun(created("x")) }),
   ...[
     ["assignee", created("x"), "", ". Unconfirmed: assignee @me. Not landed: label a, label b, milestone v1", " --add-assignee @me"],
@@ -235,7 +237,7 @@ export const ROWS = [
     text("x", ["--label", "a,b", "--milestone", "v1"]),
     { exit: 1, stderr: [SKIP], calls: [...calls, ["edit read-back"]], refusal: {
       error: `PR #1 was created (${URL}), but the write of its labels, assignees and milestone failed: edit failed${applied}: Something went wrong. Read it before a retry.`,
-      recovery: `Do not rerun pr create. Landed: the pull request${parts}. Read PR #1 with view-pr.mjs, then run: \`edit-issue.mjs --repo owner/repo --issue 1 --add-label a --add-label b\` (${LABEL_FALLBACK}); \`edit-pr.mjs --repo owner/repo --pr 1${assign} --milestone v1\`.`,
+      recovery: `Do not rerun pr create. Landed: the pull request${parts}. ${CHECK_REPAIRS} \`edit-issue.mjs --repo owner/repo --issue 1 --add-label a --add-label b\` (${LABEL_FALLBACK}); \`edit-pr.mjs --repo owner/repo --pr 1${assign} --milestone v1\`.`,
     } }, { gh: { edit: `lost-${kind}` }, dry: printed([], { stdout: ["Would have created a Pull Request with:", "title:\tt", "draft:\ttrue", "base:\tmain", "head:\tfeature", "labels:\ta, b", "assignees:\t@me", "milestones:\tv1", "maintainerCanModify:\ttrue", "body:", "x"] }) })),
   ...[
     ["label", { edit: "fail-label" }, [],
@@ -258,11 +260,11 @@ export const ROWS = [
     text("x", ["--label", "good first", "--reviewer", "u", "--reviewer", "@copilot", "--project", "Queue"]),
     { exit: 1, stderr: [SKIP], calls: flat([created("x", edit("--add-label", "good first")), ...more]), refusal: {
       error: `PR #1 was created (${URL}), but ${failure}`,
-      recovery: `Do not rerun pr create. Landed: the pull request, ${parts}. Read PR #1 with view-pr.mjs, then run: ${commands}.`,
+      recovery: `Do not rerun pr create. Landed: the pull request, ${parts}. ${CHECK_REPAIRS} ${commands}.`,
     } }, { gh, dry: printed([], { stdout: ["Would have created a Pull Request with:", "title:\tt", "draft:\ttrue", "base:\tmain", "head:\tfeature", "labels:\tgood first", "reviewers:\tu, @copilot", "assignees:\t@me", "projects:\tQueue", "maintainerCanModify:\ttrue", "body:", "x"] }) })),
   row("failed write after the create of a lightweight PR", text("x", ["--lightweight"]), { exit: 1, stderr: [SKIP], calls: created("x"), refusal: {
     error: "PR #1 was created (https://github.com/owner/repo/pull/1), but the write of its labels, assignees and milestone failed: edit failed: no edit",
-    recovery: "Do not rerun pr create. Landed: the pull request. Not landed: assignee @me. Read PR #1 with view-pr.mjs, then run: `edit-pr.mjs --repo owner/repo --pr 1 --add-assignee @me`. The board step was skipped: run `add-queue-item.mjs --repo owner/repo --item 1 --column 'In Progress'`.",
+    recovery: FAILED_ASSIGNMENT + " The board step was skipped: run `add-queue-item.mjs --repo owner/repo --item 1 --column 'In Progress'`.",
   } }, { files: { ".devloops": BOARD }, gh: { edit: "fail" }, dry: dryRun(created("x"), { stderr: [SKIP, "[create-pr] Board note: PR not enqueued (pr-number-not-parsed)."], stdout: [...dryText(created("x")), '{"board":{"enqueued":false,"reason":"pr-number-not-parsed"}}'] }) }),
   row("empty --fill after --fill", ["--fill", "--fill=false", "--body", "x"], refused("--title is required: pass --title <text>, or --fill with --body/--body-file"), { argv: [...BASE.slice(0, -2), "--body", "x", "--fill", "--fill=false"] }),
   row("a milestone that does not exist", text("x", ["--milestone", "m"]), printed([], { exit: 1, stderr: [SKIP, "milestone 'm' not found"], stdout: [] })),

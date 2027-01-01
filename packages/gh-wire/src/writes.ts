@@ -178,7 +178,8 @@ function listSteps(client: GitHubClient, { owner, repo, number }: RepoTarget & {
   const assignees = "/repos/{owner}/{repo}/issues/{issue_number}/assignees";
   const labels = "/repos/{owner}/{repo}/issues/{issue_number}/labels";
   return [
-    ...(add.length ? [step("add-assignee", `POST ${assignees}`, { assignees: add }, (issue) => add.map((name) => [`add-assignee ${name}`, assigned(issue?.assignees ?? [], name)]))] : []),
+    ...(add.length ? [step("add-assignee", `POST ${assignees}`, { assignees: add }, (issue) =>
+      add.map((login, index) => [`add-assignee ${fields.addAssignees![index]}`, assigned(issue?.assignees ?? [], login)]))] : []),
     ...(remove.length ? [step("remove-assignee", `DELETE ${assignees}`, { assignees: remove }, (issue) => remove.map((name) => [`remove-assignee ${name}`, !assigned(issue?.assignees ?? [], name)]))] : []),
     ...(fields.addLabels?.length ? [step("add-label", `POST ${labels}`, { labels: fields.addLabels }, (issue) => fields.addLabels!.map((name) => [`add-label ${name}`, labelled(issue.labels ?? [], name)]), labelList)] : []),
     ...(fields.removeLabels ?? []).map((name): Step => ({

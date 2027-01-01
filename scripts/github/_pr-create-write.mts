@@ -55,7 +55,13 @@ function repairs(repo: string, number: number, missing: CreatePart[]): string {
 function recovery(repo: string, { number, landed, unconfirmed, missing }: PartialCreate, boardStep?: boolean): string {
   const listed = (label: string, parts: CreatePart[]) => (parts.length ? ` ${label}: ${parts.map(({ kind, value }) => `${kind} ${value}`).join(", ")}.` : "");
   const board = boardStep ? ` The board step was skipped: run \`add-queue-item.mjs --repo ${shellQuote(repo)} --item ${number} --column 'In Progress'\`.` : "";
-  return `Do not rerun pr create. Landed: ${["the pull request", ...landed.map(({ kind, value }) => `${kind} ${value}`)].join(", ")}.${listed("Unconfirmed", unconfirmed)}${listed("Not landed", missing)} Read PR #${number} with view-pr.mjs, then run: ${repairs(repo, number, [...unconfirmed, ...missing])}.${board}`;
+  return [
+    `Do not rerun pr create. Landed: ${["the pull request", ...landed.map(({ kind, value }) => `${kind} ${value}`)].join(", ")}.${listed("Unconfirmed", unconfirmed)}${listed("Not landed", missing)}`,
+    `Check each unconfirmed value on ${repo}#${number} in GitHub, including project membership.`,
+    "Repair only values you verify are missing. Omit present or uncertain values from combined commands.",
+    "If you cannot verify a value, leave it unconfirmed and do not retry it.",
+    `Repairs: ${repairs(repo, number, [...unconfirmed, ...missing])}.${board}`,
+  ].join(" ");
 }
 
 /** A refusal of GitHub or of a name is a message on stderr and exit 1. A lost or partial write throws with its recovery. */
