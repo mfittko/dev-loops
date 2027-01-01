@@ -41,7 +41,7 @@ import { specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { renderPrChecklistSections } from "@dev-loops/core/loop/pr-body-spec";
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { writeFixerDelivery } from "../_fixer-delivery.mjs";
-import { CI_SCENARIOS, scenarioStub } from "../github/_replaced-run-fixture.mjs";
+import { CANCELLED_RUN_ID, CI_SCENARIOS, REPLACED_RUNS, scenarioStub } from "../github/_replaced-run-fixture.mjs";
 
 const scriptPath = path.resolve("scripts/loop/detect-pr-gate-coordination-state.mts");
 
@@ -928,7 +928,7 @@ const PASS_EARLY_SURFACE = async () => ({
 });
 
 // ADR-TRIPWIRE-EARLY-SURFACE: one draft/non-draft PR fixture carrying clean draft_gate evidence.
-async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurface, linkedIssues = [], runtimeExtra = {}, headSha = "abc1234567", ci = null, load = detectPrGateCoordinationState, state = "OPEN" }) {
+async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurface, linkedIssues = [], runtimeExtra = {}, headSha = "abc1234567", ci = null, load = detectPrGateCoordinationState, state = "OPEN", reviews = [] }) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-early-surface-"));
   try {
     const cleanDraftGateBody = renderGateReviewCommentBody({ gate: "draft_gate", headSha, verdict: "clean", findingsSummary: "no blocking issues found", nextAction: "mark ready for review" });
@@ -943,7 +943,7 @@ async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurfa
           mergeStateStatus: "CLEAN",
           body: "## Objective\n\nShip.\n\n## In scope\n\n- x\n\n## Explicit non-goals\n\n- y\n\n## Acceptance criteria\n\n- [ ] x\n\n## Definition of done\n\n- [ ] tests pass\n\n## Open questions/risks\n\n- none\n",
           closingIssuesReferences: linkedIssues.map(({ number }) => ({ number })),
-          reviews: [],
+          reviews,
           statusCheckRollup: ci?.rollup ?? [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
         }) + "\n",
       },
@@ -971,6 +971,23 @@ test("replaced-run rule: gate coordination reads ciStatus success and a passed U
   const context = await runEarlySurfaceFixture({ isDraft: false, baseRefName: "main", evaluateEarlySurface: PASS_EARLY_SURFACE, ci: CI_SCENARIOS.replaced, load: loadPrGateCoordinationContext });
   assert.equal(context.snapshot.ciStatus, "success");
   assert.equal(deriveUiE2ePassed(context.prData), true);
+});
+
+test("gate coordination head refresh keeps a check name that only the first rollup holds", async () => {
+  // The counted rollup drops the passed check of the replaced run; its name stays PR-visible.
+  const check = (name) => ({ name, status: "COMPLETED", conclusion: "SUCCESS" });
+  const replacedOnly = { ...check("old-only"), detailsUrl: `https://github.com/owner/repo/actions/runs/${CANCELLED_RUN_ID}/job/1` };
+  const checkRuns = { check_runs: [{ name: "ci", status: "completed", conclusion: "success" }, { name: "old-only", status: "completed", conclusion: "failure" }] };
+  const context = await runEarlySurfaceFixture({
+    isDraft: false, baseRefName: "main", evaluateEarlySurface: PASS_EARLY_SURFACE,
+    ci: { rollup: [check("ci"), replacedOnly], runs: REPLACED_RUNS },
+    reviews: [{ author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED", commit: { oid: "0".repeat(40) }, submittedAt: "2026-05-30T20:00:00Z" }],
+    load: async (options, runtime) => {
+      const base = runtime.runChild;
+      return loadPrGateCoordinationContext(options, { ...runtime, runChild: useGhBridge(async (cmd, args, ...rest) => (String(args.at(-1)).includes("/check-runs?") ? { code: 0, stdout: JSON.stringify([checkRuns]), stderr: "" } : base(cmd, args, ...rest))) });
+    },
+  });
+  assert.equal(context.snapshot.ciStatus, "failure");
 });
 
 for (const state of ["MERGED", "CLOSED"]) {
