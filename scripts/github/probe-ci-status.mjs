@@ -63,7 +63,8 @@ Replaced workflow runs (PR-scoped; skills/docs/copilot-ci-status-contract.md):
   A failed check still counts if that green run did not run its job, and so does
   a cancelled one, unless a same-name check is not cancelled: then it is dropped.
   An unfinished run at the head, except a Gate evidence run, keeps it pending
-  unless a failed check counts; recovery for a run that never starts: cancel it.
+  unless a failed check counts; recovery for a run that never starts: cancel it,
+  then re-run it.
 Statuses:
   success    Combined CI is green (or no checks present — see no-checks rule)
   failure    At least one check/status failed (failedChecks populated)

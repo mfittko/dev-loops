@@ -34,7 +34,7 @@ A check of a replaced workflow run does not count. `selectCountedCheckEntries` a
 3. Each unfinished run of the head adds one pending entry, unless one of its own checks that the caller counts is already unfinished. Loop-derived gate-evidence checks and checks outside the PR-visible set do not count for this. Runs of the `Gate evidence` workflow add none. A failed check that counts wins over pending.
 4. When the run list is unreadable, every check counts, and one pending entry is added while an Actions check suite is unfinished or the suites are unreadable.
 
-The run list, and the check suites when needed, are read before the checks. `merge-pr.mjs` then reads the head and the rollup again and refuses when the head moved. Under `merge.requireCi: false`, a failed check in either rollup read blocks the waiver, also when this rule drops the check. A run that never starts keeps the head pending: cancel it.
+The run list, and the check suites when needed, are read before the checks. `merge-pr.mjs` then reads the head and the rollup again and refuses when the head moved. Under `merge.requireCi: false`, a failed check in either rollup read blocks the waiver, also when this rule drops the check. A run that never starts keeps the head pending: cancel it, then re-run it.
 
 ### PR wait check-state mismatch diagnostic
 
