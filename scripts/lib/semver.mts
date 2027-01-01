@@ -59,6 +59,21 @@ export function compareSemver(a: unknown, b: unknown): number {
   return comparePrereleaseIdentifiers(va.prerelease, vb.prerelease);
 }
 
+const MIN_CLAUDE_CODE_VERSION = "2.1.356";
+
+// The running session's version comes from AI_AGENT; the `claude` on the PATH can be another installation.
+// Null outside Claude Code and for an unknown version.
+export function checkClaudeCodeVersion(env: Record<string, string | undefined> = process.env): { ok: boolean; detail: string } | null {
+  const match = env.CLAUDECODE === "1" ? /^claude-code_(\d+)-(\d+)-(\d+)_agent$/.exec(env.AI_AGENT ?? "") : null;
+  if (!match) return null;
+  const version = match.slice(1).join(".");
+  const ok = compareSemver(version, MIN_CLAUDE_CODE_VERSION) >= 0;
+  const detail = ok
+    ? `Claude Code ${version} reaches the minimum ${MIN_CLAUDE_CODE_VERSION}.`
+    : `Tell the operator: this session runs Claude Code ${version}, and dev-loops is not verified below ${MIN_CLAUDE_CODE_VERSION}. Update Claude Code and start a new session.`;
+  return { ok, detail };
+}
+
 // Shape/length gate a registry-controlled dist-tag value must pass before it
 // can reach compareSemver's max-reduction or doctor's stdout: a plain
 // `x.y.z` numeric core (splitVersion already strips any prerelease/build
