@@ -9,6 +9,7 @@ import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 import { createCliRuntime, runCli } from "../cli/index.mjs";
+import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { SUBCOMMAND_ROUTES, resolveScriptPath } from "../scripts/lib/command-routes.mts";
 import { compareSemver, fetchLatestPublishedVersion, isPlausibleDistTagVersion } from "../scripts/lib/semver.mts";
 import { EventEmitter } from "node:events";
@@ -1006,7 +1007,7 @@ test("doctor and status check the running Claude Code version", async () => {
   for (const env of [
     claude(undefined),
     claude("claude-code_2.1.281"),
-    { AI_AGENT: "claude-code_2-1-281_agent" },
+    { [NATIVE_PI_SESSION_MARKER]: "pi-session", AI_AGENT: "claude-code_2-1-281_agent" },
     { CODEX_THREAD_ID: "worker", AI_AGENT: "claude-code_2-1-281_agent" },
   ]) {
     assert.doesNotMatch((await run("doctor", env)).output, /Claude Code version/, JSON.stringify(env));

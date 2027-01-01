@@ -10,6 +10,7 @@ import { afterAll as after, test } from "bun:test";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { captureStream, initGitFixture, resolverTestEnv, runNode as runNodeHelper, useGhBridge, withTempDir,writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 import { createPiAdapter } from "@dev-loops/core/harness";
+import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { runCli as runDetectorCli } from "../../scripts/loop/detect-refinement-grill-state.mts";
 import { boardRunChild } from "../projects/_fixtures.mjs";
 
@@ -6264,7 +6265,7 @@ for (const [flag, number, entries] of [
       for (const session of [
         claude(undefined),
         claude("claude-code_2.1.281"),
-        { CLAUDECODE: undefined, AI_AGENT: "claude-code_2-1-281_agent" },
+        { CLAUDECODE: undefined, [NATIVE_PI_SESSION_MARKER]: "pi-session", AI_AGENT: "claude-code_2-1-281_agent" },
         { CLAUDECODE: undefined, CODEX_HOME: path.join(tempDir, "codex-home"), CODEX_THREAD_ID: codexThread, AI_AGENT: "claude-code_2-1-281_agent" },
       ]) {
         assert.deepEqual((await start(session)).version, [], JSON.stringify(session));
