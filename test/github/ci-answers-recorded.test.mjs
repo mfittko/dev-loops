@@ -236,5 +236,6 @@ for (const [name, answer, expected] of ROWS) {
     const cells = [];
     for (const command of Object.keys(COMMANDS)) cells.push(await cell(command, answer));
     assert.deepEqual(cells, expected);
-  });
+    // The GraphQL client repeats an unreadable answer with real backoff (about 14 s).
+  }, 30_000);
 }
