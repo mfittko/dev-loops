@@ -37,3 +37,30 @@ export function ciReadStub(args, view, runs = []) {
 
 export const toRollup = (checks) => checks.map(({ details_url: detailsUrl, status, conclusion, name }) =>
   ({ name, status: status.toUpperCase(), conclusion: (conclusion ?? "").toUpperCase(), detailsUrl }));
+
+const GREEN_ROLLUP = [{ name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }];
+// The recorded check list, with a UI e2e check that failed in the cancelled run and passed in the later one.
+const REPLACED_ROLLUP = toRollup([
+  ...REPLACED_CHECK_RUNS.filter((run) => run.name !== "viewer-smoke"),
+  check(CANCELLED_RUN_ID, 90, "viewer-smoke", "failure"),
+  check(GREEN_RUN_ID, 103, "viewer-smoke", "success"),
+]);
+
+// The CI cases of the loop state readers. `runs: null` is an unreadable run list beside an unfinished suite.
+export const CI_SCENARIOS = {
+  replaced: { rollup: REPLACED_ROLLUP, runs: REPLACED_RUNS },
+  unfinished: { rollup: GREEN_ROLLUP, runs: [workflowRun({ id: GREEN_RUN_ID, status: "queued", conclusion: null })] },
+  failed: { rollup: REPLACED_ROLLUP, runs: [workflowRun({ conclusion: "failure" })] },
+  unreadable: { rollup: GREEN_ROLLUP, runs: null },
+  moved: { rollup: GREEN_ROLLUP, runs: [], moved: true },
+};
+
+// Answers the run list, the check suites and the second rollup read of one scenario. null for any other call.
+export function scenarioStub(args, headSha, { rollup, runs, moved }) {
+  const last = String(args.at(-1));
+  if (last.includes("/actions/runs?head_sha=") && runs === null) return { code: 1, stdout: "", stderr: "HTTP 403" };
+  if (last.includes("/check-suites?")) {
+    return { code: 0, stdout: JSON.stringify([{ check_suites: [{ app: { slug: "github-actions" }, status: "in_progress" }] }]), stderr: "" };
+  }
+  return ciReadStub(args, { headRefOid: moved ? "f".repeat(40) : headSha, statusCheckRollup: rollup }, runs ?? []);
+}

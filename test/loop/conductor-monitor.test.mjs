@@ -1425,6 +1425,24 @@ test("parseDevLoopArtifact returns the missing artifact result for a record with
   }));
 });
 
+test("conductor-monitor reports both PRs when the head of the first moves between the CI reads", async () => {
+  await withTempDir(async (repoRoot) => {
+    const entries = buildGhEntries({ prs: [{ number: 17 }, { number: 18 }] }).map((entry) => {
+      if (entry.assertArgs[1] !== "view") return entry;
+      const view = { ...JSON.parse(entry.stdout), headRefOid: "abc", statusCheckRollup: [{ name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }] };
+      return { ...entry, stdout: JSON.stringify(view) };
+    });
+    const { runChild: base } = makeGhMock(entries, { matchMode: "claims" });
+    const runChild = async (cmd, args, ...rest) => (args[2] === "17" && args.at(-1) === "headRefOid,statusCheckRollup"
+      ? { code: 0, stdout: JSON.stringify({ headRefOid: "def", statusCheckRollup: [] }), stderr: "" }
+      : base(cmd, args, ...rest));
+
+    const payload = await runConductorMonitor({ repo: "owner/repo" }, { runChild, repoRoot, env: {} });
+
+    assert.deepEqual(payload.prs.map((pr) => [pr.number, pr.snapshot.ciStatus]), [[17, "pending"], [18, "success"]]);
+  });
+});
+
 test("conductor-monitor scans local phase summaries in subagents and subagents/raw", async () => {
   await withTempDir(async (repoRoot) => {
     const subagentsDir = path.join(repoRoot, "tmp", "phases", "phase-1", "subagents");
