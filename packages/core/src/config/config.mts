@@ -309,7 +309,7 @@ const GateTierMatchKind = z.enum(FILE_KINDS);
 // valid angle/tier kind.
 const CLASSIFY_KIND_NAMES = Object.freeze(FILE_KINDS.filter((kind) => kind !== "unknown"));
 
-// Repo-relative glob shared by `classify.paths` and `validation.paths`.
+// Repo-relative glob shared by `classify.paths`, `validation.paths` and `uiE2e.pages`.
 const RepoRelativeGlob = z.string().min(1)
   .refine((v) => {
     const n = v.replaceAll("\\", "/");
@@ -360,6 +360,11 @@ const ChangelogConfig = z.strictObject({
 export const CiConfig = z.strictObject({
   headsNeverCheckless: z.boolean().default(false).describe("`true` declares that every PR head of this repository gains at least one mandatory workflow. The PR CI watcher then never settles a head with no checks (`ciStatus none`) as success; it keeps waiting and ends in `timeout` when no check appears. `verify-fixer-disposition.mjs` then refuses a check-less head as `ci_pending`. Default `false`: a check-less head settles success after the two-poll grace, unless a GitHub Actions workflow run of it is unfinished: that keeps the head pending. Set the key to cover a head whose run never registers."),
 }).describe("CI watcher facts about this repository.");
+
+const UiE2eConfig = z.strictObject({
+  pages: z.array(RepoRelativeGlob).min(1).describe("Globs of the pages that need a browser test, in the form of `validation.paths`."),
+  checks: z.array(z.string().trim().min(1)).min(1).describe("CI check names of the browser test."),
+}).describe("Browser test policy. No command reads this key yet.");
 
 export const ValidationConfig = z
   .strictObject({
@@ -1297,6 +1302,7 @@ const SETTINGS_KEYS = {
   validation: { schema: ValidationConfig, onlyLayer: "devloops" },
   changelog: { schema: ChangelogConfig, onlyLayer: "devloops", dropElsewhere: true },
   ci: { schema: CiConfig },
+  uiE2e: { schema: UiE2eConfig },
 } as const satisfies Record<string, KeyRow>;
 
 type Keys = typeof SETTINGS_KEYS;
