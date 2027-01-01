@@ -948,6 +948,33 @@ describe("merge config", () => {
   });
 });
 
+describe("uiE2e config", () => {
+  test("loads uiE2e with both lists and rejects a missing list, an empty list or an absolute pattern", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "ui-e2e-config-"));
+    try {
+      const load = async (uiE2e) => {
+        await writeFile(path.join(dir, ".devloops"), JSON.stringify({ version: 1, uiE2e }));
+        return loadDevLoopConfig({ repoRoot: dir });
+      };
+      const policy = { pages: ["docs/articles/*.html"], checks: ["article-smoke"] };
+      const ok = await load(policy);
+      assert.deepEqual(ok.errors, []);
+      assert.deepEqual(ok.config.uiE2e, policy);
+      for (const bad of [
+        { checks: policy.checks },
+        { pages: policy.pages },
+        { ...policy, pages: [] },
+        { ...policy, checks: [] },
+        { ...policy, pages: ["/docs/articles/*.html"] },
+      ]) {
+        assert.match(JSON.stringify((await load(bad)).errors), /uiE2e/u, JSON.stringify(bad));
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("decisions config", () => {
   test("loads decisions.triggerPaths and rejects an unknown key or a bad list", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "decisions-config-"));
