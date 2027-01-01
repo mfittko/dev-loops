@@ -201,9 +201,8 @@ export interface ListedPr {
 }
 
 /**
- * What the command has read and written. An absent field was not asked for yet. A failed read is an `error` in its
- * fact, a non-zero `changelog` code, a false `literalBase`, a `listed` without `prs` or an empty `spikeFindings`.
- * Every other failed read throws in the command.
+ * What the command has read and written. An absent field was not asked for yet. A failed read either throws in the
+ * command or gives a value that the plan handles, for example an `error` or a `listed` without `prs`.
  */
 export interface Facts {
   argv: string[];
