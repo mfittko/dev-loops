@@ -200,7 +200,11 @@ export interface ListedPr {
   isCrossRepository?: boolean;
 }
 
-/** What the command has read and written. An absent field was not asked for yet; a failed read throws in the command. */
+/**
+ * What the command has read and written. An absent field was not asked for yet. A failed read is an `error` in its
+ * fact, a non-zero `changelog` code, a false `literalBase`, a `listed` without `prs` or an empty `spikeFindings`.
+ * Every other failed read throws in the command.
+ */
 export interface Facts {
   argv: string[];
   usage: string;

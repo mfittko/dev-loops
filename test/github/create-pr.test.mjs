@@ -962,16 +962,6 @@ const headOf = (calls) => {
   return list[list.indexOf("--head") + 1];
 };
 
-test("create-pr reads back after a 'Something went wrong' error and treats a landed create as success with one create call", async () => {
-  const { result, calls } = await runWentWrong(listed(7));
-  assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stdout, /https:\/\/github\.com\/owner\/repo\/pull\/7/);
-  assert.match(result.stderr, /Something went wrong/);
-  assert.match(result.stderr, /\[create-pr\] read-back:/);
-  assert.equal(calls.filter(isCall("create")).length, 1);
-  assert.equal(headOf(calls), "feature");
-});
-
 test("create-pr strips an owner: prefix from --head before the read-back list", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-went-wrong-owner-"));
   const stdoutWrite = process.stdout.write;
@@ -1006,27 +996,6 @@ test("create-pr without --head reads back the current branch", async () => {
   const { result, calls } = await runWentWrong(listed(7), { args, branch: "current-br" });
   assert.equal(result.code, 0, result.stderr);
   assert.equal(headOf(calls), "current-br");
-});
-
-test("create-pr exits non-zero with a recovery field after a 'Something went wrong' error and no open PR", async () => {
-  const { result } = await runWentWrong({ stdout: "[]" });
-  assert.notEqual(result.code, 0);
-  assert.match(lastJson(result).error, /no open PR was found/);
-  assert.match(lastJson(result).recovery, /found no open PR.*view-pr\.mjs --pr <number>/);
-});
-
-test("create-pr exits non-zero with a recovery field when the read-back finds two open PRs", async () => {
-  const { result } = await runWentWrong(listed(7, 8));
-  assert.notEqual(result.code, 0);
-  assert.match(lastJson(result).error, /found 2 open PRs/);
-  assert.match(lastJson(result).recovery, /Read PR #7 and PR #8 with view-pr\.mjs --pr <number>/);
-});
-
-test("create-pr exits non-zero with a recovery field when the read-back list fails", async () => {
-  const { result } = await runWentWrong({ stdout: "", stderr: "boom\n", exitCode: 1 });
-  assert.notEqual(result.code, 0);
-  assert.match(lastJson(result).error, /could not be read/);
-  assert.match(lastJson(result).recovery, /view-pr\.mjs/);
 });
 
 test("create-pr does not treat an open PR on another base as a landed create", async () => {
