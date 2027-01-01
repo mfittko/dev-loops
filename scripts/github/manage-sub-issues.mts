@@ -64,7 +64,7 @@ Success output (stdout, JSON):
 Error output (stderr, JSON):
   Argument/usage errors:
     ${JQ_OUTPUT_ERROR_ENVELOPE}
-  gh/runtime failures:
+  GitHub/runtime failures:
     { "ok": false, "error": "...", "recovery"?: "..." }
 ${JQ_OUTPUT_USAGE}`.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);

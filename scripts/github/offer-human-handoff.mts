@@ -35,7 +35,7 @@ Output (stdout, JSON):
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success (including disabled no-op offer)
-  1  Argument error, config load failure or gh failure
+  1  Argument error, config load failure or GitHub failure
   2  Wrong --jq or --fields selector`.trim();
 
 const parseError = (message: string) => buildParseError(USAGE)(message);

@@ -172,7 +172,7 @@ const DIFFERENCES = {
     ["resolve-tracker-local-spec", ["--help"], (help) => help],
     ["detect-linked-issue-pr", ["--help"], (help) => help],
     ["manage-sub-issues", ["--help", "list --help", "add --help", "reorder --help", "verify --help"],
-      (help) => help.replace('gh/runtime failures:\n    { "ok": false, "error": "..." }', 'gh/runtime failures:\n    { "ok": false, "error": "...", "recovery"?: "..." }')],
+      (help) => help.replace('GitHub/runtime failures:\n    { "ok": false, "error": "..." }', 'GitHub/runtime failures:\n    { "ok": false, "error": "...", "recovery"?: "..." }')],
   ].flatMap(([script, calls, runtime]) => calls.map((args) => [`scripts/github/${script}.mjs ${args}`, {
     stdout: runtime(JSON.parse(text).commands[`scripts/github/${script}.mjs`][args].stdout.replace(
       '{ "ok": false, "error": "...", "usage": "..." }',
@@ -197,7 +197,7 @@ const HELP_CHANGES = {
   "scripts/github/view-issue.mjs": selectorExit,
   "scripts/github/list-issues.mjs": selectorExit,
   "scripts/github/create-label.mjs": selectorExit,
-  "scripts/github/offer-human-handoff.mjs": (help) => selectorExit(help).replace("1  Argument error or gh failure", "1  Argument error, config load failure or gh failure"),
+  "scripts/github/offer-human-handoff.mjs": (help) => selectorExit(help).replace("1  Argument error or gh failure", "1  Argument error, config load failure or GitHub failure"),
   // The record also names a `usage` key that an argument error does not print.
   "scripts/github/convert-to-draft.mjs": (help) => selectorExit(help).replace('"error": "...", "usage": "..."', '"error": "...", "recovery"?: "...", "hint"?: "..."'),
   "scripts/github/edit-comment.mjs": (help) => selectorExit(help).replace("1  Argument error or gh failure", "1  Argument error, unreadable body file, refused body (empty, `null`, issue/PR id or operator-owned line) or gh failure"),

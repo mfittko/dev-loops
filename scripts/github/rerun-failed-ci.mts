@@ -184,7 +184,7 @@ Refusals (stderr JSON, exit 1, each with a recovery command): no_run, ambiguous_
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Re-run requested
-  1  Refusal, argument error or gh failure
+  1  Refusal, argument error or GitHub failure
   2  Invalid --jq filter`.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);
 
