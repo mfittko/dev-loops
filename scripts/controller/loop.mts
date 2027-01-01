@@ -3,6 +3,7 @@
 // and a held pull request is read only to see its end. A failed read, a refused drop, several closing issues, a
 // start that another run blocks and a repeated run are read again. The count of repeated runs is in memory too.
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import { PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/gate-actions";
 import { ROUTINE_NEXT_ACTIONS } from "../loop/_coordinator-handback.mts";
@@ -54,8 +55,10 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
 
   /** The named wait of the runs that ended for a missing login or a used-up quota. */
   function harnessWait(claim: Managed, runIds: string[]): Wait {
-    const { name, detail } = causes.get(runIds[0]!)!;
-    return waitOf(claim, name, `${detail} ${runIds.map((id) => `Run ${id}`).join(", ")} ended for this, and commands of such a run can still work. The controller starts no coordinator until the operator confirms the end.`,
+    // The first run names the wait, and the text names every distinct cause.
+    const { name } = causes.get(runIds[0]!)!;
+    const details = [...new Set(runIds.map((id) => causes.get(id)!.detail))];
+    return waitOf(claim, name, `${details.join(" ")} ${runIds.map((id) => `Run ${id}`).join(", ")} ended for ${details.length > 1 ? "these causes" : "this"}, and commands of such a run can still work. The controller starts no coordinator until the operator confirms the end.`,
       "operator: log in or wait for the reset, check that no command of these runs is left, then run `dev-loops controller resume`. It confirms all of them; with --pr or --issue it confirms one.");
   }
 
@@ -189,7 +192,7 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
       if (busy.has(key)) continue;
       const pending = pendingOf(claim, unconfirmed);
       const kept = held.get(key);
-      const wait = pending ? (causes.has(pending.runId) ? harnessWait(claim, [pending.runId]) : waitOf(claim, "unconfirmed_run", pending.message, pending.recovery))
+      const wait = pending ? (causes.has(pending.runId) ? harnessWait(claim, [pending.runId]) : waitOf(claim, "unconfirmed_run", `${pending.message} Its output is in ${path.join(store.dir, "runs", `${pending.runId}.log`)}.`, pending.recovery))
         : kept ? await recheck(claim, kept)
           : claim.active ? waitOf(claim, "run_active", "A run that this loop did not start holds the claim.") : await act(key, claim);
       if (wait) waits.push(wait);

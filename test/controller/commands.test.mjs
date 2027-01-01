@@ -463,11 +463,15 @@ test("a used-up quota of two runs starts no third run, and one `resume` releases
   assert.deepEqual(list.map((target) => [target.mustAct, target.next]), Array(3).fill(["operator", "dev-loops controller resume"]));
   assert.match(list[0].waits[0].message, /quota of Claude Code is used up\. It resets at 2027-01-01T16:00:00\.000Z/);
   assert.deepEqual(runsOf(made), [7, 8]);
+  const write = made.store.beginWrite({ ...PR, base: "main", kind: "merge", head: "a".repeat(40) });
+  assert.equal(made.store.grantMerge(PR, { base: "main", approvedBy: "human" }).ok, true);
   release((file) => rmSync(file));
-  assert.equal((await call(made.root, ["resume"])).json.ok, true);
+  assert.match((await call(made.root, ["resume"])).json.message, /are now confirmed: 2\./);
   // One new run for each confirmed one, and the other target starts once the wait has ended.
   await until(() => made.store.runs().length === 5);
   assert.deepEqual([runsOf(made), made.store.pendingRuns()], [[7, 7, 8, 8, 9], []]);
+  // A plain `resume` confirms runs only.
+  assert.deepEqual([made.store.openWrites().map((row) => row.id), made.store.mergePermissions().length], [[write], 1]);
 }, 120_000);
 
 test("a restart of the controller forgets the quota wait: the runs stay unconfirmed and other starts are open", async () => {

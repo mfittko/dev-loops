@@ -89,7 +89,8 @@ function harnessCause(log: string): HarnessCause | undefined {
       const event = JSON.parse(line);
       if (event.type === "result") ended = event;
       else if (event.type === "assistant" && !event.parent_tool_use_id) error = event.error;
-      else if (event.type === "rate_limit_event") rejected = event.rate_limit_info?.status === "rejected" ? event.rate_limit_info : undefined;
+      // A later event of another window must not clear a rejection.
+      else if (event.type === "rate_limit_event" && event.rate_limit_info?.status === "rejected") rejected = event.rate_limit_info;
     } catch {
       // stderr shares the file
     }

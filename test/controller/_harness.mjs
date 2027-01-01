@@ -33,7 +33,9 @@ if (mode === "sleep") setInterval(() => {}, 1000);
 else if (["login", "login_text", "quota", "quota_no_reset", "throttle"].includes(ended)) {
   const login = ended.startsWith("login");
   if (ended.startsWith("quota")) emit({ type: "rate_limit_event", rate_limit_info: { status: "rejected", ...(ended === "quota" && { resetsAt: 1798819200 }) } });
-  if (ended !== "login_text") emit({ type: "assistant", parent_tool_use_id: null, error: login ? "authentication_failed" : "rate_limit" });
+  // A later event of another status follows the rejection.
+  if (ended === "quota") emit({ type: "rate_limit_event", rate_limit_info: { status: "allowed" } });
+  if (ended !== "login_text")emit({ type: "assistant", parent_tool_use_id: null, error: login ? "authentication_failed" : "rate_limit" });
   emit({ type: "result", is_error: true, result: login ? "Not logged in · Please run /login" : "You've hit your session limit · resets 3:45pm" });
 } else {
   const packet = { pr: 7, head: "a".repeat(40), nextAction: process.env.FAKE_NEXT ?? "wait_for_ci", status: "blocked", workerRunning: mode === "worker" };
