@@ -91,6 +91,19 @@ test("close: a merged or already closed PR is refused with no comment and no clo
   }
 });
 
+test("close and reopen: a failed state read is an error with the default recovery and no write", async () => {
+  for (const mode of [["--reason", "abandoned"], ["--reopen"]]) {
+    const { run: stub, calls } = makeGhStub([{ match: isRead, resp: { code: 1, stderr: "HTTP 502" } }]);
+    const stderr = captureStream();
+    assert.equal(await runCli([...BASE, ...mode], { run: stub, stdout: captureStream(), stderr }), 1);
+    const refusal = JSON.parse(stderr.get());
+    assert.equal(refusal.reason, undefined);
+    assert.match(refusal.error, /HTTP 502/);
+    assert.match(refusal.recovery, /view-pr\.mjs/);
+    assert.equal(writes(calls).length, 0);
+  }
+});
+
 test("close: an operator-owned line in --comment-file is refused before any write", async () => {
   await withTempDir(async (dir) => {
     const file = join(dir, "c.md");

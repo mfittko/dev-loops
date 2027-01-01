@@ -236,3 +236,11 @@ test("derives changed files + author from gh pr view when not supplied", async (
   // author "me" excluded
   assert.deepEqual(out.candidates.map((c) => c.login), ["other"]);
 });
+
+test("a failed pull request read is named in the warnings", async () => {
+  const out = await resolveHandoffCandidates(
+    { repo: "o/n", pr: 7, prAuthor: null },
+    { config: enabled(["recent-committers"]), run: fakeRun(() => ({ code: 1, stdout: "", stderr: "HTTP 502" })) },
+  );
+  assert.match(out.warnings.join("\n"), /^pr-facts: .*HTTP 502/);
+});
