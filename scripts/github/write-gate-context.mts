@@ -34,7 +34,7 @@ import { readFullLabel, readSizeOutcome, resolveHeadAngles, type Diff, type Size
 import { GATE_FULL_LABEL, resolveFanoutGroups, resolveFanoutMaxConcurrent, resolveFanoutSequential, resolveFanoutEffectiveConcurrency, resolveFanoutSizeTier, resolveGateAngleContract, resolveMaxAnglesPerGroup } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mts";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
-import { baseAngleName, listOpenActItems, orderAnglesByCatalog, pastCapBlockers, resolveFindingFile, resolveGateAngleCatalogKey, reviewerBudgetPreflight, scheduleFanoutWaves } from "@dev-loops/core/loop/gate-fanin";
+import { baseAngleName, listOpenActItems, openActItems, orderAnglesByCatalog, pastCapBlockers, resolveFindingFile, resolveGateAngleCatalogKey, reviewerBudgetPreflight, scheduleFanoutWaves } from "@dev-loops/core/loop/gate-fanin";
 import { anchorBaseRef, normalizeBaseBranch } from "../lib/anchor-base-ref.mts";
 import { checkBaseFreshness as checkBaseFreshnessDefault } from "../loop/pre-write-remote-freshness-guard.mts";
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mts";
@@ -1422,7 +1422,7 @@ export async function openItemsBeforeBaseMerge(options: GateContextOptions, { re
   const open = listOpenActItems(latest.findings);
   const focus = await readOperatorFocusFile(options.operatorFocusFile ? path.resolve(repoRoot, options.operatorFocusFile) : undefined);
   const closed = new Set([...closedFingerprints(focus), ...declineClosedActFps({ ...coordination, currentHeadSha: fromHead }, [latest], open)]);
-  const items = open.filter((f) => f.angle !== COPILOT_BODY_ANGLE && !closed.has(fingerprintFinding(f)));
+  const items = openActItems(open, closed, fingerprintFinding).filter((f) => f.angle !== COPILOT_BODY_ANGLE);
   if (items.length === 0) return null;
   if (!(await isBaseMergeRound({ fromHead, head: options.headSha, mainRef: `origin/${prBase}`, repoRoot }))) return null;
   if (await isCleanRoundBefore(ledger, { repoRoot, fromHead, coordination })) return null;
