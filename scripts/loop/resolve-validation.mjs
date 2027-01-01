@@ -13,9 +13,9 @@ import { LOOP_DERIVED_CI_CHECK_NAMES, deriveLoopCiStatusFromRollup, partitionEnt
 import { parsePrNumber, shellQuote } from "../_cli-primitives.mjs";
 import { commandEnv } from "./_worktree-deps.mjs";
 import { isBranchName, normalizeBaseBranch } from "../lib/anchor-base-ref.mjs";
-import { isDirectCliRun } from "../_core-helpers.mjs";
+import { isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
 import { LIFECYCLE_GATES, normalizeGate, normalizeHeadSha } from "../github/_gate-names.mjs";
-import { viewPr } from "../github/view-pr.mjs";
+import { readCountedRollup } from "../github/observe-head-ci.mjs";
 import { buildValidationResultsPath } from "../github/write-gate-context.mjs";
 import { JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
 import { buildValidationArtifact, classifyPackageSuites, defaultReadPrTitle, parseRunGateValidationCliArgs, readPackageScripts, runKillable, stripAnsi } from "./run-gate-validation.mjs";
@@ -80,14 +80,24 @@ export function parseResolveValidationArgs(argv) {
   return { ...options, profile, ...(base ? { base } : {}) };
 }
 
-// The PR's head and status rollup, for ci-only mode (ADR 0137) and local-mode `currentHeadCi`. A hung gh call rejects
-// after the timeout: ci-only resolves typed incomplete; local reads once more, then omits `currentHeadCi`.
-export async function defaultReadCi({ repo, pr }, { read = viewPr, timeoutMs = 10_000 } = {}) {
+// The PR's head and counted status rollup, for ci-only mode (ADR 0137) and local-mode `currentHeadCi`. All reads share
+// one time limit. A hung gh call rejects: ci-only resolves typed incomplete; local reads once more, then omits `currentHeadCi`.
+export async function defaultReadCi({ repo, pr, headSha }, { timeoutMs = 10_000, run = runKillable(timeoutMs) } = {}) {
   let timer;
   const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`reading the PR CI status timed out after ${timeoutMs}ms`)), timeoutMs); });
+  // The live head, which a moved head must report; `rollup` is null then.
+  let view;
+  const runChild = async (command, args, env) => {
+    const result = await run(command, args, env);
+    if (args[0] === "pr") {
+      if (result.code !== 0) throw new Error(`gh pr view failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
+      view = parseJsonText(result.stdout, { label: "gh pr view" });
+    }
+    return result;
+  };
   try {
-    const { pr: view } = await Promise.race([read({ repo, pr, fields: "headRefOid,statusCheckRollup" }, { run: runKillable(timeoutMs) }), timeout]);
-    return { headSha: view.headRefOid, rollup: view.statusCheckRollup };
+    const { rollup } = await Promise.race([readCountedRollup({ repo, pr, headSha }, { env: process.env, ghCommand: "gh", runChild }), timeout]);
+    return { headSha: view.headRefOid, rollup };
   } finally {
     clearTimeout(timer);
   }
@@ -118,7 +128,7 @@ const ranSuite = (entries) => entries.some((entry) => String(entry?.conclusion ?
 async function hasGreenHeadCi({ repo, pr, headSha }, readCi) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const ci = await readCi({ repo, pr });
+      const ci = await readCi({ repo, pr, headSha });
       return ci.headSha?.toLowerCase() === headSha
         && deriveLoopCiStatusFromRollup(ci.rollup).status === "success"
         && ranSuite(partitionEntriesByCheckName(ci.rollup, LOOP_DERIVED_CI_CHECK_NAMES).rest);
@@ -273,7 +283,7 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
     let artifact;
     if (mode === "ci-only") {
       // ADR 0137: current-head CI is the only validation authority for every profile; no local suite runs.
-      const ci = await readCi({ repo: options.repo, pr: options.pr });
+      const ci = await readCi({ repo: options.repo, pr: options.pr, headSha: options.headSha });
       const ciStatus = ci.headSha?.toLowerCase() === options.headSha ? deriveLoopCiStatusFromRollup(ci.rollup).status : "wrong-head";
       if (ciStatus === "wrong-head") return incomplete(`PR head ${ci.headSha} differs from requested head`);
       // An absent base block with no CI check beyond the loop-derived ones is an unconfigured repo: validation was not performed, which is not a pass.
