@@ -4,6 +4,7 @@
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { parseCommandArgs, parsePositiveInteger } from "@dev-loops/core/cli/primitives";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { createPiAdapter } from "@dev-loops/core/harness";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/gate-actions";
 import { gitEnvNoDirOverrides } from "@dev-loops/core/loop/git-env";
@@ -131,7 +132,7 @@ function platformRefusal(platform: NodeJS.Platform): Refusal | null {
 }
 
 function harnessRefusal({ command, issue, pr, base, approvedBy }: Options, env: NodeJS.ProcessEnv): Refusal | null {
-  const inSession = resolveRuntimeHarness(env) !== "pi" || Boolean(env[NATIVE_PI_SESSION_MARKER]) || env.PI_CODING_AGENT === "true" || env.PI_SESSION === "1";
+  const inSession = resolveRuntimeHarness(env) !== "pi" || Boolean(env[NATIVE_PI_SESSION_MARKER]) || createPiAdapter({ env }).isInsidePi();
   if (!TERMINAL_ONLY.has(command) || !inSession) return null;
   // The recovery repeats the flags: a bare `resume` confirms the whole database.
   const flags = Object.entries({ issue, pr, base, "approved-by": approvedBy }).flatMap(([flag, value]) => (value === undefined ? [] : [` --${flag} ${shellQuote(String(value))}`]));

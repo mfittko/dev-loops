@@ -145,6 +145,7 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/loop/claude-launch.mjs` | Fail closed: `fail()` |
 | `scripts/claude/headless-dev-loop.mjs` | Fail closed: `ok: false` |
 | `scripts/controller/coordinator-run.mjs` | Fail closed: no coordinator starts (`coordinator_not_started`) |
+| `scripts/controller/commands.mjs` | Fail closed: `loadDevLoopConfigStrict` throws before a lane worktree is created for the target, so no coordinator starts and no merge step runs there |
 | `scripts/loop/resolve-reviewer-role.mjs` | Fail closed: `ok: false`, and stderr names the file and the repair |
 | `scripts/loop/emit-coordinator-work-order.mjs` | Fail closed: `ok: false` before materialization |
 | `scripts/loop/detect-change-scope.mjs` | Fail closed: `config_load_failed` |

@@ -5,6 +5,8 @@ import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "bun:test";
+import { INSIDE_PI_ENV } from "@dev-loops/core/harness";
+import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { runCli as cli } from "../../cli/index.mjs";
 import { liveDeps, runCli } from "../../scripts/controller/commands.mts";
 import { startController } from "../../scripts/controller/store.mts";
@@ -15,8 +17,8 @@ import { checkout, commands, onCleanup } from "./_harness.mjs";
 const PR = { repo: "o/r", pr: 7 };
 const ROOT = path.resolve(import.meta.dirname, "../..");
 /** A terminal: no marker of a harness session. */
-const TERMINAL = Object.fromEntries(Object.entries(runIdFreeEnv()).filter(([name]) => !["CLAUDECODE", "CODEX_THREAD_ID", "PI_SESSION_ID", "PI_SESSION", "PI_CODING_AGENT"].includes(name)));
-const SESSIONS = [{ CLAUDECODE: "1" }, { CODEX_THREAD_ID: "t" }, { PI_SESSION_ID: "p" }, { PI_CODING_AGENT: "true" }];
+const TERMINAL = Object.fromEntries(Object.entries(runIdFreeEnv()).filter(([name]) => !["CLAUDECODE", "CODEX_THREAD_ID", NATIVE_PI_SESSION_MARKER, ...Object.keys(INSIDE_PI_ENV)].includes(name)));
+const SESSIONS = [{ CLAUDECODE: "1" }, { CODEX_THREAD_ID: "t" }, { [NATIVE_PI_SESSION_MARKER]: "p" }, ...Object.entries(INSIDE_PI_ENV).map(([name, value]) => ({ [name]: value }))];
 
 /** A checkout of `o/r` with no running controller. */
 function site({ lock = false } = {}) {
