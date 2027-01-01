@@ -126,6 +126,18 @@ test("refuses when the head has no run, with the stable no_run token", async () 
   await assert.rejects(call(), (error) => /^no_run: no CI run/.test(error.message) && error.recovery === waitRecovery);
 });
 
+test("a failed run list read or annotation read names what was read and makes no re-run call", async () => {
+  const failed = (stderr, args) => ({ exitCode: 1, stderr, assertArgs: args });
+  for (const [entries, message] of [
+    [[failed("HTTP 502", ["list"])], /^Failed to read CI runs for a{40}: .*HTTP 502/],
+    [[list(), jobs({ databaseId: 11, name: "viewer-smoke", conclusion: "cancelled" }), failed("HTTP 403", ["api"])], /^Failed to read annotations of job 11: .*HTTP 403/],
+  ]) {
+    const { call, calls } = await run(entries);
+    await assert.rejects(call(), (error) => message.test(error.message));
+    assert.ok(calls.every((entry) => !entry.includes?.("rerun")));
+  }
+});
+
 test("parses args, requires --repo, --pr and --head-sha, and rejects a head that is not a full 40-hex SHA", () => {
   const sha = "a".repeat(40);
   assert.throws(() => parseRerunFailedCiCliArgs(["--repo", "o/r"]), /requires --repo, --pr and --head-sha/);
