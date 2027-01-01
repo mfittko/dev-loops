@@ -432,11 +432,13 @@ A ref that does not resolve to an item in the target Project fails closed with
 ### Archiving completed items
 
 `dev-loops-run cli/index.mjs queue archive-done` archives items (via `archiveProjectV2Item`) whose issue or PR
-has been **closed** for at least the given duration, regardless of their Status column. It is
-operator-triggered (no webhooks) and scoped to the single repo passed via `--repo`.
+has been **closed** for at least the given duration and whose card is in the Done column (or the column that
+`queue.statusColumns` maps it to). The duration is `--older-than`, else `queue.archiveOlderThanDays`, else 7 days.
+The command is scoped to the single repo passed via `--repo`. It has no webhooks and no schedule: it runs by hand, or
+after a merge when the repository declares it under `postMerge.actions`.
 
 ```sh
-# Archive items whose issue/PR closed more than 30 days ago (default)
+# Archive items whose issue/PR closed at least 7 days ago (default)
 dev-loops-run cli/index.mjs queue archive-done --repo mfittko/dev-loops --project 1
 
 # Custom threshold (units: h = hours, d = days, w = weeks)
@@ -448,7 +450,7 @@ dev-loops-run cli/index.mjs queue archive-done --repo mfittko/dev-loops --projec
 
 The output reports `ok`, `olderThan`, `scanned` (the integer count of all board items of
 the repo, including open, closed and archived), `archivable` (the integer count of the
-closed-duration subset), and `archived` (one entry per archived item; each entry carries
+Done-column cards closed for at least the duration), and `archived` (one entry per archived item; each entry carries
 `itemId`, `issueNumber`, `prNumber`, `closedAt`). A `--dry-run` result carries
 `dryRun: true` and `mutations` (the planned archive mutations) and has no `archived`
 field. Open items (even in the `Done` column) and already-archived items
