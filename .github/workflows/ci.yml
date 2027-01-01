@@ -76,6 +76,7 @@ jobs:
     needs: changes
     name: verify-suite (${{ matrix.suite }}${{ matrix.shard && format(', shard {0}', matrix.shard) || '' }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       BUN_TEST_PARALLELISM: 2
       TIMING_INPUT: ${{ needs.changes.outputs.timing_input }}

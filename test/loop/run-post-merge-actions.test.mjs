@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, test } from "bun:test";
+import { fileURLToPath } from "node:url";
 
+import { loadDevLoopConfigStrict, resolvePostMergeActions } from "@dev-loops/core/config";
 import { runPostMergeActions } from "@dev-loops/core/loop/run-post-merge-actions";
+
+test("this repository declares one post-merge archive action that masks a failed exit", async () => {
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: fileURLToPath(new URL("../../", import.meta.url)) });
+  assert.deepEqual(resolvePostMergeActions(config).map((a) => a.run), ["node cli/index.mjs queue archive-done --repo mfittko/dev-loops || true"]);
+});
 
 function makeClock(start = 0) {
   let t = start;
