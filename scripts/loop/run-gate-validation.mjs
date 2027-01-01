@@ -307,7 +307,7 @@ const PR_TITLE_READ_TIMEOUT_MS = 10_000;
 // DEVLOOPS_SKIP_PR_TITLE_READ=1 skips the read (hermetic tests).
 export function runKillable(timeoutMs) {
   return (command, args, env) => new Promise((resolve, reject) => {
-    execFile(command, args, { env, timeout: timeoutMs, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
+    execFile(command, args, { env, maxBuffer: MAX_BUFFER_BYTES, timeout: timeoutMs, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
       if (error && (error.killed || typeof error.code !== "number")) reject(error);
       else resolve({ code: error ? error.code : 0, stdout, stderr });
     });

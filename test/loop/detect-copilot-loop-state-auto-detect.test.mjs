@@ -48,6 +48,17 @@ for (const [name, ciStatus] of [["replaced", "success"], ["unfinished", "pending
   });
 }
 
+test("detect-copilot-loop-state auto-detect reports ciStatus pending when the second rollup read exits 1", async () => {
+  const { env } = await writeAutoDetectGhStub({ pr: 17, prView: { statusCheckRollup: [green("ci")] } });
+  const base = env[GH_RUNNER];
+  env[GH_RUNNER] = async (cmd, args, ...rest) => args.at(-1) === "headRefOid,statusCheckRollup"
+    ? { code: 1, stdout: "", stderr: "HTTP 502" }
+    : base(cmd, args, ...rest);
+  const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
+  assert.equal(result.code, 0, `stderr: ${result.stderr}`);
+  assert.equal(JSON.parse(result.stdout).snapshot.ciStatus, "pending");
+});
+
 test("detect-copilot-loop-state auto-detect returns waiting_for_ci for open PR with no review when checks have not materialized", async () => {
   const { result, output } = await detect({ prView: { headRefOid: undefined } });
 

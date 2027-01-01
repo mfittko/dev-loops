@@ -153,6 +153,15 @@ export async function withoutClaudeCode(fn) {
   }
 }
 
+function replayedRollupView(stdout) {
+  try {
+    const view = JSON.parse(stdout);
+    return JSON.stringify({ headRefOid: view.headRefOid, statusCheckRollup: view.statusCheckRollup ?? [] });
+  } catch {
+    return null;
+  }
+}
+
 // In-process replacement for the PATH-installed gh stub (buildGhStubScript /
 // writeGhStub). Returns `{ runChild, calls }` where `runChild(command, args, env,
 // stdinText)` replays the SAME sequential semantics the PATH stub implements, but
@@ -164,15 +173,6 @@ export async function withoutClaudeCode(fn) {
 // repeatLastOnOverflow, returns exit code 97). Only `git` among non-gh commands
 // resolves to a hermetic empty success — shadowing the incidental read-only metadata
 // reads — while every other non-git/non-gh command throws loudly.
-function replayedRollupView(stdout) {
-  try {
-    const view = JSON.parse(stdout);
-    return JSON.stringify({ headRefOid: view.headRefOid, statusCheckRollup: view.statusCheckRollup ?? [] });
-  } catch {
-    return null;
-  }
-}
-
 export function makeGhMock(entries = [], {
   command = "gh",
   repeatLastOnOverflow = false,

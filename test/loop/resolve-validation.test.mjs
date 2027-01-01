@@ -9,6 +9,7 @@ import { test } from "bun:test";
 
 import { defaultReadCi, parseResolveValidationArgs, readBaseValidation, readCheckoutValidation, resolveValidation, validationDifferenceRefusal } from "../../scripts/loop/resolve-validation.mjs";
 import { buildValidationResultsPath } from "../../scripts/github/write-gate-context.mjs";
+import { runKillable } from "../../scripts/loop/run-gate-validation.mjs";
 import { runNode } from "../_helpers.mjs";
 import { CI_SCENARIOS } from "../github/_replaced-run-fixture.mjs";
 
@@ -1095,6 +1096,12 @@ test("a validation block in the .pi/dev-loop/defaults layer does not trip the ba
     const result = await resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, readCi: ciReader(headSha, "SUCCESS") });
     assert.equal(result.status, "complete");
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
+});
+
+test("runKillable returns child output above the 1 MiB execFile default", async () => {
+  const size = 2 * 1024 * 1024;
+  const result = await runKillable(10_000)(process.execPath, ["-e", `process.stdout.write("a".repeat(${size}))`], process.env);
+  assert.equal(result.stdout.length, size);
 });
 
 test("defaultReadCi reads the runs before the rollup and reports a moved head without a rollup", async () => {
