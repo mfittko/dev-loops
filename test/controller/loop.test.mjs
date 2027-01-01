@@ -580,6 +580,7 @@ test("the merge order starts no coordinator while two runs wait for a login and 
   assert.deepEqual([refused.pr, refused.name], [third.pr, "login_missing"]);
   assert.match(refused.detail, /login of Claude Code is missing\. The quota of Claude Code is used up\..* ended for these causes/);
   assert.match(refused.recovery, /`dev-loops controller resume`/);
+  for (const run of site.store.pendingRuns()) assert.ok(refused.detail.includes(`Run ${run.runId} (start commit ${run.startCommit}, worktree ${run.worktree})`), refused.detail);
   assert.equal(site.store.runs().length, 2);
 
   assert.equal(await loop.resume(PR, site.store.pendingRuns()[0].runId), null);

@@ -415,7 +415,7 @@ async function operate(options: Options, context: CommandContext & Seams) {
     const confirmed = store.pendingRuns().filter((run) => named.includes(run.runId));
     // `writeId: 0`: this confirms runs only, so no open write and no merge permission of a pull request ends.
     for (const { repo, issue, pr } of confirmed) store.addRequest({ action: "resume", target: pr === null ? { repo, issue: issue as number } : { repo, pr }, writeId: 0 });
-    return { ok: true, message: `Confirmed: no command of an earlier run is left. Runs that waited for a login or a quota and are now confirmed: ${confirmed.length}.` };
+    return { ok: true, message: `Confirmed: no command of an earlier run is left. Confirmation requested for runs that waited for a login or a quota: ${confirmed.length}. The controller takes these requests; \`status\` shows the result.` };
   }
   if (command === "stop" && !store.runs().some((run) => run.repo === repo && run.endedAt === null && (options.pr === undefined ? run.issue === options.issue : run.pr === options.pr))) {
     return refusal("no_run", "No run of the controller runs for this target.", "run `dev-loops controller status` to see what it waits for.");

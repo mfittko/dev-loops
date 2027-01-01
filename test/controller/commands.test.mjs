@@ -462,11 +462,12 @@ test("a used-up quota of two runs starts no third run, and one `resume` releases
   const list = await waiting(3);
   assert.deepEqual(list.map((target) => [target.mustAct, target.next]), Array(3).fill(["operator", "dev-loops controller resume"]));
   assert.match(list[0].waits[0].message, /quota of Claude Code is used up\. It resets at 2027-01-01T16:00:00\.000Z/);
+  assert.match(list[0].waits[0].message, /Run ctl-\S+ \(start commit [0-9a-f]{40}, worktree [^)]*lane-7\)/);
   assert.deepEqual(runsOf(made), [7, 8]);
   const write = made.store.beginWrite({ ...PR, base: "main", kind: "merge", head: "a".repeat(40) });
   assert.equal(made.store.grantMerge(PR, { base: "main", approvedBy: "human" }).ok, true);
   release((file) => rmSync(file));
-  assert.match((await call(made.root, ["resume"])).json.message, /are now confirmed: 2\./);
+  assert.match((await call(made.root, ["resume"])).json.message, /confirmation requested for runs that waited for a login or a quota: 2\. The controller takes these requests; `status` shows the result\./i);
   // One new run for each confirmed one, and the other target starts once the wait has ended.
   await until(() => made.store.runs().length === 5);
   assert.deepEqual([runsOf(made), made.store.pendingRuns()], [[7, 7, 8, 8, 9], []]);

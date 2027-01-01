@@ -54,11 +54,12 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
   let closed = false;
 
   /** The named wait of the runs that ended for a missing login or a used-up quota. */
-  function harnessWait(claim: Managed, runIds: string[]): Wait {
+  function harnessWait(claim: Managed, runs: ReturnType<Store["pendingRuns"]>): Wait {
     // The first run names the wait, and the text names every distinct cause.
-    const { name } = causes.get(runIds[0]!)!;
-    const details = [...new Set(runIds.map((id) => causes.get(id)!.detail))];
-    return waitOf(claim, name, `${details.join(" ")} ${runIds.map((id) => `Run ${id}`).join(", ")} ended for ${details.length > 1 ? "these causes" : "this"}, and commands of such a run can still work. The controller starts no coordinator until the operator confirms the end.`,
+    const { name } = causes.get(runs[0]!.runId)!;
+    const details = [...new Set(runs.map((run) => causes.get(run.runId)!.detail))];
+    const named = runs.map((run) => `Run ${run.runId} (start commit ${run.startCommit}${run.clean ? "" : ", with uncommitted changes"}, worktree ${run.worktree})`);
+    return waitOf(claim, name, `${details.join(" ")} ${named.join(", ")} ended for ${details.length > 1 ? "these causes" : "this"}, and commands of such a run can still work. The controller starts no coordinator until the operator confirms the end.`,
       "operator: log in or wait for the reset, check that no command of these runs is left, then run `dev-loops controller resume`. It confirms all of them; with --pr or --issue it confirms one.");
   }
 
@@ -157,7 +158,7 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
     // Null means "started" to a direct caller.
     if (closed) return direct ? waitOf(claim, "controller_stopping", "The controller is stopping, so it started no run.", "operator: start it with `controller run`, then repeat the command.") : null;
     // Every start of the loop and of the merge order passes here. Only the resume of such a run starts during the wait.
-    const waiting = store.pendingRuns().filter((run) => causes.has(run.runId)).map((run) => run.runId);
+    const waiting = store.pendingRuns().filter((run) => causes.has(run.runId));
     if (waiting.length > 0 && !causes.has(direct?.resumes ?? "")) return harnessWait(claim, waiting);
     try {
       const run = await startCoordinatorRun(store, target, { commands: options.commands, claudeBin: options.claudeBin, env: options.env, worktree, linkedIssue, resumes: direct?.resumes });
@@ -192,7 +193,7 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
       if (busy.has(key)) continue;
       const pending = pendingOf(claim, unconfirmed);
       const kept = held.get(key);
-      const wait = pending ? (causes.has(pending.runId) ? harnessWait(claim, [pending.runId]) : waitOf(claim, "unconfirmed_run", `${pending.message} Its output is in ${path.join(store.dir, "runs", `${pending.runId}.log`)}.`, pending.recovery))
+      const wait = pending ? (causes.has(pending.runId) ? harnessWait(claim, [pending]) : waitOf(claim, "unconfirmed_run", `${pending.message} Its output is in ${path.join(store.dir, "runs", `${pending.runId}.log`)}.`, pending.recovery))
         : kept ? await recheck(claim, kept)
           : claim.active ? waitOf(claim, "run_active", "A run that this loop did not start holds the claim.") : await act(key, claim);
       if (wait) waits.push(wait);
