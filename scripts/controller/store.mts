@@ -85,10 +85,11 @@ export const controllerRuns = (cwd: string = process.cwd()): boolean => controll
 
 /**
  * What `start`, `resume` and `stop` ask the running controller to do. `runId` of a `resume` is the run that waited for
- * its confirmation when the operator gave it, or null, and `writeId` the highest write of that moment.
+ * its confirmation when the operator gave it, or null, and `writeId` the highest write that it releases: the one of
+ * that moment, unless the caller names another (0 releases none).
  */
 export type ControllerRequest = { action: "start" | "resume" | "stop"; target: Target; runId?: string | null; writeId?: number };
-/** A wait of the last pass of the controller, as text for `status`. The controller never reads it. */
+/** A wait of the last pass of the controller, as text. `status` shows it, and `resume` without a target reads the run IDs of the harness waits from it. The loop never reads it. */
 export type WaitText = { repo: string; issue: number | null; pr: number | null; name: string; message: string };
 export type RunLine = { runId: string; repo: string; issue: number | null; pr: number | null; endedAt: string | null; result: RunResult | null };
 
@@ -367,7 +368,7 @@ export function openClaimStore(cwd: string = process.cwd()) {
     read: (target: Target): Claim | null => withDatabase(file, (db) => find(db, file, normalizeTarget(target))?.claim ?? null, "DEFERRED"),
     confirmNoEarlierRuns: (): void => withDatabase(file, (db) => setMeta(db, "runs_confirmed", "1")),
     earlierRunsConfirmed: (): boolean => withDatabase(file, (db) => meta(db, "runs_confirmed") === "1", "DEFERRED"),
-    addRequest: ({ action, target }: ControllerRequest): void => {
+    addRequest: ({ action, target, writeId }: ControllerRequest): void => {
       const normalized = normalizeTarget(target);
       const { repo, issue, pr } = normalized;
       withDatabase(file, (db) => {
@@ -376,7 +377,7 @@ export function openClaimStore(cwd: string = process.cwd()) {
         const run = claim && db.prepare(`SELECT run_id FROM runs WHERE repo = ? AND (issue = ? OR pr = ?) AND ${UNCONFIRMED} ORDER BY started_at, run_id LIMIT 1`)
           .get(repo, claim.issue, claim.pr) as { run_id: string } | undefined;
         const writes = action === "resume" ? db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM writes").get() as { id: number } : null;
-        db.prepare("INSERT INTO requests (action, repo, issue, pr, run_id, write_id) VALUES (?, ?, ?, ?, ?, ?)").run(action, repo, issue ?? null, pr ?? null, run?.run_id ?? null, writes?.id ?? null);
+        db.prepare("INSERT INTO requests (action, repo, issue, pr, run_id, write_id) VALUES (?, ?, ?, ?, ?, ?)").run(action, repo, issue ?? null, pr ?? null, run?.run_id ?? null, writeId ?? writes?.id ?? null);
       });
     },
     /** The requests in their order. Each one is taken once. */
