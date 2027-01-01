@@ -13,6 +13,7 @@ import {
 } from "../../scripts/loop/run-watch-cycle.mts";
 import { buildDecisionHandoff } from "../../scripts/github/_signed-decision-handoff.mts";
 import { runHandoff } from "../../scripts/loop/copilot-pr-handoff.mts";
+import { claimRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mts";
 import { EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY } from "@dev-loops/core/loop/timeout-policy";
 
 // Config-hermeticity (issue #2055): the integration tests that exercise the real
@@ -1106,4 +1107,44 @@ test("execution-record telemetry: the record names the codex, claude and pi harn
     );
     assert.equal(result.executionRecord.harness, harness);
   }
+});
+
+test("runWatchCycle of an owner with an expired claim stops before the handoff renews it", async () => {
+  const claim = await claimRunnerOwnership({ repo: "owner/repo", pr: 17, runId: "lane", cwd: isolatedCheckout, now: "2020-01-01T00:00:00.000Z" });
+  try {
+    const before = await readFile(claim.filePath, "utf8");
+    await assert.rejects(
+      runWatchCycle(
+        { repo: "owner/repo", pr: 17 },
+        { env: { DEVLOOPS_RUN_ID: "lane" }, runHandoffImpl: async () => { throw new Error("handoff ran"); } },
+      ),
+      /expired/,
+    );
+    assert.equal(await readFile(claim.filePath, "utf8"), before);
+  } finally {
+    await rm(claim.filePath, { force: true });
+  }
+});
+
+test("run-watch-cycle --concise names a rate limit that the CI wait cannot sit out, stays pending and exits 1", async () => {
+  const reset = Math.floor(Date.now() / 1000) + 7_200;
+  const runChild = useGhBridge(async (_command, args) => (args.join(" ") === "api rate_limit"
+    ? { code: 0, stdout: JSON.stringify({ resources: { graphql: { remaining: 0, reset } } }), stderr: "" }
+    : { code: 1, stdout: "", stderr: "GraphQL: API rate limit exceeded for user ID 1." }));
+  let stdout = "";
+  const previous = process.exitCode;
+  const previousCwd = process.cwd();
+  try {
+    process.chdir(isolatedCheckout);
+    await runCli(["--repo", "owner/repo", "--pr", "17", "--concise"], {
+      env: SINGLE_RUNNER_ENV, runChild, runHandoffImpl: ciWaitHandoff(), loadTrustConfig: () => ({}),
+      stdout: { write: (text) => { stdout += text; return true; } }, stderr: { write: () => true },
+    });
+    assert.equal(process.exitCode, 1);
+  } finally {
+    process.chdir(previousCwd);
+    process.exitCode = previous ?? 0;
+  }
+  assert.match(stdout, /cycle disposition:\s+pending/);
+  assert.match(stdout, /watch error:\s+RATE_LIMITED: .+ \(resets at \d{4}-/);
 });

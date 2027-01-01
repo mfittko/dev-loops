@@ -188,10 +188,12 @@ export async function readRateLimit({ env }: Runtime = {}): Promise<unknown> {
   return getRateLimit(await createGitHubClient({ env }));
 }
 
-/** The GitHub Actions workflow runs of one commit. 100 entries can mean a cut list. */
+export const COMMIT_RUN_LIMIT = 100;
+
+/** The GitHub Actions workflow runs of one commit. COMMIT_RUN_LIMIT entries can mean a cut list. */
 export async function listCommitRuns({ repo, commit }: { repo: string; commit: string }, runtime: Runtime = {}) {
   const { client, target } = await open(repo, runtime);
-  return listCommitWorkflowRuns(client, { ...target, ref: commit, limit: 100 });
+  return listCommitWorkflowRuns(client, { ...target, ref: commit, limit: COMMIT_RUN_LIMIT });
 }
 
 /** The login of the token's user, as `GET /user` answers it. */

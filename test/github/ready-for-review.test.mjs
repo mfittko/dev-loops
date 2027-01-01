@@ -186,6 +186,7 @@ test("fails when draft_gate evidence is missing (fail-closed)", async () => {
           },
         }),
       },
+      { stdout: JSON.stringify([{ name: "test", state: "success", bucket: "pass" }]) },
       { stdout: "[]" }, // no PR comments = no gate evidence
       { stdout: "[]" }, // the comments are read a second time on the fail-closed path
     ]);
