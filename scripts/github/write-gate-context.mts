@@ -21,7 +21,7 @@
  *   <tmpRoot>/gate-context/<repo-slug>/pr-<N>/<gate>-<headSha>.json
  */
 import { createHash, randomUUID } from "node:crypto";
-import { link, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { readSealed } from "./_gate-artifact-seal.mts";
@@ -186,11 +186,6 @@ type GateContextOptions = {
   capRoundResidue?: ResidueItem[];
   fanoutDispatch?: FanoutDispatch;
   replanFanout?: () => Promise<FanoutDispatch>;
-  carriedPrBodyBaselineSha256?: string | null;
-  carriedPriorBodySha256?: string | null;
-  carriedPriorCarriedAngles?: string[];
-  carriedPriorGroups?: Group[];
-  carriedPriorUnitBound?: number;
 };
 
 // The retirement helpers default `findingsDir` and `roundId` to null, which TypeScript infers as their only type.
@@ -2027,13 +2022,15 @@ export async function resolveDiffScope({ diff, repo, pr, gate, headSha, tmpRoot,
  * @returns {Promise<{ ok: boolean, path: string, artifact: object, prefixPath: string, evidencePath: string|null, prefixHash: string, prefixMode: "inline"|"pointer"|"file", warning?: string, volatilePath: string, requestPlanPath: string, requestPlan: object }>}
  */
 export async function writeGateContext(options: GateContextOptions, deps: { repoRoot?: string } = {}): Promise<WriteResult> {
-  const state: { retiredRound: unknown } = { retiredRound: null };
+  const state = { retiredRound: null as unknown, temps: [] as string[] };
   try {
     return await writeGateContextBody(options, deps, state);
   } catch (error) {
     // Any failure after the stale-round retirement still tells the caller that state moved (the CLI copies the key into its stderr JSON).
     if (state.retiredRound && error && typeof error === "object") (error as ErrorLike).retiredRound = state.retiredRound;
     throw error;
+  } finally {
+    await Promise.all(state.temps.map((temp) => rm(temp, { force: true }).catch(() => {})));
   }
 }
 
@@ -2052,7 +2049,20 @@ type WriteResult = {
   warning?: string; bodyOnlyRerun?: unknown; retiredRound?: unknown; rejudge?: unknown;
 };
 
-async function writeGateContextBody(options: GateContextOptions, { repoRoot = process.cwd() }: { repoRoot?: string }, state: { retiredRound: unknown }): Promise<WriteResult> {
+async function writeGateContextBody(options: GateContextOptions, { repoRoot = process.cwd() }: { repoRoot?: string }, state: { retiredRound: unknown; temps: string[] }): Promise<WriteResult> {
+  // Writes the bytes beside their target; the returned function renames them into place.
+  const stage = async (relativePath: string, data: string | Buffer) => {
+    const file = path.resolve(repoRoot, relativePath);
+    const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+    await mkdir(path.dirname(file), { recursive: true });
+    state.temps.push(temp);
+    await writeFile(temp, data);
+    return () => rename(temp, file).catch((error: ErrorLike) => {
+      const recovery = `remove what blocks ${file}, then rerun this write-gate-context command at head ${options.headSha} to rebuild the round`;
+      throw Object.assign(new Error(`Gate-context rename to ${file} failed: ${error.message}; recovery: ${recovery}`, { cause: error }), { code: error.code, path: file, recovery });
+    });
+  };
+  const replace = async (relativePath: string, data: string | Buffer) => (await stage(relativePath, data))();
   // Validate/dedupe options.angles BEFORE any file write. The CLI path
   // already validates via parseAnglesJson; a programmatic caller
   // (a direct writeGateContext call) may pass an
@@ -2078,6 +2088,18 @@ async function writeGateContextBody(options: GateContextOptions, { repoRoot = pr
     throw new Error(
       `Angle resolution produced zero angles for gate ${options.gate}; refusing to write a gate-context bundle with no review coverage. Check the gate's configured angles/mandatoryAngles.`,
     );
+  }
+  // The full diff is staged before any text names it: a round that cannot write it is built without that read.
+  let placeFullDiff: (() => Promise<void>) | undefined;
+  if (options.diffToWrite) {
+    const { path: diffFile, text } = options.diffToWrite;
+    try {
+      if ((await stat(path.resolve(repoRoot, diffFile)).catch(() => null))?.isDirectory()) throw new Error(`${diffFile} is a directory`);
+      placeFullDiff = await stage(diffFile, text);
+    } catch (error) {
+      process.stderr.write(`[gate-context] full-diff capture failed (continuing without scope.diffPath): ${(error as ErrorLike).message}\n`);
+      options = { ...options, diffPath: null, diffToWrite: null };
+    }
   }
   let preApprovalVerificationId;
   if (options.verifyPreApproval) {
@@ -2375,15 +2397,13 @@ async function writeGateContextBody(options: GateContextOptions, { repoRoot = pr
 
   const fullPath = path.resolve(repoRoot, contextPath);
   const loggedAt = new Date().toISOString();
-  // Write ORDER matters: stable references and prefix, then volatile-tail + dispatch-plan, then the
-  // JSON completion marker LAST — downstream consumers (readGateContext, the
+  // Write ORDER matters: stable references and prefix, then volatile-tail + dispatch-plan (each written
+  // beside its target and renamed in that order), then the JSON completion marker LAST — downstream consumers (readGateContext, the
   // --context-path guard) key on the JSON marker's existence to tell a
   // complete artifact set from a partial one. Changed stable bytes unlink
   // the old marker up front; unchanged stable bytes keep it available to live
   // reviewers. Either path removes the marker on a write failure.
   const fullPrefixPath = path.resolve(repoRoot, briefingPrefixPath);
-  const fullVolatilePath = path.resolve(repoRoot, volatilePath);
-  const fullRequestPlanPath = path.resolve(repoRoot, requestPlanPath);
   await mkdir(path.dirname(fullPrefixPath), { recursive: true });
   // No-rebuild-mid-fan-out enforcement: a rebuild that would CHANGE the
   // recorded prefix bytes while a fan-out for this head is IN FLIGHT (this
@@ -2602,7 +2622,7 @@ async function writeGateContextBody(options: GateContextOptions, { repoRoot = pr
   // see {@link resolvePriorDispositions}.
   // Under pr_body authority a rejudge keeps the stopped round's reads, so the body-aware carry drop in main() must not change the disposition scope: use the stopped round's recorded carried set.
   const stoppedCarried = rejudge && (options.acceptanceCriteriaSource === "none" || options.hasClosingIssue === false || options.bodyNamesClosingIssue === false)
-    ? (options.carriedPriorGroups !== undefined ? options.carriedPriorCarriedAngles : ((await readGateContext(options, { repoRoot }).catch(() => null))?.fanout as FanoutDispatch | undefined)?.preflight?.carriedAngles)
+    ? ((await readGateContext(options, { repoRoot }).catch(() => null))?.fanout as FanoutDispatch | undefined)?.preflight?.carriedAngles
     : null;
   // The rewritten context records the stopped carry set, so a later rebuild at this head starts from the same set.
   if (Array.isArray(stoppedCarried) && options.fanoutDispatch?.preflight) {
@@ -2727,17 +2747,14 @@ async function writeGateContextBody(options: GateContextOptions, { repoRoot = pr
   // all valid findings for this head and angle is in flight and refuses the rebuild. A body-reading unit
   // without a live sentinel still loses its stale artifacts. Other clean units keep their sentinels and artifacts.
   let bodyOnlyRerun = null as { retired: unknown; retirementDir: unknown; scopes: string[] } | null;
-  // The full-diff-failure rebuild removes the context file, so it carries the prior body digest and the prior carried set read here.
-  let priorBodyState = null as { priorBodySha256: string | null; priorCarriedAngles: string[]; priorGroups: Group[]; priorUnitBound?: number } | null;
   if (prBodyRead && options.fanoutDispatch?.pendingGroups) {
-    const priorBodySha256 = options.carriedPriorBodySha256 !== undefined ? options.carriedPriorBodySha256 : await readPriorPrBodySha256(options, { repoRoot });
+    const priorBodySha256 = await readPriorPrBodySha256(options, { repoRoot });
     // The earlier round dispatched its recorded groups (packed under its own carried set), so the in-flight check reads that membership, never this build's.
-    const priorFanout = (options.carriedPriorGroups !== undefined ? { groups: options.carriedPriorGroups, unitBound: options.carriedPriorUnitBound, preflight: { carriedAngles: options.carriedPriorCarriedAngles } } : (await readGateContext(options, { repoRoot }).catch(() => null))?.fanout) as FanoutDispatch | undefined;
+    const priorFanout = (await readGateContext(options, { repoRoot }).catch(() => null))?.fanout as FanoutDispatch | undefined;
     const priorCarriedAngles = priorFanout?.preflight?.carriedAngles ?? [];
     const priorGroups = Array.isArray(priorFanout?.groups) ? priorFanout.groups : options.fanoutDispatch.groups ?? [];
     // Groups from the current fanout take the current bound; groups from a prior context take that context's recorded bound.
     const priorUnitBound = Array.isArray(priorFanout?.groups) ? priorFanout.unitBound : options.fanoutDispatch.unitBound;
-    priorBodyState = { priorBodySha256, priorCarriedAngles, priorGroups, priorUnitBound };
     // ADR 3531: a rejudge keeps the round and only the judge re-runs. Under issue authority a changed PR body clears rejudge: the body-only rerun below retires and re-runs the body-reading units, keeps the other units, and the judge re-runs after the next fan-in.
     if (rejudge && priorBodySha256 !== prBodyRead.sha256 && !bodyIsSpec) rejudge = null;
     if (priorBodySha256 !== prBodyRead.sha256 && !rejudge) {
@@ -2827,8 +2844,7 @@ async function writeGateContextBody(options: GateContextOptions, { repoRoot = pr
       }
     }
   }
-  // The full-diff-failure rebuild below runs after the context file is removed, so it carries the baseline read here.
-  const prBodyBaselineSha256 = prBodyRead ? options.carriedPrBodyBaselineSha256 ?? (await readPrBodyBaselineSha256(options, { repoRoot })) ?? prBodyRead.sha256 : null;
+  const prBodyBaselineSha256 = prBodyRead ? (await readPrBodyBaselineSha256(options, { repoRoot })) ?? prBodyRead.sha256 : null;
   if (prBodyBaselineSha256) {
     // First write wins ("wx"); a retry after a failed write finds the earlier baseline and keeps it.
     const baselinePath = path.resolve(repoRoot, buildPrBodyBaselinePath({ ...options, tmpRoot: options.tmpRoot || "tmp" }));
@@ -2861,22 +2877,12 @@ async function writeGateContextBody(options: GateContextOptions, { repoRoot = pr
     await rm(fullPath, { force: true });
   }
   try {
-    if (options.diffToWrite) {
-      try {
-        await writeFile(path.resolve(repoRoot, options.diffToWrite.path), options.diffToWrite.text, "utf8");
-      } catch (error) {
-        // Preserve the existing best-effort diff fallback, but rebuild every
-        // pointer/hash/plan without the failed path before publishing a marker.
-        process.stderr.write(`[gate-context] full-diff capture failed (continuing without scope.diffPath): ${(error as ErrorLike).message}\n`);
-        await rm(fullPath, { force: true });
-        return await writeGateContext({ ...options, diffPath: null, diffToWrite: null, carriedPrBodyBaselineSha256: prBodyBaselineSha256, ...(priorBodyState ? { carriedPriorBodySha256: priorBodyState.priorBodySha256, carriedPriorCarriedAngles: priorBodyState.priorCarriedAngles, carriedPriorGroups: priorBodyState.priorGroups, carriedPriorUnitBound: priorBodyState.priorUnitBound } : {}) }, { repoRoot });
-      }
-    }
-    for (const part of pendingFilteredDiffParts) await writeFile(path.resolve(repoRoot, part.path), part.text, "utf8");
-    if (pendingEvidence) await writeFile(path.resolve(repoRoot, pendingEvidence.path), pendingEvidence.text, "utf8");
+    await placeFullDiff?.();
+    for (const part of pendingFilteredDiffParts) await replace(part.path, part.text);
+    if (pendingEvidence) await replace(pendingEvidence.path, pendingEvidence.text);
     for (const [scope, variant] of pendingVariants) {
       try {
-        await writeFile(path.resolve(repoRoot, variant.path), variant.text, "utf8");
+        await replace(variant.path, variant.text);
       } catch (error) {
         await rm(fullPath, { force: true });
         delete briefingVariants[scope];
@@ -2888,10 +2894,10 @@ async function writeGateContextBody(options: GateContextOptions, { repoRoot = pr
       }
     }
     if (Object.keys(briefingVariants).length === 0) delete (artifact as { briefingVariants?: unknown }).briefingVariants;
-    await writeFile(fullPrefixPath, prefixBytes);
-    for (const pending of pendingRoundReads) await writeFile(path.resolve(repoRoot, pending.path), pending.text, "utf8");
-    await writeFile(fullVolatilePath, volatileText, "utf8");
-    await writeFile(fullRequestPlanPath, JSON.stringify(requestPlan, null, 2) + "\n", "utf8");
+    await replace(briefingPrefixPath, prefixBytes);
+    for (const pending of pendingRoundReads) await replace(pending.path, pending.text);
+    await replace(volatilePath, volatileText);
+    await replace(requestPlanPath, JSON.stringify(requestPlan, null, 2) + "\n");
     await writeFile(fullPath, JSON.stringify(artifact, null, 2) + "\n", "utf8");
   } catch (error) {
     // Retain landed siblings and round history for diagnosis, but never let
