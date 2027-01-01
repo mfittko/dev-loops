@@ -64,6 +64,9 @@ const LOST_WRITES = [
   ["requestReviewers", (c) => wire.requestReviewers(c, { ...one, reviewers: ["me"] }), "POST /repos/o/r/pulls/7/requested_reviewers", {}, "unknown"],
   ["removeReviewers", (c) => wire.removeReviewers(c, { ...one, reviewers: ["me"] }), "DELETE /repos/o/r/pulls/7/requested_reviewers", {}, "unknown"],
   ["createLabel", (c) => wire.createLabel(c, { ...at, name: "bug", color: "D73A4A" }), "POST /repos/o/r/labels", { "GET /repos/o/r/labels/bug": { color: "d73a4a" } }, "confirmed"],
+  ["deleteBranch", (c) => wire.deleteBranch(c, { ...at, branch: "b" }), "DELETE /repos/o/r/git/refs/heads/b", {}, "unknown"],
+  ["createGist", (c) => wire.createGist(c, { description: "d", filename: "f", content: "c" }), "POST /gists", {}, "unknown"],
+  ["deleteGist", (c) => wire.deleteGist(c, { gistId: "g" }), "DELETE /gists/g", {}, "unknown"],
 ];
 
 for (const [name, run, route, reads, result] of LOST_WRITES) {
@@ -303,4 +306,20 @@ test("an unknown write names the read as its recovery", async () => {
   const { client } = await github({ "POST /repos/o/r/issues/7/comments": LOST });
   const outcome = await wire.createIssueComment(client, { ...one, body: "b" });
   assert.throws(() => wire.unwrapWrite(outcome, "comment failed", "Read the comments."), { writeReason: "unknown", unconfirmed: true, recovery: "Read the comments.", message: /connection lost\. Read the comments\.$/u });
+});
+
+test("a reviewer or team that cannot be requested is refused while the names are resolved", async () => {
+  for (const name of ["stranger", "other/core", "o/absent", "o/.."]) {
+    const { client, sent } = await github({});
+    const outcome = await wire.resolvePullRequestNames(client, at, { reviewers: [name] });
+    assert.deepEqual([outcome.result, outcome.reason, sent], ["rejected", "not requestable", []], name);
+  }
+});
+
+test("a team of the owner is requested by its bare slug, and a team of another organization sends nothing", async () => {
+  const route = "POST /repos/o/r/pulls/7/requested_reviewers";
+  const { client, sent } = await github({ [route]: {} });
+  assert.equal((await wire.requestReviewers(client, { ...one, reviewers: ["me", "o/core"] })).result, "confirmed");
+  assert.equal((await wire.requestReviewers(client, { ...one, reviewers: ["other/core"] })).reason, "not requestable");
+  assert.deepEqual(sent, [`${route} {"reviewers":["me"],"team_reviewers":["core"]}`]);
 });

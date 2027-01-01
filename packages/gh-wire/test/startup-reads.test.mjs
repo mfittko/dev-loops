@@ -66,3 +66,32 @@ test("an incomplete pull request search keeps its rows", async () => {
   const { client } = await open({ "GET /search/issues": { incomplete_results: true, items: [row(1)] } });
   assert.equal((await wire.searchPullRequests(client, { qualifiers: [], limit: 5 })).length, 1);
 });
+
+// The reads of the CI, thread, UI review and command slices.
+test("a thread read without the node field or with a refused permission is an error, and only NOT_FOUND is no thread", async () => {
+  const empty = await open({ "POST /graphql": { data: {} } });
+  await assert.rejects(wire.getReviewThread(empty.client, { threadId: "T" }), /no node field/);
+  const refused = await open({ "POST /graphql": { data: { node: null }, errors: [{ type: "FORBIDDEN", message: "Resource not accessible" }] } });
+  await assert.rejects(wire.getReviewThread(refused.client, { threadId: "T" }), /Resource not accessible/);
+  const missing = await open({ "POST /graphql": { data: { node: null }, errors: [{ type: "NOT_FOUND", message: "Could not resolve" }] } });
+  assert.equal(await wire.getReviewThread(missing.client, { threadId: "T" }), null);
+});
+
+test("the comments of a review are read over a second page, and an answer that is no list is an error", async () => {
+  const route = "GET /repos/o/r/pulls/7/reviews/3/comments";
+  const target = { owner: "o", repo: "r", pr: 7, reviewId: 3 };
+  const two = await open({ [route]: (url) => Array.from({ length: url.searchParams.get("page") === "1" ? 100 : 1 }, (_, id) => ({ id })) });
+  assert.equal((await wire.listReviewComments(two.client, target)).length, 101);
+  const none = await open({ [route]: { message: "no list" } });
+  await assert.rejects(wire.listReviewComments(none.client, target), { code: "NOT_A_LIST" });
+});
+
+test("review requests name a team with its organization, and a row without a reviewer field is an error", async () => {
+  const read = async (nodes) => {
+    const { client } = await open({ "POST /graphql": { data: { repository: { pullRequest: { reviewRequests: { nodes } } } } } });
+    return wire.getPullRequest(client, { owner: "o", repo: "r", pr: 7, fields: ["reviewRequests"] });
+  };
+  const team = { __typename: "Team", name: "Core", slug: "core", organization: { login: "o" } };
+  assert.deepEqual((await read([{ requestedReviewer: team }])).reviewRequests, [{ __typename: "Team", name: "Core", slug: "o/core" }]);
+  await assert.rejects(read([{}]), /no field requestedReviewer/);
+});
