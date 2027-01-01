@@ -50,22 +50,24 @@ function checkVerdict(verdict) {
 // The judge writes this text after reading an untrusted issue: one line each, no live reference and no operator phrase.
 const prose = (value) => escapeProse(neutralizeBareIssuePrIds(value.replace(/\s+/g, " ").trim()));
 
-async function addLevelLabel({ repo, issue, level, labels, repoRoot, env, run, loadAllowlist, rerun }) {
+async function addLevelLabel({ repo, issue, level, labels, repoRoot, env, run, rerun }) {
   let label;
   try {
-    const priorities = resolvePriorities(readDevloopsSettings(repoRoot).priorities);
+    const settings = readDevloopsSettings(repoRoot);
+    if (settings.error) throw new Error(settings.error);
+    const priorities = resolvePriorities(settings.priorities);
     if (labels.some((name) => labelToLevel(name, priorities))) return { ok: true, skipped: "has_priority_label" };
     label = priorities[level];
     if (!label) return { ok: true, skipped: "unmapped_level" };
-    await editIssue({ repo, issue, addLabels: [label] }, { env, run, ...(loadAllowlist ? { loadAllowlist } : {}) });
+    await editIssue({ repo, issue, addLabels: [label] }, { env, run });
     return { ok: true, added: label };
   } catch (error) {
-    const create = label ? `create the label with \`node <dev-loops-package-root>/scripts/github/create-label.mjs --repo ${repo} --name ${shellQuote(label)}\`, then ` : "fix the error, then ";
+    const create = error.message.includes(`'${label}' not found`) ? `create the label with \`node <dev-loops-package-root>/scripts/github/create-label.mjs --repo ${repo} --name ${shellQuote(label)}\`, then ` : "fix the error, then ";
     return { ok: false, error: error.message, recovery: renderCliText(error.recovery ?? `${create}re-run \`${rerun}\`: it posts no second comment and adds the label`, { env }) };
   }
 }
 
-export async function recordTriageVerdict({ planPath, cwd = process.cwd(), env = process.env, run = runChild, receiptTmpRoot, loadAllowlist }) {
+export async function recordTriageVerdict({ planPath, cwd = process.cwd(), env = process.env, run = runChild, receiptTmpRoot }) {
   const repoRoot = resolveRepoRoot(cwd);
   receiptTmpRoot ??= resolveGateArtifactTmpRoot(repoRoot);
   const plan = await readFile(path.resolve(cwd, planPath), "utf8").then(JSON.parse).catch(() => null);
@@ -74,7 +76,7 @@ export async function recordTriageVerdict({ planPath, cwd = process.cwd(), env =
   const issue = order?.target?.issue;
   const verdictPath = order?.outputRefs?.[0];
   const reemit = renderCliText(`node <dev-loops-package-root>/scripts/loop/emit-judge-work-order.mjs --repo ${repo ?? "<owner/name>"} --triage-issue ${issue ?? "<n>"}`, { env });
-  if (order?.role !== "judge" || order.triageMode !== true || typeof verdictPath !== "string") throw new Refusal("invalid_plan", `--plan ${planPath} is not a readable triage-mode judge emit plan`, `pass the planPath that this command printed: ${reemit}`);
+  if (order?.role !== "judge" || order.triageMode !== true || typeof verdictPath !== "string" || typeof plan.executionIdentity !== "string") throw new Refusal("invalid_plan", `--plan ${planPath} is not a readable triage-mode judge emit plan`, `pass the planPath that this command printed: ${reemit}`);
   const redispatch = `re-dispatch the judge with the same work order (${plan.dispatchPrompt}), then re-run the record command with the same --plan`;
 
   const current = await locateJudgeUnit({ ref: plan.workOrderRef, tmpRoots: resolveLedgerCheckouts(repoRoot).map((root) => path.join(root, "tmp")) });
@@ -110,13 +112,13 @@ export async function recordTriageVerdict({ planPath, cwd = process.cwd(), env =
     ({ commentUrl } = await commentIssue({ repo, issue, body }, { env, run }));
   }
   const rerun = `node <dev-loops-package-root>/cli/index.mjs issue triage --record --plan ${shellQuote(path.resolve(cwd, planPath))}`;
-  const label = level ? await addLevelLabel({ repo, issue, level, labels: (live.labels ?? []).map((entry) => entry.name), repoRoot, env, run, loadAllowlist, rerun }) : { ok: true, skipped: "no_level" };
+  const label = level ? await addLevelLabel({ repo, issue, level, labels: (live.labels ?? []).map((entry) => entry.name), repoRoot, env, run, rerun }) :{ ok: true, skipped: "no_level" };
   return { ok: true, repo, issue, decision, level, posted: !recorded, ...(commentUrl ? { commentUrl } : {}), label };
 }
 
 const CLI_OPTIONS = { record: { type: "boolean" }, plan: { type: "string" }, help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS };
 
-export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), env = process.env, run, receiptTmpRoot, loadAllowlist } = {}) {
+export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), env = process.env, run, receiptTmpRoot } = {}) {
   let values;
   try {
     ({ values } = parseArgs({ args: argv, options: CLI_OPTIONS }));
@@ -135,7 +137,7 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
   if (jqSyntaxError !== undefined) return jqSyntaxError;
   const emit = (payload) => emitResult(payload, { jq: values.jq, silent: values.silent, fields: values.fields });
   try {
-    return emit(await recordTriageVerdict({ planPath: values.plan, cwd, env, run, receiptTmpRoot, loadAllowlist }));
+    return emit(await recordTriageVerdict({ planPath: values.plan, cwd, env, run, receiptTmpRoot }));
   } catch (error) {
     if (!(error instanceof Refusal) && !(error instanceof WorkOrderRefusal)) throw error;
     return emit({ ok: false, refusal: error.refusal, error: error.message, recovery: error.recovery });

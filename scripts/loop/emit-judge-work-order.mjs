@@ -79,17 +79,14 @@ const PACKAGE_ROOT = new URL("../../", import.meta.url);
 // The gate segment of a thread-mode ref and directory. It gates nothing, so GATE_NAMES does not hold it.
 const THREAD_JUDGE_GATE = "external_threads";
 // The same for a triage-mode order. Its ref carries the issue number and the checkout head.
-export const TRIAGE_JUDGE_GATE = "issue_triage";
+const TRIAGE_JUDGE_GATE = "issue_triage";
 const LEVELS_DOC = "skills/docs/artifact-authority-contract.md";
 
-function triageJudgeDir({ repo, pr: issue, headSha, tmpRoot = "tmp" }) {
-  if (!/^[1-9]\d*$/.test(String(issue))) throw new Error(`--triage-issue ${JSON.stringify(issue)} is not a positive integer`);
-  return path.join(tmpRoot, "gate-judge", repoSlugFor(repo), `issue-${issue}`, `${TRIAGE_JUDGE_GATE}-${headSha}`);
-}
-
-function threadJudgeDir({ repo, pr, headSha, tmpRoot = "tmp" }) {
-  if (!/^[1-9]\d*$/.test(String(pr))) throw new Error(`--pr ${JSON.stringify(pr)} is not a positive integer`);
-  return path.join(tmpRoot, "gate-judge", repoSlugFor(repo), `pr-${pr}`, `${THREAD_JUDGE_GATE}-${headSha}`);
+// The directory of a judge order that gates nothing: a PR's threads, or one issue.
+function threadJudgeDir({ repo, pr, headSha, tmpRoot = "tmp", gate = THREAD_JUDGE_GATE }) {
+  const [flag, kind] = gate === TRIAGE_JUDGE_GATE ? ["--triage-issue", "issue"] : ["--pr", "pr"];
+  if (!/^[1-9]\d*$/.test(String(pr))) throw new Error(`${flag} ${JSON.stringify(pr)} is not a positive integer`);
+  return path.join(tmpRoot, "gate-judge", repoSlugFor(repo), `${kind}-${pr}`, `${gate}-${headSha}`);
 }
 
 /**
@@ -117,11 +114,9 @@ const livePrBody = async ({ repo, pr }) => (await viewPr({ repo, pr, fields: "bo
 const liveIssueComments = async ({ repo, issue }) => (await viewIssue({ repo, issue, fields: "comments" })).issue.comments ?? [];
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const judgeDir = ({ repo, pr, gate, headSha, tmpRoot }) => (gate === THREAD_JUDGE_GATE
-  ? threadJudgeDir({ repo, pr, headSha, tmpRoot })
-  : gate === TRIAGE_JUDGE_GATE
-    ? triageJudgeDir({ repo, pr, headSha, tmpRoot })
-    : buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, dir: "gate-judge" }));
+const judgeDir = ({ repo, pr, gate, headSha, tmpRoot }) => (gate === THREAD_JUDGE_GATE || gate === TRIAGE_JUDGE_GATE
+  ? threadJudgeDir({ repo, pr, headSha, tmpRoot, gate })
+  : buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, dir: "gate-judge" }));
 
 // The existing operator focus file carries the operator's --prior-verdict paths to the coordinator that runs the emitter.
 const priorVerdictCarrier = (gate, headSha) => `The orchestrator writes the approved --prior-verdict paths into the round text of the operator focus file (--operator-focus-file) together with this run's --gate ${gate} and --head-sha ${headSha}, and then resumes. The paths apply to this run only: a later head derives the paths again.`;
@@ -481,7 +476,7 @@ export async function emitTriageJudgeWorkOrder({ repo, issue, harness, env = pro
   const headSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: checkoutRoot, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000 }).trim();
   harness = checkHeadAndHarness(headSha, harness, env);
   tmpRoot ??= path.join(checkoutRoot, "tmp");
-  const dir = path.resolve(triageJudgeDir({ repo, pr: issue, headSha, tmpRoot }));
+  const dir = path.resolve(threadJudgeDir({ repo, pr: issue, headSha, tmpRoot, gate: TRIAGE_JUDGE_GATE }));
   let facts;
   try {
     facts = await fetchIssue({ repo, issue: Number(issue) });
@@ -603,7 +598,7 @@ const CLI_OPTIONS = {
   ...JQ_OUTPUT_PARSE_OPTIONS,
 };
 
-export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), roundId, fetchLivePrBody, fetchIssue } = {}) {
+export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), roundId, fetchLivePrBody } = {}) {
   let values;
   try {
     ({ values } = parseArgs({ args: argv, options: CLI_OPTIONS }));
@@ -654,7 +649,7 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
   try {
     if (triageIssue !== undefined) {
       const plan = await emitTriageJudgeWorkOrder({
-        repo: values.repo, issue: triageIssue, harness: values.harness, cwd, ...(tmpRoot ? { tmpRoot } : {}), ...(roundId ? { roundId } : {}), ...(fetchIssue ? { fetchIssue } : {}),
+        repo: values.repo, issue: triageIssue, harness: values.harness, cwd, ...(tmpRoot ? { tmpRoot } : {}), ...(roundId ? { roundId } : {}),
       });
       const { workOrderRef, workOrderDigest: digest, executionIdentity, dispatchPrompt, planPath } = plan;
       return emit({ ok: true, workOrderRef, workOrderDigest: digest, executionIdentity, dispatchPrompt, planPath });

@@ -72,7 +72,7 @@ const runNode = async (args = [], options = {}) => {
   }
 };
 
-// The default-branch ref that the comment-trust config load of a spawned --issue start reads; HEAD stays unborn.
+// The default-branch ref that the comment-trust config load of an --issue start reads; HEAD stays as it is.
 function seedDefaultBranchRef(cwd) {
   const tree = execFileSync("git", ["mktree"], { cwd, input: "", encoding: "utf8" }).trim();
   const commit = execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", "-m", "base", tree], { cwd, encoding: "utf8" }).trim();
@@ -91,6 +91,7 @@ function stampRepoWithOrigin() {
     const template = mkdtempSync(path.join(os.tmpdir(), "dev-loop-origin-template-"));
     execFileSync("git", ["init"], { cwd: template, stdio: "ignore" });
     execFileSync("git", ["remote", "add", "origin", "git@github.com:mfittko/dev-loops.git"], { cwd: template, stdio: "ignore" });
+    seedDefaultBranchRef(template);
     originRepoTemplate = template;
   }
   const tmp = mkdtempSync(path.join(os.tmpdir(), "dev-loop-511-"));
@@ -1583,8 +1584,7 @@ test("runCli --issue uses config inputSource=phase-docs to choose phase-doc loca
 for (const strategyValue of ["tracker-first", "github-first"]) {
   test(`runCli --issue recognizes strategy: ${strategyValue} as the tracker-first posture (#1408)`, async () => {
     await withTempDir(async (tempDir) => {
-      execFileSync("git", ["init"], { cwd: tempDir, stdio: "ignore" });
-      execFileSync("git", ["remote", "add", "origin", "git@github.com:mfittko/dev-loops.git"], { cwd: tempDir, stdio: "ignore" });
+      await initRepoWithOrigin(tempDir);
       await writeFile(
         path.join(tempDir, ".devloops"),
         `version: 1\nstrategy: ${strategyValue}\ninputSource: phase-docs\n`,
@@ -1617,8 +1617,7 @@ for (const strategyValue of ["tracker-first", "github-first"]) {
 // rehearses that packaged-layout shape directly against runCli.
 test("runCli --issue resolves linked-PR detection module-relative even when the target repoRoot ships no scripts/ tree", async () => {
   await withTempDir(async (tempDir) => {
-    execFileSync("git", ["init"], { cwd: tempDir, stdio: "ignore" });
-    execFileSync("git", ["remote", "add", "origin", "git@github.com:mfittko/dev-loops.git"], { cwd: tempDir, stdio: "ignore" });
+    await initRepoWithOrigin(tempDir);
 
     const ghStub = await writeGhStubHelper(tempDir, [
       noLinkedPrGraphqlEntry(),
@@ -2495,6 +2494,7 @@ test("--issue resumes a committed worker at pre-PR review without writing lane s
     initGitFixture(tempDir, { branch: "main", remote: "git@github.com:mfittko/dev-loops.git" });
     const git = (args, cwd = tempDir) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
     git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
     const lane = resolveWorktreePath({ repoRoot: realpathSync(tempDir), kind: "issue", number: 3891 });
     const codex = { CODEX_THREAD_ID: "worker", CLAUDECODE: undefined };
     const startup = (cwd = tempDir, listing, harness = codex) => withTempDir(async (stubDir) => {
@@ -2563,6 +2563,10 @@ exec "${realGit}" "$@"
     assert.deepEqual(await startup(lane), resumed);
     assert.deepEqual(readdirSync(tmp, { recursive: true }).sort(), before);
 
+    // The triage check still needs a readable default branch for the comment-trust config.
+    git(["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
+    git(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"]);
+    writeFileSync(path.join(tempDir, ".devloops"), "version: 1\nworkflow:\n  baseBranch: main\n");
     git(["update-ref", "-d", "refs/remotes/origin/main"]);
     const { warnings, ...failedRead } = await startup();
     assert.deepEqual(failedRead, noWorktree);
@@ -6214,6 +6218,7 @@ test("issue Base branch line: Codex counts lane commits against that base", asyn
     initGitFixture(tempDir, { branch: "main", remote: "git@github.com:mfittko/dev-loops.git" });
     const git = (args, cwd = tempDir) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
     git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
     git(["update-ref", "refs/remotes/origin/integration/v2", git(["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "integration"])]);
     const lane = resolveWorktreePath({ repoRoot: realpathSync(tempDir), kind: "issue", number: 735 });
     git(["worktree", "add", "--quiet", "--no-track", "-b", "issue-735", lane, "refs/remotes/origin/integration/v2"]);
@@ -6383,9 +6388,11 @@ const triageEntry = ({ labels = [], comments = [] } = {}) => ({ assertArgs: ["is
 const failedTriageRead = { assertArgs: ["issue", "view", "--json", "labels,comments"], exitCode: 1, stderr: "gh: offline\n" };
 const NO_WRITE = /"edit"|"comment"|mutation|"item-add"|--add-assignee/u;
 
-async function triageStart(entry, { linkedPr = false, uxRefine = false, phaseDocs = false, claim = true } = {}) {
+async function triageStart(entry, { linkedPr = false, uxRefine = false, phaseDocs = false, claim = true, defaultRef = true, devloops } = {}) {
   return withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
+    if (!defaultRef) execFileSync("git", ["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"], { cwd: tempDir });
+    if (devloops !== undefined) writeFileSync(path.join(tempDir, ".devloops"), devloops);
     const prData = { author: { login: "test-viewer" }, state: "OPEN", isDraft: true, assignees: [{ login: "test-viewer" }], closingIssuesReferences: [{ number: 735 }] };
     const stub = await writeGhStubHelper(tempDir, [
       ...(linkedPr ? [...linkedPrEntries(), { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(prData) }] : [noLinkedPrGraphqlEntry(), grillGraphqlEntry(grilledFacts()), bodyEntry()]),
@@ -6454,6 +6461,28 @@ test("the phase-docs start warns on a failed triage read and continues with an o
   assert.equal(linked.result.loopState, "implementation_pending");
 });
 
+test("without origin/HEAD an unlinked --issue start refuses with the remedy", async () => {
+  const { error, log } = await triageStart(triageEntry(), { defaultRef: false });
+  assert.equal(error?.reason, "triage_read_failed", error?.message);
+  assert.match(error.message, /git remote set-head origin --auto/u);
+  assert.doesNotMatch(log, NO_WRITE);
+});
+
+test("without origin/HEAD an open closing PR, --ux-refine and phase-docs continue", async () => {
+  for (const options of [{ linkedPr: true, claim: false }, { uxRefine: true, claim: false }, { phaseDocs: true }, { phaseDocs: true, linkedPr: true }]) {
+    const { result, error } = await triageStart(triageEntry(), { ...options, defaultRef: false });
+    assert.equal(error, undefined, error?.message);
+    assert.ok(result);
+  }
+});
+
+test("an unreadable .devloops refuses the start with triage_read_failed", async () => {
+  const { error, log } = await triageStart(triageEntry({ comments: [triageVerdict("accept", "P2")] }), { devloops: "[]\n" });
+  assert.equal(error?.reason, "triage_read_failed", error?.message);
+  assert.match(error.message, /settings must be an object/u);
+  assert.doesNotMatch(log, NO_WRITE);
+});
+
 test("a P3 label added after an accepted verdict stops the next start", async () => {
   const accepted = { comments: [triageVerdict("accept", "P2")] };
   assert.equal((await triageStart(triageEntry(accepted))).error, undefined);
@@ -6464,6 +6493,7 @@ test("a labeled issue without a verdict is refused, records one and then starts,
   await withTempDir(async (dir) => {
     const tempDir = realpathSync(dir);
     initGitFixture(tempDir, { remote: "git@github.com:mfittko/dev-loops.git" });
+    seedDefaultBranchRef(tempDir);
     const repo = "mfittko/dev-loops";
     const comments = [];
     const start = async () => {

@@ -62,7 +62,7 @@ import { evaluateSpikeIntakeState } from "@dev-loops/core/loop/spike-intake-cont
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { decideTriageEligibility, findTriageVerdict } from "@dev-loops/core/loop/issue-triage";
 import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
-import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
+import { loadCommentTrustConfig } from "../github/_comment-trust-config.mjs";
 import {
   GRILL_STATE,
   SPEC_CHANGED_SINCE_GRILL_REASON,
@@ -538,11 +538,16 @@ function triageStartRefusal({ repo, issue, repoRoot, env }) {
   const retry = `Rerun \`${cliLauncher(shellWord(repoRoot), env)} loop startup --issue ${issue}\` once GitHub and .devloops are readable.`;
   let answer, labelLevel, verdict;
   try {
+    // Loaded here, not at entry: a start that reads no verdict needs no trust config.
+    loadCommentTrustConfig({ repoRoot });
     const facts = ghJson(["issue", "view", String(issue), "--repo", repo, "--json", "labels,comments"], repoRoot, env);
-    ({ answer, labelLevel, verdict } = decideTriageEligibility({
+    const settings = readDevloopsSettings(repoRoot);
+    if (settings.error) throw new Error(settings.error);
+    verdict = findTriageVerdict(facts.comments, issue);
+    ({ answer, labelLevel } = decideTriageEligibility({
       labels: facts.labels.map((label) => label.name),
-      verdict: findTriageVerdict(facts.comments, issue),
-      priorities: resolvePriorities(readDevloopsSettings(repoRoot).priorities),
+      verdict,
+      priorities: resolvePriorities(settings.priorities),
     }));
   } catch (error) {
     throw startupRefusal("triage_read_failed",
@@ -2211,15 +2216,6 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
 // claim deadline, so none outlives the claim. The reconcile after the bundle leaves its gh
 // children unbounded, as before.
 if (isDirectCliRun(import.meta.url)) {
-  // Only an --issue start reads trust-filtered comments (the triage verdict). An unparseable argv or an unresolved repo reads none.
-  loadCommentTrustConfigOrExit(undefined, () => {
-    try {
-      const { help, issue, uxRefine } = parseResolveDevLoopStartupCliArgs(process.argv.slice(2));
-      return help === true || issue === undefined || uxRefine === true || !detectRepoSlug(process.cwd());
-    } catch {
-      return true;
-    }
-  });
   runCli().catch((error) => {
     // A typed startup refusal also carries its reason and detail.
     const text = formatCliError(error);

@@ -40,5 +40,5 @@ export function decideTriageEligibility({ labels = [], verdict = null, prioritie
   const answer = labelLevel === "P3" || verdict?.level === "P3" ? "priority_p3"
     : !verdict ? "triage_needed"
       : verdict.decision !== "accept" ? "triage_refused" : "eligible";
-  return { answer, labelLevel, verdict };
+  return { answer, labelLevel };
 }

@@ -207,7 +207,7 @@ Both P0 and P1 outrank feature work, within the order of `ARTIFACT-TRIAGE-START-
 6. Then the earlier milestone goes first. Open milestones are ordered by their due date, milestones without a date follow and are equal to each other, and issues without a milestone come last.
 7. Inside the same milestone, or between equal ones, the higher level goes first. Issues of the same rank follow the order on the board.
 
-**The start check.** `loop startup --issue <n>` refuses an issue without an open closing PR before it writes anything, unless the issue may start. A `Refs` slice PR is no closing PR. A start by `--pr` and `--ux-refine` are not checked, and neither is a start from a plan file, a spike or an issue-less lightweight text. The first matching row counts:
+**The start check.** `loop startup --issue <n>` refuses an issue without an open closing PR before it writes anything, unless the issue may start. A `Refs` slice PR is no closing PR. The first matching row counts:
 
 | Facts | Answer | Recovery |
 |---|---|---|
@@ -216,9 +216,9 @@ Both P0 and P1 outrank feature work, within the order of `ARTIFACT-TRIAGE-START-
 | The verdict says `refuse` or `duplicate` | `triage_refused` | The issue waits in `Backlog`. No operator confirmation exists yet. |
 | Every other case | eligible | none |
 
-A failed read refuses with `triage_read_failed`, and a retry is the recovery. The offline `phase-docs` start warns instead. The conductor moves a refused `Next Up` card to `Backlog`.
+A failed read refuses with `triage_read_failed`, and a retry is the recovery. The offline `phase-docs` start warns instead. The conductor moves a `Next Up` card that is refused with `priority_p3` or `triage_refused` to `Backlog`.
 
-**The verdict.** `emit-judge-work-order.mjs --triage-issue <n>` emits the judge order. It pins the title, the body and the level definitions, and leaves out the labels and the milestone. `issue triage --record --plan <planPath>` posts the verdict as one comment whose first line is its marker, and adds the label of the level to an issue without a priority label. An issue gets one verdict, and the oldest verdict of a trusted author (`GATE-REVIEW-COMMENT-TRUST`) counts. A later body edit does not void it. The checks prevent mistakes. They are no authentication.
+**The verdict.** `emit-judge-work-order.mjs --triage-issue <n>` emits the judge order. It pins the title, the body and the level definitions, and leaves out the labels and the milestone. `issue triage --record --plan <planPath>` posts the verdict as one comment whose first line is its marker, and adds the label of the level to an issue without a priority label. An issue gets one verdict, and the oldest verdict of a trusted author (`GATE-REVIEW-COMMENT-TRUST`) counts. A later body edit does not void it. Triage an issue before its grill reads the comments, or after the grill posts its results comment. The checks prevent mistakes. They are no authentication.
 
 The filing steps 1 to 3 and the P0 merge stop of step 5 are agent duties: no command checks them yet. Steps 5 to 7 order the eligible issues. The command check of this order comes with the slice `order-check`, and until then the order is an agent duty.
 

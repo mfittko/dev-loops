@@ -26,7 +26,7 @@ function fakeGitHub({ labels = [], failLabel = false } = {}) {
       return ok("https://github.com/o/r/issues/7#issuecomment-1\n");
     }
     if (args[0] === "issue" && args[1] === "edit") {
-      if (failLabel) return { code: 1, stdout: "", stderr: "'prio:2' not found" };
+      if (failLabel) return { code: 1, stdout: "", stderr: typeof failLabel === "string" ? failLabel : "'prio:2' not found" };
       state.writes.push("label");
       return ok("");
     }
@@ -96,6 +96,23 @@ test("a failed label write keeps the verdict and names the label command", async
     assert.match(result.label.recovery, /create-label\.mjs --repo o\/r --name '?prio:2'?/);
     assert.equal(findTriageVerdict(github.comments, 7).level, "P2");
   }, { github: fakeGitHub({ failLabel: true }) });
+});
+
+test("a label write that fails for another reason does not name the label command", async () => {
+  await withOrder(async ({ record }) => {
+    const { label } = await record();
+    assert.match(label.recovery, /^fix the error, then re-run/);
+    assert.doesNotMatch(label.recovery, /create-label/);
+  }, { github: fakeGitHub({ failLabel: "HTTP 502" }) });
+});
+
+test("an unreadable .devloops keeps the verdict and adds no label", async () => {
+  await withOrder(async ({ root, record, github }) => {
+    await writeFile(path.join(root, ".devloops"), "[]\n");
+    const { label } = await record();
+    assert.match(label.error, /settings must be an object/);
+    assert.deepEqual(github.writes, ["comment"]);
+  });
 });
 
 test("an unmapped level is recorded and adds no label", async () => {
@@ -182,6 +199,9 @@ test("refuses a plan that is no triage order", async () => {
   await withOrder(async (context) => {
     const other = path.join(context.root, "other.json");
     await writeFile(other, JSON.stringify({ workOrder: { role: "judge" } }));
+    await assert.rejects(context.record({ planPath: other }), { refusal: "invalid_plan" });
+    const plan = JSON.parse(await readFile(context.plan.planPath, "utf8"));
+    await writeFile(other, JSON.stringify({ ...plan, executionIdentity: 1 }));
     await assert.rejects(context.record({ planPath: other }), { refusal: "invalid_plan" });
     assert.deepEqual(context.github.writes, []);
   });
