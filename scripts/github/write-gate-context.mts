@@ -2030,7 +2030,7 @@ export async function writeGateContext(options: GateContextOptions, deps: { repo
     if (state.retiredRound && error && typeof error === "object") (error as ErrorLike).retiredRound = state.retiredRound;
     throw error;
   } finally {
-    await Promise.all(state.temps.map((temp) => rm(temp, { force: true })));
+    await Promise.all(state.temps.map((temp) => rm(temp, { force: true }).catch(() => {})));
   }
 }
 
@@ -2882,7 +2882,7 @@ async function writeGateContextBody(options: GateContextOptions, { repoRoot = pr
     if (pendingEvidence) await replace(pendingEvidence.path, pendingEvidence.text);
     for (const [scope, variant] of pendingVariants) {
       try {
-        await writeFile(path.resolve(repoRoot, variant.path), variant.text, "utf8");
+        await replace(variant.path, variant.text);
       } catch (error) {
         await rm(fullPath, { force: true });
         delete briefingVariants[scope];

@@ -6871,6 +6871,7 @@ test("verification context binds the current plan and excludes suppression reads
     }
     assert.equal(process.exitCode, 1);
     assert.match(stderr, /--verify-pre-approval requires the full PR diff/);
+    assert.deepEqual(await readGateContext(target, { repoRoot }), scoped);
   } finally {
     process.exitCode = priorExitCode;
     await rm(repoRoot, { recursive: true, force: true });
@@ -11863,18 +11864,20 @@ test("full diff: a file that cannot be put in place leaves no marker, and a rebu
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-full-diff-rename-"));
   try {
     const input = fullDiffRound(303);
-    const prefix = path.resolve(repoRoot, buildGateBriefingPrefixPath(input));
-    await mkdir(prefix, { recursive: true });
+    // Build once first, so a marker exists that the failed rebuild has to remove.
+    const volatile = path.resolve(repoRoot, (await writeLiteralContext(input, { repoRoot })).volatilePath);
+    await rm(volatile);
+    await mkdir(volatile);
     await assert.rejects(writeLiteralContext(input, { repoRoot }), (error) => {
       assert.equal(error.code, "EISDIR");
-      assert.equal(error.path, prefix);
+      assert.equal(error.path, volatile);
       assert.match(error.recovery, /rerun this write-gate-context command at head abc1234567890/);
       assert.ok(error.message.includes(error.recovery));
       return true;
     });
     assert.equal(await readGateContext(input, { repoRoot }), null);
-    assert.deepEqual((await readdir(path.dirname(prefix))).filter((name) => name.endsWith(".tmp")), []);
-    await rm(prefix, { recursive: true });
+    assert.deepEqual((await readdir(path.dirname(volatile))).filter((name) => name.endsWith(".tmp")), []);
+    await rm(volatile, { recursive: true });
     await assertReadsMatchDisk(repoRoot, await writeLiteralContext(input, { repoRoot }));
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
