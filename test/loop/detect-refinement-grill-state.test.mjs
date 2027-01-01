@@ -78,6 +78,30 @@ const GAP_FILLING_COMMENT = [
   "simplicity-review: 1 findings, 1 corrected, 0 rejected",
 ].join("\n");
 
+test("4825: notice names a missing comments-through line and leaves state and reason unchanged", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "grill-detect-notice-"));
+  try {
+    const bodyPath = path.join(tempDir, "body.md");
+    const commentsPath = path.join(tempDir, "comments.json");
+    await writeFile(bodyPath, REFINED_BODY, "utf8");
+    const detect = async (bodies) => {
+      await writeFile(commentsPath, JSON.stringify(bodies.map((body) => ({ body, createdAt: "2026-11-06T10:00:00Z" }))), "utf8");
+      return JSON.parse((await runDetect(["--body-file", bodyPath, "--comments-file", commentsPath])).stdout);
+    };
+    const without = await detect([NO_GAPS_COMMENT]);
+    assert.match(without.notice, /no `comments-through:` line/);
+    assert.deepEqual([without.state, without.reason], ["grill_clean", "provenance_recorded"]);
+    const withLine = await detect([`${NO_GAPS_COMMENT}\ncomments-through: 2026-11-06T09:00:00Z`]);
+    assert.equal(withLine.notice, null);
+    assert.deepEqual([withLine.state, withLine.reason], ["grill_clean", "provenance_recorded"]);
+    const none = await detect(["a plain comment"]);
+    assert.equal(none.notice, null);
+    assert.deepEqual([none.state, none.reason], ["detect_gaps", "provenance_missing"]);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("--input snapshot mode returns the interpreted state", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "grill-detect-input-"));
   try {
@@ -150,6 +174,7 @@ test("AC2 (3127): --repo/--number pass the GraphQL body lastEditedAt through to 
     assert.equal(edited.state, "detect_gaps");
     assert.equal(edited.reason, "spec_changed_since_grill");
     assert.equal(edited.snapshot.specChangedSinceGrill, true);
+    assert.match(edited.notice, /no `comments-through:` line/);
     assert.equal((await detectWithEdit(null)).state, "grill_clean");
     assert.equal((await detectWithEdit("2026-11-06T09:00:00Z")).state, "grill_clean");
   } finally {

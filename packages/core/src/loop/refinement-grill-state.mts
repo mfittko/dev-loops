@@ -307,6 +307,14 @@ export function latestResultsBody(comments: unknown): string | null {
   return latest;
 }
 
+// Advisory only: without the line the latest results comment gives no comment window.
+export function commentsThroughNotice(comments: unknown): string | null {
+  const body = latestResultsBody(comments);
+  return body !== null && commentsThroughOf(body) === null
+    ? "the latest \"🔬 Grill / refinement results\" comment has no `comments-through:` line"
+    : null;
+}
+
 const SIMPLICITY_REVIEW_PREFIX_RE = /^[ \t]*simplicity-review:.*$/m;
 
 /**

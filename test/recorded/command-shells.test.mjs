@@ -269,7 +269,11 @@ const CODES = {
 
 // The changed lines of a recorded help text. `loop startup` (issue 4625) describes the read-only form and writes the assignee after every refusal and the PR runner claim.
 // The freshness guard help gained the --branch refusals on the base after the record.
+// The grill detector help also names the "notice" output field.
 const HELP_DIFFERENCES = {
+  "scripts/loop/detect-refinement-grill-state.mjs": [
+    ["\n\nOutput filtering:", "\n\nOutput \"notice\": names the missing \"comments-through:\" line of the latest results comment, else null.\nIt changes no state, reason or exit code.\n\nOutput filtering:"],
+  ],
   "scripts/loop/pre-write-remote-freshness-guard.mjs": [
     ["or non-origin remote ref).", "or non-origin remote ref). --branch exits nonzero with remote_ahead, or with remote_branch_missing and a recovery when origin has no such branch."],
   ],

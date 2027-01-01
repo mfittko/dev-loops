@@ -7,6 +7,7 @@ import {
   interpretRefinementGrillState,
   normalizeGrillSnapshot,
   buildGrillFactsSnapshot,
+  commentsThroughNotice,
 } from "@dev-loops/core/loop/refinement-grill-state";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
@@ -41,6 +42,9 @@ Options (body-file mode only):
                                   simplicity_review_counts_mismatch (unbalanced line) or
                                   simplicity_review_malformed (line that does not match), the last
                                   two with the line text in "detail"
+
+Output "notice": names the missing "comments-through:" line of the latest results comment, else null.
+It changes no state, reason or exit code.
 
 ${JQ_OUTPUT_USAGE}
 
@@ -113,6 +117,7 @@ export function parseDetectGrillCliArgs(argv: string[]): Options {
 
 async function operate(options: Options, { env, cwd = process.cwd() }: Seams) {
   let snapshot;
+  let notice: string | null = null;
   if (options.inputPath) {
     const text = await readFile(options.inputPath, "utf8");
     snapshot = normalizeGrillSnapshot(parseJsonText(text));
@@ -138,6 +143,7 @@ async function operate(options: Options, { env, cwd = process.cwd() }: Seams) {
       ? await fetchSpecChangeFacts({ repo: options.repo, number: options.number as number, env })
       : null;
     if (facts) comments = facts.comments;
+    notice = commentsThroughNotice(comments);
     const bodyLastEditedAt = facts?.lastEditedAt ?? null;
     // Deterministic seed for the already-refined / zero-iteration path only: the full
     // semantic gap detection (scope/actor/decision) is the agent-layer bounded input consumed
@@ -165,6 +171,7 @@ async function operate(options: Options, { env, cwd = process.cwd() }: Seams) {
     reason: interpretation.reason,
     detail: interpretation.detail,
     bypass: interpretation.bypass,
+    notice,
   };
 }
 
