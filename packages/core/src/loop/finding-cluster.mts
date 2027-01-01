@@ -10,7 +10,7 @@
  * array/objects.
  */
 
-import { normalizeSeverity, resolveFindingFile } from "./finding.mts";
+import { FINDING_FIELDS, FINDING_FIELD_NAMES, normalizeSeverity, resolveFindingFile } from "./finding.mts";
 import { isNonEmptyString } from "./normalize.mts";
 
 // NUL separates the three key components so a value inside one component
@@ -199,20 +199,13 @@ export function projectClusterDisposition(enrichedFindings: any[], clusters: Pic
     const representative = result[cluster.representativeIndex];
     for (const memberIndex of cluster.memberIndices) {
       const target = result[memberIndex];
-      target.judgeDisposition = representative.judgeDisposition;
-      target.judgeRationale = representative.judgeRationale;
-      if (representative.judgeCriterion !== undefined) target.judgeCriterion = representative.judgeCriterion;
-      else delete target.judgeCriterion;
-      if (representative.followUpDraft !== undefined) target.followUpDraft = representative.followUpDraft;
-      else delete target.followUpDraft;
-      for (const field of ["judgeTitle", "judgeDetail", "judgeFix", "judgeReason"]) {
-        if (representative[field] !== undefined) target[field] = representative[field];
+      for (const field of FINDING_FIELD_NAMES) {
+        if (FINDING_FIELDS[field].by !== "judge") continue;
+        // The value travels as the judge pass wrote it; only `failOpen` has one legal value.
+        const value = field === "failOpen" ? FINDING_FIELDS.failOpen.keep(representative.failOpen) : representative[field];
+        if (value !== undefined) target[field] = value;
         else delete target[field];
       }
-      if (representative.resurfaces !== undefined) target.resurfaces = representative.resurfaces;
-      else delete target.resurfaces;
-      if (representative.failOpen === true) target.failOpen = true;
-      else delete target.failOpen;
     }
   }
   return result;

@@ -1197,6 +1197,21 @@ export async function consolidateGateFanin(options: RoundOptions) {
     // programmatic path, whose legacy pass-through behavior is preserved.
     options = { ...options, gate: options.gate!.trim().toLowerCase() };
   }
+  const read = await readRoundArtifacts(options, emitPlan);
+  if ("refusal" in read) throw read.refusal;
+  const { rawArtifacts, digestByAngle, openBeforeMerge } = read.data;
+  const config = await checkRoundEvidence(options, emitPlan, rawArtifacts);
+  const merged = await mergeCarriedItems(rawArtifacts, options, config.mandatoryAngles);
+  if ("refusal" in merged) throw merged.refusal;
+  return consolidateRound(options, { emitPlan, rawArtifacts: merged.data, digestByAngle, openBeforeMerge, ...config });
+}
+
+/** Makes a read return its data or the refusal that stopped it. The refusal texts and their order stay with the checks. */
+const returningRefusal = <A extends unknown[], T>(read: (...args: A) => Promise<T>) => (...args: A): Promise<{ data: T } | { refusal: unknown }> =>
+  read(...args).then((data) => ({ data }), (refusal: unknown) => ({ refusal }));
+
+/** The artifact and delivery receipt checks of a round. */
+const readRoundArtifacts = returningRefusal(async (options: RoundOptions, emitPlan: Json) => {
   const dir = options.findingsDir;
   let entries;
   try {
@@ -1320,7 +1335,11 @@ export async function consolidateGateFanin(options: RoundOptions) {
     // `!` on gate and headSha: verifyEmitPlanKey required --gate and --head-sha for a round with a plan.
     await verifyUnitDeliveryReceipts(emitPlan, angleSourceFiles, receiptTmpRoot, { rawArtifacts, exemptCarriedKeys, recovery: retryPendingCommand(emitPlan.repo, emitPlan.pr, options.gate!, options), fullRecovery: buildFullEmissionRecovery({ repo: emitPlan.repo, pr: emitPlan.pr, gate: options.gate!, headSha: options.headSha!, tmpRoot: options.tmpRoot }) });
   }
+  return { rawArtifacts, digestByAngle, openBeforeMerge };
+});
 
+/** The briefing and dispatch record checks of a round, its `--pr-checklist` entry and the gate's configured angle rules. */
+async function checkRoundEvidence(options: RoundOptions, emitPlan: Json, rawArtifacts: Json[]) {
   // GATE-EXEC-BRIEFING-PREFIX: the fan-in runs verify-briefing-prefixes.mjs
   // before consolidation so a reviewer seeded with a divergent briefing
   // cannot consolidate into a clean verdict unnoticed. The verifier reads
@@ -1455,7 +1474,12 @@ export async function consolidateGateFanin(options: RoundOptions) {
       anglePool = contract.pool ?? [];
     }
   }
+  return { blockCleanOnFindingSeverities, mandatoryAngles, anglePool };
+}
 
+/** Merges the carried entries into the round's artifacts. */
+const mergeCarriedItems = returningRefusal(async (artifacts: Json[], options: RoundOptions, mandatoryAngles: string[] | undefined) => {
+  const rawArtifacts = [...artifacts];
   // A carried angle (Phase 1.2's plan.carried) got no Phase 2 artifact —
   // upsert its clean entry the same way --pr-checklist does, so it is not
   // invisible to findingsJson/checkFanoutAngleCoverage/the posted verdict
@@ -1546,6 +1570,15 @@ export async function consolidateGateFanin(options: RoundOptions) {
       rawArtifacts.push({ angle: trimmedAngle, verdict: "clean", findings: [], carriedFromHead: planEntry.carriedFromHead });
     }
   }
+  return rawArtifacts;
+});
+
+type CheckedRound = Awaited<ReturnType<typeof checkRoundEvidence>> & {
+  emitPlan: Json; rawArtifacts: Json[]; digestByAngle: Map<string, string>; openBeforeMerge: Json;
+};
+
+/** Consolidates a checked round, writes its ledgers and `--out`, and returns the result. */
+async function consolidateRound(options: RoundOptions, { emitPlan, rawArtifacts, digestByAngle, openBeforeMerge, blockCleanOnFindingSeverities, mandatoryAngles, anglePool }: CheckedRound) {
   const angles = rawArtifacts.map((a) => ({
     angle: a.angle.trim(),
     verdict: a.verdict.trim(),
