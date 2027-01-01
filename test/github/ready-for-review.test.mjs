@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { initSizeBudgetFixtureRepo, makeGhMock, trustGhEntries, repeatedLinesContent, runIdFreeEnv, runNode as runNodeHelper, NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
+import { initSizeBudgetFixtureRepo, makeGhMock, trustGhEntries, useGhBridge, repeatedLinesContent, runIdFreeEnv, runNode as runNodeHelper, NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
 
 // A stub evaluatePrSizeBudget that always passes — for tests exercising
 // OTHER readyForReview() logic (board sync, etc.) via direct function calls,
@@ -24,7 +24,8 @@ function passingCommentDiscipline() {
 
 import { describeUnresolvedGateThreadReasons, fetchCiStatus, normalizeCheckBucket } from "../../scripts/github/_ready-checks.mts";
 import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY } from "../../scripts/github/_ready-recoveries.mts";
-import { parseReadyForReviewCliArgs, readyForReview } from "../../scripts/github/ready-for-review.mts";
+import { githubPreloadEnv } from "../_github-fake-preload.mjs";
+import { parseReadyForReviewCliArgs, readyForReview }from "../../scripts/github/ready-for-review.mts";
 import { formatCliError } from "../../scripts/_core-helpers.mts";
 import { verifyPolicyChangeApproval as realVerifyPolicyChangeApproval } from "../../scripts/github/_policy-change-approval.mts";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
@@ -886,6 +887,7 @@ test("an escalated PR whose body fails the PR-description check still refuses (i
 test("a check in state expected counts as pending and blocks (issue 3471)", async () => {
   assert.equal(normalizeCheckBucket({ state: "expected" }), "pending");
   const runChild = async () => ({ code: 8, stdout: JSON.stringify([{ name: "ci", state: "expected" }]), stderr: "" });
+  useGhBridge(runChild);
   const ci = await fetchCiStatus({ repo: "owner/repo", pr: 17 }, { env: {}, ghCommand: "gh", runChild });
   assert.equal(ci.status, "blocked");
 });
@@ -895,7 +897,7 @@ test("a gate refusal prints no usage hint (issue 3471)", async () => {
   try {
     const gh = path.join(tempDir, "gh");
     await writeFile(gh, `#!/usr/bin/env sh\nprintf '%s' '${JSON.stringify({ data: { repository: { pullRequest: { id: "PR_x", isDraft: false, headRefOid: "abc123def456", state: "OPEN", closingIssuesReferences: { nodes: [] } } } } })}'\n`, { mode: 0o755 });
-    const env = { ...process.env, PATH: `${tempDir}${path.delimiter}${process.env.PATH}` };
+    const env = githubPreloadEnv(gh, { ...process.env, PATH: `${tempDir}${path.delimiter}${process.env.PATH}`, GH_TOKEN: "fake-token" });
     const refusal = await runNodeHelper(scriptPath, ["--repo", "owner/repo", "--pr", "17"], { env, cwd: tempDir });
     assert.equal(refusal.code, 1);
     const refused = JSON.parse(refusal.stderr.trim());

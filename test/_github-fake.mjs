@@ -344,6 +344,9 @@ function ghCommandOf(url, { query = "", variables = {} }) {
   // One comment, and one issue for its database id.
   if (/^repos\/.+\/issues\/(?:comments\/)?\d+$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
   if (path !== "graphql") return undefined;
+  if (query.startsWith("query ReadyPr(")) {
+    return { args: ["api", "graphql", "-f", `query=${query}`, "-f", `owner=${variables.owner}`, "-f", `name=${variables.name}`, "-F", `number=${variables.pr}`], answer: (stdout) => parsed(stdout) ?? {} };
+  }
   if (/^query (?:CloseFacts|BranchPulls)\(/u.test(query)) return { args: ["api", "graphql", "-f", `query=${query}`], answer: (stdout) => parsed(stdout) ?? {} };
   const repo = `${variables.owner}/${variables.name}`;
   if (query.startsWith("query PullRequestChecks(")) {
@@ -351,7 +354,9 @@ function ghCommandOf(url, { query = "", variables = {} }) {
     const rollup = (stdout) => {
       const rows = parsed(stdout);
       if (!Array.isArray(rows)) return undefined;
-      const nodes = rows.map(({ name, workflow = "", state = "" }) => {
+      const nodes = rows.map(({ name = "",workflow = "", state: given = "", bucket }) => {
+        // GitHub sends upper case. A stub can give only the bucket of `gh`.
+        const state = String(given || { pass: "SUCCESS", fail: "FAILURE", pending: "PENDING", skipping: "SKIPPED", cancel: "CANCELLED" }[bucket] || "").toUpperCase();
         const running = ["PENDING", "QUEUED", "IN_PROGRESS"].includes(state);
         return contextNode({ __typename: "CheckRun", name, workflowName: workflow, status: running ? state : "COMPLETED", conclusion: running ? null : state });
       });
@@ -360,7 +365,8 @@ function ghCommandOf(url, { query = "", variables = {} }) {
     return {
       args: ["pr", "checks", String(variables.pr), "--repo", repo, "--json", "bucket,state,name,workflow"],
       answer: (stdout) => rollup(stdout || "[]") ?? {},
-      errorAnswer: rollup,
+      // `gh` fails for a head without checks; GitHub answers an empty rollup.
+      errorAnswer: (stdout, message) => rollup(stdout || (message.includes("no checks reported") ? "[]" : "")),
     };
   }
   if (query.startsWith("query PullRequestGateFacts(")) {
@@ -638,7 +644,7 @@ export function installGhBridge(runChild) {
       if (command?.singleRun && result.code === 0) singleRuns.add(command.singleRun);
       const status = command?.failStatus?.(message) ?? (url.pathname.includes("/commits/") && message.includes("API rate limit exceeded") ? 403 : message.includes("Something went wrong") ? 500
         : command?.singleRun && message.includes("HTTP 404") ? 404 : 422);
-      const errorBody = result.code === 0 ? undefined : command?.errorAnswer?.(result.stdout);
+      const errorBody = result.code === 0 ? undefined : command?.errorAnswer?.(result.stdout, message);
       const body = result.code === 0 ? command.answer(result.stdout) : undefined;
       answer = errorBody instanceof Response ? errorBody : body instanceof Response ? body : result.code === 0 ? githubAnswer(body) : errorBody ? githubAnswer(errorBody) : githubAnswer({ message }, status);
     }
@@ -743,7 +749,7 @@ export function answerGh(state, args, stdin) {
         id: review.node_id, isMinimized: review.minimized === true, viewerDidAuthor: review.user.login === VIEWER.login, body: review.body,
       }))) });
     }
-    if (args.includes(`number=${state.pr.number}`) && /^query=query\(\$owner:String!, \$name:String!, \$number:Int!\)\s*\{\s*repository\([^)]*\)\s*\{\s*pullRequest\(number:\s*\$number\)\s*\{\s*(?:id,?\s+)?isDraft\b/.test(query)) {
+    if (args.includes(`number=${state.pr.number}`) && /^query=query(?: ReadyPr)?\(\$owner:String!, \$name:String!, \$(?:number|pr):Int!\)\s*\{\s*repository\([^)]*\)\s*\{\s*pullRequest\(number:\s*\$(?:number|pr)\)\s*\{\s*(?:id,?\s+)?isDraft\b/.test(query)) {
       const { isDraft, headRefOid, baseRefOid, baseRefName, state: prState, mergeStateStatus, title, body, closingIssuesReferences } = state.pr;
       return inPr({ id: "PR_1", isDraft, headRefOid, baseRefOid, baseRefName, state: prState, mergeStateStatus, title, body,
         closingIssuesReferences: page(closingIssuesReferences) });

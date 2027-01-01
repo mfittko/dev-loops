@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { onTestFinished, test } from "bun:test";
-import { initSizeBudgetFixtureRepo, makeGhMock, trustGhEntries, repeatedLinesContent, runIdFreeEnv, NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
+import { initSizeBudgetFixtureRepo, makeGhMock, trustGhEntries, useGhBridge, repeatedLinesContent,runIdFreeEnv, NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
 
 import { parsePrePrReadyGateCliArgs, prePrReadyGate } from "../../scripts/loop/pre-pr-ready-gate.mts";
 import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY } from "../../scripts/github/_ready-recoveries.mts";
@@ -50,6 +50,7 @@ async function writeGhStub(tempDir, entries, options = {}) {
   const runChild = async (command, args, ...rest) => (args[0] === "pr" && args[1] === "checks"
     ? { code: 0, stdout: "[{\"bucket\":\"pass\",\"name\":\"ci\"}]", stderr: "" }
     : mock(command, args, ...rest));
+  useGhBridge(runChild);
   return { env: { DEVLOOPS_RUN_ID: "", [GH_RUNNER]: runChild } };
 }
 // #1585: fetchDraftGateEvidence now also fetches the authenticated login
@@ -267,7 +268,7 @@ test("gate handles GraphQL API errors gracefully", async () => {
   assert.ok(result.stderr.trim().length > 0, "stderr should have content");
   const stderrParsed = JSON.parse(result.stderr);
   assert.equal(stderrParsed.ok, false);
-  assert.match(stderrParsed.error, /^gh command failed: GraphQL API error/);
+  assert.match(stderrParsed.error, /^GraphQL API error/);
 });
 
 test("gate handles comment fetch errors gracefully", async () => {

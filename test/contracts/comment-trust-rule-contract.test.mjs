@@ -95,7 +95,7 @@ const PR_READS_IMPORTERS = ["github/_gate-angles", "loop/ui-review-submit","loop
   // close-pr, record-operator-decision and resolve-handoff-candidates read states, logins and paths only.
   "github/close-pr", "github/record-operator-decision", "github/resolve-handoff-candidates",
   // These read the PR body and its closing references only.
-  "loop/validate-coordinator-handback", "loop/usability-judge", "loop/validate-pr-body-spec",
+  "loop/validate-coordinator-handback", "loop/usability-judge", "loop/validate-pr-body-spec", "github/_ready-checks",
   "github/_copilot-body-disposition","github/verify-fixer-disposition", "github/wait-issue-comment", "loop/detect-pr-gate-coordination-state", "loop/outer-loop", "loop/copilot-pr-handoff", "github/request-copilot-review"]
   .map((name) => `scripts/${name}.mjs`);
 const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUERY", "LIST_REVIEW_THREADS_QUERY", "readReviewThreads"];

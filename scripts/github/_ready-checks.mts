@@ -1,8 +1,8 @@
 // The one ordered list of the readiness checks: ready-for-review and pre-pr-ready-gate both run it.
-import { parseJsonText } from "../_core-helpers.mts";
 import type { runChild } from "../_cli-primitives.mts";
 import { fetchDraftGateEvidence } from "./_round-ledger.mts";
-import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
+import { queryPrTextNode } from "@dev-loops/core/github/pr-reads";
+import { readPrChecks } from "@dev-loops/core/github/ci-reads";
 import { loadDevLoopConfigStrict, resolveGateConfig } from "@dev-loops/core/config";
 import { findBlockingTitleMarkers } from "@dev-loops/core/loop/pr-title-markers";
 import { classifyPrChecks } from "@dev-loops/core/loop/copilot-ci-status";
@@ -24,7 +24,7 @@ interface Gh {
 }
 type CiCheck = { bucket?: unknown; state?: unknown };
 type Breakdown = { question?: number; nit?: number; other?: number; unreadable?: unknown[] };
-const PR_VIEW_QUERY = `query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { pullRequest(number:$number) { isDraft, headRefOid, baseRefOid, baseRefName, title, body, closingIssuesReferences(first:10){ nodes{ number } } } } }`;
+const PR_VIEW_QUERY = `query ReadyPr($owner:String!, $name:String!, $pr:Int!) { repository(owner:$owner, name:$name) { pullRequest(number:$pr) { isDraft, headRefOid, baseRefOid, baseRefName, title, body, closingIssuesReferences(first:100){ nodes{ number } pageInfo{ hasNextPage } } } } }`;
 
 // ADR 0088: names only remedies that can actually clear each reported blocking
 // reason — the count alone ("run the disposition pass + fixer triage") was
@@ -95,14 +95,14 @@ export function normalizeCheckBucket(check: CiCheck = {}) {
   return state || "unknown";
 }
 
-export async function fetchCiStatus({ repo, pr }: { repo: string; pr: number }, { env, ghCommand, runChild: runChildImpl }: Gh) {
-  const result = await runChildImpl(ghCommand, ["pr", "checks", String(pr), "--repo", repo, "--json", "bucket,state,name,workflow"], env);
-  if (result.code !== 0 && result.code !== 1 && result.code !== 8) throw new Error(`gh pr checks failed`);
-  const stdout = result.stdout.trim();
-  if (!stdout) return { status: "none" };
-  const payload = parseJsonText(stdout);
-  if (!Array.isArray(payload)) return { status: "none" };
-  const { status, blocking } = classifyPrChecks(payload.map(c => ({ name: c?.name, bucket: normalizeCheckBucket(c) })), { noChecks: "none" });
+export async function fetchCiStatus({ repo, pr }: { repo: string; pr: number }, { env, runChild: runChildImpl }: Gh) {
+  let checks;
+  try {
+    checks = await readPrChecks({ repo, pr }, { env, runChild: runChildImpl });
+  } catch (error) {
+    throw new Error(`Could not read the checks of PR #${pr}: ${(error as Error).message}`);
+  }
+  const { status, blocking } = classifyPrChecks(checks.map(c => ({ name: c.name, bucket: normalizeCheckBucket(c) })), { noChecks: "none" });
   return { status, blockingSummary: blocking.length > 0 ? `Blocking: ${blocking.map(c=>c.bucket).join(", ")}` : null };
 }
 
@@ -137,11 +137,10 @@ export interface Report {
   prBodySpec?: ReturnType<typeof validateTrackerBackedPrBodySpec> | null;
 }
 
-export async function fetchPrState({ repo, pr }: { repo: string; pr: number }, { env, ghCommand, runChild: runChildImpl }: Gh) {
-  const [owner, name] = repo.split("/");
-  const r = await runGhJson(["api", "graphql", "-f", `query=${PR_VIEW_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${pr}`], { env, ghCommand, runChild: runChildImpl });
-  const d = r?.data?.repository?.pullRequest;
+export async function fetchPrState({ repo, pr }: { repo: string; pr: number }, { env, runChild: runChildImpl }: Gh) {
+  const d = await queryPrTextNode({ repo, pr, query: PR_VIEW_QUERY }, { env, runChild: runChildImpl });
   if (!d) throw new Error(`Could not fetch PR #${pr}`);
+  if (d.closingIssuesReferences?.pageInfo?.hasNextPage) throw new Error(`PR #${pr} closes more than 100 issues, so the list is incomplete`);
   const closingIssues: number[] = (d.closingIssuesReferences?.nodes ?? [])
     .map((n: { number?: number } | null) => n?.number)
     .filter((n: unknown): n is number => Number.isInteger(n) && (n as number) > 0);

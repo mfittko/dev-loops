@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { DEFAULT_TEST_PR_BODY, initSizeBudgetFixtureRepo, makeGhMock, seedFaninProvenance } from "../_helpers.mjs";
+import { DEFAULT_TEST_PR_BODY, initSizeBudgetFixtureRepo, makeGhMock, seedFaninProvenance, useGhBridge } from "../_helpers.mjs";
 
 import { convertToDraft } from "../../scripts/github/convert-to-draft.mts";
 import { upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mts";
@@ -141,7 +141,7 @@ test("convert-to-draft -> fan-out draft_gate post -> restore-ready composes with
       // exists here, so a regression that re-enables the CI check would
       // consume the wrong entry and fail loudly). ---
       {
-        assertArgContains: ["pullRequest(number:$number)"],
+        assertArgContains: ["query ReadyPr("],
         stdout: JSON.stringify({
           data: { repository: { pullRequest: { id: PR_NODE_ID, isDraft: true, headRefOid: headSha, baseRefName: baseBranch, state: "OPEN", mergeStateStatus: "CLEAN" } } },
         }),
@@ -150,7 +150,7 @@ test("convert-to-draft -> fan-out draft_gate post -> restore-ready composes with
       // (issue #2355 review fix) and refuses on a mismatch — same PR-view
       // shape, claimed a second time.
       {
-        assertArgContains: ["pullRequest(number:$number)"],
+        assertArgContains: ["query ReadyPr("],
         stdout: JSON.stringify({
           data: { repository: { pullRequest: { id: PR_NODE_ID, isDraft: true, headRefOid: headSha, baseRefName: baseBranch, state: "OPEN", mergeStateStatus: "CLEAN" } } },
         }),
@@ -170,6 +170,7 @@ test("convert-to-draft -> fan-out draft_gate post -> restore-ready composes with
       { assertArgs: ["pr", "ready", String(PR), "--repo", REPO], stdout: "" },
     ], { matchMode: "claims" });
 
+    useGhBridge(runChild);
     const env = {};
     const runtime = { env, ghCommand: "gh", repoRoot: tempDir, runChild };
 
