@@ -6856,6 +6856,20 @@ test("verification context binds the current plan and excludes suppression reads
     assert.deepEqual(scoped.scope.changedFiles, ["feature.md", "src/changed.mjs"]);
     assert.equal(scoped.preApprovalVerificationId, "verification-id");
     assert.ok(scoped.requiredReads.every(({ kind }) => !["known-findings", "prior-dispositions"].includes(kind)));
+    // A verification round needs the full diff: one that cannot be written refuses.
+    const diffFile = path.resolve(repoRoot, scoped.scope.diffPath);
+    await rm(diffFile);
+    await mkdir(diffFile);
+    const stderrWrite = process.stderr.write;
+    let stderr = "";
+    process.stderr.write = (chunk) => { stderr += String(chunk); return true; };
+    try {
+      await main([...argv, "--base", "main"], { repoRoot, run: stubGhRun });
+    } finally {
+      process.stderr.write = stderrWrite;
+    }
+    assert.equal(process.exitCode, 1);
+    assert.match(stderr, /--verify-pre-approval requires the full PR diff/);
   } finally {
     process.exitCode = priorExitCode;
     await rm(repoRoot, { recursive: true, force: true });
@@ -11751,6 +11765,98 @@ test("a cap+3 operator clear whose closure head cannot be recovered refuses with
     // A grant of the round is checked before the clear, so the same fixture does not refuse with it.
     grant(facts);
     assert.equal(await refusesPastScopedRound(options, { repoRoot, cap: 2, round: 5, includeLiveCurrentHead: true, env }), false);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+// One round with a literal diff, as the full-diff rows below build it.
+const fullDiffRound = (pr, added = "original") => ({
+  repo: "owner/repo", pr, gate: "draft_gate", headSha: "abc1234567890", angles: ["scope"], prBody: "body",
+  diff: { nameStatusOutput: "M\tdocs/example.md\n", diffOutput: `diff --git a/docs/example.md b/docs/example.md\n+${added}` },
+});
+
+// Every hashed read of the marker names the bytes that are on disk.
+async function assertReadsMatchDisk(repoRoot, result) {
+  assert.deepEqual(JSON.parse(await readFile(path.resolve(repoRoot, result.path), "utf8")), result.artifact);
+  for (const read of result.artifact.requiredReads.filter((entry) => entry.sha256)) {
+    assert.equal(createHash("sha256").update(await readFile(path.resolve(repoRoot, read.path))).digest("hex"), read.sha256, read.kind);
+  }
+}
+
+const readKinds = (result) => result.artifact.requiredReads.map((read) => read.kind);
+const diffRelOf = (input) => buildGateDiffPath({ repo: input.repo, pr: input.pr, gate: input.gate, headSha: input.headSha });
+
+test("full diff: a normal round lists the raw diff, and a second build at the same head keeps the marker", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-full-diff-"));
+  try {
+    const input = fullDiffRound(301);
+    const first = await writeLiteralContext(input, { repoRoot });
+    assert.deepEqual(readKinds(first), ["evidence", "diff", "raw-diff", "context", "pr-body"]);
+    assert.equal(first.artifact.scope.diffPath, diffRelOf(input));
+    assert.equal(await readFile(path.resolve(repoRoot, first.artifact.scope.diffPath), "utf8"), `${input.diff.diffOutput}\n`);
+    await assertReadsMatchDisk(repoRoot, first);
+    const markerInode = (await stat(path.resolve(repoRoot, first.path))).ino;
+    const second = await writeLiteralContext(input, { repoRoot });
+    assert.equal(second.prefixHash, first.prefixHash);
+    assert.equal((await stat(path.resolve(repoRoot, second.path))).ino, markerInode);
+    await assertReadsMatchDisk(repoRoot, second);
+    assert.deepEqual((await readdir(path.dirname(path.resolve(repoRoot, first.path)))).filter((name) => name.endsWith(".tmp")), []);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("full diff: when it cannot be written, every build at the head is complete without that read", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-full-diff-unwritable-"));
+  try {
+    const input = fullDiffRound(302);
+    await mkdir(path.resolve(repoRoot, diffRelOf(input)), { recursive: true });
+    const first = await writeLiteralContext(input, { repoRoot });
+    const second = await writeLiteralContext(input, { repoRoot });
+    for (const result of [first, second]) {
+      assert.deepEqual(readKinds(result), ["evidence", "diff", "context", "pr-body"]);
+      assert.equal(result.artifact.scope.diffPath, null);
+    }
+    assert.equal(second.prefixHash, first.prefixHash);
+    await assertReadsMatchDisk(repoRoot, second);
+    assert.ok((await stat(path.resolve(repoRoot, diffRelOf(input)))).isDirectory());
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("full diff: a file that cannot be put in place leaves no marker, and a rebuild at the same head succeeds", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-full-diff-rename-"));
+  try {
+    const input = fullDiffRound(303);
+    const prefix = path.resolve(repoRoot, buildGateBriefingPrefixPath(input));
+    await mkdir(prefix, { recursive: true });
+    await assert.rejects(writeLiteralContext(input, { repoRoot }), (error) => {
+      assert.equal(error.code, "EISDIR");
+      assert.equal(error.path, prefix);
+      return true;
+    });
+    assert.equal(await readGateContext(input, { repoRoot }), null);
+    await rm(prefix, { recursive: true });
+    await assertReadsMatchDisk(repoRoot, await writeLiteralContext(input, { repoRoot }));
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("full diff: a rebuild at the same head completes a round that a crash left half replaced", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-full-diff-crash-"));
+  try {
+    const first = await writeLiteralContext(fullDiffRound(304), { repoRoot });
+    // The crash state: the marker is gone, the full diff already holds the new bytes, the other files hold the old ones, and a temporary file remains.
+    const next = fullDiffRound(304, "replacement");
+    await rm(path.resolve(repoRoot, first.path));
+    await writeFile(path.resolve(repoRoot, first.artifact.scope.diffPath), `${next.diff.diffOutput}\n`);
+    await writeFile(path.resolve(repoRoot, `${first.evidencePath}.1.leftover.tmp`), "partial");
+    const rebuilt = await writeLiteralContext(next, { repoRoot });
+    assert.notEqual(rebuilt.prefixHash, first.prefixHash);
+    await assertReadsMatchDisk(repoRoot, rebuilt);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
