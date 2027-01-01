@@ -17,6 +17,7 @@ import { readFullLabel } from "../github/_gate-angles.mts";
 import { repoSlugFor } from "../github/_gate-artifact-paths.mts";
 import { GATE_NAMES } from "../github/_gate-names.mts";
 import { ROLE, RECOVERY, refuse, render, unitDir } from "../github/_gate-coordinator-work-order.mts";
+import { SECOND_MODEL_LABEL } from "../github/_second-model-review.mts";
 import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mts";
 import { WorkOrderRefusal, assertDispatchAdapter, buildDispatchPayload, gateChildAgentTypes, publishExecution, workOrderDigest } from "../github/_work-order-protocol.mts";
 import { viewPr } from "../github/view-pr.mts";
@@ -116,6 +117,8 @@ async function emitOrder(options: Options, { cwd = process.cwd(), env, stderr }:
     if (gate === "draft_gate") {
       // A failed read keeps the second-model step: the review wrapper reads the labels again before it starts a model.
       const { secondModelLabel, error } = await readFullLabel({ repo, pr });
+      // cast: a caught value; the optional read falls back to the value itself.
+      if (error) stderr.write(`[emit-gate-coordinator-work-order] warning: could not read PR labels to check for ${SECOND_MODEL_LABEL} (${(error as Error)?.message ?? error}); keeping the second-model step.\n`);
       if (secondModelLabel || error) keys.push("second-model");
     }
     const roleTemplate = await pinRoleTemplate({ role: ROLE, tmpRoot, config: configResult.config, keys });

@@ -11,7 +11,7 @@ import { buildSourceTemplate, registerRoleTemplate } from "../../scripts/github/
 import { filterTemplateSections } from "../../scripts/github/_work-order-protocol.mts";
 import { CONTRACT_FILE, CONTRACT_PINS } from "../../scripts/loop/gate-runbook.mts";
 import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mts";
-import { addLocalOrigin, ensureTrustConfigCheckout, initGitFixture, runForCode, runGitFixture, useGhBridge } from "../_helpers.mjs";
+import { addLocalOrigin, ensureTrustConfigCheckout, initGitFixture, labellessGhEnv, runForCode,runGitFixture, useGhBridge } from "../_helpers.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const EMIT = path.join(ROOT, "scripts/loop/emit-gate-coordinator-work-order.mts");
@@ -40,13 +40,6 @@ const withPackage = async (change, fn) => {
     rmSync(base, { recursive: true, force: true });
   }
 };
-// A spawned emitter reads the PR labels through the `gh` on its PATH.
-const ghPathEnv = (root) => {
-  const bin = path.join(root, "gh-bin");
-  mkdirSync(bin, { recursive: true });
-  writeFileSync(path.join(bin, "gh"), "#!/bin/sh\necho '{\"labels\":[]}'\n", { mode: 0o755 });
-  return { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
-};
 const emitIn = async (root, args = ARGS, { run = prFake(), ...runtime } = {}) => {
   // The PR reads answer from the case's `gh` stub.
   useGhBridge(run);
@@ -67,11 +60,12 @@ test("the Pi payload carries the gate-coordinator model from .devloops and none 
 });
 
 test("an --operator-focus-file becomes one pinned operator-focus read of the emitted context", async () => {
-  await withRoot((root) => {
+  await withRoot(async (root) => {
     const focus = path.join(root, "focus.json");
     writeFileSync(focus, JSON.stringify({ round: "check the migration first" }));
-    const result = spawnSync(process.execPath, [EMIT, ...ARGS, "--operator-focus-file", focus], { cwd: root, encoding: "utf8", env: ghPathEnv(root) });
+    const result = spawnSync(process.execPath, [EMIT, ...ARGS, "--operator-focus-file", focus], { cwd: root, encoding: "utf8", env: await labellessGhEnv(root) });
     assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.doesNotMatch(result.stderr, /could not read PR labels/);
     const { requiredReads } = JSON.parse(readFileSync(path.join(root, "tmp/gate-coordinator-work-orders/o-r-x/pr-7", `draft_gate-${HEAD}`, "current.json"), "utf8")).workOrder;
     assert.equal(requiredReads.length, 1);
     const [read] = requiredReads;
@@ -149,9 +143,11 @@ test("a draft_gate order holds step 10b only when the PR has the gate:adversaria
 
 test("a failed label read keeps step 10b and the draft_gate emission succeeds", async () => {
   await withRoot(async (root) => {
-    const { code, body } = await emitIn(root, ARGS, { run: async () => ({ code: 1, stdout: "", stderr: "boom" }) });
+    let warnings = "";
+    const { code, body } = await emitIn(root, ARGS, { run: async () => ({ code: 1, stdout: "", stderr: "boom" }), stderr: { write: (text) => { warnings += text; } } });
     assert.equal(code, 0, JSON.stringify(body));
     assert.equal(secondModelSteps(root), 1);
+    assert.match(warnings, /warning: could not read PR labels to check for gate:adversarial \(.*boom.*\); keeping the second-model step\./s);
   });
 });
 
@@ -333,13 +329,14 @@ test("a malformed --angles value makes the emitter refuse angles_invalid", async
 });
 
 test("the context pull passes for an unchanged operator focus file and refuses once the file changes", async () => {
-  await withRoot((root) => {
+  await withRoot(async (root) => {
     const PULL = path.join(ROOT, "scripts/github/pull-work-order.mts");
     const pull = (id) => { ensureTrustConfigCheckout(root, PULL); return spawnSync(process.execPath, [PULL, id], { cwd: root, encoding: "utf8" }); };
     const focus = path.join(root, "focus.json");
     writeFileSync(focus, JSON.stringify({ round: "check the migration first" }));
-    const emitted = spawnSync(process.execPath, [EMIT, ...ARGS, "--operator-focus-file", focus], { cwd: root, encoding: "utf8", env: ghPathEnv(root) });
+    const emitted = spawnSync(process.execPath, [EMIT, ...ARGS, "--operator-focus-file", focus], { cwd: root, encoding: "utf8", env: await labellessGhEnv(root) });
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
+    assert.doesNotMatch(emitted.stderr, /could not read PR labels/);
     const { executionIdentity } = JSON.parse(emitted.stdout);
     assert.equal(pull(executionIdentity).status, 0);
     writeFileSync(focus, JSON.stringify({ round: "a changed focus" }));

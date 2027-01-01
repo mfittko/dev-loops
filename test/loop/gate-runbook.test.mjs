@@ -12,7 +12,7 @@ import { buildSourceTemplate, ruleIdsIn as runbookRuleIds } from "../../scripts/
 import { filterTemplateSections } from "../../scripts/github/_work-order-protocol.mts";
 import { decideAgentDispatch } from "../../packages/core/src/claude/hook-decisions.mjs";
 import { shellWriteTargets } from "../../packages/core/src/loop/bash-command-classify.mjs";
-import { ensureTrustConfigCheckout, initGitFixture } from "../_helpers.mjs";
+import { ensureTrustConfigCheckout, initGitFixture, labellessGhEnv } from "../_helpers.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const DOCS = path.join(ROOT, "skills/docs");
@@ -475,31 +475,29 @@ test("issue 3590: one FOCUS file feeds steps 3, 7, 10b and 11", () => {
 const HEAD = "a".repeat(40);
 const ROUND_VARIABLE = /\$\{?(?:W|R|N|GATE|H|SLUG|G|F|A|D)(?![A-Za-z0-9_])/g;
 const HOOK = path.join(ROOT, ".claude/hooks/pre-tool-use-bash-gate.mjs");
-const emitRound = (root, extra = []) => {
+const emitRound = async (root, extra = []) => {
   initGitFixture(root, { branch: "issue-1" });
   ensureTrustConfigCheckout(root, EMIT);
-  // The draft_gate emitter reads the PR labels through the `gh` on its PATH.
-  const bin = path.join(root, "gh-bin");
-  mkdirSync(bin, { recursive: true });
-  writeFileSync(path.join(bin, "gh"), "#!/bin/sh\necho '{\"labels\":[]}'\n", { mode: 0o755 });
-  const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+  // The draft_gate emitter reads the PR labels from the stub.
+  const env = await labellessGhEnv(root);
   const emitted = spawnSync(process.execPath, [EMIT, "--repo", "o/r-x", "--pr", "7", "--gate", "draft_gate", "--head-sha", HEAD, "--harness", "claude", ...extra], { cwd: root, encoding: "utf8", env });
   assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
+  assert.doesNotMatch(emitted.stderr, /could not read PR labels/);
   const plan = JSON.parse(readFileSync(path.join(root, "tmp/gate-coordinator-work-orders/o-r-x/pr-7", `draft_gate-${HEAD}`, "current.json"), "utf8"));
   return plan.workOrder;
 };
-const withRoot = (fn) => {
+const withRoot = async (fn) => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "gate-runbook-")));
-  try { return fn(root); } finally { rmSync(root, { recursive: true, force: true }); }
+  try { return await fn(root); } finally { rmSync(root, { recursive: true, force: true }); }
 };
 const literalRound = (text, order) => {
   const values = { W: order.target.checkout, R: order.target.repo, N: String(order.target.pr), GATE: order.gate, H: order.headSha, SLUG: "o-r-x", G: order.round.paths.context, F: order.round.paths.fanin, A: order.round.paths.judge, D: path.join(order.roleTemplate.toolchainRoot, "skills/docs") };
   return text.replaceAll("<F>", values.F).replace(ROUND_VARIABLE, (match) => values[match.replace(/[${}]/g, "")]);
 };
 
-test("issue 3745: the context carries the round's literal directories and agent types, and its commands resolve under <W>/tmp", () => {
-  withRoot((root) => {
-    const order = emitRound(root);
+test("issue 3745: the context carries the round's literal directories and agent types, and its commands resolve under <W>/tmp", async () => {
+  await withRoot(async (root) => {
+    const order = await emitRound(root);
     assert.deepEqual(order.round.paths, {
       context: `${root}/tmp/gate-context/o-r-x/pr-7`, fanin: `${root}/tmp/gate-fanin/o-r-x/pr-7/draft_gate-${HEAD}`, judge: `${root}/tmp/gate-judge/o-r-x/pr-7/draft_gate-${HEAD}`,
     });
@@ -515,10 +513,10 @@ test("issue 3745: the context carries the round's literal directories and agent 
   });
 });
 
-test("every round command passes the coordinator Bash hook when only <F> is replaced by a literal path", () => {
+test("every round command passes the coordinator Bash hook when only <F> is replaced by a literal path", async () => {
   assert.doesNotMatch(runbook, /(?<![A-Za-z0-9_])F=|\$\{?F(?![A-Za-z0-9_])/, "the template neither assigns nor uses a variable F");
-  withRoot((root) => {
-    const order = emitRound(root);
+  await withRoot(async (root) => {
+    const order = await emitRound(root);
     // The hook resolves a path against the repository it runs in, so <F> names a path under this checkout.
     const fanin = order.round.paths.fanin.replace(order.target.checkout, realpathSync(ROOT));
     const spans = [...runbook.replaceAll("<F>", fanin).matchAll(/`([^`\n]+)`/g)].map((m) => m[1]).filter((s) => /^(?:dev-loops-run|jq|git -C|mkdir)\b/.test(s)).map((line) => line.replace(/<[^<>\n]+>/g, "sample"));
@@ -538,12 +536,12 @@ test("step 1 creates the round directories as its own command before any write",
   assert.ok(runbook.indexOf("mkdir -p") < runbook.indexOf(" > "));
 });
 
-test("the review and judge dispatch types come from the context and pass the agent hook with and without the override", () => {
+test("the review and judge dispatch types come from the context and pass the agent hook with and without the override", async () => {
   assert.match(runbook, /`subagent_type` = `round\.agentTypes\.review` of your context/);
   assert.match(runbook, /`subagent_type` = `round\.agentTypes\.judge` of your context/);
   assert.doesNotMatch(runbook, /subagent_type: "/);
-  withRoot((root) => {
-    const types = Object.values(emitRound(root).round.agentTypes);
+  await withRoot(async (root) => {
+    const types = Object.values((await emitRound(root)).round.agentTypes);
     assert.ok(types.every((type) => /^(?:dev-loops:)?(?:review|judge)$/.test(type)), types.join());
   });
   for (const [type, id] of [["review", "r1-abcdef01"], ["judge", "j1-abcdef01"]]) {
@@ -552,11 +550,11 @@ test("the review and judge dispatch types come from the context and pass the age
   }
 });
 
-test("the operator focus file is a pinned required read of the context when the dispatcher names one", () => {
-  withRoot((root) => {
+test("the operator focus file is a pinned required read of the context when the dispatcher names one", async () => {
+  await withRoot(async (root) => {
     const focus = path.join(root, "focus.json");
     writeFileSync(focus, '{ "round": "check the docs" }\n');
-    const [read] = emitRound(root, ["--operator-focus-file", focus]).requiredReads;
+    const [read] = (await emitRound(root, ["--operator-focus-file", focus])).requiredReads;
     assert.deepEqual({ kind: read.kind, path: read.path, bytes: read.bytes, before: read.before }, { kind: "operator-focus", path: focus, bytes: 30, before: "round" });
     assert.match(read.sha256, /^[0-9a-f]{64}$/);
   });
