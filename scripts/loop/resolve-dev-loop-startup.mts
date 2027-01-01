@@ -57,7 +57,8 @@ import {
   interpretRefinementGrillState,
 } from "@dev-loops/core/loop/refinement-grill-state";
 import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
-import { enqueueBoardItem } from "../github/create-pr.mts";
+import { enqueueBoardItem } from "../lib/enqueue-board-item.mts";
+import { main as addQueueItemMain } from "../projects/add-queue-item.mts";
 import { main as reconcileQueue } from "./_reconcile-queue.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
@@ -1584,7 +1585,7 @@ async function claimLaneOnBoard({ item, repo, root, env, runChild }: { item: num
     };
     // The same deadline for the board requests, which run without a child.
     const signal = AbortSignal.timeout(STARTUP_RECONCILE_BUDGET_MS);
-    const board = await enqueueBoardItem({ repo, itemNumber: item, column, cwd: root, env, runChild: boundedRunChild, signal });
+    const board = await enqueueBoardItem({ repo, itemNumber: item, column, cwd: root, env, runChild: boundedRunChild, signal, addItem: addQueueItemMain });
     if (!board.enqueued) {
       failure = board.reason;
     } else if ("alreadyPresent" in board && board.alreadyPresent && board.status !== column) {

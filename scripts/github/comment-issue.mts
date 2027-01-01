@@ -3,16 +3,12 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { parseCommandArgs, parseIssueNumber, parseAllowedRefsCsv, runChild } from "../_cli-primitives.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { assertIssuePromotable, commentIssue as coreCommentIssue, resolveCommentBody, viewIssue } from "@dev-loops/core/github/issue-ops";
+import { assertIssuePromotable, commentIssue as coreCommentIssue, resolveCommentBody } from "@dev-loops/core/github/issue-ops";
 import { createPiAdapter } from "@dev-loops/core/harness";
-import { labelToLevel, loadDevLoopConfigStrict, resolvePriorities } from "@dev-loops/core/config";
-import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
-import { openBoard } from "@dev-loops/core/projects/projects-access";
-import { resolveColumnRef } from "@dev-loops/core/projects/board-columns";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/harness-detect";
-import { buildGrillFactsSnapshot, fetchSpecChangeFacts, interpretRefinementGrillState, GRILL_STATE } from "@dev-loops/core/loop/refinement-grill-state";
-import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
-import { enqueueBoardItem } from "./create-pr.mts";
+import { main as addQueueItemMain } from "../projects/add-queue-item.mts";
+import { promoteGrillClean } from "./_grill-promotion.mts";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { repoLinkedDocResolver } from "../loop/detect-issue-refinement-artifact.mts";
 import {
@@ -44,15 +40,6 @@ interface Seams {
 }
 
 type CommentRequest = Partial<Pick<CommentIssueOptions, "repo" | "issue" | "body" | "bodyFile" | "allowedRefs" | "standingAuthorization" | "operatorInput">>;
-
-// The fields of an `enqueueBoardItem` answer that the grill promotion reads.
-interface BoardEnqueue {
-  enqueued: boolean;
-  reason?: string;
-  placement?: { ok: boolean; reason?: string };
-  alreadyPresent?: boolean;
-  status?: string;
-}
 
 const USAGE = `Usage: comment-issue.mjs --repo <owner/name> --issue <number> (--body <text> | --body-file <path>)
 Post a comment on a GitHub issue. Thin wrapper over \`gh issue comment\` — use this
@@ -193,74 +180,6 @@ export async function commentIssue(options: CommentRequest, { env = process.env,
 
 const GRILL_BOARD_BUDGET_MS = 20000;
 
-// Best-effort board step after a grill results comment: a grill-clean issue of level P0 or P1
-// moves to Next Up (added when missing) and lands by its priority label. A card in In Progress, Done
-// or On hold (`queue.statusColumns.on_hold`) stays. Returns the failure text, or null when it succeeded or had nothing to do.
-async function promoteGrillClean({ repo, issue, cwd: callerCwd, env, run: rawRun, budgetMs }: { repo: string; issue: number; cwd: string; env: NodeJS.ProcessEnv; run: typeof runChild; budgetMs: number }): Promise<string | null | undefined> {
-  // Board config lives at the repo root, whatever subdirectory the command runs from.
-  const cwd = resolveRepoRoot(callerCwd);
-  if (!loadBoardConfig(cwd).enabled) return null;
-  // One deadline for the whole step: every gh child gets the time left, none starts after it
-  // (the same bound claimLaneOnBoard sets in resolve-dev-loop-startup.mjs).
-  const deadline = Date.now() + budgetMs;
-  const run: typeof runChild = (command, args, childEnv, stdinText, opts) => {
-    if (Date.now() >= deadline) throw new Error(`board deadline of ${budgetMs} ms passed`);
-    // The gh backoff sleep would outlast the deadline, so refuse every retry.
-    const sleep = () => Promise.reject(new Error(`gh rate limit or transport failure: the backoff retry would end after the board deadline of ${budgetMs} ms`));
-    return rawRun(command, args, childEnv, stdinText, { ...opts, sleep, timeoutMs: Math.max(1, deadline - Date.now()) });
-  };
-  let timer;
-  const expired = new Promise<string>((resolve) => { timer = setTimeout(() => resolve(`no answer within ${budgetMs} ms`), budgetMs); });
-  // The same deadline for the board requests, which run without a child.
-  const signal = AbortSignal.timeout(budgetMs);
-  try {
-    return await Promise.race([promoteGrillCleanSteps({ repo, issue, cwd, env, run, signal }), expired]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function promoteGrillCleanSteps({ repo, issue, cwd, env, run, signal }: { repo: string; issue: number; cwd: string; env: NodeJS.ProcessEnv; run: typeof runChild; signal: AbortSignal }) {
-  try {
-    const client = await openBoard({ env, signal });
-    // The wait between two retries does not end at the deadline, so the card read starts none.
-    client.hook.before("request", (sent: any) => { sent.request = { ...sent.request, retries: 0 }; });
-    const card = (await viewIssue({ repo, issue, fields: "labels,url" }, { env, client })).issue;
-    // The number of a pull request reads that pull request.
-    if (/\/pull\/\d+$/u.test(card.url)) return null;
-    const labels: string[] = card.labels.map((label: { name: string }) => label.name);
-    const priorities = resolvePriorities(readDevloopsSettings(cwd).priorities);
-    if (!labels.some((label) => ["P0", "P1"].includes(labelToLevel(label, priorities) ?? ""))) return null;
-    const facts = await fetchSpecChangeFacts({ repo, number: issue, env, signal, client });
-    const grill = interpretRefinementGrillState(buildGrillFactsSnapshot({
-      body: facts.body,
-      comments: facts.comments,
-      bodyLastEditedAt: facts.lastEditedAt,
-      commentsTruncated: facts.commentsTruncated,
-      resolveLinkedDoc: repoLinkedDocResolver(cwd),
-    }));
-    if (grill.state !== GRILL_STATE.GRILL_CLEAN) return null;
-    const { columnNames } = loadStateColumnMap(cwd);
-    const nextUp = columnNames[LOGICAL_COLUMN.NEXT_UP];
-    const board: BoardEnqueue = await enqueueBoardItem({ repo, itemNumber: issue, column: { logical: LOGICAL_COLUMN.NEXT_UP }, cwd, env, runChild: run, signal });
-    if (!board.enqueued) return board.reason;
-    // QUEUE-NEXT-UP-PRIORITY-ORDER: the add and the move place the card by its priority label.
-    if (board.placement?.ok === false) return board.placement.reason;
-    if (board.alreadyPresent && board.status !== nextUp) {
-      // An active card stays, also under an old or default name of its column: the move resolves those.
-      // `!`: a present card reports its Status.
-      const { logical } = resolveColumnRef(board.status!, [], columnNames);
-      if (logical === LOGICAL_COLUMN.IN_PROGRESS || logical === LOGICAL_COLUMN.DONE || board.status === (columnNames.on_hold ?? "On hold")) return null;
-      const moved = await syncBoardStatus(repo, cwd, issue, { logical: LOGICAL_COLUMN.NEXT_UP }, env, { runChild: run, log: () => {}, cwd, expectedColumn: board.status, signal });
-      if (moved.skipped) return moved.reason;
-      if (moved.result?.placement?.ok === false) return moved.result.placement.reason;
-    }
-    return null;
-  } catch (error) {
-    return error instanceof Error ? error.message : String(error);
-  }
-}
-
 async function postAndPromote(options: CommentIssueOptions, { env, ghCommand, run = runChild, stderr, cwd = process.cwd(), boardBudgetMs = GRILL_BOARD_BUDGET_MS }: CommandContext & Seams) {
   // `!`: the parser requires the body source, --repo and --issue.
   const body = (await resolveCommentBody(options))!;
@@ -275,7 +194,7 @@ async function postAndPromote(options: CommentIssueOptions, { env, ghCommand, ru
   }
   const result = await commentIssue({ ...options, body, bodyFile: undefined }, { env, ghCommand, run });
   if (firstLine(body) === GRILL_RESULTS_HEADING) {
-    const failure = await promoteGrillClean({ repo, issue, cwd, env, run, budgetMs: boardBudgetMs });
+    const failure = await promoteGrillClean({ repo, issue, cwd, env, run, budgetMs: boardBudgetMs, addItem: addQueueItemMain, linkedDocResolver: repoLinkedDocResolver });
     if (failure !== null) stderr.write(`board: grill-clean promotion failed: ${failure?.replace(/\s+/gu, " ")}\n`);
   }
   return result;
