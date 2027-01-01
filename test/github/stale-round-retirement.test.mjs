@@ -12,7 +12,7 @@ import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { dropBodyReadingCarriedAngles, prBodySha256, readsPrBody } from "../../scripts/github/_gate-context-reader.mts";
 import { parseWriteGateContextCliArgs, resolveFanoutDispatch, resolvePrSpecContext, writeGateContext } from "../../scripts/github/write-gate-context.mts";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
-import { bodyOnlySupersededDigest, buildRetireCommand, findUnfinishedSentinels, retireStaleRound } from "../../scripts/github/_stale-round-retirement.mts";
+import { bodyOnlySupersededDigest, buildRetireCommand, findUnfinishedSentinels, retireGateRound, retireStaleRound } from "../../scripts/github/_stale-round-retirement.mts";
 import { buildGateArtifactPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
 
 const HEAD = "d".repeat(40);
@@ -1063,3 +1063,112 @@ test("builder: a pr_body rejudge rebuild keeps the prior-dispositions read when 
     assert.deepEqual(readOf(again, "prior-dispositions"), priorRead);
   });
 });
+
+// ctx-body-only record: what retireStaleRound retires, names and refuses on a posted round of PR-body act items.
+const treeOf = async (root) => (await readdir(root, { recursive: true, withFileTypes: true }))
+  .filter((entry) => entry.isFile()).map((entry) => path.relative(root, path.join(entry.parentPath, entry.name))).sort();
+
+async function recordRow({ gate = "pre_approval_gate", findings = [bodyItem], args = () => ({}), arrange = async () => {} }) {
+  return withPostedRound(gate, findings, async (ctx) => {
+    const { key, tmpRoot, bodyReadingUnits } = ctx;
+    await arrange(ctx);
+    const text = (value) => value.split(tmpRoot).join("<tmp>");
+    const before = await treeOf(tmpRoot);
+    const result = await retireStaleRound({ ...key, tmpRoot, currentPrBodySha256: NEW_BODY, bodyReadingUnits, ...args(ctx) });
+    const after = await treeOf(tmpRoot);
+    const dir = result.retiredRound?.retirementDir;
+    return {
+      ...(result.refusal ? { error: text(result.refusal.error), recovery: text(result.refusal.recovery) } : {}),
+      ...(result.bodyOnlyScopes === undefined ? {} : { scopes: result.bodyOnlyScopes }),
+      ...(dir ? { retired: result.retiredRound.retired, reason: JSON.parse(await readFile(path.join(dir, "retirement.json"), "utf8")).reason } : {}),
+      gone: before.filter((file) => !after.includes(file)),
+    };
+  });
+}
+
+const RECORD_ROWS = {
+  "draft_gate, only PR-body items": { gate: "draft_gate" },
+  "pre_approval_gate, only PR-body items": {},
+  "mixed list, code item closed by the operator": { findings: [bodyItem, codeItem], args: () => ({ operatorClosed: closedSet(codeItem) }) },
+  "whole round": { args: () => ({ wholeRound: true, bodyReadingUnits: null }) },
+  "no body-reading units": { args: () => ({ bodyReadingUnits: [] }) },
+  "unchanged digest": { args: () => ({ currentPrBodySha256: OLD_BODY }) },
+  "open code item": { findings: [bodyItem, codeItem] },
+  "live reviewer": { arrange: async ({ dir }) => rm(path.join(dir, "scope.json")) },
+};
+
+for (const [name, setup] of Object.entries(RECORD_ROWS)) {
+  test(`body-only record, retirement: ${name}`, async () => {
+    assert.deepEqual(await recordRow(setup), RECORD_EXPECTED[name]);
+  });
+}
+
+// tmp/ without write permission stops the move after the ledger and the findings file: the sentinel rename fails.
+// The next call retires the whole round, so every unit reruns.
+for (const operatorRetired of [false, true]) test(`body-only record, retirement: a retirement stopped between two files is completed by the next call, which reruns every unit${operatorRetired ? ", also after a second retirement moved the remaining files" : ""}`, { skip: process.getuid?.() === 0 }, async () => {
+  await withPostedRound("pre_approval_gate", [bodyItem], async ({ key, tmpRoot, prefix, dir, bodyReadingUnits }) => {
+    const call = () => retireStaleRound({ ...key, tmpRoot, currentPrBodySha256: NEW_BODY, bodyReadingUnits });
+    await mkdir(path.join(tmpRoot, "retired-gate-rounds", HEAD), { recursive: true });
+    await chmod(tmpRoot, 0o555);
+    try {
+      await assert.rejects(call(), /partial retirement: 0\/1 sentinel\(s\).* 1\/1 findings file\(s\)/s);
+    } finally {
+      await chmod(tmpRoot, 0o755);
+    }
+    // The operator removed the rest by hand: the stopped record stays and no file of the round is left to move.
+    if (operatorRetired) await retireGateRound({ gate: key.gate, headSha: HEAD, reason: "test", findingsDir: dir, tmpRoot });
+    const result = await call();
+    assert.equal(result.refusal, undefined);
+    assert.equal(result.bodyOnlyScopes ?? null, null);
+    assert.equal(result.retiredRound?.retired ?? null, operatorRetired ? null : 2);
+    for (const angle of ["coverage", "scope"]) {
+      for (const file of [path.join(tmpRoot, `checkpoint-context-sentinel-${prefix}-${angle}-${HEAD}.json`), path.join(tmpRoot, `checkpoint-dispatch-prompt-${prefix}-${angle}-${HEAD}.json`), path.join(dir, `${angle}.json`)]) assert.equal(existsSync(file), false, file);
+    }
+    assert.equal(JSON.parse(await readFile(path.join(tmpRoot, "retired-gate-rounds", HEAD, "round-1", "retirement.json"), "utf8")).partial, false);
+  });
+});
+
+test("body-only record, retirement: a posted PR-body-only round beside a stopped record reruns every unit", async () => {
+  await withPostedRound("pre_approval_gate", [bodyItem], async ({ key, tmpRoot, bodyReadingUnits }) => {
+    const stopped = path.join(tmpRoot, "retired-gate-rounds", HEAD, "round-1", "retirement.json");
+    await mkdir(path.dirname(stopped), { recursive: true });
+    await writeFile(stopped, JSON.stringify({ gate: key.gate, headSha: HEAD, partial: true }));
+    const result = await retireStaleRound({ ...key, tmpRoot, currentPrBodySha256: NEW_BODY, bodyReadingUnits });
+    assert.equal(result.bodyOnlyScopes, null);
+    assert.equal(result.retiredRound.retired, 2);
+    assert.equal(JSON.parse(await readFile(stopped, "utf8")).partial, false);
+  });
+});
+
+const RECORD_REASON = "automatic: GATE-EXEC-BODY-ONLY-RERUN, every open act item the operator did not close is a PR-body item and the PR body changed (prBodySha256 aaaaaaaaaaaa to bbbbbbbbbbbb); the ledger is kept as a retained round";
+const recordLedger = (gate) => `gate-findings/owner-repo/pr-7/${gate}-${HEAD}.json`;
+const recordReviews = (gate) => `gate-reviews/owner-repo/pr-7/${gate}-${HEAD}`;
+const recordFiles = (gate, scopes, artifacts) => {
+  const { prefix } = unitsOf(gate);
+  return [
+    ...scopes.map((scope) => `checkpoint-context-sentinel-${prefix}-${scope}-${HEAD}.json`),
+    ...scopes.map((scope) => `checkpoint-dispatch-prompt-${prefix}-${scope}-${HEAD}.json`),
+    recordLedger(gate),
+    ...artifacts.map((angle) => `${recordReviews(gate)}/${angle}.json`),
+  ];
+};
+const recordScoped = (gate) => ({ scopes: [`${unitsOf(gate).prefix}-scope`], retired: 1, reason: RECORD_REASON, gone: recordFiles(gate, ["scope"], ["scope"]) });
+const postedRefusal = {
+  error: `GATE-EXEC-ROUND-RETIREMENT: refusing to retire the pre_approval_gate round at head ${HEAD}: a verdict is already recorded at <tmp>/${recordLedger("pre_approval_gate")}. A posted verdict is never retired automatically.`,
+  recovery: `operator: confirm the verdict at <tmp>/${recordLedger("pre_approval_gate")} is superseded, then run \`dev-loops-run scripts/github/retire-gate-round.mjs --gate pre_approval_gate --head-sha ${HEAD} --reason 'operator confirmed the verdict at ${HEAD} is superseded' --tmp-root <tmp> --findings-dir <tmp>/${recordReviews("pre_approval_gate")}\``,
+  gone: [],
+};
+const RECORD_EXPECTED = {
+  "draft_gate, only PR-body items": recordScoped("draft_gate"),
+  "pre_approval_gate, only PR-body items": recordScoped("pre_approval_gate"),
+  "mixed list, code item closed by the operator": recordScoped("pre_approval_gate"),
+  "whole round": { scopes: null, retired: 2, reason: RECORD_REASON, gone: recordFiles("pre_approval_gate", ["coverage", "scope"], ["coverage", "scope"]) },
+  "no body-reading units": postedRefusal,
+  "unchanged digest": postedRefusal,
+  "open code item": postedRefusal,
+  "live reviewer": {
+    error: `GATE-EXEC-ROUND-RETIREMENT: refusing to retire the pre_approval_gate round at head ${HEAD}: 1 reviewer sentinel(s) have no findings artifact newer than them, so their reviewers may still be running (checkpoint-context-sentinel-pre-approval-gate-scope-${HEAD}.json). Retiring now would orphan them.`,
+    recovery: `wait for the running reviewers to write their findings, then run emit-fanout-dispatch.mjs --pending (it drops the units whose artifacts are newer than the context and whose pull receipt verifies); for a crashed unit, run emit-fanout-dispatch.mjs --pending with --retry-crashed and the unit name; for a rebuilt briefing, operator: run \`dev-loops-run scripts/github/retire-gate-round.mjs --gate pre_approval_gate --head-sha ${HEAD} --reason 'operator confirmed the reviewers of ${HEAD} are no longer running' --tmp-root <tmp> --findings-dir <tmp>/${recordReviews("pre_approval_gate")}\``,
+    gone: [],
+  },
+};
