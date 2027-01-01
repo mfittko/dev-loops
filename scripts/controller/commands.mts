@@ -182,7 +182,7 @@ export function liveDeps(root: string, env: NodeJS.ProcessEnv): Deps {
         checkOperatorPathCommits: resolveOperatorPathRefusal,
         postMergeComment: defaultPostMergeComment,
         // One read without a wait, and no run claim of the file store.
-        watchCi: (target) => watchCiStatus({ ...target, timeoutMs: 0, pollIntervalMs: 1000 }, { env, ensureOwnershipImpl: () => {}, headsNeverCheckless: true }),
+        watchCi: (target) => watchCiStatus({ ...target, timeoutMs: 0, pollIntervalMs: 1000 }, { env, ensureOwnershipImpl: () => {}, headsNeverCheckless: true }) as ReturnType<MergeOrderOptions["commands"]["watchCi"]>,
         reconcile: reconcileGateEvidenceStatus as MergeOrderOptions["commands"]["reconcile"],
       },
     },
