@@ -9,11 +9,12 @@ import { resolveTargetedValidation, selectAutoValidation } from "@dev-loops/core
 import { LOOP_DERIVED_CI_CHECK_NAMES, deriveLoopCiStatusFromRollup, partitionEntriesByCheckName } from "@dev-loops/core/loop/copilot-ci-status";
 
 import { parsePrNumber, shellQuote } from "../_cli-primitives.mts";
+import { readCountedRollup } from "../github/observe-head-ci.mts";
 import { commandEnv } from "./_worktree-deps.mts";
 import { isBranchName, normalizeBaseBranch } from "../lib/anchor-base-ref.mts";
 import { isDirectCliRun } from "../_core-helpers.mts";
 import { LIFECYCLE_GATES, normalizeGate, normalizeHeadSha } from "../github/_gate-names.mts";
-import { viewPr } from "../github/view-pr.mts";
+import { readPrRollup } from "@dev-loops/core/github/ci-reads";
 import { buildValidationResultsPath } from "../github/_gate-artifact-paths.mts";
 import { JQ_OUTPUT_USAGE, preflightFieldsSpec, preflightJqFilter, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { buildValidationArtifact, classifyPackageSuites, defaultReadPrTitle, parseRunGateValidationCliArgs, readPackageScripts, stripAnsi } from "./run-gate-validation.mts";
@@ -106,14 +107,29 @@ export function parseResolveValidationArgs(argv: string[]): Partial<Request> & O
   return { ...options, profile, ...(base ? { base } : {}) };
 }
 
-// The PR's head and status rollup, for ci-only mode (ADR 0137) and local-mode `currentHeadCi`. A hung read rejects
-// after the timeout: ci-only resolves typed incomplete; local reads once more, then omits `currentHeadCi`.
-export async function defaultReadCi({ repo, pr }: { repo: string; pr: number }, { read = viewPr, timeoutMs = 10_000 } = {}) {
+// The PR's head and counted status rollup, for ci-only mode (ADR 0137) and local-mode `currentHeadCi`. All reads share
+// one time limit. A hung read rejects: ci-only resolves typed incomplete; local reads once more, then omits `currentHeadCi`.
+export async function defaultReadCi({ repo, pr, headSha }: { repo: string; pr: number; headSha: string }, { read = readPrRollup, timeoutMs = 10_000 } = {}) {
   let timer;
   const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`reading the PR CI status timed out after ${timeoutMs}ms`)), timeoutMs); });
+  const signal = AbortSignal.timeout(timeoutMs);
+  // The live head, which a moved head must report (`rollup` is null then), and the failure that a failed PR read keeps.
+  let liveHead = "";
+  let failure: unknown;
+  const capture: typeof readPrRollup = async (target, runtime) => {
+    try {
+      const answer = await read(target, runtime);
+      liveHead = answer.pr.headRefOid;
+      return answer;
+    } catch (error) {
+      failure = error;
+      throw error;
+    }
+  };
   try {
-    const { pr: view } = await Promise.race([read({ repo, pr, fields: "headRefOid,statusCheckRollup" }, { signal: AbortSignal.timeout(timeoutMs) }), timeout]);
-    return { headSha: view.headRefOid, rollup: view.statusCheckRollup };
+    const { rollup } = await Promise.race([readCountedRollup({ repo, pr, headSha }, { env: process.env, signal, read: capture }), timeout]);
+    if (failure) throw failure;
+    return { headSha: liveHead, rollup };
   } finally {
     clearTimeout(timer);
   }
@@ -155,7 +171,7 @@ const ranSuite = (entries: { conclusion?: unknown; state?: unknown }[]) => entri
 async function hasGreenHeadCi({ repo, pr, headSha }: Request, readCi: typeof defaultReadCi) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const ci = await readCi({ repo, pr });
+      const ci = await readCi({ repo, pr, headSha });
       return ci.headSha?.toLowerCase() === headSha
         && deriveLoopCiStatusFromRollup(ci.rollup).status === "success"
         && ranSuite(partitionEntriesByCheckName(ci.rollup, LOOP_DERIVED_CI_CHECK_NAMES).rest);
@@ -328,7 +344,7 @@ export async function resolveValidation(options: Request, { repoRoot = resolveRe
     let artifact!: Artifact;
     if (mode === "ci-only") {
       // ADR 0137: current-head CI is the only validation authority for every profile; no local suite runs.
-      const ci = await readCi({ repo: options.repo, pr: options.pr });
+      const ci = await readCi({ repo: options.repo, pr: options.pr, headSha: options.headSha });
       const ciStatus = ci.headSha?.toLowerCase() === options.headSha ? deriveLoopCiStatusFromRollup(ci.rollup).status : "wrong-head";
       if (ciStatus === "wrong-head") return incomplete(`PR head ${ci.headSha} differs from requested head`);
       // An absent base block with no CI check beyond the loop-derived ones is an unconfigured repo: validation was not performed, which is not a pass.

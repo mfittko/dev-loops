@@ -12,7 +12,7 @@ import {
   normalizeHeadScopedCiContract,
   deriveLoopCiStatusFromRollup,
 } from "@dev-loops/core/loop/copilot-ci-status";
-import { observeHeadCiSignals } from "../github/observe-head-ci.mts";
+import { observeHeadCiSignals, readCountedRollup } from "../github/observe-head-ci.mts";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { readPrGateFacts } from "@dev-loops/core/github/pr-reads";
 import { resolveCopilotReviewRequestStatus } from "./_copilot-review-request-status.mts";
@@ -241,6 +241,10 @@ export async function autoDetectSnapshot(
   const prHeadSha = typeof prData.headRefOid === "string" && prData.headRefOid.trim().length > 0
     ? prData.headRefOid.trim()
     : null;
+  // The counted checks of this head. A moved head or an unreadable second read counts as pending.
+  if (prHeadSha !== null) {
+    prData.statusCheckRollup = (await readCountedRollup({ repo, pr, headSha: prHeadSha }, { env, runChild })).rollup ?? [{ status: "in_progress" }];
+  }
   const { facts, skippedUntrusted } = await readCopilotFacts(
     { repo, pr, prData, draftGateResetAtMs },
     { currentHeadCi: true, requestNotObservable: { repoRoot: cwd ?? resolveRepoRoot(process.cwd()), checkpointDir } },

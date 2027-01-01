@@ -427,6 +427,7 @@ Success output fields:
 - `sameHeadCleanConverged` is `true` when the current head has clean convergence (a submitted Copilot review, zero unresolved and actionable threads, and CI not blocked), suppressing automatic same-head re-request
 - `loopDisposition` is the high-level refreshed classification: `pending`, `unresolved_feedback`, `clean_converged`, `blocked`, `action_required`, or `done`
 - `terminal` is `true` only for clean-converged, blocked, or done states; watcher timeout/idle must be treated as non-terminal until a refreshed detector output proves `terminal=true`
+- A failed or malformed second rollup read counts as pending and does not change the exit code ([Replaced workflow runs](../skills/docs/copilot-ci-status-contract.md#replaced-workflow-runs))
 
 Key behavioral guarantees:
 - When `unresolvedThreadCount > 0`, the state is always in the fix/reply-resolve family — never `waiting_for_copilot_review` or any wait state

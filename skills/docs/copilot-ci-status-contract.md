@@ -31,6 +31,17 @@ With independent checks green, exclusion yields ordinary `"success"`, never `"cr
 
 `ready-for-review`, `pre-pr-ready-gate` and `reconcile-draft-gate` leave the loop-derived entries out of the CI checks they read; an empty remainder is not green. The commit-scoped probe and `rerun-failed-ci.mjs` read workflow runs, so they leave out the runs of the workflow named `Gate evidence` (`LOOP_DERIVED_CI_WORKFLOW_NAME`, `withoutLoopDerivedRuns`); `rerun-failed-ci.mjs --run-id` still acts on a named run. The commit-scoped probe reads a completed run without a known conclusion, and a run list at its read limit, as `pending`. The post-merge step in [Merge preconditions](./merge-preconditions.md) names the read for a full run list.
 
+## Replaced workflow runs
+
+A check of a replaced workflow run does not count. `selectCountedCheckEntries` applies this rule for `merge-pr.mjs` and for every caller of `observeHeadCiSignals`: `probe-ci-status.mjs --pr`, `wait-pr-checks.mjs`, `verify-fixer-disposition.mjs`, `rerun-failed-ci.mjs` and the green-head refresh of `detect-copilot-loop-state.mjs`. `detect-copilot-loop-state.mjs`, `detect-pr-gate-coordination-state.mjs` and `gate resolve-validation` apply it to the PR rollup through `readCountedRollup`. In the two detectors, a moved head or an unreadable second rollup read counts as pending. `detect-pr-gate-coordination-state.mjs` still refuses when its checkpoint evidence read sees another head, because it must not mix the facts of two heads. In `gate resolve-validation`, `ci-only` mode reports an incomplete result for both, and `local` mode omits `currentHeadCi`. `probe-ci-status.mjs --commit` does not apply it.
+
+1. A run is replaced when it ended `cancelled` and the newest later run (highest `run_number`) with the same `workflow_id` and `event` is unfinished or ended `success`. When that newest run ended in any other way, also without checks, every check of the cancelled run counts. A run of the `Gate evidence` workflow replaces no run.
+2. When the newest later run ended `success`, a failed or cancelled check of the replaced run still counts unless that run ran every check it has with the same name. A skipped or cancelled check did not run. A check without an Actions job URL always counts. Callers of `observeHeadCiSignals` then apply the cancelled-twin rule below, which drops a cancelled check beside a same-name check that is not cancelled, also a skipped one. `merge-pr.mjs` keeps that cancelled check.
+3. Each unfinished run of the head adds one pending entry, unless one of its own checks that the caller counts is already unfinished. Loop-derived gate-evidence checks and checks outside the PR-visible set do not count for this. Runs of the `Gate evidence` workflow add none. A failed check that counts wins over pending.
+4. When the run list is unreadable, every check counts, and one pending entry is added while an Actions check suite is unfinished or the suites are unreadable.
+
+The run list, and the check suites when needed, are read before the checks. `merge-pr.mjs` then reads the head and the rollup again and refuses when the head moved. Under `merge.requireCi: false`, a failed check in either rollup read blocks the waiver, also when this rule drops the check. A run that never starts keeps the head pending: cancel it, then re-run it.
+
 ### PR wait check-state mismatch diagnostic
 
 The PR-scoped `watchCiStatus` result, including `probe-ci-status.mjs --pr` and

@@ -821,6 +821,7 @@ for (const scenario of ["miss", "miss-diff-opts", "miss-inter-hunk", "touch", "t
         if (resolved) nodes.forEach((node) => { node.isResolved = true; node.comments.nodes.push({ id: "reply", databaseId: 99, body: `Fixed in commit ${candidate}.`, authorAssociation: "OWNER", author: { login: "bot" } }); });
         return { code: 0, stdout: threadsPayload(nodes) };
       }
+      if (args.at(-1)?.includes("/actions/runs?")) return { code: 0, stdout: JSON.stringify({ workflow_runs: [] }) };
       if (args.at(-1)?.includes("/check-runs")) return { code: 0, stdout: JSON.stringify({ check_runs: ["red", "pending"].includes(scenario) ? [{ name: "unit", status: scenario === "red" ? "completed" : "in_progress", conclusion: scenario === "red" ? "failure" : null }] : [] }) };
       if (args.at(-1)?.includes("/status?")) return { code: 0, stdout: JSON.stringify({ state: "pending", statuses: [] }) };
       throw new Error(`unexpected call ${cmd} ${args.join(" ")}`);
@@ -850,7 +851,7 @@ for (const scenario of ["miss", "miss-diff-opts", "miss-inter-hunk", "touch", "t
       deps.runChild.countCalls = (n) => { counted += n; };
       const result = await verifyFixerDisposition(options, deps);
       assert.equal(result.complete, true, JSON.stringify(result));
-      if (scenario === "miss") assert.equal(counted, 11);
+      if (scenario === "miss") assert.equal(counted, 13);
       assert.ok(posts.length); assert.ok(posts.every((body) => body.includes(candidate)));
       const count = posts.length;
       assert.equal((await verifyFixerDisposition({ ...options, check: true }, deps)).complete, true);

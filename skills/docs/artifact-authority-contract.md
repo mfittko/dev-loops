@@ -220,7 +220,7 @@ The loader, the queue reader, startup and `readValidationPaths` choose one setti
 - P2: a normal defect or feature.
 - P3: nice to have. It is a candidate for closing at triage.
 
-Both P0 and P1 outrank feature work. A level does not decide milestone membership; the milestone rule `RELEASE-MILESTONE-SAVINGS-FIRST` in the [release runbook](release-runbook.md) owns it. The top-level `.devloops` `priorities` key maps each level to a GitHub label name (default `prio:0` to `prio:3`). Readers resolve a label to a level only through `labelToLevel` with `resolvePriorities` in `packages/core/src/config/config.mts`; the model never infers a level. The filer sets the level, and the grill checks that the issue text supports it.
+Both P0 and P1 outrank feature work. A level does not decide milestone membership; the milestone rules `RELEASE-MILESTONE-SAVINGS-FIRST` and, for the 1.x line, `RELEASE-PATCH-LINE-SCOPE` in the [release runbook](release-runbook.md) own it. The top-level `.devloops` `priorities` key maps each level to a GitHub label name (default `prio:0` to `prio:3`). Readers resolve a label to a level only through `labelToLevel` with `resolvePriorities` in `packages/core/src/config/config.mts`; the model never infers a level. The filer sets the level, and the grill checks that the issue text supports it.
 
 ## Local-first plan-file flow
 

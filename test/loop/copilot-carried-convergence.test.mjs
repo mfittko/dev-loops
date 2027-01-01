@@ -34,6 +34,7 @@ import { summarizeCopilotReviews } from "@dev-loops/core/github/copilot-helpers"
 import { interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
 import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/pr-gate-coordination";
 import { resolveGateConfig } from "@dev-loops/core/config";
+import { ciReadStub } from "../github/_replaced-run-fixture.mjs";
 
 const REPO = "owner/repo";
 const PR = 17;
@@ -848,6 +849,8 @@ async function runMerge(fixture, { threads = [], delta = DOCS_DELTA, prOwn = del
   const ok = (value) => ({ code: 0, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" });
   const runChild = async (_cmd, args) => {
     const joined = args.join(" ");
+    const ciRead = ciReadStub(args, { headRefOid: HEAD, statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }] });
+    if (ciRead) return ciRead;
     if (args[0] === "pr" && args[1] === "view" && /headRefOid|mergeStateStatus|closingIssuesReferences/.test(joined)) {
       return ok({ mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", title: "feat: converged-once", headRefOid: HEAD, headRefName: "", baseRefName: "main", baseRefOid: PRIOR, isDraft: false, state: "OPEN", body: "", closingIssuesReferences: [], url: "https://example.test/pr", statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }] });
     }
