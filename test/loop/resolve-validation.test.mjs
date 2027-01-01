@@ -1000,7 +1000,7 @@ for (const [name, editPaths] of [["a paths-only edit", true], ["equal paths", fa
 }
 
 test("a hung CI read times out so the gate resolves incomplete", async () => {
-  await assert.rejects(defaultReadCi({ repo: "o/r", pr: 1 }, { read: () => new Promise(() => {}), timeoutMs: 20 }), /timed out/);
+  await assert.rejects(defaultReadCi({ repo: "o/r", pr: 1, headSha: "abc" }, { run: () => new Promise(() => {}), timeoutMs: 20 }), /timed out/);
 });
 
 // Runs `work` against a fake `gh` on PATH, so the real CI reader answers one CI case.
@@ -1031,7 +1031,7 @@ esac
   }
 }
 
-for (const [name, status] of [["replaced", "failed"], ["unfinished", "complete"], ["failed", "failed"], ["unreadable", "complete"]]) {
+for (const [name, status] of [["replaced", "complete"], ["unfinished", "incomplete"], ["failed", "failed"], ["unreadable", "incomplete"]]) {
   test(`replaced-run rule: ci-only resolves ${status} for the ${name} CI case`, async () => {
     const { repoRoot, headSha } = await bareFixture("version: 1\nvalidation:\n  mode: ci-only\n");
     try {
@@ -1041,7 +1041,7 @@ for (const [name, status] of [["replaced", "failed"], ["unfinished", "complete"]
   });
 }
 
-for (const [name, currentHeadCi] of [["replaced", undefined], ["unfinished", "success"], ["failed", undefined], ["unreadable", "success"]]) {
+for (const [name, currentHeadCi] of [["replaced", "success"], ["unfinished", undefined], ["failed", undefined], ["unreadable", undefined]]) {
   test(`replaced-run rule: local currentHeadCi is ${currentHeadCi} for the ${name} CI case`, async () => {
     const { repoRoot, headSha } = await bareFixture("version: 1\nvalidation:\n  mode: local\n  fullCommand: 'true'\n");
     try {
@@ -1097,13 +1097,18 @@ test("a validation block in the .pi/dev-loop/defaults layer does not trip the ba
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
 });
 
-test("defaultReadCi maps the gh view fields to headSha and rollup", async () => {
-  const calls = [];
-  const read = async (request) => { calls.push(request); return { ok: true, pr: { headRefOid: "abc", statusCheckRollup: [{ name: "ci" }] } }; };
-  assert.deepEqual(await defaultReadCi({ repo: "o/r", pr: 7 }, { read }), { headSha: "abc", rollup: [{ name: "ci" }] });
-  assert.equal(calls[0].fields, "headRefOid,statusCheckRollup");
-  assert.equal(calls[0].repo, "o/r");
-  assert.equal(calls[0].pr, 7);
+test("defaultReadCi reads the runs before the rollup and reports a moved head without a rollup", async () => {
+  for (const [liveHead, rollupOut] of [["abc", [{ name: "ci" }]], ["def", null]]) {
+    const calls = [];
+    const run = async (_command, args) => {
+      calls.push(args);
+      return { code: 0, stdout: JSON.stringify(args[0] === "pr" ? { headRefOid: liveHead, statusCheckRollup: [{ name: "ci" }] } : [{ workflow_runs: [] }]), stderr: "" };
+    };
+    assert.deepEqual(await defaultReadCi({ repo: "o/r", pr: 7, headSha: "abc" }, { run }), { headSha: liveHead, rollup: rollupOut });
+    assert.deepEqual(calls.map((args) => args[0]), ["api", "pr"]);
+    assert.match(calls[0].at(-1), /actions\/runs\?head_sha=abc/);
+    assert.deepEqual(calls[1], ["pr", "view", "7", "--repo", "o/r", "--json", "headRefOid,statusCheckRollup"]);
+  }
 });
 
 // Run draft_gate, optionally rewrite its artifact, then resolve pre_approval_gate.

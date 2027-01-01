@@ -913,7 +913,7 @@ const PASS_EARLY_SURFACE = async () => ({
 });
 
 // ADR-TRIPWIRE-EARLY-SURFACE: one draft/non-draft PR fixture carrying clean draft_gate evidence.
-async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurface, linkedIssues = [], runtimeExtra = {}, ci = null }) {
+async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurface, linkedIssues = [], runtimeExtra = {}, ci = null, load = detectPrGateCoordinationState }) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-early-surface-"));
   try {
     const headSha = "abc1234567";
@@ -944,7 +944,7 @@ async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurfa
     const runtime = buildMockRuntime(env, { evaluateEarlySurface, ...runtimeExtra });
     const base = runtime.runChild;
     if (ci) runtime.runChild = async (cmd, args, ...rest) => scenarioStub(args, headSha, ci) ?? base(cmd, args, ...rest);
-    return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, runtime);
+    return await load({ repo: "owner/repo", pr: 10 }, runtime);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -952,7 +952,14 @@ async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurfa
 
 const BLOCKED_BY_CI = ["report_blocked", "blocked_needs_user_decision"];
 const CI_NOT_BLOCKING = ["run_pre_approval_gate", "pr_ready_no_feedback"];
-for (const [name, expected] of [["replaced", BLOCKED_BY_CI], ["unfinished", CI_NOT_BLOCKING], ["failed", BLOCKED_BY_CI], ["unreadable", CI_NOT_BLOCKING], ["moved", CI_NOT_BLOCKING]]) {
+const CI_PENDING = ["wait_for_ci", "waiting_for_ci"];
+test("replaced-run rule: gate coordination reads ciStatus success and a passed UI e2e result beside a replaced run with a failed UI e2e check", async () => {
+  const context = await runEarlySurfaceFixture({ isDraft: false, baseRefName: "main", evaluateEarlySurface: PASS_EARLY_SURFACE, ci: CI_SCENARIOS.replaced, load: loadPrGateCoordinationContext });
+  assert.equal(context.snapshot.ciStatus, "success");
+  assert.equal(deriveUiE2ePassed(context.prData), true);
+});
+
+for (const [name, expected] of [["replaced", CI_NOT_BLOCKING], ["unfinished", CI_PENDING], ["failed", BLOCKED_BY_CI], ["unreadable", CI_PENDING], ["moved", CI_PENDING]]) {
   test(`replaced-run rule: gate coordination answers ${expected[0]} for the ${name} CI case`, async () => {
     const result = await runEarlySurfaceFixture({ isDraft: false, baseRefName: "main", evaluateEarlySurface: PASS_EARLY_SURFACE, ci: CI_SCENARIOS[name] });
     assert.deepEqual([result.nextAction, result.lifecycleState], expected);
@@ -4352,7 +4359,7 @@ async function runCarryFixture({ nonBaseCommit = false, ci = "SUCCESS", draft = 
       }
       if (joined.includes("/timeline")) return { code: 0, stdout: "copilot-pull-request-reviewer[bot]\n", stderr: "" };
       let out = null;
-      if (joined.startsWith("pr view") && joined.includes("--json headRefOid")) out = { headRefOid: headB };
+      if (joined.startsWith("pr view") && joined.endsWith("--json headRefOid")) out = { headRefOid: headB };
       else if (joined.startsWith("pr view") && joined.includes("baseRefName") && !joined.includes("statusCheckRollup")) out = { baseRefName: "main" };
       else if (joined.startsWith("pr view")) out = prView;
       else if (joined.startsWith("issue view 527")) out = { body: "## Acceptance criteria\n\n- [ ] First AC\n\n## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the feature works end to end | a focused test proves the feature works |\n\n## Non-goals\n\n- None.\n" };

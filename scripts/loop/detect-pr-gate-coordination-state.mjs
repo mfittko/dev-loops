@@ -42,6 +42,7 @@ import { isFixerActItem, isPastRoundCap, listOpenActItems, normalizeSeverity, pa
 import { decideCapRound, isFocusFileSpent } from "@dev-loops/core/loop/review-round-cap";
 import { HUMAN_DECISION_RECOVERY, specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { buildContainmentMap, isCommitContainedByHead } from "../github/_commit-containment.mjs";
+import { readCountedRollup } from "../github/observe-head-ci.mjs";
 import { workOrderDigest } from "../github/_work-order-protocol.mjs";
 import { checkLowOnlyDraftExit, loadDeliveredHandoff, verifyFixerDisposition } from "../github/verify-fixer-disposition.mjs";
 import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mjs";
@@ -1181,6 +1182,12 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
   // ADR 0117 (issue 3139): a run the toolchain guard refuses must not write or remove the shared Copilot body judge file, so the guard runs before any such write.
   const toolchain = runtime.guardToolchain ? evaluateToolchainAuthority({ repo: options.repo, pr: options.pr, prState: prData?.state, prHeadSha: currentHeadSha, changedFiles: extractChangedFiles(prData) }, runtime.toolchain) : null;
   if (toolchain?.refusal) throw new Error(toolchain.refusal);
+  // Every later reader of prData judges the counted checks of this head. A moved head or an unreadable second read counts as pending.
+  if (!["MERGED", "CLOSED"].includes(String(prData.state || "").toUpperCase())) {
+    const { env = process.env, ghCommand = "gh", runChild } = runtime;
+    const counted = await readCountedRollup({ repo: options.repo, pr: options.pr, headSha: currentHeadSha }, { env, ghCommand, runChild });
+    prData.statusCheckRollup = counted.rollup ?? [{ status: "in_progress" }];
+  }
   // Fetch Copilot requested-reviewers at the original position (before threads/graphql)
   // to preserve the gh call order existing tests expect; the reconciliation (timeline
   // fetch) is deferred to after reviewSummary is computed.

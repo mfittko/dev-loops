@@ -164,6 +164,15 @@ export async function withoutClaudeCode(fn) {
 // repeatLastOnOverflow, returns exit code 97). Only `git` among non-gh commands
 // resolves to a hermetic empty success — shadowing the incidental read-only metadata
 // reads — while every other non-git/non-gh command throws loudly.
+function replayedRollupView(stdout) {
+  try {
+    const view = JSON.parse(stdout);
+    return JSON.stringify({ headRefOid: view.headRefOid, statusCheckRollup: view.statusCheckRollup ?? [] });
+  } catch {
+    return null;
+  }
+}
+
 export function makeGhMock(entries = [], {
   command = "gh",
   repeatLastOnOverflow = false,
@@ -172,7 +181,14 @@ export function makeGhMock(entries = [], {
   const calls = [];
   let counter = 0;
   const claimed = new Set();
+  // The last PR view that held a rollup. It answers the second rollup read of the loop state readers
+  // (an unchanged head and rollup), unless a fixture scripts that read.
+  let lastView = null;
   const runChild = async (cmd, args = [], _env, stdinText = "") => {
+    if (cmd === command && lastView !== null && args[1] === "view" && args.at(-1) === "headRefOid,statusCheckRollup"
+      && !entries.some((entry) => entry.assertArgs?.includes("headRefOid,statusCheckRollup"))) {
+      return { code: 0, stdout: lastView, stderr: "" };
+    }
     // A head has no workflow runs unless a fixture scripts the read; the default consumes and records nothing.
     if (cmd === command && String(args.at(-1)).includes("/actions/runs?head_sha=") && !entries.some((entry) => [...(entry.assertArgs ?? []), ...(entry.assertArgContains ?? [])].some((arg) => arg.includes("/actions/runs")))) {
       return { code: 0, stdout: "[{\"workflow_runs\":[]}]", stderr: "" };
@@ -244,12 +260,12 @@ export function makeGhMock(entries = [], {
         }
       }
     }
-    return {
-      code: entry.exitCode ?? 0,
-      // A function `stdout` answers from the calls so far (a reread that sees an earlier write).
-      stdout: (typeof entry.stdout === "function" ? entry.stdout({ calls }) : entry.stdout) ?? "",
-      stderr: entry.stderr ?? "",
-    };
+    // A function `stdout` answers from the calls so far (a reread that sees an earlier write).
+    const stdout = (typeof entry.stdout === "function" ? entry.stdout({ calls }) : entry.stdout) ?? "";
+    if (args[0] === "pr" && args[1] === "view" && String(args.at(-1)).includes("statusCheckRollup")) {
+      lastView = replayedRollupView(stdout);
+    }
+    return { code: entry.exitCode ?? 0, stdout, stderr: entry.stderr ?? "" };
   };
   return { runChild, calls };
 }
@@ -631,6 +647,13 @@ function buildGhStubScript() {
     'const fail = (code, message) => { process.stderr.write(`${message}\\n`); process.exit(code); };',
     // The same default as makeGhMock: no workflow runs, unless a fixture scripts the read.
     'if (String(actual.at(-1)).includes("/actions/runs?head_sha=") && !entries.some((e) => [...(e.assertArgs ?? []), ...(e.assertArgContains ?? [])].some((a) => a.includes("/actions/runs")))) { process.stdout.write("[{\\"workflow_runs\\":[]}]"); process.exit(0); }',
+    // The same second-rollup-read default as makeGhMock, kept on disk because each gh call is a process.
+    'const viewPath = `${sequencePath}.view`;',
+    'if (actual[1] === "view" && actual.at(-1) === "headRefOid,statusCheckRollup" && !entries.some((e) => e.assertArgs?.includes("headRefOid,statusCheckRollup"))) {',
+    '  let view = null;',
+    '  try { view = readFileSync(viewPath, "utf8"); } catch {}',
+    '  if (view !== null) { process.stdout.write(view); process.exit(0); }',
+    '}',
     'let entry = null;',
     'if (mode === "claims") {',
     '  for (let index = 0; index < entries.length; index += 1) {',
@@ -701,6 +724,12 @@ function buildGhStubScript() {
     '  }',
     '  if (entry.stderr) process.stderr.write(entry.stderr);',
     '  if (entry.stdout) process.stdout.write(entry.stdout);',
+    '  if (actual[0] === "pr" && actual[1] === "view" && String(actual.at(-1)).includes("statusCheckRollup")) {',
+    '    try {',
+    '      const view = JSON.parse(entry.stdout);',
+    '      writeFileSync(viewPath, JSON.stringify({ headRefOid: view.headRefOid, statusCheckRollup: view.statusCheckRollup ?? [] }));',
+    '    } catch {}',
+    '  }',
     '  process.exit(entry.exitCode ?? 0);',
     '});',
     "",

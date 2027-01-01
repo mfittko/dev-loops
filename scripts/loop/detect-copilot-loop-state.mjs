@@ -25,7 +25,7 @@ import {
   normalizeHeadScopedCiContract,
   deriveLoopCiStatusFromRollup,
 } from "@dev-loops/core/loop/copilot-ci-status";
-import { observeHeadCiSignals } from "../github/observe-head-ci.mjs";
+import { observeHeadCiSignals, readCountedRollup } from "../github/observe-head-ci.mjs";
 import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { resolveCopilotReviewRequestStatus } from "./_copilot-review-request-status.mjs";
 import { readRequestNotObservable } from "./_unobservable-review-request-record.mjs";
@@ -261,10 +261,13 @@ export async function autoDetectSnapshot({ repo, pr, draftGateResetAtMs, checkpo
     ? prData.headRefOid.trim()
     : null;
   const reviewSummary = summarizeCopilotReviews(prData.reviews, { headSha: prHeadSha, draftGateResetAtMs });
+  // The counted checks of this head. A moved head or an unreadable second read counts as pending.
+  const statusCheckRollup = prHeadSha === null ? prData.statusCheckRollup
+    : (await readCountedRollup({ repo, pr, headSha: prHeadSha }, { env, ghCommand, runChild })).rollup ?? [{ status: "in_progress" }];
   // Exclude the loop's own gate-evidence check: its conclusion is derived
   // from the loop's own progress, so it must never block the pre_approval step
   // that would turn it green.
-  const fallbackDerivation = deriveLoopCiStatusFromRollup(prData.statusCheckRollup);
+  const fallbackDerivation = deriveLoopCiStatusFromRollup(statusCheckRollup);
   const fallbackCiStatus = fallbackDerivation.status;
   const copilotReviewRequestStatus = await resolveCopilotReviewRequestStatus(
     { repo, pr, reviewSummary },

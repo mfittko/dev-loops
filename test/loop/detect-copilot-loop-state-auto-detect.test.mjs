@@ -36,7 +36,7 @@ const detect = async (stubOptions) => {
   return { result, output: JSON.parse(result.stdout) };
 };
 
-for (const [name, ciStatus] of [["replaced", "failure"], ["unfinished", "success"], ["failed", "failure"], ["unreadable", "success"], ["moved", "success"]]) {
+for (const [name, ciStatus] of [["replaced", "success"], ["unfinished", "pending"], ["failed", "failure"], ["unreadable", "pending"], ["moved", "pending"]]) {
   test(`detect-copilot-loop-state auto-detect reports ciStatus ${ciStatus} for the ${name} CI case`, async () => {
     const scenario = CI_SCENARIOS[name];
     const { env } = await writeAutoDetectGhStub({ pr: 17, prView: { statusCheckRollup: scenario.rollup } });
