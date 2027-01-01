@@ -13,7 +13,8 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { resolveFindingsInput } from "./_findings-input.mts";
 import { EXECUTION_MODES, gatePolicyKey } from "@dev-loops/core/loop/gates";
-import { DEFECT_KEY_RE, SEVERITY_ORDER, VALID_SEVERITIES, neverDeferredSeverity, UNJUDGED_DISPOSITION, checkFanoutAngleCoverage, fanoutReviewerPairingError, isFixerActItem, listOpenActItems, ledgerAngleNames, isValidDefectKey, normalizeSeverity, provenanceConsistencyError, resolveFindingFile, resolveGateAngleCatalogKey, QUESTION_DEFER_REASON } from "@dev-loops/core/loop/gate-fanin";
+import { DEFECT_KEY_RE, SEVERITY_ORDER, VALID_SEVERITIES, neverDeferredSeverity, UNJUDGED_DISPOSITION, angleCoverageFailures, isFixerActItem, listOpenActItems, ledgerAngleNames, isValidDefectKey, normalizeSeverity, resolveFindingFile, resolveGateAngleCatalogKey, QUESTION_DEFER_REASON } from "@dev-loops/core/loop/gate-fanin";
+import { fanoutReviewerPairingError, provenanceConsistencyError } from "@dev-loops/core/loop/fanout-provenance";
 // JUDGE_DISPOSITIONS is a frozen array in the core export; wrap as a Set for
 // the validator's membership check so validateFindingsArray stays self-contained.
 import { JUDGE_DISPOSITIONS as _JUDGE_DISPOSITIONS_ARRAY } from "@dev-loops/core/loop/gate-fanin";
@@ -499,9 +500,10 @@ export async function checkProvenanceAngleCoverage(provenance: Json, gate: strin
   const { mandatoryAngles, pool } = gate === "review"
     ? { mandatoryAngles: [], pool: resolveOperationAnglePool(config, "review") }
     : resolveGateAngleContract(config, gateKey);
-  const { missingMandatory, foreignAngles } = checkFanoutAngleCoverage(provenance.perAngle, {
+  const { missingMandatory, foreignAngles, foreignRefused } = angleCoverageFailures(provenance.perAngle, {
     mandatoryAngles,
     pool,
+    rejectForeignAngles: resolveRejectForeignAngles(config),
   });
   if (missingMandatory.length > 0) {
     throw parseError(
@@ -510,7 +512,7 @@ export async function checkProvenanceAngleCoverage(provenance: Json, gate: strin
   }
   if (foreignAngles.length > 0) {
     const message = `provenance.perAngle names angle(s) outside the configured pool for ${gate}: ${foreignAngles.join(", ")}`;
-    if (resolveRejectForeignAngles(config)) {
+    if (foreignRefused) {
       throw parseError(`${message} (add them to gates.${gateKey}.angles, or set gates.rejectForeignAngles: false to warn instead of fail)`);
     }
     return { warning: `${message} (gates.rejectForeignAngles is false; recorded as a warning)` };

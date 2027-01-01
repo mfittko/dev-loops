@@ -71,7 +71,8 @@ import { resolveGateArtifactTmpRoot, resolveRepoRoot, toolchainRootMismatch } fr
 import { ConfigLoadFailedError, configLoadFailure, loadDevLoopConfig, resolveGateConfig } from "@dev-loops/core/config";
 import { resolveGateAngleContract } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
-import { FANIN_SYNTHETIC_ANGLES, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, checkResolvedAngleEvidence, consolidateFanin,countDistinctReviewers, normalizeSeverity, toFindingsLogShape, VERIFIED_ITEMS_ANGLES } from "@dev-loops/core/loop/gate-fanin";
+import { FANIN_SYNTHETIC_ANGLES, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, checkResolvedAngleEvidence, consolidateFanin, normalizeSeverity, toFindingsLogShape, VERIFIED_ITEMS_ANGLES } from "@dev-loops/core/loop/gate-fanin";
+import { countDistinctReviewers } from "@dev-loops/core/loop/fanout-provenance";
 import { clusterFindings } from "@dev-loops/core/loop/finding-cluster";
 import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mts";
