@@ -6,7 +6,7 @@ The main agent delegates repo mutations to the async dev-loop coordinator and ru
 
 On Claude Code, the main session dispatches the `dev-loops:dev-loop` coordinator (`dev-loop` inside this repository) under [MAIN-CLAUDE-DISPATCH-MODEL](#model-tier-at-dispatch-pi-and-claude). A standalone review starts with `loop startup --pr <n> --review` and the interactive submit choice stays with the main session. ADR 3876 makes the Agent/Task guard refuse a main-session `review` or `judge` dispatch that pulls a gate work order (`GATE_COORDINATOR_REQUIRED`). The coordinator write and verification guards are opt-in under `DEVLOOPS_COORDINATOR_READONLY=1` and fail closed once active. The main-session write guard uses `DEVLOOPS_MAIN_AGENT_READONLY=1`. The delegation boundary also covers tool forms outside these guards. Prefer structured CI evidence after push. Local full-repository verification goes through the producers in [Validation Policy](validation-policy.md).
 
-Before the coordinator dispatch for a slice of a multi-slice issue, including its `--entry fresh` dispatch, the main agent of every harness runs the check of [Fresh reader before a slice starts](../loop-grill/SKILL.md#fresh-reader-before-a-slice-starts). That read-only `review` dispatch belongs to the main agent: it is no gate step and carries no work order.
+Before the first coordinator dispatch for a slice of a multi-slice issue, the one that starts the slice, including an `--entry fresh` start, the main agent of every harness runs the check of [Fresh reader before a slice starts](../loop-grill/SKILL.md#fresh-reader-before-a-slice-starts). A replacement or resumed dispatch does not repeat the check. That read-only `review` dispatch belongs to the main agent: it is no gate step and carries no work order.
 
 ## Dispatching corrections and checks
 
@@ -178,11 +178,11 @@ A discussion starts no implementation, moves no board item, files no issue and r
 
 ## Generic Codex dispatch
 
-Generic `collaboration.spawn_agent` does not automatically load repository role definitions. The developer, docs, quality, refiner, reviewer, judge, fixer, gate-coordinator and coordinator roles dispatch with their exact emitted payloads and learn their setup from their bound role templates after the canonical pull (ADR 2482).
+Generic `collaboration.spawn_agent` does not automatically load repository role definitions. The developer, docs, quality, refiner, reviewer, judge, fixer, gate-coordinator and coordinator roles dispatch with their exact emitted payloads and learn their setup from their bound role templates after the canonical pull (ADR 2482). The fresh reader before a slice is the one reviewer dispatch with no emitted payload.
 Preserve the mandatory initial startup/envelope and exact pull-first protocols.
 
 For dispatches without a work-order emitter (the
-pre-push-reviewer and `discussion`), run `dev-loops-run cli/index.mjs gate resolve-role --role <name> --harness codex`
+pre-push-reviewer, `discussion` and the [fresh reader before a slice](../loop-grill/SKILL.md#fresh-reader-before-a-slice-starts) with the role name `review`), run `dev-loops-run cli/index.mjs gate resolve-role --role <name> --harness codex`
 from the target repository. Only exit 0 permits dispatch; exit 1 (config refusal)
 and exit 2 (argument or runtime error) stop it. Pass the returned `nativeOverrides`
 unchanged as `collaboration.spawn_agent` fields with the authorized task and
