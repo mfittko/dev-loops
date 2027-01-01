@@ -664,7 +664,9 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
         });
 
         if (result.code === 0 && !result.killed) {
-          markPendingUpdate(state, event.command, repoContext);
+          // A merge that only the second check sees (`env`, an assignment) queues none of the older steps.
+          const mergeCapable = isMergeCapableCommand(event.command);
+          if (mergeCapable) markPendingUpdate(state, event.command, repoContext);
           const pr = typedMergePrNumber(event.command);
           // The slug reaches a printed command, so only a clean `owner/name` counts.
           const slug = repoContext.repoSlug && isCleanRepoSlug(repoContext.repoSlug) ? repoContext.repoSlug : null;
@@ -674,7 +676,7 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
             queueTypedMerge(slug, pr, repoContext.repoRoot);
           } else {
             // A `git merge`, or a merge whose PR or target repository is not certain.
-            markPendingPostMergeActions(state, repoContext);
+            if (mergeCapable) markPendingPostMergeActions(state, repoContext);
             // The number may name a PR of another repository, so the older cleanup never gets it.
             if (ctx && commandContainsGhPrMerge(event.command)) {
               notify(ctx, unqueuedMergeWarning(slug), 'warning');

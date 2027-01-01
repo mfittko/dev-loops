@@ -257,6 +257,10 @@ test.each([
   ["a quoted flag", 'gh pr merge 5 "-Rx/y"', false],
   ["a substitution in a quoted body", 'gh pr merge 5 -b "$(cat notes)"', false],
   ["a pull request URL as the body", "gh pr merge 5 -b https://github.com/x/y/pull/5", false],
+  ["plain flags", "gh pr merge 5 --squash --delete-branch", true],
+  ["a following command", "gh pr merge 5 && echo done", false],
+  ["a prefix assignment", "FOO=1 gh pr merge 5", false],
+  ["the command wrapper", "command gh pr merge 5", false],
 ])("a typed merge with %s queues the later steps: %s", async (_name, command, queued, { env, ...facts } = {}) => {
   fakePr(MERGED);
   const { steps, ran, contexts } = recordingSteps();
@@ -272,6 +276,40 @@ test.each([
   assert.deepEqual(ran, queued ? STEPS : []);
   if (queued) assert.equal(contexts[0].pr, 5);
   else assert.match(notes.at(-1)[1], /For a pull request of o\/n, run `gh pr merge <number> --repo o\/n` again/);
+});
+
+// The dev-loops origin makes the `pi update` of the older steps reachable.
+const OWN = "remote.origin.url git@github.com:mfittko/dev-loops.git\n";
+
+test.each([
+  ["an unproven target gives the warning and nothing else", "env -C ../other gh pr merge 5", []],
+  ["a proven target gets the typed later steps only", "env -C ../other gh pr merge 5 --repo mfittko/dev-loops", STEPS],
+])("a typed merge behind env with %s", async (_name, command, expected) => {
+  fakePr(MERGED);
+  const { steps, ran } = recordingSteps();
+  const session = typedHook({ postMergeSteps: steps, remotes: OWN });
+  // The later steps compare the merged slug with the real origin of the main checkout.
+  const setOrigin = (slug) => execFileSync("git", ["config", "remote.origin.url", `git@github.com:${slug}.git`], { cwd: managed, env: gitEnvNoDirOverrides() });
+  setOrigin("mfittko/dev-loops");
+  try {
+    await session.hook.onUserBash({ command, cwd: managed }, session.ctx);
+    await session.hook.onAgentEnd({}, session.ctx);
+  } finally {
+    setOrigin("o/n");
+  }
+  assert.deepEqual(ran, expected);
+  // No `pi update`, older fast-forward, older cleanup or `postMerge.actions` command.
+  assert.deepEqual(session.commands, [...RESOLVE, command, ...(expected.length ? ["git worktree list"] : [REMOTES])]);
+});
+
+// No command reader sees this form: Pi runs it, and the entry neither queues nor warns.
+test.each([
+  ["a subshell", "(gh pr merge 5)"],
+  ["sudo", "sudo gh pr merge 5"],
+])("a typed merge behind %s passes through", async (_name, command) => {
+  const session = typedHook();
+  assert.equal(await session.hook.onUserBash({ command, cwd: managed }, session.ctx), undefined);
+  assert.deepEqual([session.commands, session.notes], [[], []]);
 });
 
 test("a second typed merge of one command is named as not handled", async () => {
