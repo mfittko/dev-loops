@@ -1,0 +1,2 @@
+- The grill detector names a results comment that has no `comments-through:` line in a `notice` field (#4825)
+- Worker guidance changes for judge searches, PR descriptions, pre-PR review, slice rows and slice starts (#4825)
