@@ -1145,6 +1145,10 @@
       "enforcement": "doc"
     },
     {
+      "id": "RELEASE-PATCH-LINE-SCOPE",
+      "enforcement": "doc"
+    },
+    {
       "id": "RELEASE-POST-RELEASE-RECURRING-STEPS",
       "enforcement": "doc"
     },
