@@ -210,6 +210,8 @@ const ROWS = [
   // `probe --commit` and `rerun` do not leave that run out, so they differ from the other commands here.
   ["gate-evidence failed, ci passed", { checks: [["ci", "SUCCESS"], ["gate-evidence-runner", "CANCELLED"], ["head-declared-keys", "FAILURE"]], statuses: [["gate-evidence", "failure"]], runs: [PASSED, { ...PASSED, databaseId: 2, conclusion: "cancelled", workflowName: "Gate evidence", workflowDatabaseId: 2, name: "Gate evidence" }] },
     ["0 success/success", "0 failure/failure", "0 success/success", "0 marked_ready w:ready", "1 draft-write w:draft", "1 not-smoke"]],
+  ["gate-evidence run failed, ci passed", { checks: [["ci", "SUCCESS"], ["gate-evidence-runner", "FAILURE"]], statuses: [["gate-evidence", "failure"]], runs: [PASSED, { ...PASSED, databaseId: 2, conclusion: "failure", workflowName: "Gate evidence", workflowDatabaseId: 2, name: "Gate evidence" }] },
+    ["0 success/success", "0 failure/failure", "0 success/success", "0 marked_ready w:ready", "1 draft-write w:draft", "1 not-smoke"]],
   ["gate-evidence failed, ci failed", { checks: [["ci", "FAILURE"]], statuses: [["gate-evidence", "failure"]] },
     ["0 failure/failure", "0 failure/failure", "1 failure/failure", "1 ci-blocked", "1 ci-blocked", "1 not-smoke"]],
   ["only gate-evidence, failed", { statuses: [["gate-evidence", "failure"]] },
