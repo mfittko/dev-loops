@@ -202,16 +202,22 @@ function ghSelectsOrigin(remoteConfig: string, repoSlug: string): boolean {
     && (marker === 'base' || (remotes.size === 1 && marker!.toLowerCase() === repoSlug.toLowerCase()));
 }
 
+// A quoted value of a value flag, free of expansions and escapes.
+const QUOTED_FLAG_VALUE = /(?<=[ \t])(?:-[dmrs]*[AbFt]|--(?:author-email|body|body-file|match-head-commit|subject))(?:=|[ \t]+)(?:"[^"$`\\]*"|'[^']*')(?=[ \t]|$)/g;
+// One `gh pr merge` call of words and flags. No `:`, so no URL that selects another repository.
+const PLAIN_MERGE = /^gh[ \t]+pr[ \t]+merge(?:[ \t]+[\w.,/@=+-]+)*$/;
+
 /**
- * True when a typed `gh pr merge` surely targets `repoSlug`. Any repo flag (also attached `-R`), `GH_REPO`
- * or a `cd` anywhere in the command can point elsewhere, so then only a readable explicit slug equal to `repoSlug` counts.
- * Without an explicit slug, the git remote config (`null` when unreadable) must show that `gh` selects origin.
+ * True when a typed `gh pr merge` surely targets `repoSlug`. With an explicit slug, only that slug decides.
+ * Without one, the command must be one plain `gh pr merge` call (no other command, prefix, assignment, operator,
+ * expansion, subshell or repo flag), and `GH_REPO` or else the git remote config (`null` when unreadable) must
+ * select this repository.
  */
 export function typedMergeTargetsRepo(command: string, repoSlug: string, envRepo: string | undefined, remoteConfig: string | null): boolean {
   const explicit = extractRepoFlagFromGhPrMergeAnywhere(command);
   if (explicit !== null) return explicit.toLowerCase() === repoSlug.toLowerCase();
-  const elsewhere = /(?:^|[\s"'])(?:--repo|-[A-Za-z]*R)|GH_REPO/.test(command) || /(?:^|[\s;&|({"'])(?:cd|pushd)\s/.test(command);
-  if (elsewhere) return false;
+  const rest = command.trim().replace(QUOTED_FLAG_VALUE, '').trim();
+  if (!PLAIN_MERGE.test(rest) || /[ \t](?:--repo|-[A-Za-z]*R)/.test(rest)) return false;
   if (envRepo) return envRepo.toLowerCase() === repoSlug.toLowerCase();
   return remoteConfig !== null && ghSelectsOrigin(remoteConfig, repoSlug);
 }

@@ -244,6 +244,19 @@ test.each([
   ["a quoted subject", 'gh pr merge --subject "Release 2026" 5', true],
   ["a numeric body", "gh pr merge --squash --body 7 5", true],
   ["a numeric subject and no number", "gh pr merge -t 2026", false],
+  // Without the origin slug, only one plain `gh pr merge` call counts.
+  ["env -C", "env -C ../other gh pr merge 5", false],
+  ["env --chdir", "env --chdir=../other gh pr merge 5", false],
+  ["GIT_DIR", "GIT_DIR=../other/.git gh pr merge 5", false],
+  ["env -C and the origin slug", "env -C ../other gh pr merge 5 --repo o/n", true],
+  ["a second command on a new line", "gh pr merge 5\ncd ../other", false],
+  ["a redirect", "gh pr merge 5 > log", false],
+  ["a preceding command", "true; gh pr merge 5", false],
+  ["an expansion", "gh pr merge 5 $FLAGS", false],
+  ["a brace expansion", "gh pr merge 5 {-Rx/y,-d}", false],
+  ["a quoted flag", 'gh pr merge 5 "-Rx/y"', false],
+  ["a substitution in a quoted body", 'gh pr merge 5 -b "$(cat notes)"', false],
+  ["a pull request URL as the body", "gh pr merge 5 -b https://github.com/x/y/pull/5", false],
 ])("a typed merge with %s queues the later steps: %s", async (_name, command, queued, { env, ...facts } = {}) => {
   fakePr(MERGED);
   const { steps, ran, contexts } = recordingSteps();

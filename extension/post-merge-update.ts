@@ -643,7 +643,8 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
         }
       }
 
-      if (!isMergeCapableCommand(event.command)) {
+      // The second check sees a merge behind `env` or an assignment, so it gets the warning.
+      if (!isMergeCapableCommand(event.command) && !commandContainsGhPrMerge(event.command)) {
         return undefined;
       }
 
