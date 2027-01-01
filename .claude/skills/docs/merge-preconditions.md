@@ -572,11 +572,11 @@ After a confirmed merge, `merge-pr.mjs` runs five steps itself and reports them 
 - Verify all main-push workflows are green at the merge commit (`docs/decisions/0050-agent-merge-on-full-gate-pass.md` names this a load-bearing post-merge duty): `dev-loops-run scripts/github/probe-ci-status.mjs --repo <owner/name> --commit <merge-commit-oid> --timeout <seconds>` is the sanctioned commit-scoped read — it combines the most-recent 100 GitHub Actions workflow runs for that commit (any failure → `failure`; a run still queued/in_progress, a completed run without a known conclusion, no run, or a list at the read limit (100) → `pending`; otherwise `success`; the loop's own `Gate evidence` runs are left out of the state and of `failedRuns`, while `runCount` counts every run read) and block-waits up to `--timeout` for the runs to settle. A full list stays full: when `runCount` is 100, read each required workflow with `dev-loops-run scripts/github/gh-read.mjs runs --repo <owner/name> --workflow <file> --commit <full sha>`. This replaces an ad hoc `gh run list --commit <oid>` + hand-rolled poll, which bypasses the standard `--jq`/`--silent` output contract.
 - Remove merged worktree (canonical, `WORKTREE-CLEANUP`): `merge-pr.mjs` removes the linked worktree that has the merged head branch checked out at the merged head SHA. It also deletes the local head branch when no worktree has it checked out and its tip is the merged head SHA. The manual fallback, which deletes no branch, is `dev-loops-run scripts/loop/cleanup-worktree.mjs --repo-root <main> (--issue <n> | --pr <n> | --branch <name> [--head-sha <sha>])`.
   See [Worktree usage guidance](./worktree-guidance.md#post-merge-cleanup).
-- Archive long-done queue items (operator-induced, NOT a cron): `dev-loops-run scripts/projects/archive-done-items.mjs --repo <owner/name> || true`.
-  Runs as part of this post-merge hook. It applies the configured `queue.archiveOlderThanDays` (default `7d`) and archives
-  board items whose issue/PR has been closed at least that long. Best-effort: run it as a standard post-merge step but ignore
-  any non-zero exit (a successful run that finds nothing to archive exits 0; a board/config-resolution/API error exits
-  non-zero, which the `|| true` masks) — a failure here must never block merge completion. See
+- Archive long-done queue items (NOT a cron): `dev-loops-run cli/index.mjs queue archive-done --repo <owner/name> || true`.
+  It runs after a merge only when the repository declares it under `postMerge.actions`; otherwise run it by hand. It archives
+  the Done-column cards whose issue or PR closed at least `queue.archiveOlderThanDays` (default `7d`) ago, and skips archived ones.
+  Best-effort: `|| true` masks a board, config or API error, so a failure never blocks merge completion. It does not mask
+  the action time limit (`timeoutMs`, default 120 seconds): clear a large backlog by hand first. See
   [Projects Queue Contract](./projects-queue-contract.md#archiving-completed-items).
 - Clean up stale branches
 - <!-- rule: MERGE-POSTMERGE-FULL-SHA-REPORT --> `MERGE-POSTMERGE-FULL-SHA-REPORT`: the merge report MUST name the full 40-hex merge commit SHA, never an abbreviated SHA.
