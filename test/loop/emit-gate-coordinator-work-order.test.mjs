@@ -11,7 +11,7 @@ import { buildSourceTemplate, registerRoleTemplate } from "../../scripts/github/
 import { filterTemplateSections } from "../../scripts/github/_work-order-protocol.mts";
 import { CONTRACT_FILE, CONTRACT_PINS } from "../../scripts/loop/gate-runbook.mts";
 import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mts";
-import { addLocalOrigin, ensureTrustConfigCheckout, initGitFixture, labellessGhEnv, runForCode,runGitFixture, useGhBridge } from "../_helpers.mjs";
+import { addLocalOrigin, ensureTrustConfigCheckout, initGitFixture, labellessGhEnv, runForCode, runGitFixture, useGhBridge } from "../_helpers.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const EMIT = path.join(ROOT, "scripts/loop/emit-gate-coordinator-work-order.mts");
