@@ -51,7 +51,14 @@ export const GATE_EVIDENCE_JOB_CHECK_NAMES = Object.freeze([
   "gate-evidence-reporter",
 ]);
 
-type CiStatus = "success" | "failure" | "pending" | "none";
+/** `name:` of that workflow. A list of workflow runs names the workflow, not its jobs. */
+export const LOOP_DERIVED_CI_WORKFLOW_NAME = "Gate evidence";
+
+/** The workflow runs (`gh run list` fields) without the loop's own Gate evidence runs. */
+export const withoutLoopDerivedRuns = <Run extends { name?: unknown; workflowName?: unknown }>(runs: readonly Run[]) =>
+  runs.filter((run) => (run?.workflowName ?? run?.name) !== LOOP_DERIVED_CI_WORKFLOW_NAME);
+
+type CiStatus ="success" | "failure" | "pending" | "none";
 
 function checkEntryName(entry: any): string {
   if (typeof entry?.name === "string" && entry.name.length > 0) return entry.name;
@@ -435,4 +442,40 @@ export function deriveLoopCiStatusFromRollup(rollup: unknown): { status: CiStatu
     ? [LOOP_DERIVED_CI_CHECK_NAME]
     : [];
   return { status, excludedFailureDetails };
+}
+
+// Terminal run conclusions that count as a failure in a list of workflow runs. A conclusion that is neither
+// here nor green by `isGreenRun` cannot be read and stays pending.
+const FAILURE_RUN_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"]);
+
+/**
+ * Classify the workflow runs of one commit (`gh run list` fields). `noChecks` is the caller's rule for a
+ * commit without runs, and `limit` is the most runs its read returns. A list at the limit can be cut, and a
+ * completed run without a known conclusion has no result: neither is green. The loop's own Gate evidence
+ * runs do not count; `runCount` is every run read.
+ */
+export function classifyWorkflowRuns(read: readonly { name?: unknown; status?: unknown; conclusion?: unknown }[], { noChecks, limit }: { noChecks: "pending"; limit: number }) {
+  const runs = withoutLoopDerivedRuns(read);
+  const failedRuns = runs
+    .filter((run) => FAILURE_RUN_CONCLUSIONS.has(run?.conclusion as string))
+    .map((run) => ({ name: typeof run?.name === "string" ? run.name : "unknown", conclusion: run.conclusion as string }));
+  let ciStatus: "success" | "failure" | "pending" = "success";
+  if (failedRuns.length > 0) ciStatus = "failure";
+  else if (runs.length === 0) ciStatus = noChecks;
+  else if (read.length >= limit || runs.some((run) => !isGreenRun(run))) ciStatus = "pending";
+  return { ciStatus, failedRuns, runCount: read.length };
+}
+
+/** A completed run that needs no fix. */
+export const isGreenRun = (run: { status?: unknown; conclusion?: unknown }) => run?.status === "completed" && ["success", "skipped", "neutral"].includes(run.conclusion as string);
+
+/**
+ * Classify the rows of `gh pr checks` by their bucket, without the loop's own Gate-evidence rows. `noChecks`
+ * is the caller's rule for a head without other checks.
+ */
+export function classifyPrChecks<Row extends { bucket: string; name?: unknown }>(rows: readonly Row[], { noChecks }: { noChecks: "none" }): { status: "success" | "blocked" | "none"; blocking: Row[] } {
+  const { rest: checks } = partitionEntriesByCheckName(rows, LOOP_DERIVED_CI_CHECK_NAMES);
+  if (checks.length === 0) return { status: noChecks, blocking: [] };
+  const blocking = checks.filter((check) => !["pass", "skipping"].includes(check.bucket));
+  return { status: blocking.length === 0 ? "success" : "blocked", blocking };
 }

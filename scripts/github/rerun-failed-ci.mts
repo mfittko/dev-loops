@@ -5,6 +5,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { rerunWorkflowRun } from "@dev-loops/core/github/pr-writes";
 import { listRunJobs, readRun, type RunJob } from "@dev-loops/core/github/ci-reads";
 import { observeHeadCiSignals } from "./observe-head-ci.mts";
+import { isGreenRun, withoutLoopDerivedRuns } from "@dev-loops/core/loop/copilot-ci-status";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
@@ -102,7 +103,6 @@ async function ghJson(args: string[], { env = process.env, ghCommand = "gh", run
 }
 
 const RUN_FIELDS = "databaseId,status,conclusion,attempt,headSha,workflowName,workflowDatabaseId";
-export const isGreen = (run: { status: string; conclusion: string }) => run.status === "completed" && ["success", "skipped", "neutral"].includes(run.conclusion);
 
 // --check-state-mismatch requires --run-id, so its recovery is a fresh wait read, not the run-id-less rerun command.
 const noRun = (what: string, options: Target) => options.checkStateMismatch
@@ -111,8 +111,9 @@ const noRun = (what: string, options: Target) => options.checkStateMismatch
 
 /**
  * The run to act on at the head ({ databaseId, status, conclusion, attempt }), or undefined when the head has none.
- * With runId: that run, which must belong to the head. Without: the newest run of each workflow; the one not-green run,
- * or the newest run when all are green. Two or more not-green runs refuse ambiguous_run.
+ * With runId: that run, which must belong to the head. Without: the newest run of each workflow, the loop's own Gate
+ * evidence runs left out; the one not-green run, or the newest run when all are green. Two or more not-green runs
+ * refuse ambiguous_run.
  */
 
 export async function findHeadCiRun(options: Target, runtime: Runtime = {}): Promise<CiRun | undefined> {
@@ -123,12 +124,12 @@ export async function findHeadCiRun(options: Target, runtime: Runtime = {}): Pro
     if (run?.headSha !== headSha) throw noRun(`CI run ${runId} belongs to head ${run?.headSha}, not ${headSha}`, options);
     return run;
   }
-  const runs: CiRun[] = await ghJson(["run", "list", "--repo", repo, "--commit", headSha, "--limit", "100", "--json", RUN_FIELDS], runtime, `CI runs for ${headSha}`) ?? [];
+  const runs = withoutLoopDerivedRuns<CiRun>(await ghJson(["run", "list", "--repo", repo, "--commit", headSha, "--limit", "100", "--json", RUN_FIELDS], runtime, `CI runs for ${headSha}`) ?? []);
   // gh lists newest first, so the first run seen per workflow is its newest. A run without workflow fields shares one key.
   const newest = new Map<number | string | undefined, CiRun>();
   for (const run of runs) { const key = run.workflowDatabaseId ?? run.workflowName; if (!newest.has(key)) newest.set(key, run); }
-  const notGreen = [...newest.values()].filter((run) => !isGreen(run));
-  // One non-cancelled run beside cancelled ones (a concurrency-cancelled Gate evidence run) is the candidate; cancelled stays a candidate otherwise.
+  const notGreen = [...newest.values()].filter((run) => !isGreenRun(run));
+  // One non-cancelled run beside cancelled ones (cancelled by concurrency) is the candidate; cancelled stays a candidate otherwise.
   const notCancelled = notGreen.filter((run) => run.conclusion !== "cancelled");
   const open = notCancelled.length === 1 ? notCancelled : notGreen;
   // An unsettled run is returned first so the bounded wait runs before the ambiguity count; it carries the not-green
@@ -170,6 +171,7 @@ const USAGE = `Usage: rerun-failed-ci.mjs --repo <owner/name> --pr <number> --he
 Sanctioned re-run of the failed jobs of a PR head's completed CI run
 (gh run rerun --failed), or of the whole completed green run with --check-state-mismatch. Recovery for a timed-out smoke job (issue 3251).
 The run is the head's not-green newest run across all workflows, or the run named by --run-id (it must belong to the head).
+Without --run-id the loop's own "Gate evidence" runs are left out.
 Two or more not-green workflows at the head refuse ambiguous_run; repeat the command with --run-id.
 Waits up to ${WAIT_BUDGET_MS / 1000}s for an in-progress run to complete (a red head does not end that run).
 Refuses a run still in progress after the wait, without --job a run whose failed jobs are not all
@@ -231,7 +233,7 @@ export function parseRerunFailedCiCliArgs(argv: readonly string[]) {
 // A green run whose check run GitHub still reports in_progress: re-read the head's check runs, then re-run the whole run.
 async function rerunCheckStateMismatch(options: Target, run: CiRun, runtime: Runtime) {
   const { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = runtime;
-  if (!isGreen(run)) throw refuse(`run_not_green: CI run ${run.databaseId} concluded ${run.conclusion}, so no check is stuck; run wait-pr-checks.mjs for a fresh read and take the fixer route for a red head`, waitRecovery(options));
+  if (!isGreenRun(run)) throw refuse(`run_not_green: CI run ${run.databaseId} concluded ${run.conclusion}, so no check is stuck; run wait-pr-checks.mjs for a fresh read and take the fixer route for a red head`, waitRecovery(options));
   if (!isRerunnableAttempt(run.attempt)) throw refuse(`attempt_cap: CI run ${run.databaseId} is at attempt ${run.attempt} of ${DEFAULT_MAX_ATTEMPTS}; the mismatch persists after re-runs`, `operator: re-run CI run ${run.databaseId} in the GitHub UI after checking the stuck check`);
   const { checkRuns } = await observeHeadCiSignals({ repo: options.repo, headSha: options.headSha }, { env, ghCommand, runChild });
   if (!checkRuns.ok) throw refuse(`no_check_state_mismatch: the check-run read of head ${options.headSha} failed, so no mismatch for CI run ${run.databaseId} is confirmed; run wait-pr-checks.mjs for a fresh read`, waitRecovery(options));
@@ -248,7 +250,7 @@ export async function rerunFailedCi(options: Target, runtime: Runtime = {}) {
   if (run.status !== "completed" && run.notGreen && run.notGreen.length > 1) throw ambiguousRun(options, run.notGreen);
   if (run.status !== "completed") throw refuse(`run_in_progress: CI run ${run.databaseId} is still ${run.status} after waiting up to ${(runtime.waitBudgetMs ?? WAIT_BUDGET_MS) / 1000}s; run wait-pr-checks.mjs once, then emit again`, waitRecovery(options));
   if (options.checkStateMismatch) return rerunCheckStateMismatch(options, run, runtime);
-  if (isGreen(run)) throw refuse(`run_succeeded: CI run ${run.databaseId} completed green with no failed job; run wait-pr-checks.mjs for a fresh read and do not emit a ci-failure fixer order`, waitRecovery(options));
+  if (isGreenRun(run)) throw refuse(`run_succeeded: CI run ${run.databaseId} completed green with no failed job; run wait-pr-checks.mjs for a fresh read and do not emit a ci-failure fixer order`, waitRecovery(options));
   if (!isRerunnableAttempt(run.attempt)) throw refuse(`attempt_cap: CI run ${run.databaseId} is at attempt ${run.attempt} of ${DEFAULT_MAX_ATTEMPTS}; emit the ci-failure fixer order instead`, fixerRecovery(options));
   if (options.jobs?.length) {
     const failed = new Set((await failedCauseJobs({ repo: options.repo, runId: run.databaseId }, runtime)).map((job) => job.name));

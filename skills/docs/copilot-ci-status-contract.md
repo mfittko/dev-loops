@@ -25,6 +25,12 @@ One case holds the head: before `watchCiStatus` settles a head with no other che
 
 With independent checks green, exclusion yields ordinary `"success"`, never `"crediblyGreen"`. A genuinely failing neighboring check still yields `"failure"` and remains in `failedChecks`; excluded failures remain visible in `excludedFailureDetails`. Shared-fixture tests pin detector/prober agreement on this exclusion rule.
 
+### Waits
+
+`watchCiStatus` is the one wait for the CI of a PR head. It goes on after a rate limit inside its budget. A `changed` result of `probe-ci-status.mjs` or `wait-pr-checks.mjs` carries `recovery`, the command that waits for the new head. That command keeps the `--timeout` of the call, so after a `reissue` it waits only for the rest of the caller's budget. A wait renews a runner claim only when the command passes the renewal. The wait of an owner whose claim expired by age stops, and its `recovery` is the `pr-runner-coordination.mjs claim` command. A claim file that cannot be read stops the wait of a caller with a run id too, and `recovery` names the file and the claim command. A `--no-claim` wait does not stop.
+
+`ready-for-review`, `pre-pr-ready-gate` and `reconcile-draft-gate` leave the loop-derived entries out of the CI checks they read; an empty remainder is not green. The commit-scoped probe and `rerun-failed-ci.mjs` read workflow runs, so they leave out the runs of the workflow named `Gate evidence` (`LOOP_DERIVED_CI_WORKFLOW_NAME`, `withoutLoopDerivedRuns`); `rerun-failed-ci.mjs --run-id` still acts on a named run. The commit-scoped probe reads a completed run without a known conclusion, and a run list at its read limit, as `pending`. The post-merge step in [Merge preconditions](./merge-preconditions.md) names the read for a full run list.
+
 ### PR wait check-state mismatch diagnostic
 
 The PR-scoped `watchCiStatus` result, including `probe-ci-status.mjs --pr` and
@@ -56,8 +62,8 @@ reports it settled. A coordinator runs the mismatch `recovery` at most once per
 head, waits again, and hands back when the mismatch recurs after that rerun. The
 script's attempt cap (attempt 3) stays as the backstop. This bound applies to every
 wait result the coordinator reads, including the `--ci-file` of the pre-fan-out CI
-stop on `pre_approval_gate`. A result with no `runId`, no mismatch, a settled status or the `changed` status
-carries no `recovery`. Gate coordination names the wait command, with this
+stop on `pre_approval_gate`. A result with no `runId`, no mismatch or a settled status
+carries no `recovery`, except the `changed` status, whose `recovery` is the wait for the new head. Gate coordination names the wait command, with this
 `recovery`, in the `agentRemedy` of its draft-branch and `ciHold` pending
 `wait_for_ci` results (not the `waiting_for_ci` lifecycle result, the
 `round_cap_reached` pending-CI hold or the `mergeable=UNKNOWN` hold).

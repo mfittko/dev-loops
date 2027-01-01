@@ -214,6 +214,9 @@ const HELP_CHANGES = {
   "scripts/github/comment-issue.mjs": (help) => help.replace("ownership refusal or gh failure", "ownership refusal, config load failure of a grill results comment or gh failure"),
   // The tripwire also scans the bare Pi defaults file (issue 4626).
   "scripts/loop/check-adr-tripwire.mjs": (help) => help.replace(".pi/dev-loop/defaults.{yaml,yml,json}", ".pi/dev-loop/defaults{,.yaml,.yml,.json}"),
+  // Both commands leave out the loop's own Gate evidence workflow runs.
+  "scripts/github/probe-ci-status.mjs": (help) => help.replace("  --commit <full sha>.\n", `  --commit <full sha>. The loop's own "Gate evidence" run is left out of the\n  state and of failedRuns; runCount counts every run read.\n`),
+  "scripts/github/rerun-failed-ci.mjs": (help) => help.replace("(it must belong to the head).\n", `(it must belong to the head).\nWithout --run-id the loop's own "Gate evidence" runs are left out.\n`),
 };
 // The exit code of a broken settings file (issue 4626).
 for (const [script, before, after] of [

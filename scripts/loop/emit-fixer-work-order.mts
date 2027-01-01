@@ -46,7 +46,8 @@ import { resolveLatestCopilotReview } from "../github/_copilot-body-disposition.
 import { isCommitContainedByHead } from "../github/_commit-containment.mts";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
-import { SMOKE_JOB_NAMES, failedCauseJobs, findHeadCiRun, isGreen, isRerunnableAttempt, isSmokeOnly, isSmokeTimeoutOnlyRun, rerunCommand } from "../github/rerun-failed-ci.mts";
+import { SMOKE_JOB_NAMES, failedCauseJobs, findHeadCiRun, isRerunnableAttempt, isSmokeOnly, isSmokeTimeoutOnlyRun, rerunCommand } from "../github/rerun-failed-ci.mts";
+import { isGreenRun } from "@dev-loops/core/loop/copilot-ci-status";
 import { readPrViewOnce } from "../github/_pr-view-memo.mts";
 import { readImplementationAngleDiff, resolveImplementationAngles } from "./_self-check-items.mts";
 import { evaluatePrSizeBudget } from "./check-size-budget.mts";
@@ -404,7 +405,7 @@ async function emitPlan({
       // A re-run already started (or the run is otherwise unsettled): emit nothing until CI settles, as the re-run script's run_in_progress refusal does.
       if (headRun && headRun.status !== "completed") throw new Refusal(`CI run ${headRun.databaseId} attempt ${headRun.attempt} is ${headRun.status}, not completed; run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha}, which waits for the runs to complete (wait-pr-checks.mjs returns at once on a red head), then emit again`, undefined, rerunCommand({ repo, pr, headSha }));
       // A completed green run makes the red ci file stale: a fixer order would fix a head that has nothing to fix.
-      if (headRun && isGreen(headRun)) throw new Refusal(`CI run ${headRun.databaseId} completed green, so ci file ${ciFile} is stale; ${next}`, undefined, `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr}`);
+      if (headRun && isGreenRun(headRun)) throw new Refusal(`CI run ${headRun.databaseId} completed green, so ci file ${ciFile} is stale; ${next}`, undefined, `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr}`);
       // One jobs read serves the stale check and the timeout test; a failed read keeps the fixer route.
       const causes = headRun ? await failedCauseJobs({ repo, runId: headRun.databaseId }, runtime).catch(() => null) : null;
       // The candidate may be another workflow's red run while the CI run is green: when none of its failed jobs is a ci-file check or a smoke job, the ci file is stale.

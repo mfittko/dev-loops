@@ -29,7 +29,7 @@ async function runGate(body) {
     { assertArgs: ["api", "graphql"], assertArgContains: ["reviewThreads"], stdout: `${JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } } })}\n` },
   ]), { repeatLastOnOverflow: true });
   const runChild = async (command, args, ...rest) => (args[0] === "pr" && args[1] === "checks"
-    ? { code: 0, stdout: "[]", stderr: "" }
+    ? { code: 0, stdout: "[{\"bucket\":\"pass\",\"name\":\"ci\"}]", stderr: "" }
     : mock(command, args, ...rest));
   return prePrReadyGate({ repo: "owner/repo", pr: 42 }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot: tmpDir, runChild });
 }
