@@ -21,7 +21,7 @@ import { resolveGateAnglesDynamic } from "@dev-loops/core/loop/gate-angle-select
 import { resolveGateAngles } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { fileURLToPath } from "node:url";
 import { buildCarryForwardPlan } from "../../scripts/github/resolve-angle-carry-forward.mts";
-import { countFreshDispatchUnits } from "@dev-loops/core/loop/gate-fanin";
+import { countFreshDispatchUnits } from "@dev-loops/core/loop/fanout-provenance";
 import { consolidateGateFanin, parseConsolidateFaninCliArgs } from "../../scripts/loop/consolidate-fanin.mts";
 import { verifyEmitPlanProvenance, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET, REVIEWER_UNIT_MAX_ANGLES } from "@dev-loops/core/loop/reviewer-unit-bound";

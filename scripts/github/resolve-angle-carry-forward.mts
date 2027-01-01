@@ -310,7 +310,7 @@ export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = []
     throw new Error(`prior gate findings-log records angle ${JSON.stringify(duplicateAngle)} more than once — reviewer attribution is ambiguous (fail-closed)`);
   }
   // Preserve the FULL reviewer identity per angle: the provenance contract
-  // (write-gate-findings-log / gate-fanin.countDistinctReviewers) counts an
+  // (write-gate-findings-log / fanout-provenance.countDistinctReviewers) counts an
   // angle's identity via `reviewer` OR `dispatchId`, so carrying only `reviewer`
   // would drop a `dispatchId`-recorded identity and break distinctReviewers or
   // the new head's provenance-consistency check.
