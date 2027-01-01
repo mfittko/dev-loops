@@ -5,7 +5,6 @@ import {
   INHERIT_MODEL_KEY,
   buildAngleRequestGroups,
   buildReviewDispatchPlan,
-  sha256Hex,
   DISPATCH_PROMPT_LEADING_CAP_BYTES,
   composeReviewerPromptText,
   renderBriefingPointerLine,
@@ -15,6 +14,7 @@ import {
   filterDiffForInline,
   splitDiffIntoParts,
 } from "../src/loop/review-dispatch-plan.mts";
+import { sha256Hex } from "../src/loop/sha256.mts";
 import { matchesGlob } from "../src/analysis/diff-analyzer.mts";
 
 describe("buildReviewDispatchPlan — AC-2: deterministic request-plan artifact", () => {

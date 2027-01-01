@@ -3,7 +3,7 @@ import { CATEGORY_ANGLE_MAP, resolveGateConfig } from "@dev-loops/core/config";
 import { resolveGateAngleContract } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { WorkOrderRefusal } from "../github/_work-order-protocol.mts";
 import { captureDiffFromBase, resolveBaseBranch } from "../lib/git-delta.mts";
-import { readSizeOutcome, resolveHeadAngles } from "../github/write-gate-context.mts";
+import { readSizeOutcome, resolveHeadAngles, type EvaluateSize } from "../github/_gate-angles.mts";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
 import { LIFECYCLE_GATES, LIFECYCLE_SETTINGS_KEYS } from "@dev-loops/core/loop/gates";
 
@@ -14,7 +14,7 @@ const CONTENT_TRIGGERS = {
 };
 
 /** Snapshot the same committed scope and size input as the gate, at the order's pinned head. */
-export async function readImplementationAngleDiff(config: any, { repoRoot, baseRefName, head }: { repoRoot: string; baseRefName?: string | null; head: string }) {
+export async function readImplementationAngleDiff(config: any, { repoRoot, baseRefName, head, evaluateSize }: { repoRoot: string; baseRefName?: string | null; head: string; evaluateSize: EvaluateSize }) {
   const env = gitEnvNoDirOverrides();
   const branch = baseRefName ?? resolveBaseBranch(config, { cwd: repoRoot, env, timeout: 10_000 });
   for (const prefix of ["refs/remotes/origin/", "refs/heads/"]) {
@@ -30,7 +30,7 @@ export async function readImplementationAngleDiff(config: any, { repoRoot, baseR
     catch (error: any) {
       throw new WorkOrderRefusal("implementation_diff_unavailable", error.message, false, "fetch the base and head into the authorized checkout, then emit the work order again");
     }
-    return diff.nameStatusOutput.trim() ? { diff, sizeOutcome: await readSizeOutcome({ base, repoRoot, head }), checkFloors: true } : {};
+    return diff.nameStatusOutput.trim() ? { diff, sizeOutcome: await readSizeOutcome({ base, repoRoot, head }, { evaluateSize }), checkFloors: true } : {};
   }
   if (baseRefName) throw new WorkOrderRefusal("implementation_diff_unavailable", `cannot resolve review angle base ${branch}`, false, "fetch the PR base into the authorized checkout, then emit the work order again");
   return {};

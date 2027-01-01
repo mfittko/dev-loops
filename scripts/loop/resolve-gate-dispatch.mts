@@ -11,7 +11,7 @@ import {
 } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { detectMergeBaseChangedFiles, detectScope, detectVersionOnlyManifests, detectWorkingTreeChangedFiles } from "./detect-change-scope.mts";
 import { evaluatePrSizeBudget } from "./check-size-budget.mts";
-import { readFullLabel } from "../github/write-gate-context.mts";
+import { readFullLabel } from "../github/_gate-angles.mts";
 import { readLightTrack } from "../github/_gate-light-track-grant.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";

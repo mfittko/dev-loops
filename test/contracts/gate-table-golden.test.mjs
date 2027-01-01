@@ -15,7 +15,7 @@ import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation
 import { mapGateToConfigKey } from "../../scripts/github/_gate-artifact-paths.mts";
 import { LIFECYCLE_GATES } from "../../scripts/github/_gate-names.mts";
 import { closeGateFindings } from "../../scripts/github/close-gate-findings.mts";
-import { resolveHeadAngles } from "../../scripts/github/write-gate-context.mts";
+import { resolveHeadAngles } from "../../scripts/github/_gate-angles.mts";
 import { checkProvenanceAngleCoverage } from "../../scripts/github/write-gate-findings-log.mts";
 import { consolidateGateFanin } from "../../scripts/loop/consolidate-fanin.mts";
 import { run as printGates } from "../../scripts/loop/print-gates.mts";
