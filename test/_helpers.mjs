@@ -631,6 +631,8 @@ function buildGhStubScript() {
     'const fail = (code, message) => { process.stderr.write(`${message}\\n`); process.exit(code); };',
     // The same default as makeGhMock: no workflow runs, unless a fixture scripts the read.
     'if (String(actual.at(-1)).includes("/actions/runs?head_sha=") && !entries.some((e) => [...(e.assertArgs ?? []), ...(e.assertArgContains ?? [])].some((a) => a.includes("/actions/runs")))) { process.stdout.write("[{\\"workflow_runs\\":[]}]"); process.exit(0); }',
+    // Same for the start check of `loop startup --issue`: an accepted P2 triage verdict, unless a fixture scripts the read.
+    'if (actual[0] === "issue" && actual[1] === "view" && actual.includes("labels,comments") && !entries.some((e) => (e.assertArgs ?? []).includes("labels,comments"))) { process.stdout.write(JSON.stringify({ labels: [], comments: [{ body: `<!-- dev-loops:triage-verdict issue=${actual[2]} decision=accept level=P2 execution=j1-fixture -->`, createdAt: "2027-01-01T00:00:00Z", authorAssociation: "OWNER", author: { login: "fixture" } }] })); process.exit(0); }',
     'let entry = null;',
     'if (mode === "claims") {',
     '  for (let index = 0; index < entries.length; index += 1) {',
