@@ -167,7 +167,7 @@ function ghCommandOf(url, { query = "", variables = {} }) {
     };
   }
   if (query.startsWith("query CommitPullRequests(")) {
-    return { args: ["api", "graphql", ...slug, "-f", `oid=${variables.oid}`, ...(variables.after ? ["-f", `after=${variables.after}`] : [])], answer: (stdout) => parsed(stdout) ?? {}, failStatus: limitStatus };
+    return { args: ["api", "graphql", ...slug, "-f", `oid=${variables.oid}`, ...(variables.after ? ["-f", `after=${variables.after}`] : [])], answer: (stdout) => parsed(stdout) ?? githubAnswer({ message: "fake GitHub: the gh stub gave no JSON" }, 422), failStatus: limitStatus };
   }
   if (query.startsWith("query IssuePullLinks")) {
     const paging = variables.issue === undefined ? [] : ["-F", `issue=${variables.issue}`, ...(variables.after ? ["--field", `after=${variables.after}`] : [])];
