@@ -672,9 +672,9 @@ async function hasPassingValidationArtifact({ repo, pr, headSha, cwd }) {
 // Only absent, pending or cancelled checks are waived; a failed check and an unreadable rollup keep their refusal.
 // A failed check of either read is not waived either, also when the replaced-run rule drops it.
 async function resolveCiFact({ firstRollup, config, repo, pr, headSha, baseRefName, cwd, env, ghCommand, runChild }) {
-  const { rollup, rawRollup, unfinishedRunIds } =await readCountedRollup({ repo, pr, headSha }, { env, ghCommand, runChild });
+  const { rollup, rawRollup, unfinishedRunIds } = awaitreadCountedRollup({ repo, pr, headSha }, { env, ghCommand, runChild });
   let ciGreen = resolveCiGreenFromRollup(rollup);
-  if (unfinishedRunIds.length > 0 &&!ciGreen.green && deriveLoopCiStatusFromRollup(rollup).status === "pending") {
+  if (unfinishedRunIds.length > 0 && !ciGreen.green && deriveLoopCiStatusFromRollup(rollup).status === "pending") {
     ciGreen = { ...ciGreen, reason: `${ciGreen.reason}; workflow run ${unfinishedRunIds.join(", ")} at head ${headSha} is unfinished; recovery: wait for the run, or cancel it when it never starts` };
   }
   if (!ciGreen.green && config?.merge?.requireCi !== false && Array.isArray(rollup) && deriveLoopCiStatusFromRollup(rollup).status === "none") {
