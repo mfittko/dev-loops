@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -12,7 +12,7 @@ import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { dropBodyReadingCarriedAngles, prBodySha256, readsPrBody } from "../../scripts/github/_gate-context-reader.mts";
 import { parseWriteGateContextCliArgs, resolveFanoutDispatch, resolvePrSpecContext, writeGateContext } from "../../scripts/github/write-gate-context.mts";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
-import { bodyOnlySupersededDigest, buildRetireCommand, findUnfinishedSentinels, resumeStoppedRetirement, retireGateRound, retireStaleRound } from "../../scripts/github/_stale-round-retirement.mts";
+import { bodyOnlySupersededDigest, buildRetireCommand, findUnfinishedSentinels, retireGateRound, retireStaleRound } from "../../scripts/github/_stale-round-retirement.mts";
 import { buildGateArtifactPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mts";
 
 const HEAD = "d".repeat(40);
@@ -1104,8 +1104,8 @@ for (const [name, setup] of Object.entries(RECORD_ROWS)) {
 }
 
 // tmp/ without write permission stops the move after the ledger and the findings file: the sentinel rename fails.
-// `allMoved`: every planned file is then at its destination, as after a stop between the last rename and the last record write.
-for (const allMoved of [false, true]) test(`body-only record, retirement: a retirement stopped between two files is completed by the next call${allMoved ? ", also when every planned file already moved" : ""}`, { skip: process.getuid?.() === 0 }, async () => {
+// The next call retires the whole round, so every unit reruns.
+for (const operatorRetired of [false, true]) test(`body-only record, retirement: a retirement stopped between two files is completed by the next call, which reruns every unit${operatorRetired ? ", also after a second retirement moved the remaining files" : ""}`, { skip: process.getuid?.() === 0 }, async () => {
   await withPostedRound("pre_approval_gate", [bodyItem], async ({ key, tmpRoot, prefix, dir, bodyReadingUnits }) => {
     const call = () => retireStaleRound({ ...key, tmpRoot, currentPrBodySha256: NEW_BODY, bodyReadingUnits });
     await mkdir(path.join(tmpRoot, "retired-gate-rounds", HEAD), { recursive: true });
@@ -1115,139 +1115,28 @@ for (const allMoved of [false, true]) test(`body-only record, retirement: a reti
     } finally {
       await chmod(tmpRoot, 0o755);
     }
-    if (allMoved) {
-      const round = path.join(tmpRoot, "retired-gate-rounds", HEAD, "round-1");
-      for (const { from, to } of JSON.parse(await readFile(path.join(round, "retirement.json"), "utf8")).planned) if (existsSync(from)) await rename(from, to);
-    }
+    // The operator removed the rest by hand: the stopped record stays and no file of the round is left to move.
+    if (operatorRetired) await retireGateRound({ gate: key.gate, headSha: HEAD, reason: "test", findingsDir: dir, tmpRoot });
     const result = await call();
     assert.equal(result.refusal, undefined);
-    assert.deepEqual(result.bodyOnlyScopes, [`${prefix}-scope`]);
-    assert.equal(result.retiredRound.retired, 1);
-    assert.deepEqual((await treeOf(result.retiredRound.retirementDir)).filter((file) => file !== "retirement.json"), [
-      `checkpoint-context-sentinel-${prefix}-scope-${HEAD}.json`,
-      `checkpoint-dispatch-prompt-${prefix}-scope-${HEAD}.json`,
-      "findings-artifacts/scope.json",
-    ]);
-    // The unit the body edit did not touch keeps all three files.
-    for (const file of [path.join(tmpRoot, `checkpoint-context-sentinel-${prefix}-coverage-${HEAD}.json`), path.join(tmpRoot, `checkpoint-dispatch-prompt-${prefix}-coverage-${HEAD}.json`), path.join(dir, "coverage.json")]) assert.equal(existsSync(file), true);
-  });
-});
-
-// The context rebuild's record names only the units with a sentinel, but also moves the artifact of a unit without one.
-test("a resumed scoped retirement also returns a unit whose artifact moved without a sentinel", { skip: process.getuid?.() === 0 }, async () => {
-  await withPostedRound("pre_approval_gate", [bodyItem], async ({ key, tmpRoot, log, prefix, dir, bodyReadingUnits }) => {
-    await rm(log);
-    await rm(path.join(tmpRoot, `checkpoint-context-sentinel-${prefix}-coverage-${HEAD}.json`));
-    const units = [...bodyReadingUnits, { scope: `${prefix}-coverage`, angles: ["coverage"] }, { scope: `${prefix}-dry`, angles: ["dry"] }];
-    await mkdir(path.join(tmpRoot, "retired-gate-rounds", HEAD), { recursive: true });
-    await chmod(tmpRoot, 0o555);
-    try {
-      await assert.rejects(retireGateRound({ gate: key.gate, headSha: HEAD, reason: "test", scopes: [`${prefix}-scope`], findingsFiles: [path.join(dir, "scope.json"), path.join(dir, "coverage.json")], noFindingsArtifacts: true, tmpRoot }), /partial retirement/);
-    } finally {
-      await chmod(tmpRoot, 0o755);
+    assert.equal(result.bodyOnlyScopes ?? null, null);
+    assert.equal(result.retiredRound?.retired ?? null, operatorRetired ? null : 2);
+    for (const angle of ["coverage", "scope"]) {
+      for (const file of [path.join(tmpRoot, `checkpoint-context-sentinel-${prefix}-${angle}-${HEAD}.json`), path.join(tmpRoot, `checkpoint-dispatch-prompt-${prefix}-${angle}-${HEAD}.json`), path.join(dir, `${angle}.json`)]) assert.equal(existsSync(file), false, file);
     }
-    const result = await retireStaleRound({ ...key, tmpRoot, units });
-    assert.deepEqual(result.bodyOnlyScopes, [`${prefix}-scope`, `${prefix}-coverage`]);
+    assert.equal(JSON.parse(await readFile(path.join(tmpRoot, "retired-gate-rounds", HEAD, "round-1", "retirement.json"), "utf8")).partial, false);
   });
 });
 
-test("a resumed retirement leaves a file that changed since the plan, which a later round owns", async () => {
-  const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "stale-round-resume-"));
-  try {
-    const scope = "draft-gate-scope";
-    const sentinel = path.join(tmpRoot, `checkpoint-context-sentinel-${scope}-${HEAD}.json`);
-    const record = path.join(tmpRoot, `checkpoint-dispatch-prompt-${scope}-${HEAD}.json`);
-    for (const file of [sentinel, record]) await writeFile(file, "{}");
-    // A missing findings file stops the retirement before the sentinel moves.
-    await assert.rejects(retireGateRound({ gate: "draft_gate", headSha: HEAD, reason: "test", scopes: [scope], findingsFiles: [path.join(tmpRoot, "missing.json")], noFindingsArtifacts: true, tmpRoot }), /partial retirement/);
-    await utimes(sentinel, new Date(0), new Date(0));
-    const resumed = await resume(tmpRoot);
-    assert.deepEqual([resumed.sentinels, resumed.dispatchPromptRecords], [[], [path.basename(record)]]);
-    assert.equal(existsSync(sentinel), true);
-  } finally {
-    await rm(tmpRoot, { recursive: true, force: true });
-  }
-});
-
-const resume = (tmpRoot) => resumeStoppedRetirement({ repo: KEY.repo, pr: KEY.pr, gate: "draft_gate", headSha: HEAD, roots: [tmpRoot] });
-
-// A hand-written record of a retirement that stopped before its first rename.
-async function stoppedRecord(tmpRoot, round, { name = `${round}.json`, to = name, scopes, planned } = {}) {
-  const retirementDir = path.join(tmpRoot, "retired-gate-rounds", HEAD, round);
-  await mkdir(retirementDir, { recursive: true });
-  const from = path.join(tmpRoot, name);
-  await mkdir(path.dirname(from), { recursive: true });
-  await writeFile(from, "{}");
-  const move = { kind: "sentinel", source: from, from, to: path.resolve(retirementDir, to), mtimeMs: (await stat(from)).mtimeMs };
-  await writeFile(path.join(retirementDir, "retirement.json"), JSON.stringify({ gate: "draft_gate", headSha: HEAD, reason: "test", retiredAt: "2026-06-01T00:00:00.000Z", findingsDir: null, ...(scopes ? { scopes } : {}), partial: true, planned: planned ?? [move] }));
-  return from;
-}
-
-async function withTmpRoot(fn) {
-  const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "stale-round-records-"));
-  try {
-    return await fn(tmpRoot);
-  } finally {
-    await rm(tmpRoot, { recursive: true, force: true });
-  }
-}
-
-test("a resumed unscoped retirement makes the merged result unscoped, in either order", async () => {
-  for (const order of [[["scope"], undefined], [undefined, ["scope"]]]) {
-    await withTmpRoot(async (tmpRoot) => {
-      for (const [index, scopes] of order.entries()) await stoppedRecord(tmpRoot, `round-${index + 1}`, { scopes });
-      assert.equal((await resume(tmpRoot)).scopes, null);
-    });
-  }
-});
-
-test("a stopped record whose round continued or whose moves are malformed moves nothing", async () => {
-  const rows = {
-    "keyed emit plan newer than retiredAt": { arrange: async (tmpRoot) => {
-      const plan = buildGateEmitPlanPath({ ...KEY, tmpRoot });
-      await mkdir(path.dirname(plan), { recursive: true });
-      await writeFile(plan, "{}");
-    } },
-    "a null move": { record: { planned: [null] } },
-    "a destination outside the retirement directory": { record: { to: "../../../escaped.json" } },
-  };
-  for (const [name, { record, arrange }] of Object.entries(rows)) {
-    await withTmpRoot(async (tmpRoot) => {
-      const from = await stoppedRecord(tmpRoot, "round-1", record);
-      await arrange?.(tmpRoot);
-      assert.equal(await resume(tmpRoot), null, name);
-      assert.equal(existsSync(from), true, name);
-    });
-  }
-});
-
-test("a resumed move that cannot be made names the record and an operator recovery", async () => {
-  await withTmpRoot(async (tmpRoot) => {
-    await stoppedRecord(tmpRoot, "round-1", { to: "missing-dir/file.json" });
-    await assert.rejects(resume(tmpRoot), (error) => /round-1.*ENOENT/s.test(error.message) && error.recovery.startsWith("operator: "));
-  });
-});
-
-test("a resumed retirement fails on an unreadable source instead of closing the record", { skip: process.getuid?.() === 0 }, async () => {
-  await withTmpRoot(async (tmpRoot) => {
-    await stoppedRecord(tmpRoot, "round-1", { name: "locked/file.json", to: "file.json" });
-    await chmod(path.join(tmpRoot, "locked"), 0o000);
-    try {
-      await assert.rejects(resume(tmpRoot), /EACCES/);
-    } finally {
-      await chmod(path.join(tmpRoot, "locked"), 0o755);
-    }
-  });
-});
-
-test("a scoped resume keeps the posted-verdict refusal when a verdict stands at the head", async () => {
-  await withPostedRound("pre_approval_gate", [codeItem], async ({ key, tmpRoot, bodyReadingUnits }) => {
-    await stoppedRecord(tmpRoot, "round-1", { scopes: ["pre-approval-gate-scope"] });
-    // The record belongs to the gate of the round.
-    const file = path.join(tmpRoot, "retired-gate-rounds", HEAD, "round-1", "retirement.json");
-    await writeFile(file, (await readFile(file, "utf8")).replace("draft_gate", "pre_approval_gate"));
+test("body-only record, retirement: a posted PR-body-only round beside a stopped record reruns every unit", async () => {
+  await withPostedRound("pre_approval_gate", [bodyItem], async ({ key, tmpRoot, bodyReadingUnits }) => {
+    const stopped = path.join(tmpRoot, "retired-gate-rounds", HEAD, "round-1", "retirement.json");
+    await mkdir(path.dirname(stopped), { recursive: true });
+    await writeFile(stopped, JSON.stringify({ gate: key.gate, headSha: HEAD, partial: true }));
     const result = await retireStaleRound({ ...key, tmpRoot, currentPrBodySha256: NEW_BODY, bodyReadingUnits });
-    assert.match(result.refusal.error, /a verdict is already recorded/);
+    assert.equal(result.bodyOnlyScopes, null);
+    assert.equal(result.retiredRound.retired, 2);
+    assert.equal(JSON.parse(await readFile(stopped, "utf8")).partial, false);
   });
 });
 

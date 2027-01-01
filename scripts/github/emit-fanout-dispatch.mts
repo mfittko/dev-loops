@@ -21,7 +21,7 @@ import { readCompletedAnglesForHead, readsPrBody, renderRequiredReadLine } from 
 import { isBodyOnlyRerun, listPriorFindingsLogHeads, readClosedPriorRoundLogs } from "./_gate-rounds.mts";
 import { classifyFile, parseDiffFileBlocks } from "@dev-loops/core/analysis/diff-analyzer";
 import { isQuarantinedHead, latestQuarantineMs } from "./_gate-quarantine-cutoff.mts";
-import { mtimeOf, retireStaleRound } from "./_stale-round-retirement.mts";
+import { retireStaleRound } from "./_stale-round-retirement.mts";
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { composeAndRecordReviewerPrompt } from "./compose-reviewer-prompt.mts";
 import { loadDevLoopConfigStrict, resolveClassifyRules, resolveGateConfig } from "@dev-loops/core/config";
@@ -581,10 +581,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   }
   // A full emission keeps the bytes it removes, so a retirement refusal (the round is live or has a verdict) can put the live round's plan back.
   const removedPlanText = pendingOnly ? null : await readFile(buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot }), "utf8").catch(() => null);
-  // The retirement below reads the removed plan's time: a newer plan shows that a stopped retirement's round continued.
-  let removedPlanMtimeMs = -1;
   try {
-    if (!pendingOnly) removedPlanMtimeMs = await mtimeOf(buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot }));
     await rm(buildGateEmitPlanPath({ repo, pr, gate, headSha, tmpRoot }), { force: true });
   } catch (err) {
     process.stderr.write(`${formatCliError(err)}\n`);
@@ -1012,7 +1009,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       // A posted round of PR-body act items that read an older body retires (issue 3604).
       const units = dispatchUnits.map((unit) => ({ scope: dispatchUnitScope(gate, unit), angles: unit.angles }));
       const bodyReadingUnits = units.filter((unit) => unit.angles.some((angle) => readsPrBody(angle, config)));
-      stale = await retireStaleRound({ repo, pr, gate, headSha, tmpRoot: tmpRootDefault, findingsTmpRoot: tmpRoot, recordsTmpRoot: tmpRoot, verdictRoots: [...new Set([tmpRoot, ledgerTmpRoot, ledgerTmpRootDefault])], currentPrBodySha256, bodyReadingUnits, units, operatorClosed, removedPlanMtimeMs });
+      stale = await retireStaleRound({ repo, pr, gate, headSha, tmpRoot: tmpRootDefault, findingsTmpRoot: tmpRoot, recordsTmpRoot: tmpRoot, verdictRoots: [...new Set([tmpRoot, ledgerTmpRoot, ledgerTmpRootDefault])], currentPrBodySha256, bodyReadingUnits, units, operatorClosed });
     } catch (err) {
       process.stderr.write(`${formatCliError(err)}\n`);
       return 2;
@@ -1027,10 +1024,8 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       // The enclosing `if` checked the value; the callback loses that narrowing.
       dispatchUnits = dispatchUnits.filter((unit) => stale.bodyOnlyScopes!.includes(dispatchUnitScope(gate, unit)));
       // The kept units' entries of the removed plan stay in the persisted plan as resumed, so fan-in keeps their provenance.
-      // A call that stopped mid-retirement already removed the plan, so a resumed one reads the sidecar copy.
-      const keptPlanText = removedPlanText ?? await readPrior(priorPlanSidecar);
       try {
-        priorPlan = keptPlanText === null ? null : JSON.parse(keptPlanText);
+        priorPlan = removedPlanText === null ? null : JSON.parse(removedPlanText);
       } catch {
         priorPlan = null;
       }

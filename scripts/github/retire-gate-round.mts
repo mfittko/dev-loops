@@ -91,7 +91,7 @@ On error (stderr, JSON): { "ok": false, "error": "...",
   sentinel and dispatch-record basenames and their retirement directory.
   A partial audit is still attempted; failure to persist an audit remains an
   error, never clean success. The next context rebuild or full emission at the
-  head completes the moves the partial audit lists under "planned".
+  head retires the whole round of that gate and marks the partial audit completed.
   A --round-id mismatch exits 1 with { "ok": false, "refusal": "round_mismatch",
   "error": "...", "recovery": "Run \`loop gate-coordination --repo <r> --pr <n>\` to re-read the round" }.
 ${JQ_OUTPUT_USAGE}

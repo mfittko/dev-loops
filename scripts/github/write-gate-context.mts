@@ -40,7 +40,7 @@ import { checkBaseFreshness as checkBaseFreshnessDefault } from "../loop/pre-wri
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mts";
 import { HARNESS_VALUES, REVIEWER_UNIT_MAX_ANGLES, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
 import { configuredFanoutGroupNames, expandDispatchUnits, packDispatchUnits } from "./_dispatch-units.mts";
-import { bodyOnlySupersededDigest, buildLiveRoundRecovery, buildRetireCommand, findUnfinishedSentinels, planBodyOnlyRebuild, readBodyOnlyFacts, readBoundRoundId, resumeStoppedRetirement, retireGateRound, retireStaleRound } from "./_stale-round-retirement.mts";
+import { bodyOnlySupersededDigest, buildLiveRoundRecovery, buildRetireCommand, findUnfinishedSentinels, planBodyOnlyRebuild, readBodyOnlyFacts, readBoundRoundId, findStoppedRetirements, retireGateRound, retireStaleRound } from "./_stale-round-retirement.mts";
 import { buildAngleRequestGroups, buildReviewDispatchPlan, filterDiffForInline, splitDiffIntoParts, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES } from "@dev-loops/core/loop/review-dispatch-plan";
 import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
 import { classifyFile, parseDiffFileBlocks } from "@dev-loops/core/analysis/diff-analyzer";
@@ -2469,12 +2469,13 @@ async function writeGateContextBody(options: GateContextOptions, { repoRoot = pr
   };
   const staleRoundArgs = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: scanRoot, findingsTmpRoot: findingsRoot, verdictRoots: [findingsRoot, scanRoot, resolveGateArtifactTmpRoot(repoRoot)], liveOnly: true, operatorClosed: await readOperatorClosed(options, repoRoot) };
   let rebuildWarning = null as string | null;
-  // A retirement an earlier call stopped is completed before any guard reads the sentinels.
-  const resumed = await resumeStoppedRetirement({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, roots: [scanRoot, findingsRoot] });
   let retiredRound = null as unknown;
-  if (resumed && !resumed.scopes) {
-    const { scopes: _unscoped, findingsFiles: _moved, ...resumedRound } = resumed;
-    retiredRound = state.retiredRound = resumedRound;
+  // A retirement an earlier call stopped retires the whole round here, before any guard reads the sentinels.
+  const [stoppedRetirement] = await findStoppedRetirements({ gate: options.gate, headSha: options.headSha, roots: [scanRoot, findingsRoot] });
+  if (stoppedRetirement) {
+    const stale = await retireStaleRound({ ...staleRoundArgs, headSha: stoppedRetirement.headSha });
+    if (stale.refusal) throw Object.assign(new Error(`${stale.refusal.error} recovery: ${stale.refusal.recovery}`), { recovery: stale.refusal.recovery });
+    retiredRound = state.retiredRound = stale.retiredRound;
   }
   let rejudge = null as unknown;
   let changedSpecBodySha256 = null as string | null;
@@ -2552,7 +2553,7 @@ async function writeGateContextBody(options: GateContextOptions, { repoRoot = pr
   }
   const prefixHash = createHash("sha256").update(prefixBytes).digest("hex");
   // The caller computed the fan-out plan from the findings the retirement just moved away, so it plans again over what remains.
-  if ((retiredRound || resumed) && typeof options.replanFanout === "function") {
+  if (retiredRound && typeof options.replanFanout === "function") {
     const fanoutDispatch = await options.replanFanout();
     options = { ...options, fanoutDispatch };
   }
@@ -2745,7 +2746,7 @@ async function writeGateContextBody(options: GateContextOptions, { repoRoot = pr
 
   // Body-only rebuild (GATE-EXEC-BODY-ONLY-RERUN, planBodyOnlyRebuild): a changed pr-body digest at this head (or no
   // readable prior digest) reruns units. Runs after the volatile render so a malformed input throws before anything retires.
-  let bodyOnlyRerun = resumed?.scopes ? { retired: resumed.retired, retirementDir: resumed.retirementDir, scopes: resumed.scopes } : null as { retired: unknown; retirementDir: unknown; scopes: string[] } | null;
+  let bodyOnlyRerun = null as{ retired: unknown; retirementDir: unknown; scopes: string[] } | null;
   if (prBodyRead && options.fanoutDispatch?.pendingGroups) {
     const priorBodySha256 = await readPriorPrBodySha256(options, { repoRoot });
     // The earlier round dispatched its recorded groups (packed under its own carried set), so the in-flight check reads that membership, never this build's.
