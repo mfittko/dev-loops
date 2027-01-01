@@ -78,3 +78,11 @@ test("an empty entry list refuses every call, also with repeatLastOnOverflow", a
     assert.match(spawned.stderr, refused);
   });
 }, 30_000);
+
+test("the gh stub keeps a run list read scripted through assertArgContains", async () => {
+  await withTempDir(async (directory) => {
+    const { env } = await writeGhStub(directory, [{ assertArgContains: ["/actions/runs?head_sha="], stdout: "SCRIPTED\n" }]);
+    const spawned = spawnSync("gh", ["api", "repos/o/r/actions/runs?head_sha=abc"], { env, encoding: "utf8", timeout: 20_000 });
+    assert.equal(spawned.stdout, "SCRIPTED\n");
+  });
+}, 30_000);

@@ -630,7 +630,7 @@ function buildGhStubScript() {
     'const actual = process.argv.slice(2);',
     'const fail = (code, message) => { process.stderr.write(`${message}\\n`); process.exit(code); };',
     // The same default as makeGhMock: no workflow runs, unless a fixture scripts the read.
-    'if (String(actual.at(-1)).includes("/actions/runs?head_sha=") && !entries.some((e) => (e.assertArgs ?? []).some((a) => a.includes("/actions/runs")))) { process.stdout.write("[{\\"workflow_runs\\":[]}]"); process.exit(0); }',
+    'if (String(actual.at(-1)).includes("/actions/runs?head_sha=") && !entries.some((e) => [...(e.assertArgs ?? []), ...(e.assertArgContains ?? [])].some((a) => a.includes("/actions/runs")))) { process.stdout.write("[{\\"workflow_runs\\":[]}]"); process.exit(0); }',
     'let entry = null;',
     'if (mode === "claims") {',
     '  for (let index = 0; index < entries.length; index += 1) {',

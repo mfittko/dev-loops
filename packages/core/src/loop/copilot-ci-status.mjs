@@ -95,7 +95,7 @@ export function selectCountedCheckEntries(entries, runs, canShowPending = () => 
     const later = runId === null ? [] : laterRuns(byId.get(runId));
     if (later.length === 0) return true;
     if (later.some((run) => run.status !== "completed")) return false;
-    if (["success", "neutral", "skipped"].includes(lower(entry.conclusion))) return false;
+    if (SUCCESS_CONCLUSIONS.has(lower(entry.conclusion).toUpperCase())) return false;
     const name = checkEntryName(entry);
     return !(name && later.some((run) => {
       const twins = list.filter((other) => runIdOf(other) === run.id && checkEntryName(other) === name);

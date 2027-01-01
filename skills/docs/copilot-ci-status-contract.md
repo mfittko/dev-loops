@@ -27,7 +27,7 @@ With independent checks green, exclusion yields ordinary `"success"`, never `"cr
 
 ## Replaced workflow runs
 
-A check of a replaced workflow run does not count. `selectCountedCheckEntries` applies this rule for `merge-pr.mjs` and the PR-scoped watchers (`probe-ci-status.mjs --pr`, `wait-pr-checks.mjs`). `probe-ci-status.mjs --commit` does not apply it.
+A check of a replaced workflow run does not count. `selectCountedCheckEntries` applies this rule for `merge-pr.mjs` and for every caller of `observeHeadCiSignals`: `probe-ci-status.mjs --pr`, `wait-pr-checks.mjs`, `verify-fixer-disposition.mjs`, `rerun-failed-ci.mjs` and the green-head refresh of `detect-copilot-loop-state.mjs`. `probe-ci-status.mjs --commit` does not apply it.
 
 1. A run is replaced when it ended `cancelled` and a later run (higher `run_number`) has the same `workflow_id` and `event`, and that later run is unfinished or ended `success`. A run of the `Gate evidence` workflow replaces no run.
 2. A failed or cancelled check of a replaced run still counts when no such later run is unfinished and no single one of them ran every check it has with the same name. A skipped or cancelled check did not run. A check without an Actions job URL always counts.
