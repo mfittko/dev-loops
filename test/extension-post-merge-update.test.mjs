@@ -409,6 +409,8 @@ test("a typed merge after a cd into another checkout removes no worktree here; t
   await hook.onAgentEnd({}, ctx);
 
   assert.deepEqual(commands.filter((command) => command.includes("cleanup-worktree")), [buildWorktreeCleanupCommand("/repo", 6)]);
+  // The actions keep the typed number, so `onlyIfChanged` still filters them.
+  assert.ok(commands.includes(buildPostMergeActionsCommand("/repo", 5)), commands.join("\n"));
 });
 
 test("update failure is warning-only and leaves the session healthy", async () => {

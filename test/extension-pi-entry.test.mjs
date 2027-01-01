@@ -343,7 +343,7 @@ test.each([
   if (warnings) assert.match(session.notes[0][1], /run `gh pr merge <number> --repo o\/n` again/);
 });
 
-// A command with more than one merge gets no later steps, and one warning when a merge may target this repository.
+// A command with more than one merge, or a failed one, gets no later steps, and one warning when a merge may target this repository.
 test.each([
   ["two merges of this repository", "gh pr merge 5 && gh pr merge 6", 1],
   ["this repository, then another one", "gh pr merge 5 && gh pr merge 1 --repo x/y", 1],
@@ -351,6 +351,7 @@ test.each([
   ["another repository, then an unseen merge", "gh pr merge 1 --repo x/y && (gh pr merge 5)", 1],
   ["two merges of another repository", "gh pr merge 1 --repo x/y && gh pr merge 2 --repo x/y", 0],
   ["a failed command after a merge", "gh pr merge 5; false", 1, () => ({ code: 1 })],
+  ["a failed plain call that may have merged", "gh pr merge 5 --squash --delete-branch", 1, () => ({ code: 1 })],
 ])("a typed command with %s queues no later step", async (_name, command, warnings, result) => {
   const { steps, ran } = recordingSteps();
   const session = typedHook({ postMergeSteps: steps, fail: (c) => c === command && result?.() });

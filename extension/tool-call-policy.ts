@@ -251,7 +251,7 @@ export function unqueuedMergeWarning(repoSlug: string | null): string {
   const recovery = repoSlug
     ? `For a pull request of ${repoSlug}, run \`gh pr merge <number> --repo ${repoSlug}\` again.`
     : 'Repair remote.origin.url first, then run `gh pr merge <number> --repo <owner/name>` again.';
-  return `Post-merge steps (worktree cleanup, deferred findings, board card) run only for one plain \`gh pr merge <number>\` call that surely targets the origin repository. ${recovery}`;
+  return `Post-merge steps (worktree cleanup, deferred findings, board card) run only for one plain \`gh pr merge <number>\` call that succeeds and surely targets the origin repository. ${recovery}`;
 }
 
 /** The result of the actions runner, read as the default `actions` step of the merge command reads it. */

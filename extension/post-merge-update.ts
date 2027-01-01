@@ -518,6 +518,8 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
   const typedMerges = new Map<string, TypedMerge>();
   // True when a merge other than a queued typed merge asked for the older steps in this turn.
   let otherMergeAsked = false;
+  // The PR number for the older `postMerge.actions`. `state.pendingPrNumber` feeds the older cleanup.
+  let actionsPrNumber: number | null = null;
 
   function queueTypedMerge(repo: string, pr: number, repoRoot: string): void {
     const key = `${repo}#${pr}`;
@@ -534,6 +536,7 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
     state.pendingPrNumber = null;
     state.pendingPostMergeActionsRoot = null;
     otherMergeAsked = false;
+    actionsPrNumber = null;
   }
 
   return {
@@ -560,7 +563,10 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
       if (pending) {
         otherMergeAsked = true;
         const pr = extractPrNumberFromGhPrMergeAnywhere(command);
-        if (pr !== null) state.pendingPrNumber = pr;
+        if (pr !== null) {
+          state.pendingPrNumber = pr;
+          actionsPrNumber = pr;
+        }
       }
     },
 
@@ -692,12 +698,13 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
             if (mergeCapable) {
               otherMergeAsked = true;
               markPendingPostMergeActions(state, repoContext);
+              actionsPrNumber = extractPrNumberFromGhPrMergeAnywhere(event.command) ?? actionsPrNumber;
             }
             // The number may name a PR of another repository, so the older cleanup never gets it.
             if (ctx && mentionsMerge) notify(ctx, unqueuedMergeWarning(slug), 'warning');
           }
-        } else if (ctx && !plain && mentionsMerge) {
-          // A command that is more than one merge call can fail after it merged.
+        } else if (ctx && mentionsMerge) {
+          // A failed or killed command can have merged first (`--delete-branch` fails after the merge).
           notify(ctx, unqueuedMergeWarning(slug), 'warning');
         }
 
@@ -793,7 +800,7 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
         if (actionsRoot && !covered.has(`actions:${actionsRoot}`)) {
           // postMerge.actions (#1457): runs for the repo that merged regardless of
           // slug, independently of the dev-loops-only update/FF/cleanup pipeline above.
-          await runPostMergeActionsForRepo(runCommand, actionsRoot, state.pendingPrNumber, ctx).catch((error) => {
+          await runPostMergeActionsForRepo(runCommand, actionsRoot, actionsPrNumber, ctx).catch((error) => {
             const detail = error instanceof Error ? error.message : String(error);
             notify(ctx, `Post-merge actions skipped (warning only): ${detail}`, 'warning');
           });
