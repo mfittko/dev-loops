@@ -347,13 +347,13 @@ export function formatIssueSummary(issueData, startupBundle, linkedPrData) {
   }
   
   const bundle = startupBundle?.bundle || startupBundle;
-  if (bundle) {
+  if (startupBundle?.error) {
+    lines.push(`  Startup: unavailable (${startupBundle.error})`);
+  } else if (bundle) {
     if (bundle.loopState) lines.push(`  Loop state: ${bundle.loopState}`);
     if (bundle.selectedStrategy) lines.push(`  Strategy: ${bundle.selectedStrategy}`);
     if (bundle.routeKind) lines.push(`  Route: ${bundle.routeKind}`);
     if (bundle.nextAction) lines.push(`  Next: ${bundle.nextAction}`);
-  } else if (startupBundle?.error) {
-    lines.push(`  Startup: unavailable (${startupBundle.error})`);
   }
   if (startupBundle?.triage) {
     lines.push(`  Triage: ${startupBundle.triage.message.replace(/\s+/g, " ")}`);
@@ -442,11 +442,10 @@ async function previewStartup(issueNumber, cwd) {
       stderr: { write: (text) => { err += text; } },
       onTriageRefusal: (error) => { triage = { answer: error.reason, message: error.message, recovery: error.recovery }; },
     });
-    if (!out) return { error: err.trim() };
-    const bundle = JSON.parse(out);
-    return triage ? { ...bundle, triage } : bundle;
+    const result = out ? JSON.parse(out) : { error: err.trim() };
+    return triage ? { ...result, triage } : result;
   } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) };
+    return { error: error instanceof Error ? error.message : String(error), ...(triage ? { triage } : {}) };
   } finally {
     process.exitCode = exitCode ?? 0;
   }

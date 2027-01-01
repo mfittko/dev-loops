@@ -1092,6 +1092,13 @@ test("info.mjs --issue shows the startup state and the triage answer of an ineli
     assert.equal(startup.triage.answer, "priority_p3");
     assert.match(startup.triage.recovery, /Approve start of mfittko\/dev-loops issue #7\?/);
     assert.equal(startup.error, undefined);
+
+    // Untriaged, and the resolver refuses the invalid Base branch line after the triage answer.
+    entries[1].stdout = JSON.stringify({ labels: [], comments: [] });
+    entries[5].stdout = entries[5].stdout.replace("One predicate.", "One predicate.\\n\\nBase branch: main");
+    const failed = await run([]);
+    assert.match(failed, /^ {2}Startup: unavailable \(.*Base branch/m);
+    assert.match(failed, /^ {2}Triage: /m);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
