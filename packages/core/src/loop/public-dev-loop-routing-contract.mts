@@ -98,6 +98,148 @@ export const INTERNAL_DEV_LOOP_STRATEGY = Object.freeze({
   NONE: null,
 });
 
+/** The code of the fail-closed `nextAction` of a reconcile bundle and envelope; consumers compare it, never the wording. */
+export const RECONCILE_NEXT_ACTION_CODE = "reconcile";
+/** The code of a startup stop: the envelope check refuses it, and its `nextAction` names the recovery. */
+export const STARTUP_REFUSED_NEXT_ACTION_CODE = "startup_refused";
+
+export interface DevLoopStrategyRow {
+  /** The startup requires the sole-owner assignee before it starts this strategy. */
+  ownershipGate: boolean;
+  asyncDispatch: boolean;
+  /** `startup_isolated`: startup refuses outside a linked worktree. `bound`: the envelope names the worktree. `provisioned`: the route acquires its own checkout. `none`: no worktree. */
+  worktree: "startup_isolated" | "bound" | "provisioned" | "none";
+  /** Used when `autonomy.stopAt` is not set. */
+  stopRules: readonly string[];
+  requiredReads: readonly string[];
+  /** Set when the router branch of the strategy has no condition of its own. */
+  route?: Readonly<{ nextAction: string; reason: string }>;
+}
+
+const PUBLIC_CONTRACT_READ = "skills/docs/public-dev-loop-contract.md";
+const PR_FOLLOWUP_READS = Object.freeze([
+  PUBLIC_CONTRACT_READ,
+  "skills/copilot-pr-followup/SKILL.md",
+  "skills/docs/copilot-loop-operations.md",
+]);
+
+function strategyRow(row: DevLoopStrategyRow) {
+  return Object.freeze({
+    ...row,
+    stopRules: Object.freeze(row.stopRules),
+    requiredReads: Object.freeze(row.requiredReads),
+    ...(row.route ? { route: Object.freeze(row.route) } : {}),
+  });
+}
+
+/** One row for each internal strategy. Router, startup and envelope read it. */
+export const DEV_LOOP_STRATEGY_TRAITS: Readonly<Record<string, Readonly<DevLoopStrategyRow> | undefined>> = Object.freeze({
+  [INTERNAL_DEV_LOOP_STRATEGY.LOCAL_IMPLEMENTATION]: strategyRow({
+    ownershipGate: true,
+    asyncDispatch: false,
+    worktree: "startup_isolated",
+    stopRules: [],
+    requiredReads: [PUBLIC_CONTRACT_READ, "skills/local-implementation/SKILL.md"],
+    route: {
+      nextAction: "Run the local implementation strategy for the current branch or phase slice.",
+      reason: "Local branch/phase targets stay on the local implementation strategy.",
+    },
+  }),
+  [INTERNAL_DEV_LOOP_STRATEGY.ISSUE_INTAKE]: strategyRow({
+    ownershipGate: true,
+    asyncDispatch: true,
+    worktree: "bound",
+    stopRules: ["merge"],
+    requiredReads: [...PR_FOLLOWUP_READS, "skills/docs/issue-intake-procedure.md", "skills/docs/pre-pr-review-contract.md"],
+  }),
+  [INTERNAL_DEV_LOOP_STRATEGY.COPILOT_PR_FOLLOWUP]: strategyRow({
+    ownershipGate: true,
+    asyncDispatch: true,
+    worktree: "bound",
+    stopRules: ["draft-pr", "merge"],
+    requiredReads: PR_FOLLOWUP_READS,
+    route: {
+      nextAction: "Run the Copilot PR follow-up strategy for the current PR; treat it as the canonical artifact for the issue and do not open a second PR.",
+      reason: "Copilot-owned PR states route to the Copilot PR follow-up strategy; an already-open linked PR must stay canonical until reconciled.",
+    },
+  }),
+  [INTERNAL_DEV_LOOP_STRATEGY.EXTERNAL_PR_FOLLOWUP]: strategyRow({
+    ownershipGate: true,
+    asyncDispatch: true,
+    worktree: "bound",
+    stopRules: ["merge"],
+    requiredReads: PR_FOLLOWUP_READS,
+    route: {
+      nextAction: "Run the external-contributor PR follow-up strategy against the current PR state.",
+      reason: "External-human PR ownership routes to the external PR follow-up strategy.",
+    },
+  }),
+  [INTERNAL_DEV_LOOP_STRATEGY.REVIEWER_FIXER]: strategyRow({
+    ownershipGate: true,
+    asyncDispatch: true,
+    worktree: "bound",
+    stopRules: ["merge"],
+    requiredReads: PR_FOLLOWUP_READS,
+    route: {
+      nextAction: "Run the reviewer/fixer strategy for the current PR.",
+      reason: "Reviewer-owned or reviewer-next PR states route to the reviewer/fixer strategy.",
+    },
+  }),
+  [INTERNAL_DEV_LOOP_STRATEGY.WAIT_WATCH]: strategyRow({
+    ownershipGate: false,
+    asyncDispatch: true,
+    worktree: "bound",
+    stopRules: ["merge"],
+    requiredReads: [PUBLIC_CONTRACT_READ, "skills/docs/wait-watch-procedure.md"],
+  }),
+  [INTERNAL_DEV_LOOP_STRATEGY.FINAL_APPROVAL]: strategyRow({
+    ownershipGate: true,
+    asyncDispatch: false,
+    worktree: "bound",
+    stopRules: ["merge"],
+    requiredReads: [
+      PUBLIC_CONTRACT_READ,
+      "skills/docs/retrospective-checkpoint-contract.md",
+      "skills/copilot-pr-followup/SKILL.md",
+      "skills/docs/copilot-loop-operations.md",
+      "skills/final-approval/SKILL.md",
+    ],
+  }),
+  [INTERNAL_DEV_LOOP_STRATEGY.UI_REVIEW]: strategyRow({
+    ownershipGate: false,
+    asyncDispatch: false,
+    worktree: "provisioned",
+    stopRules: ["no-product-code-writes", "worktree-only", "outward-review-pending", "ack-destructive-migrations", "merge"],
+    requiredReads: [PUBLIC_CONTRACT_READ, "skills/ui-review/SKILL.md"],
+    route: {
+      nextAction: "Run the UI-review route for the current PR: prove the change in the running app from an isolated worktree. Do not write product code; keep any outward review pending/draft; acknowledge destructive migrations before running them.",
+      reason: "An explicit UI-review request on a PR target routes to the ui_review strategy — the running-app review sibling of the reviewer/fixer route.",
+    },
+  }),
+  [INTERNAL_DEV_LOOP_STRATEGY.UX_REFINE]: strategyRow({
+    ownershipGate: false,
+    asyncDispatch: false,
+    worktree: "none",
+    stopRules: ["read-only"],
+    requiredReads: ["skills/loop-grill/SKILL.md", "skills/docs/main-agent-contract.md"],
+    route: {
+      nextAction: "Run the UX-refinement route for the issue: dispatch the persona agents, collect findings and return each owner question as an openQuestions entry. Never claim the issue, write the issue body, create a branch, worktree or PR, or move a board item.",
+      reason: "An explicit UX-refinement request on an issue target routes to the read-only ux_refine strategy, part of the grill.",
+    },
+  }),
+  [INTERNAL_DEV_LOOP_STRATEGY.REVIEW]: strategyRow({
+    ownershipGate: false,
+    asyncDispatch: false,
+    worktree: "bound",
+    stopRules: ["read-only", "one-review-round", "no-lifecycle-gate-evidence"],
+    requiredReads: [PUBLIC_CONTRACT_READ, "skills/review/SKILL.md"],
+    route: {
+      nextAction: "Run the read-only review route for the current PR: one informational review-gate round; never fix, never flip ready-for-review, never move a board item, and never satisfy lifecycle gate evidence.",
+      reason: "An explicit plain-review request on a PR target routes to the read-only review strategy.",
+    },
+  }),
+});
+
 export const DEV_LOOP_ARTIFACT_STATE = Object.freeze({
   OPEN: "open",
   CLOSED: "closed",

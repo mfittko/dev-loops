@@ -12,7 +12,7 @@ import { ASYNC_CONTEXT_ENV_MARKERS, readRunContext, runContextEnv } from "@dev-l
 import { detectIssueRefinementArtifact } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { detectAgentStall } from "@dev-loops/core/loop/agent-stall";
 import { classifyMergeability } from "@dev-loops/core/loop/copilot-loop-state";
-import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
+import { resolveWorktreePath } from "@dev-loops/core/loop/worktree-path";
 import { loadSettingsForReport, resolveWorkflowConfig } from "@dev-loops/core/config";
 import { loadRunnerCoordinationState } from "./_pr-runner-coordination.mts";
 import { resolveMainWorktreeRoot } from "./_repo-root-resolver.mts";

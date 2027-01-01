@@ -7,8 +7,8 @@ import { buildDevLoopHandoffEnvelope, STATELESS_UNIT_STRATEGIES, validateHandoff
 import {
   INTERNAL_DEV_LOOP_STRATEGY,
   DEV_LOOP_TARGET_KIND,
+  DEV_LOOP_STRATEGY_TRAITS,
 } from "@dev-loops/core/loop/public-dev-loop-routing-contract";
-import { STRATEGY_OWNERSHIP_GATE } from "../../scripts/loop/resolve-dev-loop-startup.mts";
 
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 
@@ -70,9 +70,8 @@ test("hand-back: cwd names the unit's own worktree root, never a nested namespac
 // two lists, so a route newly classified read-only would keep emitting a hand-back boundary that
 // contradicts its own stop rules with every suite green.
 test("hand-back: the stateless-route list matches the routed read/observe classification", () => {
-  const readOnly = Object.entries(STRATEGY_OWNERSHIP_GATE)
-    // `none` is the terminal reconciliation sentinel, not a routed read/observe strategy.
-    .filter(([strategy, gated]) => gated === false && strategy !== "none")
+  const readOnly = Object.entries(DEV_LOOP_STRATEGY_TRAITS)
+    .filter(([, row]) => row.ownershipGate === false)
     .map(([strategy]) => strategy)
     .sort();
   assert.deepEqual([...STATELESS_UNIT_STRATEGIES].sort(), readOnly);
