@@ -261,6 +261,8 @@ test.each([
   ["a following command", "gh pr merge 5 && echo done", false],
   ["a prefix assignment", "FOO=1 gh pr merge 5", false],
   ["the command wrapper", "command gh pr merge 5", false],
+  ["a repo flag as the quoted body after a value flag", 'gh pr merge 5 -t -b "-Rx/y"', false],
+  ["a subshell merge after a git merge", "git merge x && (gh pr merge 5)", false],
 ])("a typed merge with %s queues the later steps: %s", async (_name, command, queued, { env, ...facts } = {}) => {
   fakePr(MERGED);
   const { steps, ran, contexts } = recordingSteps();
@@ -302,14 +304,19 @@ test.each([
   assert.deepEqual(session.commands, [...RESOLVE, command, ...(expected.length ? ["git worktree list"] : [REMOTES])]);
 });
 
-// No command reader sees this form: Pi runs it, and the entry neither queues nor warns.
+// No command reader sees these forms: Pi runs them, the entry queues nothing, and only the text test warns.
 test.each([
-  ["a subshell", "(gh pr merge 5)"],
-  ["sudo", "sudo gh pr merge 5"],
-])("a typed merge behind %s passes through", async (_name, command) => {
-  const session = typedHook();
+  ["a subshell", "(gh pr merge 5)", RESOLVE, 1, () => null],
+  ["sudo", "sudo gh pr merge 5", RESOLVE, 1, () => null],
+  ["a help request", "gh pr merge --help", [], 0, () => null],
+  ["a help request in a subshell", "(gh pr merge --help)", [], 0, () => null],
+  ["sudo outside a repository", "sudo gh pr merge 5", [RESOLVE[0]], 0, (c) => c.startsWith("git rev-parse") && { code: 128 }],
+])("a typed merge behind %s passes through", async (_name, command, commands, warnings, fail) => {
+  const session = typedHook({ fail });
   assert.equal(await session.hook.onUserBash({ command, cwd: managed }, session.ctx), undefined);
-  assert.deepEqual([session.commands, session.notes], [[], []]);
+  assert.deepEqual(session.commands, commands);
+  assert.equal(session.notes.length, warnings);
+  if (warnings) assert.match(session.notes[0][1], /run `gh pr merge <number> --repo o\/n` again/);
 });
 
 test("a second typed merge of one command is named as not handled", async () => {

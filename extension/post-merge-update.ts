@@ -22,7 +22,7 @@ import { viewPr } from '@dev-loops/core/github/pr-reads';
 import { parseMainWorktreePath } from '@dev-loops/core/loop/worktree-guard';
 import { runPostMergeSteps, type PostMergeSteps } from '../scripts/github/_merge-post-steps.mts';
 import { cleanupWorktree } from '../scripts/loop/cleanup-worktree.mts';
-import { passesThrough, readActionsResult, readyGateRefusal, readyTargetRefusal, typedMergePrNumber, typedMergeTargetsRepo, unfinishedSteps, unqueuedMergeWarning } from './tool-call-policy.ts';
+import { commandTextHoldsGhPrMerge, passesThrough,readActionsResult, readyGateRefusal, readyTargetRefusal, typedMergePrNumber, typedMergeTargetsRepo, unfinishedSteps, unqueuedMergeWarning } from './tool-call-policy.ts';
 import {
   buildWorktreeCleanupCommand,
   buildPostMergeActionsCommand,
@@ -643,8 +643,11 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
         }
       }
 
-      // The second check sees a merge behind `env` or an assignment, so it gets the warning.
-      if (!isMergeCapableCommand(event.command) && !commandContainsGhPrMerge(event.command)) {
+      // The second check sees a merge behind `env` or an assignment, so it gets the warning. The text test sees
+      // one that neither reader sees (a subshell, `sudo`): Pi runs that command itself, after the warning.
+      const runs = isMergeCapableCommand(event.command) || commandContainsGhPrMerge(event.command);
+      const holdsMergeText = commandTextHoldsGhPrMerge(event.command);
+      if (!runs && !holdsMergeText) {
         return undefined;
       }
 
@@ -653,6 +656,12 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
         return undefined;
       }
       if (passesThrough(extractRepoFlagFromGhPrMergeAnywhere(event.command), repoContext)) {
+        return undefined;
+      }
+      // The slug reaches a printed command, so only a clean `owner/name` counts.
+      const slug = repoContext.repoSlug && isCleanRepoSlug(repoContext.repoSlug) ? repoContext.repoSlug : null;
+      if (!runs) {
+        if (ctx) notify(ctx, unqueuedMergeWarning(slug), 'warning');
         return undefined;
       }
 
@@ -668,8 +677,6 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
           const mergeCapable = isMergeCapableCommand(event.command);
           if (mergeCapable) markPendingUpdate(state, event.command, repoContext);
           const pr = typedMergePrNumber(event.command);
-          // The slug reaches a printed command, so only a clean `owner/name` counts.
-          const slug = repoContext.repoSlug && isCleanRepoSlug(repoContext.repoSlug) ? repoContext.repoSlug : null;
           const remotes = slug && pr !== null && extractRepoFlagFromGhPrMergeAnywhere(event.command) === null
             ? await readRemoteConfig(runCommand, repoContext.repoRoot) : null;
           if (slug && pr !== null && typedMergeTargetsRepo(event.command, slug, process.env.GH_REPO, remotes)) {
@@ -678,7 +685,7 @@ export function createPostMergeUpdateHook(options: CreatePostMergeUpdateHookOpti
             // A `git merge`, or a merge whose PR or target repository is not certain.
             if (mergeCapable) markPendingPostMergeActions(state, repoContext);
             // The number may name a PR of another repository, so the older cleanup never gets it.
-            if (ctx && commandContainsGhPrMerge(event.command)) {
+            if (ctx && (holdsMergeText || commandContainsGhPrMerge(event.command))) {
               notify(ctx, unqueuedMergeWarning(slug), 'warning');
             }
           }

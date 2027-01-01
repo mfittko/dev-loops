@@ -202,8 +202,9 @@ function ghSelectsOrigin(remoteConfig: string, repoSlug: string): boolean {
     && (marker === 'base' || (remotes.size === 1 && marker!.toLowerCase() === repoSlug.toLowerCase()));
 }
 
-// A quoted value of a value flag, free of expansions and escapes.
-const QUOTED_FLAG_VALUE = /(?<=[ \t])(?:-[dmrs]*[AbFt]|--(?:author-email|body|body-file|match-head-commit|subject))(?:=|[ \t]+)(?:"[^"$`\\]*"|'[^']*')(?=[ \t]|$)/g;
+// A value flag with its value, plain or quoted without expansions and escapes. An unquoted value is consumed
+// too, so that flags and values are read from left to right as `gh` reads them (`-t -b` is a subject).
+const PLAIN_FLAG_VALUE = /(?<=[ \t])(?:-[dmrs]*[AbFt]|--(?:author-email|body|body-file|match-head-commit|subject))(?:=|[ \t]+)(?:"[^"$`\\]*"|'[^']*'|[\w.,/@=+-]+)(?=[ \t]|$)/g;
 // One `gh pr merge` call of words and flags. No `:`, so no URL that selects another repository.
 const PLAIN_MERGE = /^gh[ \t]+pr[ \t]+merge(?:[ \t]+[\w.,/@=+-]+)*$/;
 
@@ -216,10 +217,18 @@ const PLAIN_MERGE = /^gh[ \t]+pr[ \t]+merge(?:[ \t]+[\w.,/@=+-]+)*$/;
 export function typedMergeTargetsRepo(command: string, repoSlug: string, envRepo: string | undefined, remoteConfig: string | null): boolean {
   const explicit = extractRepoFlagFromGhPrMergeAnywhere(command);
   if (explicit !== null) return explicit.toLowerCase() === repoSlug.toLowerCase();
-  const rest = command.trim().replace(QUOTED_FLAG_VALUE, '').trim();
+  const rest = command.trim().replace(PLAIN_FLAG_VALUE, '').trim();
   if (!PLAIN_MERGE.test(rest) || /[ \t](?:--repo|-[A-Za-z]*R)/.test(rest)) return false;
   if (envRepo) return envRepo.toLowerCase() === repoSlug.toLowerCase();
   return remoteConfig !== null && ghSelectsOrigin(remoteConfig, repoSlug);
+}
+
+/**
+ * True when the command text holds `gh pr merge` as words and no help request follows them. It also sees a
+ * merge in a subshell or behind `sudo`, which the command readers miss. Use it for a warning only.
+ */
+export function commandTextHoldsGhPrMerge(command: string): boolean {
+  return /\bgh\s+pr\s+merge\b(?!\s+(?:--help|-h)\b)/.test(command);
 }
 
 /** The warning after a typed merge that gets no later steps: a command that the check above accepts. */
