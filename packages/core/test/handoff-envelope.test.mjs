@@ -6,7 +6,6 @@ import {
   validateHandoffEnvelope,
   ACCEPTANCE_TEMPLATES,
   ENVELOPE_HANDOFF_VERSION,
-  STRATEGY_DEFAULT_STOP_RULES,
   acceptanceKey,
   deriveCwd,
   normalizeGateState,
@@ -22,6 +21,7 @@ import {
   DEV_LOOP_TARGET_KIND,
   INTERNAL_DEV_LOOP_STRATEGY,
   DEV_LOOP_EXECUTION_MODE,
+  DEV_LOOP_STRATEGY_TRAITS,
 } from "../src/loop/public-dev-loop-routing-contract.mts";
 import { resolveAuthoritativeStartupResumeBundle } from "../src/loop/public-dev-loop-routing.mts";
 
@@ -633,7 +633,7 @@ test("stop-rules: strategy defaults when settings has no autonomy", () => {
     defaultOptions
   );
 
-  assert.deepEqual(env.stopRules, STRATEGY_DEFAULT_STOP_RULES[INTERNAL_DEV_LOOP_STRATEGY.COPILOT_PR_FOLLOWUP]);
+  assert.deepEqual(env.stopRules, DEV_LOOP_STRATEGY_TRAITS[INTERNAL_DEV_LOOP_STRATEGY.COPILOT_PR_FOLLOWUP].stopRules);
 });
 
 test("stop-rules: local_implementation defaults to empty array", () => {
@@ -1759,7 +1759,7 @@ test("validate: accepts valid envelope from all strategies", () => {
 // ===========================================================================
 
 test("invariant: every strategy with default stop rules has an acceptance template", () => {
-  const strategies = Object.keys(STRATEGY_DEFAULT_STOP_RULES);
+  const strategies = Object.keys(DEV_LOOP_STRATEGY_TRAITS);
   for (const s of strategies) {
     const key = acceptanceKey(s, "default");
     assert.ok(
@@ -1770,7 +1770,7 @@ test("invariant: every strategy with default stop rules has an acceptance templa
 });
 
 test("invariant: review is read-only and cannot produce lifecycle gate evidence", () => {
-  const stopRules = STRATEGY_DEFAULT_STOP_RULES[INTERNAL_DEV_LOOP_STRATEGY.REVIEW];
+  const { stopRules } = DEV_LOOP_STRATEGY_TRAITS[INTERNAL_DEV_LOOP_STRATEGY.REVIEW];
   assert.deepEqual(stopRules, ["read-only", "one-review-round", "no-lifecycle-gate-evidence"]);
 
   const template = ACCEPTANCE_TEMPLATES.get(
@@ -1782,7 +1782,7 @@ test("invariant: review is read-only and cannot produce lifecycle gate evidence"
 });
 
 test("invariant: ui_review locks its review-boundary stopRules and acceptance criteria ids", () => {
-  const stopRules = STRATEGY_DEFAULT_STOP_RULES[INTERNAL_DEV_LOOP_STRATEGY.UI_REVIEW];
+  const { stopRules } = DEV_LOOP_STRATEGY_TRAITS[INTERNAL_DEV_LOOP_STRATEGY.UI_REVIEW];
   for (const boundary of [
     "no-product-code-writes",
     "worktree-only",

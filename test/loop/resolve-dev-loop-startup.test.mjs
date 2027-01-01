@@ -3543,7 +3543,7 @@ test("--pr continuation proceeds when the linked issue is merely unassigned (onl
 // strategy stays gated, and an unknown/unlisted strategy fails closed.
 // ---------------------------------------------------------------------------
 
-test("the ownershipGate column exempts review, ui_review, and wait_watch; every write-capable listed strategy is gated", () => {
+test("ownershipGateAppliesToStrategy exempts review, ui_review, and wait_watch; every write-capable listed strategy is gated", () => {
   assert.equal(ownershipGateAppliesToStrategy("review"), false);
   assert.equal(ownershipGateAppliesToStrategy("ui_review"), false);
   assert.equal(ownershipGateAppliesToStrategy("wait_watch"), false);
@@ -3555,21 +3555,13 @@ test("the ownershipGate column exempts review, ui_review, and wait_watch; every 
     "reviewer_fixer",
     "final_approval",
   ]) {
-    assert.equal(DEV_LOOP_STRATEGY_TRAITS[gatedStrategy].ownershipGate, true, `expected ${gatedStrategy} to be gated`);
+    assert.equal(ownershipGateAppliesToStrategy(gatedStrategy), true, `expected ${gatedStrategy} to be gated`);
   }
 });
 
 test("ownershipGateAppliesToStrategy fails closed (gated) for an unknown/unlisted strategy", () => {
   assert.equal(ownershipGateAppliesToStrategy("some_future_strategy_not_in_the_map"), true);
   assert.equal(ownershipGateAppliesToStrategy(undefined), true);
-});
-
-test("ownershipGateAppliesToStrategy is exempt for review, ui_review, and wait_watch, gated for the rest", () => {
-  assert.equal(ownershipGateAppliesToStrategy("review"), false);
-  assert.equal(ownershipGateAppliesToStrategy("ui_review"), false);
-  assert.equal(ownershipGateAppliesToStrategy("wait_watch"), false);
-  assert.equal(ownershipGateAppliesToStrategy("local_implementation"), true);
-  assert.equal(ownershipGateAppliesToStrategy("final_approval"), true);
 });
 
 test("wait_watch (state-derived, e.g. via --input) is exempt: a waiting canonical state with a foreign-assigned PR succeeds", async () => {

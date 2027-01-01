@@ -162,7 +162,7 @@ The terminal reconciliation tuple always uses `["reconcile"]`, plus `"merge"` on
 
 Otherwise stop rules are derived from `settings.autonomy.stopAt` when present.
 When absent, strategy defaults apply:
-`DEV_LOOP_STRATEGY_TRAITS` in `packages/core/src/loop/public-dev-loop-routing-contract.mts` is the source, exposed as `STRATEGY_DEFAULT_STOP_RULES`.
+`DEV_LOOP_STRATEGY_TRAITS` in `packages/core/src/loop/public-dev-loop-routing-contract.mts` is the source.
 
 ## Envelope schema
 

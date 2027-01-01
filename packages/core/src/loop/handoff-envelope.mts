@@ -77,11 +77,6 @@ const WATCH_ACTIVE_NOTICE_MS = COPILOT_REVIEW_WAIT_TIMEOUT_MS; // matches extern
 const DEFAULT_NEEDS_ATTENTION_MS = 300_000; // 5 minutes
 const DEFAULT_ACTIVE_NOTICE_MS = 300_000;
 
-/** The default stop rules column of the strategy rows. */
-const STRATEGY_DEFAULT_STOP_RULES: Readonly<Record<string, readonly string[] | undefined>> = Object.freeze(
-  Object.fromEntries(Object.entries(DEV_LOOP_STRATEGY_TRAITS).map(([strategy, row]) => [strategy, row!.stopRules])),
-);
-
 const RECONCILIATION_ACCEPTANCE_TEMPLATE = deepFreeze({
   criteria: [
     { id: "reconcile", must: "Resolve the reported authoritative-state conflict before selecting or executing a strategy.", severity: "required" },
@@ -348,7 +343,7 @@ function deriveStopRules(settings: Json | null | undefined, strategy: string | n
   // `!`: the truthiness check proved `settings`. An unknown strategy reads undefined and takes [].
   const base: string[] = (settings?.autonomy?.stopAt && Array.isArray(settings.autonomy.stopAt))
     ? [...settings!.autonomy.stopAt]
-    : [...(STRATEGY_DEFAULT_STOP_RULES[strategy ?? ""] ?? [])];
+    : [...(DEV_LOOP_STRATEGY_TRAITS[strategy ?? ""]?.stopRules ?? [])];
   // Fail closed: humanMergeOnly forces "merge" into the dispatched agent's
   // stopRules regardless of configured stopAt, mirroring the authoritative
   // resolveAutonomyStopAt(config) invariant. Without this, a custom
@@ -1340,7 +1335,6 @@ export function validateHandoffEnvelope(envelope: Json | null | undefined) {
 export {
   ACCEPTANCE_TEMPLATES,
   ENVELOPE_HANDOFF_VERSION,
-  STRATEGY_DEFAULT_STOP_RULES,
   acceptanceKey,
   deriveTarget,
   deriveStopRules,
