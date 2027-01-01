@@ -193,7 +193,6 @@ Error output (stderr, JSON):
   { "ok": false, "error": "...", "usage": "..." }
   { "ok": false, "error": "..." }
   An unusable compare answer prints one plain-text line on stderr, before any JSON error, and does not change the exit code.
-  A failed or malformed second rollup read counts as pending and does not change the exit code.
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
@@ -373,9 +372,9 @@ export function extractChangedFiles(prData) {
 
 // Whether the shared UI e2e suite passed for this head, read deterministically
 // from the statusCheckRollup: every UI e2e check that is present must be
-// SUCCESS or SKIPPED. Returns null when no UI e2e check is present in the rollup
-// (unknown → the evaluator fails closed), false if any present UI e2e check has
-// another result, true otherwise.
+// SUCCESS. Returns null when no UI e2e check is present in the rollup (unknown
+// → the evaluator fails closed), false if any present UI e2e check is not a
+// success, true if all present ones succeeded.
 export function deriveUiE2ePassed(prData, checkNames = UI_E2E_CHECK_NAMES) {
   const rollup = Array.isArray(prData?.statusCheckRollup) ? prData.statusCheckRollup : [];
   const wanted = new Set(checkNames);
