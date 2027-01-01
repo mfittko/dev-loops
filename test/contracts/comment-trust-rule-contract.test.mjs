@@ -95,7 +95,7 @@ const PR_READS_IMPORTERS = ["github/_gate-angles", "loop/ui-review-submit","loop
   // close-pr, record-operator-decision and resolve-handoff-candidates read states, logins and paths only.
   "github/close-pr", "github/record-operator-decision", "github/resolve-handoff-candidates",
   // These read the PR body and its closing references only.
-  "loop/validate-coordinator-handback", "loop/usability-judge", "loop/validate-pr-body-spec", "github/_ready-checks", "github/_pr-body-write",
+  "loop/validate-coordinator-handback", "loop/usability-judge", "loop/info", "loop/validate-pr-body-spec", "github/_ready-checks", "github/_pr-body-write",
   "github/_copilot-body-disposition","github/verify-fixer-disposition", "github/wait-issue-comment", "loop/detect-pr-gate-coordination-state", "loop/outer-loop", "loop/copilot-pr-handoff", "github/request-copilot-review"]
   .map((name) => `scripts/${name}.mjs`);
 const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUERY", "LIST_REVIEW_THREADS_QUERY", "readReviewThreads"];
@@ -112,6 +112,7 @@ const REST_READ_NAMES = new Map([
   ["scripts/loop/_inspect-run-viewer-adapter.mjs", ["createGitHubClient", "searchPullRequests"]],
   ["scripts/loop/_loop-pr-aggregation.mjs", ["createGitHubClient", "listPullRequests"]],
   ["scripts/github/create-pr.mjs", ["createGitHubClient", "listPullRequests"]],
+  ["scripts/loop/info.mjs", ["createGitHubClient", "listBranchRules"]],
   ["scripts/loop/_retrospective-checkpoint.mjs", ["createGitHubClient", "listCommitPullRequests"]],
   ["scripts/loop/detect-tracker-first-loop-state.mjs", ["createGitHubClient", "listPullRequests"]],
   // githubHost reads no GitHub data.
