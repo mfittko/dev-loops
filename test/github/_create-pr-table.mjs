@@ -52,6 +52,7 @@ const LIST = ["list", "--repo", "owner/repo", "--state", "open", "--head", "feat
 
 // --- printed lines ---
 const URL = "https://github.com/owner/repo/pull/1";
+const LABEL_FALLBACK = "if edit-issue.mjs refuses the command, the operator adds all still-missing labels in the GitHub UI";
 const SKIP = "[create-pr] changelog completeness check skipped: changelog.required is not set (LIFECYCLE-CHANGELOG-COMPLETENESS)";
 const SPEC_WARNING = "[create-pr] warning: tracker-backed PR body fails the PR-description contract (validate-pr-body-spec: missing_objective, missing_in_scope, missing_explicit_non_goals); the ready flip refuses until the body independently carries Objective, In scope, Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #5/Fixes #5 reference (or a Refs #5 [slice: <id>] line). Recovery: run `dev-loops-run --repo-root <checkout> cli/index.mjs pr edit --repo <owner/name> --pr <n> --body-file <file>` so the body carries the sections named in the error (skeleton: skills/dev-loop/templates/pr-body.md), then rerun the ready flip";
 const RENDERED = "Closes #5\n\n## Acceptance criteria\n\n- [ ] it works\n\n## Definition of done\n\n- [ ] tests pass\n";
@@ -228,10 +229,19 @@ export const ROWS = [
     recovery: "Do not rerun pr create. Landed: the pull request. Not landed: assignee @me. Read PR #1 with view-pr.mjs, then run: `edit-pr.mjs --repo owner/repo --pr 1 --add-assignee @me`.",
   } }, { gh: { edit: "fail" }, dry: dryRun(created("x")) }),
   ...[
+    ["assignee", created("x"), "", ". Unconfirmed: assignee @me. Not landed: label a, label b, milestone v1", " --add-assignee @me"],
+    ["label", created("x", edit("--add-label", "a", "--add-label", "b")), " after edits were applied: add-assignee", ", assignee @me. Unconfirmed: label a, label b. Not landed: milestone v1", ""],
+  ].map(([kind, calls, applied, parts, assign]) => row(`lost ${kind} answer before the milestone write`,
+    text("x", ["--label", "a,b", "--milestone", "v1"]),
+    { exit: 1, stderr: [SKIP], calls: [...calls, ["edit read-back"]], refusal: {
+      error: `PR #1 was created (${URL}), but the write of its labels, assignees and milestone failed: edit failed${applied}: Something went wrong. Read it before a retry.`,
+      recovery: `Do not rerun pr create. Landed: the pull request${parts}. Read PR #1 with view-pr.mjs, then run: \`edit-issue.mjs --repo owner/repo --issue 1 --add-label a --add-label b\` (${LABEL_FALLBACK}); \`edit-pr.mjs --repo owner/repo --pr 1${assign} --milestone v1\`.`,
+    } }, { gh: { edit: `lost-${kind}` }, dry: printed([], { stdout: ["Would have created a Pull Request with:", "title:\tt", "draft:\ttrue", "base:\tmain", "head:\tfeature", "labels:\ta, b", "assignees:\t@me", "milestones:\tv1", "maintainerCanModify:\ttrue", "body:", "x"] }) })),
+  ...[
     ["label", { edit: "fail-label" }, [],
       "the write of its labels, assignees and milestone failed: edit failed after edits were applied: add-assignee: no edit. Not applied: add-label. Read it before a retry.",
       "assignee @me. Not landed: label good first, reviewer u, reviewer @copilot, project Queue",
-      "`edit-issue.mjs --repo owner/repo --issue 1 --add-label 'good first'` (if the label is outside workflow.labelAllowlist or the PR is assigned to someone else, edit-issue.mjs refuses it; the operator then adds the label in the GitHub UI); `offer-human-handoff.mjs --repo owner/repo --pr 1 --request-review u`; `request-copilot-review.mjs --repo owner/repo --pr 1` (works only after the PR is marked ready for review); `add-queue-item.mjs --repo owner/repo --project PVT_1 --item 1` (needs a Backlog column; else add the PR in the GitHub UI)"],
+      "`edit-issue.mjs --repo owner/repo --issue 1 --add-label 'good first'` (" + LABEL_FALLBACK + "); `offer-human-handoff.mjs --repo owner/repo --pr 1 --request-review u`; `request-copilot-review.mjs --repo owner/repo --pr 1` (works only after the PR is marked ready for review); `add-queue-item.mjs --repo owner/repo --project PVT_1 --item 1` (needs a Backlog column; else add the PR in the GitHub UI)"],
     ["lost reviewer", { review: "lost" }, [["review request"]],
       "the write of its reviewers failed: review request failed: GraphQL: Something went wrong while executing your query. Read it before a retry.",
       "assignee @me, label good first. Unconfirmed: reviewer u, reviewer @copilot. Not landed: project Queue",

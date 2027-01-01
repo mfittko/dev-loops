@@ -118,14 +118,16 @@ export async function createPullRequest(
         return applied.includes(step) || applied.includes(`${step} ${value}`);
       };
       const open = parts.filter((part) => !isApplied(part));
+      // gh-wire sends one request per kind in the order of `edits` and stops at the first unresolved answer.
+      const unknownKind = unconfirmed ? open[0]?.kind : undefined;
       const unsent = steps.slice(index + 1).flatMap((step) => step.parts);
       throw Object.assign(new Error(`PR #${number} was created (${created.url}), but the write of its ${what} failed: ${(error as Error).message}`, { cause: error }), {
         result: "partial",
         writeReason,
         number,
         landed: [...landed, ...parts.filter(isApplied)],
-        unconfirmed: unconfirmed ? open : [],
-        missing: unconfirmed ? unsent : [...open, ...unsent],
+        unconfirmed: open.filter((part) => part.kind === unknownKind),
+        missing: [...open.filter((part) => part.kind !== unknownKind), ...unsent],
       });
     }
     landed.push(...parts);

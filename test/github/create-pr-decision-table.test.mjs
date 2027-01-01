@@ -45,6 +45,10 @@ if (args[0] === "pr" && args[1] === "create") {
 } else if (args[0] === "issue" && args[1] === "edit") {
   log(["edit", ...args.slice(2)]);
   if (s.edit === "fail" || (s.edit === "fail-label" && args.includes("--add-label"))) fail("no edit");
+  if ((s.edit === "lost-assignee" && args.includes("--add-assignee")) || (s.edit === "lost-label" && args.includes("--add-label"))) fail("Something went wrong");
+} else if (line === "api repos/owner/repo/issues/1") {
+  log(["edit read-back"]);
+  fail("no read-back");
 } else if (args[0] === "api" && args[1].endsWith("/requested_reviewers")) {
   log(["review request"]);
   if (s.review === "fail") fail("no review");
