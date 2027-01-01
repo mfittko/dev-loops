@@ -273,7 +273,7 @@ const raceStartupBudget = <T,>(work: Promise<T>) => Promise.race([
   new Promise((resolve) => { const t = setTimeout(() => resolve(STARTUP_BUDGET_EXPIRED), STARTUP_RECONCILE_BUDGET_MS); t.unref?.(); }),
 ]);
 
-// The post-emit board self-heal is a WRITE path with its own `gh` fan-out. It
+// The post-emit board self-heal is a WRITE path with its own fan-out of GitHub calls. It
 // runs only for a target-resolving invocation, and never for the read-only
 // review and ux_refine routes or a caller that passed --no-reconcile (the inspect viewer's
 // handoff-envelope preview).
@@ -397,7 +397,7 @@ const OPTIONS: Record<string, OptionSpec> = {
   repo: { type: "string" },
   // Read-only callers (the inspect viewer's envelope preview) must not trigger
   // the board self-heal: it is a WRITE path, and its in-flight GitHub calls
-  // keeps the process alive long after the bundle is on stdout.
+  // keep the process alive long after the bundle is on stdout.
   "no-reconcile": flag,
 };
 export function parseResolveDevLoopStartupCliArgs(argv: string[]): Args {
