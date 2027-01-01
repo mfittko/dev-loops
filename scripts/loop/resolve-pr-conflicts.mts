@@ -354,10 +354,12 @@ async function abortMerge({ cwd, env }: { cwd: string; env: Env }) {
 // are a configuration refusal (no request can be sent) and a repeated secondary rate limit (it has no
 // `recovery`, which a used-up limit has).
 async function openPrBase({ cwd, env }: { cwd: string; env: Env }): Promise<string | null> {
+  // Before the origin match, which a malformed GH_HOST never passes.
+  const host = githubHost(env as NodeJS.ProcessEnv);
   const branch = (await run("git", ["symbolic-ref", "--short", "-q", "HEAD"], { cwd, env })).stdout.trim();
   const repo = detectRepoSlug(cwd, originHostTest(env));
   if (!branch || !repo) return null;
-  assertProxyUsable(new URL(apiRoot(githubHost(env as NodeJS.ProcessEnv))));
+  assertProxyUsable(new URL(apiRoot(host)));
   try {
     const { owner, name } = parseRepoSlug(repo);
     const rows = await listPullRequests(await createGitHubClient({ env: env as NodeJS.ProcessEnv, cwd }), {

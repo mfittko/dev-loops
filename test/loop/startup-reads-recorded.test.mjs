@@ -150,6 +150,7 @@ const configCases = [
   ["startup phase-docs spike read", (dir) => buildAutoResolvedInput({ issue: 7, cwd: dir, env: badHost, targetPreference: "prefer_local", inputSource: "phase-docs" }), /GH_HOST is not a host name/],
   ["newer merge association read", (dir, first) => inspectNewerMergeSinceCheckpoint({ mergeCommit: first, baseBranch: "main", cwd: dir, repo: "o/r", fetch: false, env: badHost }), /GH_HOST is not a host name/],
   ["conflict base read", (dir) => resolvePrConflicts({ repoRoot: dir, verify: false }, { env: { ...process.env, GH_HOST: "", GH_TOKEN: "a b" } }), /token from GH_TOKEN/],
+  ["conflict base read with a malformed host", (dir) => resolvePrConflicts({ repoRoot: dir, verify: false }, { env: badHost }), /GH_HOST is not a host name/],
 ];
 for (const [name, read, refusal] of configCases) {
   test(`configuration refusal ends the ${name}`, async () => {
