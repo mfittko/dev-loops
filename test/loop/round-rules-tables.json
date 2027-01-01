@@ -36,6 +36,12 @@
       "rejected": "null",
       "declined": "null"
     },
+    "context writer items carried beside the closed one": {
+      "open": "retry loop never backs off; rename x",
+      "deferred": "rename x",
+      "rejected": "rename x",
+      "declined": "rename x"
+    },
     "body-only round retirement": {
       "open": "keeps the refusal",
       "deferred": "retires",

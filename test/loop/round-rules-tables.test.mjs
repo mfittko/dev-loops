@@ -176,18 +176,23 @@ const mergeCheck = (kind) => withRepo(async (dir) => {
   return failures.length === 0 ? "accepted" : `refused, ${enforcement.actList.open.items.length} open`;
 });
 
-const baseMergeCarry = (kind) => withRepo(async (dir) => {
+const carriedBeforeBaseMerge = (kind, findings) => withRepo(async (dir) => {
   runGitFixture(dir, ["switch", "-q", "-c", "feature"]);
   runGitFixture(dir, ["commit", "-q", "--allow-empty", "-m", "work"]);
   const from = runGitFixture(dir, ["rev-parse", "HEAD"]).trim();
   mergeBaseBranch(dir);
   const head = runGitFixture(dir, ["rev-parse", "HEAD"]).trim();
   runGitFixture(dir, ["update-ref", "refs/remotes/origin/main", "base"]);
-  await writeLog(dir, "draft_gate", from, [ACT]);
+  await writeLog(dir, "draft_gate", from, findings);
   const operatorFocusFile = await writeFocus(dir, kind);
-  const carried = await openItemsBeforeBaseMerge({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, operatorFocusFile }, { repoRoot: dir, prBase: "main", coordination: context(kind, head) });
-  return carried === null ? "null" : `open ${carried.items.length}`;
+  return openItemsBeforeBaseMerge({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, operatorFocusFile }, { repoRoot: dir, prBase: "main", coordination: context(kind, head) });
 });
+const baseMergeCarry = async (kind) => {
+  const carried = await carriedBeforeBaseMerge(kind, [ACT]);
+  return carried === null ? "null" : `open ${carried.items.length}`;
+};
+// A second open item beside the closed one, and the Copilot body finding, which is never carried.
+const baseMergeCarriedItems = async (kind) => (await carriedBeforeBaseMerge(kind, [ACT, LOW, { ...ACT, angle: "copilot-body", summary: "copilot body" }])).items.map((item) => item.summary).join("; ");
 
 // The retirement takes operator decisions only; a coordinator decline has no parameter there.
 const bodyOnlyRetire = (kind) => bodyOnlySupersededDigest({ prBodySha256: "a".repeat(64), findings: [BODY, ACT] }, "b".repeat(64), closedFingerprints(focusOf(kind))) === null ? "keeps the refusal" : "retires";
@@ -409,6 +414,7 @@ const READERS = {
   "poster clean post and row tick": posterCleanPost,
   "merge check act list": mergeCheck,
   "context writer open items before a base merge": baseMergeCarry,
+  "context writer items carried beside the closed one": baseMergeCarriedItems,
   "body-only round retirement": bodyOnlyRetire,
   "poster clean post over its unresolved gate thread": (kind) => posterCleanPost(kind, { openThread: true }),
   "poster closes deferred gate threads": deferredThreads,
