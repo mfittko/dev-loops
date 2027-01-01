@@ -298,12 +298,21 @@ const NO_STRATEGY_REQUIRED_READS = ["skills/docs/public-dev-loop-contract.md"];
 // so a reviewer must be able to run them against work they do not own.
 // Unknown/unlisted strategies resolve to gated via the `?? true` fallback
 // below — fail closed, matching every other unknown-key posture in this file.
-/** The ownership column of the strategy rows. */
-export const STRATEGY_OWNERSHIP_GATE: Readonly<Record<string, boolean | undefined>> = Object.freeze(
-  Object.fromEntries(Object.entries(DEV_LOOP_STRATEGY_TRAITS).map(([strategy, row]) => [strategy, row!.ownershipGate])),
-);
+/** The ownership column of the strategy rows. Property reads only: an initializer must call no code on import. */
+export const STRATEGY_OWNERSHIP_GATE: Readonly<Record<string, boolean | undefined>> = Object.freeze({
+  local_implementation: DEV_LOOP_STRATEGY_TRAITS.local_implementation!.ownershipGate,
+  issue_intake: DEV_LOOP_STRATEGY_TRAITS.issue_intake!.ownershipGate,
+  copilot_pr_followup: DEV_LOOP_STRATEGY_TRAITS.copilot_pr_followup!.ownershipGate,
+  external_pr_followup: DEV_LOOP_STRATEGY_TRAITS.external_pr_followup!.ownershipGate,
+  reviewer_fixer: DEV_LOOP_STRATEGY_TRAITS.reviewer_fixer!.ownershipGate,
+  final_approval: DEV_LOOP_STRATEGY_TRAITS.final_approval!.ownershipGate,
+  ui_review: DEV_LOOP_STRATEGY_TRAITS.ui_review!.ownershipGate,
+  ux_refine: DEV_LOOP_STRATEGY_TRAITS.ux_refine!.ownershipGate,
+  review: DEV_LOOP_STRATEGY_TRAITS.review!.ownershipGate,
+  wait_watch: DEV_LOOP_STRATEGY_TRAITS.wait_watch!.ownershipGate,
+});
 export function ownershipGateAppliesToStrategy(strategyKey: string) {
-  return STRATEGY_OWNERSHIP_GATE[strategyKey] ?? true;
+  return DEV_LOOP_STRATEGY_TRAITS[strategyKey]?.ownershipGate ?? true;
 }
 const parseError = (message: string) => buildParseError(USAGE)(message);
 const flag: OptionSpec = { type: "boolean", inline: "ignore" };
