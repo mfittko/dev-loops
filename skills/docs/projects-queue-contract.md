@@ -432,11 +432,13 @@ A ref that does not resolve to an item in the target Project fails closed with
 ### Archiving completed items
 
 `node <dev-loops-package-root>/cli/index.mjs queue archive-done` archives items (via `archiveProjectV2Item`) whose issue or PR
-has been **closed** for at least the given duration, regardless of their Status column. It is
-operator-triggered (no webhooks) and scoped to the single repo passed via `--repo`.
+has been **closed** for at least the given duration and whose card is in the Done column (or the column that
+`queue.statusColumns` maps it to). The duration is `--older-than`, else `queue.archiveOlderThanDays`, else 7 days.
+The command is scoped to the single repo passed via `--repo`. It has no webhooks and no schedule: it runs by hand, or
+after a merge when the repository declares it under `postMerge.actions`.
 
 ```sh
-# Archive items whose issue/PR closed more than 30 days ago (default)
+# Archive items whose issue/PR closed at least 7 days ago (default)
 node <dev-loops-package-root>/cli/index.mjs queue archive-done --repo mfittko/dev-loops --project 1
 
 # Custom threshold (units: h = hours, d = days, w = weeks)

@@ -282,6 +282,12 @@ queue:
   statusColumns:
     on_hold: "On hold"
 
+postMerge:
+  actions:
+    # `|| true`: a failed run must not leave the merge controller waiting; the next merge repeats it.
+    - name: archive-done
+      run: node cli/index.mjs queue archive-done --repo mfittko/dev-loops || true
+
 # Operator override (mfittko, 2026-08-18, ADR 0050): lifts the repo-level bar on
 # agent-executed merges so the per-run authorization signal is honored again. The
 # operator's standing instruction supplies that authorization for PRs whose full
@@ -320,7 +326,7 @@ validation:
     - { match: ["scripts/loop/inspect-run-viewer.m*s", "scripts/loop/inspect-run-viewer/**", "test/playwright/inspect-run-viewer.spec.mjs"], surface: ui, commands: ["bun run test:playwright:viewer"] }
     - { match: ["docs/presentations/*.html", "docs/articles/*.html", "test/playwright/*.spec.mjs"], surface: unregistered-ui, commands: [] }
     - { match: "scripts/lib/pi-agent-render.m*s", surface: extension, commands: ["bun run test:extension", "bun scripts/run-bun-test.mts --referencing {path}"], gateSuites: [test:scripts] }
-    - { match: ["scripts/**", "cli/**", "lib/**"], surface: scripts, commands: ["bun scripts/run-bun-test.mts --referencing {path}"], gateSuites: [test:scripts] }
+    - { match: ["scripts/**", "cli/**", "lib/**"], surface: scripts, commands: ["bun scripts/run-bun-test.mts --referencing {path}", "bun run test:doc-guard", "bun scripts/run-bun-test.mts test/loop/check-refusal-recovery.test.mjs test/type-check-baseline.test.mjs"], gateSuites: [test:scripts] }
     - { match: ["docs/**", "AGENTS.md", "README.md"], surface: docs, commands: ["bun run test:docs", "bun run test:doc-guard"] }
     - { match: ".github/workflows/**", surface: workflow, commands: ["bun run test:workflows"] }
     - { match: "extension/**", surface: extension, commands: ["bun run test:extension"] }
