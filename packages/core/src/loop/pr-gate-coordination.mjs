@@ -1919,7 +1919,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
     });
   }
 
-  // Stale or operator-closed gate threads in this state take the READY_TO_REREQUEST_REVIEW checks (CI hold, Copilot re-request) below before the round is admitted. This is the stated exception to COPILOT-STATE-REPLY-BEFORE-REREQUEST: the next gate round closes stale threads (GATE-EXEC-THREAD-DISPOSITION) and the clean post resolves operator-closed ones (GATE-EXEC-OPERATOR-FOCUS).
+  // Stale or operator-closed gate threads in this state take the READY_TO_REREQUEST_REVIEW checks (CI hold, Copilot re-request) below before the round is admitted. This is the stated exception to COPILOT-STATE-REPLY-BEFORE-REREQUEST: the next gate round closes a stale thread only when it does not raise the finding again (GATE-EXEC-THREAD-DISPOSITION) and the clean post resolves operator-closed ones (GATE-EXEC-OPERATOR-FOCUS).
   const gateThreadsReplyResolve = effectiveLifecycleState === STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE && gateThreadsAdmitRound;
 
   if (effectiveLifecycleState === STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE && !gateThreadsReplyResolve) {
