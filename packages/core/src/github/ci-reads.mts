@@ -134,7 +134,7 @@ export async function readPrBranchFacts({ repo, pr }: Target, runtime: ReadRunti
 }
 
 /** The head and whole check rollup of a pull request, as `gh pr view --json headRefOid,statusCheckRollup` names them. */
-export async function readPrRollup({ repo, pr }: Target & { fields?: "headRefOid,statusCheckRollup" }, runtime: ReadRuntime = {}): Promise<{ pr: any }> {
+export async function readPrRollup({ repo, pr }: Target, runtime: ReadRuntime = {}): Promise<{ pr: any }> {
   const { client, target } = await counted(repo, runtime);
   return { pr: await getPullRequest(client, { ...target, pr: Number(pr), fields: ["headRefOid", "statusCheckRollup"] }) };
 }

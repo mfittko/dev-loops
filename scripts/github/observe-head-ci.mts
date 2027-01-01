@@ -194,7 +194,7 @@ export async function readCountedRollup(
   const { env, runChild = defaultRunChild as CountedRunChild, signal, read = readPrRollup } = deps;
   const select = await readRunRule({ repo, headSha }, deps);
   runChild.countCalls?.(1);
-  const view = await read({ repo, pr, fields: "headRefOid,statusCheckRollup" }, { env, signal }).then((answer) => answer.pr, () => null);
+  const view = await read({ repo, pr }, { env, signal }).then((answer) => answer.pr, () => null);
   if (view?.headRefOid !== headSha || !Array.isArray(view.statusCheckRollup)) return { rollup: null, rawRollup: null, unfinishedRunIds: [] };
   const { entries, unfinishedRunIds } = select(view.statusCheckRollup);
   return { rollup: entries, rawRollup: view.statusCheckRollup, unfinishedRunIds };

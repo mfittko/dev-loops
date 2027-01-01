@@ -19,10 +19,10 @@ export const listCommitCheckSuites = (client: GitHubClient, target: CommitTarget
 /** A workflow run of a commit. `name`, `status` and `conclusion` read as in `gh run list --json`; the other fields as REST names them. */
 export interface CommitWorkflowRun { name: string; status: string; conclusion: string; id?: number; workflow_id?: number; event?: string; run_number?: number }
 
-/** At most `limit` workflow runs of one commit. `excludePullRequests` leaves the pull request lists out of the answer. */
+/** At most `limit` workflow runs of one commit. `excludePullRequests` leaves the pull request lists out of the answer. With no limit, fewer rows than `total_count` are an error. */
 export async function listCommitWorkflowRuns(client: GitHubClient, { owner, repo, ref, limit, excludePullRequests }: CommitTarget & { limit: number; excludePullRequests?: boolean }): Promise<CommitWorkflowRun[]> {
   const query = { owner, repo, head_sha: ref, ...(excludePullRequests && { exclude_pull_requests: true }) };
-  const rows = await allRows(client, "GET /repos/{owner}/{repo}/actions/runs", query, "workflow_runs", limit);
+  const rows = await allRows(client, "GET /repos/{owner}/{repo}/actions/runs", query, "workflow_runs", limit, limit === Infinity);
   return rows.map((run) => ({
     name: need(run, "name") ?? "", status: need(run, "status"), conclusion: need(run, "conclusion") ?? "",
     id: run.id, workflow_id: run.workflow_id, event: run.event, run_number: run.run_number,
