@@ -139,6 +139,9 @@ function boardCommand(query, variables) {
   };
 }
 
+// GitHub answers a rate limit with 403, which the client waits for or names.
+const limitStatus = (message) => (/rate limit/iu.test(message) ? 403 : 422);
+
 // The `gh` command that a read stood for, and the answer of GitHub that its output stands for.
 function ghCommandOf(url, { query = "", variables = {} }) {
   const path = url.pathname.slice(1);
@@ -159,7 +162,7 @@ function ghCommandOf(url, { query = "", variables = {} }) {
     };
   }
   if (query.startsWith("query CommitPullRequests(")) {
-    return { args: ["api", "graphql", ...slug, "-f", `oid=${variables.oid}`, ...(variables.after ? ["-f", `after=${variables.after}`] : [])], answer: (stdout) => parsed(stdout) ?? {} };
+    return { args: ["api", "graphql", ...slug, "-f", `oid=${variables.oid}`, ...(variables.after ? ["-f", `after=${variables.after}`] : [])], answer: (stdout) => parsed(stdout) ?? {}, failStatus: limitStatus };
   }
   if (query.startsWith("query IssuePullLinks")) {
     const paging = variables.issue === undefined ? [] : ["-F", `issue=${variables.issue}`, ...(variables.after ? ["--field", `after=${variables.after}`] : [])];
@@ -422,6 +425,7 @@ function ghCommandOf(url, { query = "", variables = {} }) {
     return {
       args: ["pr", "list", "--repo", repo, "--state", variables.states[0].toLowerCase(), "--limit", String(variables.first), "--json", fields,
         ...given([["--head", variables.head ?? undefined]])],
+      failStatus: limitStatus,
       answer: (stdout) => {
         const rows = parsed(stdout);
         // A field that a stub leaves out reads as GitHub's null.
@@ -581,7 +585,7 @@ export function installGhBridge(runChild) {
     aborted.catch(() => {});
     const url = new URL(address);
     const sent = body ? JSON.parse(body) : {};
-    const command = ghWriteOf(method, url, sent, headers?.accept) ??(method === "GET" || url.pathname === "/graphql" ? ghCommandOf(url, sent) : undefined);
+    const command = ghWriteOf(method, url, sent, headers?.accept) ?? (method === "GET" || url.pathname === "/graphql" ? ghCommandOf(url, sent) : undefined);
     const jobsOf = url.pathname.match(/\/actions\/runs\/(\d+)\/jobs$/u)?.[1];
     let answer = command && "body" in command ? githubAnswer(command.body) : undefined;
     if (jobsOf && singleRuns.delete(jobsOf)) answer = githubAnswer({ total_count: 0, jobs: [] });

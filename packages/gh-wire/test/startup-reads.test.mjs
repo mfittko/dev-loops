@@ -40,7 +40,14 @@ test("the linked pull requests of several issues keep the answered issues beside
   assert.deepEqual(repository.i1.timelineItems.nodes, []);
 });
 
-test("a refused spec-change read is an error", async () => {
-  const { client } = await open({ "POST /graphql": { data: null, errors: [{ message: "Resource not accessible" }] } });
-  await assert.rejects(wire.getSpecChangeFacts(client, { owner: "o", repo: "r", number: 1 }), /Resource not accessible/);
+test("a refused spec-change read and an answer without the node are errors", async () => {
+  const refused = await open({ "POST /graphql": { data: null, errors: [{ message: "Resource not accessible" }] } });
+  await assert.rejects(wire.getSpecChangeFacts(refused.client, { owner: "o", repo: "r", number: 1 }), /Resource not accessible/);
+  const empty = await open({ "POST /graphql": { data: { repository: { issueOrPullRequest: null } } } });
+  await assert.rejects(wire.getSpecChangeFacts(empty.client, { owner: "o", repo: "r", number: 1 }), /no issue or pull request #1/);
+});
+
+test("an incomplete pull request search keeps its rows", async () => {
+  const { client } = await open({ "GET /search/issues": { incomplete_results: true, items: [row(1)] } });
+  assert.equal((await wire.searchPullRequests(client, { qualifiers: [], limit: 5 })).length, 1);
 });

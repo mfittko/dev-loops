@@ -363,10 +363,7 @@ export function createInspectRunViewerServer(options: ViewerServerOptions, deps:
   const loadGraphBrowserScriptImpl = deps.loadInspectionGraphBrowserScriptImpl
     ?? (() => readFile(INSPECTION_GRAPH_BROWSER_ASSET_PATH, "utf8"));
   const logErrorImpl = deps.logErrorImpl ?? (() => {});
-  // Seams for the three subprocess-spawning paths. Without them a unit test that
-  // walks the rate-limit branch really runs `gh api -i graphql` (one GraphQL
-  // point per run, unbounded wall time), and nothing can assert that the page
-  // render does NOT spawn the resolver.
+  // Seam for the resolver: a unit test asserts that the page render does NOT spawn it.
   const runResolverForTargetImpl = deps.runResolverForTargetImpl ?? runResolverForTarget;
   // Report read: the read-only viewer must start while settings are broken.
   const loadDevLoopConfigImpl = deps.loadDevLoopConfigImpl ?? loadSettingsForReport;

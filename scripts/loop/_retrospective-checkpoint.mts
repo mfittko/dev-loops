@@ -36,9 +36,12 @@ export function resolveCheckpointRepoRoot(cwd: string) {
   return resolveMainWorktreeRoot(cwd);
 }
 
-// Bounds each short read of startup and of this file, so a hung or offline GitHub can never block
-// startup: the read fails after this time.
+// Bounds each local git call of startup.
 export const GH_CALL_TIMEOUT_MS = 10000;
+
+// Bounds a GitHub read of startup and of this file. The signal also covers the pacing wait and the
+// 30 s backoff after a secondary limit, so it must be longer than both.
+export const GH_READ_TIMEOUT_MS = 60_000;
 
 // Bounds the best-effort `git fetch` below so a slow/offline remote can never
 // delay startup indefinitely.
@@ -86,7 +89,7 @@ async function resolveCommitPullRequestsFromGitHub({ repo, commitSha, cwd, env }
   let after: string | null = null;
   for (let page = 0; page < COMMIT_ASSOCIATION_MAX_PAGES; page += 1) {
     // An answer with errors is thrown by the client.
-    const client = await createGitHubClient({ env, cwd, signal: AbortSignal.timeout(GH_CALL_TIMEOUT_MS) });
+    const client = await createGitHubClient({ env, cwd, signal: AbortSignal.timeout(GH_READ_TIMEOUT_MS) });
     const connection = await listCommitPullRequests(client, { owner, repo: name, oid: commitSha, after });
     if (!connection || !Array.isArray(connection.nodes) || typeof connection.pageInfo?.hasNextPage !== "boolean") {
       throw new Error("GraphQL commit-to-PR association response is malformed");

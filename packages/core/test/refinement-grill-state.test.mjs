@@ -13,6 +13,7 @@ import {
   normalizeGrillSnapshot,
 } from "@dev-loops/core/loop/refinement-grill-state";
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/refinement-grill-state";
+import { FAKE_GITHUB_ENV, fakeGitHubFetch, githubAnswer } from "../../../test/_github-fake.mjs";
 
 const RESULTS_TITLE = "🔬 Grill / refinement results";
 
@@ -545,6 +546,18 @@ test("parseSpecChangeFacts reads the GraphQL node and tolerates a body-only payl
   assert.throws(() => parseSpecChangeFacts({ body: "b", comments: [] }), /comments must be/);
   for (const repo of ["foo", "a/b/c", "mfittko/dev-loops/extra"]) {
     await assert.rejects(fetchSpecChangeFacts({ repo, number: 7 }), /repo must match <owner\/name>/);
+  }
+});
+
+test("a deadline that ends the wait of a spec-change read throws GH_API_ERROR", async () => {
+  const { fetch } = fakeGitHubFetch({ "POST /graphql": () => githubAnswer({ message: "You have exceeded a secondary rate limit" }, 403) });
+  fetch[Symbol.for("dev-loops.fake-github")] = true;
+  const real = globalThis.fetch;
+  globalThis.fetch = fetch;
+  try {
+    await assert.rejects(fetchSpecChangeFacts({ repo: "o/r", number: 7, env: FAKE_GITHUB_ENV, signal: AbortSignal.timeout(200) }), { code: "GH_API_ERROR", message: /spec-change read of #7/ });
+  } finally {
+    globalThis.fetch = real;
   }
 });
 

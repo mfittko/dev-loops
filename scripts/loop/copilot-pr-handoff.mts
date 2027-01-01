@@ -495,8 +495,8 @@ export async function runBasePickupPreflight(
     return { action: "none", integrated: false, mergeStateStatus: snapshot.mergeStateStatus ?? null };
   }
   // Pass the PR's actual base through; when it is unknown (null) let
-  // resolve-pr-conflicts derive it from `gh pr view` rather than defaulting to
-  // "main" — a repo whose base is not main must never merge the wrong branch.
+  // resolve-pr-conflicts read it from the open pull request of the branch; it
+  // uses "main" only without exactly one such pull request.
   // baseLabel is display-only (messages), where "main" is a readable fallback.
   const base = snapshot.baseRefName ?? null;
   const baseLabel = base ?? "main";

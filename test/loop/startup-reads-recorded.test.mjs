@@ -14,21 +14,28 @@ const ok = (value) => ({ stdout: JSON.stringify(value) });
 const garbage = { stdout: "not json" };
 const refused = { code: 1, stderr: "HTTP 403: Resource not accessible by integration\n" };
 
-// `routes` is a list of [substring of the joined arguments, answer]; an unrouted call exits 99.
-async function run(dir, routes, file, args) {
+// `routes` is a list of [substring of the joined arguments, answer]; an unrouted call exits 99. An answer
+// with `first` gives `first` to the first call only, for a repeat after a rate limit.
+async function run(dir, routes, file, args, extraEnv = {}) {
   const gh = path.join(dir, "gh");
   await writeFile(gh, `#!/usr/bin/env node
+const fs = require("node:fs");
 const joined = process.argv.slice(2).join(" ");
 const hit = ${JSON.stringify(routes)}.find(([needle]) => joined.includes(needle));
 if (!hit) { process.stderr.write("unrouted: " + joined + "\\n"); process.exit(99); }
-process.stdout.write(hit[1].stdout ?? "");
-process.stderr.write(hit[1].stderr ?? "");
-process.exitCode = hit[1].code ?? 0;
+let answer = hit[1];
+const seen = ${JSON.stringify(path.join(dir, "seen"))};
+if (answer.first && !fs.existsSync(seen)) { fs.writeFileSync(seen, ""); answer = answer.first; }
+process.stdout.write(answer.stdout ?? "");
+process.stderr.write(answer.stderr ?? "");
+process.exitCode = answer.code ?? 0;
 `);
   await chmod(gh, 0o755);
-  const env = { ...githubPreloadEnv(gh, runIdFreeEnv()), PATH: `${dir}${path.delimiter}${process.env.PATH}`, DEV_LOOPS_GH_STUB: "1", GH_TOKEN: "stub-token" };
+  const env = { ...githubPreloadEnv(gh, runIdFreeEnv()), PATH: `${dir}${path.delimiter}${process.env.PATH}`, DEV_LOOPS_GH_STUB: "1", GH_TOKEN: "stub-token", ...extraEnv };
   return runNode(script(file), args, { env, cwd: dir });
 }
+
+const secondaryLimit = { code: 1, stderr: "HTTP 403: You have exceeded a secondary rate limit\n" };
 
 const repoAt = (dir) => execFileSync("git", ["init", "-q", dir], { timeout: 30_000 });
 
@@ -108,8 +115,10 @@ for (const [name, answer, expected] of [
   ["readable", null, (oid) => ({ stale: true, pending: { pr: 4, mergeCommit: oid }, reason: null })],
   ["unreadable", garbage, () => ({ stale: true, pending: null, reason: "ancestry_or_association_unverifiable" })],
   ["refused", refused, () => ({ stale: true, pending: null, reason: "ancestry_or_association_unverifiable" })],
+  // The read waits 30 s and repeats, so its deadline must be longer than the wait.
+  ["once rate limited", "limited", (oid) => ({ stale: true, pending: { pr: 4, mergeCommit: oid }, reason: null })],
 ]) {
-  test(`newer merge since checkpoint: ${name} association read`, async () => {
+  test(`newer merge since checkpoint: ${name} association read`, { timeout: 90_000 }, async () => {
     await withTempDir(async (dir) => {
       repoAt(dir);
       const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir, encoding: "utf8", timeout: 30_000 }).trim();
@@ -122,9 +131,45 @@ for (const [name, answer, expected] of [
       await writeFile(driver, `import { inspectNewerMergeSinceCheckpoint } from ${JSON.stringify(script("loop/_retrospective-checkpoint.mts"))};
 process.stdout.write(JSON.stringify(await inspectNewerMergeSinceCheckpoint({ mergeCommit: ${JSON.stringify(first)}, baseBranch: "main", cwd: process.cwd(), repo: "o/r", fetch: false })));
 `);
-      const result = await run(dir, [["associatedPullRequests", answer ?? association([mergedNode(second)])]], driver, []);
+      const found = association([mergedNode(second)]);
+      const route = answer === "limited" ? { ...found, first: secondaryLimit } : answer ?? found;
+      const result = await run(dir, [["associatedPullRequests", route]], driver, []);
       assert.equal(result.code, 0, result.stderr);
       assert.deepEqual(JSON.parse(result.stdout), expected(second));
+    });
+  });
+}
+
+// The base read of resolve-pr-conflicts. `GIT_ALLOW_PROTOCOL` stops the fetch, whose error names the chosen
+// base. A route for `pr view` and one for `pr list` answer the same case.
+const baseRead = (answer, rows) => [["pr view", answer], ["pr list", rows ?? answer]];
+const openPr = { baseRefName: "develop", isCrossRepository: false };
+const baseCases = [
+  ["one open pull request", baseRead(ok(openPr), ok([openPr])), "develop"],
+  ["none", baseRead({ code: 1, stderr: "no pull requests found for branch \"feature\"\n" }, ok([])), "main"],
+  ["unreadable", baseRead(garbage), "main"],
+  ["refused", baseRead(refused), "main"],
+  ["used-up limit", baseRead({ code: 1, stderr: "HTTP 403: API rate limit exceeded\n" }), "main"],
+  // New rules: without exactly one pull request of this repository the default stays.
+  ["two open pull requests", baseRead(ok(openPr), ok([openPr, openPr])), "main"],
+  ["a fork with the same branch name", baseRead(refused, ok([{ ...openPr, isCrossRepository: true }])), "main"],
+  ["an SSH host alias as origin", baseRead(ok(openPr), ok([openPr])), "develop", "git@github.com-work:o/r.git"],
+  ["a detached HEAD", baseRead(refused, ok([openPr])), "main", undefined, true],
+  ["a second secondary limit", baseRead(secondaryLimit), null],
+];
+for (const [name, routes, base, origin = "https://github.com/o/r.git", detached = false] of baseCases) {
+  test(`resolve-pr-conflicts base read: ${name}`, { timeout: 90_000 }, async () => {
+    await withTempDir(async (dir) => {
+      const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir, stdio: "pipe", timeout: 30_000 });
+      execFileSync("git", ["init", "-q", "-b", "feature", dir], { timeout: 30_000 });
+      git("commit", "-q", "--allow-empty", "-m", "one");
+      git("remote", "add", "origin", origin);
+      if (detached) git("checkout", "-q", "--detach");
+      const result = await run(dir, routes, "loop/resolve-pr-conflicts.mts", ["--no-verify", "--json"], { GIT_ALLOW_PROTOCOL: "file", GH_HOST: "" });
+      assert.equal(result.code, 1, result.stdout);
+      const { error } = JSON.parse(result.stderr);
+      if (base === null) assert.match(error, /secondary rate limit/);
+      else assert.match(error, new RegExp(`git fetch origin ${base} failed`));
     });
   });
 }

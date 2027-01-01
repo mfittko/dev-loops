@@ -4,7 +4,7 @@ import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveAuthoritativeStartupResumeBundle } from "@dev-loops/core/loop/public-dev-loop-routing";
-import { GH_CALL_TIMEOUT_MS, inspectNewerMergeSinceCheckpoint, resolvePendingRetrospectives } from "./_retrospective-checkpoint.mts";
+import { GH_CALL_TIMEOUT_MS, GH_READ_TIMEOUT_MS, inspectNewerMergeSinceCheckpoint, resolvePendingRetrospectives } from "./_retrospective-checkpoint.mts";
 import { WORKTREE_LIST_FAILED, WORKTREE_REFUSALS } from "./_worktree-refusals.mts";
 import { ensureLaneRunContext, refreshRunContextHeartbeat, resolveNativeCodexContext, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
@@ -512,7 +512,6 @@ async function readIssueBody({ repo, issue, env }: IssueRead) {
   return (await readIssue(repo, issue!, "body", env)).body;
 }
 // Each signal also covers the pacing wait and the backoff, and a claim sends several requests.
-const GH_READ_TIMEOUT_MS = 60_000;
 const GH_CLAIM_TIMEOUT_MS = 120_000;
 const ghRuntime = (env: Env, timeoutMs = GH_READ_TIMEOUT_MS) => ({ env, signal: AbortSignal.timeout(timeoutMs) });
 async function readIssue(repo: string, issue: number | string, fields: string, env: Env) {
@@ -524,7 +523,7 @@ function cliLauncher(root: string, env: Env) {
 }
 // Adds the same-repository sub-issue parent to a target that binds an issue. Informational only: no authority.
 async function attachParentIssue(target: TargetLike, repo: string, env: Env) {
-  const answer = await readIssueParent({ repo, number: target.issue! }, ghRuntime(env, GH_CALL_TIMEOUT_MS)).catch((error) => {
+  const answer = await readIssueParent({ repo, number: target.issue! }, ghRuntime(env)).catch((error) => {
     throw new Error(`Reading the parent of issue #${target.issue} failed: ${error?.message ?? error}`, { cause: error });
   });
   const parentIssue = parseIssueParent(answer, repo);
@@ -560,7 +559,7 @@ function buildNeedsReconcileStartupResult(bundle: BundleLike, nextAction: string
 }
 // Single-contributor ownership gate: resolved once per CLI run and memoized,
 // since both the --issue and --pr paths (and, within the --pr path, the
-// linked-issue check) may need it. `gh api user` failing means we cannot
+// linked-issue check) may need it. A failed viewer read means we cannot
 // verify OR claim ownership at all, so it fails closed with its own distinct
 // reason rather than falling back to a default.
 type ViewerLoginMemo = { login: string | null };
@@ -568,7 +567,7 @@ async function resolveViewerLogin(memo: ViewerLoginMemo, env: Env): Promise<stri
   if (memo.login !== null) return memo.login;
   let login;
   try {
-    login = (await readViewer(ghRuntime(env, GH_CALL_TIMEOUT_MS)))?.login;
+    login = (await readViewer(ghRuntime(env)))?.login;
   } catch (err) {
     throw new Error(
       `Unable to resolve the current GitHub viewer login (the viewer read failed: ${err instanceof Error ? err.message : String(err)}); cannot verify or claim single-contributor ownership — fail closed, do not start. Check \`gh auth status\` and retry.`,
@@ -780,7 +779,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
     // The UX refinement is part of the grill, so it runs on an issue whose grill is not clean and reads no grill state.
     if (!uxRefine) {
       try {
-        const facts = await fetchSpecChangeFacts({ repo, number: issue, env, signal: AbortSignal.timeout(GH_CALL_TIMEOUT_MS) });
+        const facts = await fetchSpecChangeFacts({ repo, number: issue, env, signal: AbortSignal.timeout(GH_READ_TIMEOUT_MS) });
         issueBody = facts.body;
         const snapshot = buildGrillFactsSnapshot({
           body: facts.body,

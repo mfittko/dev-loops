@@ -231,7 +231,7 @@ async function promoteGrillCleanSteps({ repo, issue, cwd, env, run, signal }: { 
     const labels: string[] = card.labels.map((label: { name: string }) => label.name);
     const priorities = resolvePriorities(readDevloopsSettings(cwd).priorities);
     if (!labels.some((label) => ["P0", "P1"].includes(labelToLevel(label, priorities) ?? ""))) return null;
-    const facts = await fetchSpecChangeFacts({ repo, number: issue, env, signal });
+    const facts = await fetchSpecChangeFacts({ repo, number: issue, env, signal, client });
     const grill = interpretRefinementGrillState(buildGrillFactsSnapshot({
       body: facts.body,
       comments: facts.comments,

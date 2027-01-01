@@ -32,7 +32,7 @@ import "../config/gh-settings.mts"; // request pacing for the spec-change read
 import { trimmedOrNull } from "./normalize.mts";
 import { findOperatorOwnedLineRefusal } from "../github/operator-owned-lines.mts";
 import { parseRepoSlugParts } from "../github/repo-slug.mts";
-import { readSpecChangeNode } from "../github/issue-reads.mts";
+import { readSpecChangeNode, type Runtime } from "../github/issue-reads.mts";
 import { detectIssueRefinementArtifact } from "./issue-refinement-artifact.mts";
 import { extractSection, stripFencedCode } from "./markdown-sections.mts";
 
@@ -230,18 +230,20 @@ export function parseSpecChangeFacts(node: any): { body: string; lastEditedAt: s
  * The spec-change facts of one issue or pull request: its body, its GraphQL `lastEditedAt` and its comments
  * with `createdAt`. A failed or unreadable read throws with code `GH_API_ERROR`; a typed refusal keeps its code.
  */
-export async function fetchSpecChangeFacts({ repo, number, env, signal }: {
+export async function fetchSpecChangeFacts({ repo, number, env, signal, client }: {
   repo: string;
   number: number | string;
   env?: NodeJS.ProcessEnv;
   signal?: AbortSignal;
+  client?: Runtime["client"];
 }) {
   // A malformed repository is refused as itself, not as a failed read.
   parseRepoSlugParts(repo);
   try {
-    return parseSpecChangeFacts(await readSpecChangeNode({ repo, number }, { env, signal }));
+    return parseSpecChangeFacts(await readSpecChangeNode({ repo, number }, { env, signal, client }));
   } catch (error: any) {
-    if (error?.code) throw error;
+    // Only a typed refusal passes. An abort also has a `code`.
+    if (["RATE_LIMITED", "GH_API_ERROR", "GH_THROTTLE_UNAVAILABLE"].includes(error?.code)) throw error;
     throw Object.assign(new Error(`The spec-change read of #${number} failed: ${error?.message ?? error}`, { cause: error }), { code: "GH_API_ERROR" });
   }
 }

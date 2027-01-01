@@ -10,7 +10,7 @@ import path from "node:path";
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { resolveTargetedValidation } from "@dev-loops/core/loop/validation-classify";
 import { readBaseValidation } from "./resolve-validation.mts";
-import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mts";
+import { gitEnvNoDirOverrides, originHostTest } from "./_repo-root-resolver.mts";
 import { booleanFlagValue, parseCommandArgs } from "../_cli-primitives.mts";
 import { DEPS_STAMP, INSTALL_ENV_HINT, commandEnv, defaultInstallDeps, installEnv, refreshDepsIfChanged, type InstallResult } from "./_worktree-deps.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
@@ -39,8 +39,8 @@ file with syntax that type stripping cannot remove (\`enum\`, a runtime \`namesp
 parameter properties) is not checked. A clean merge runs no other command. --no-verify skips the parse check.
 
 Options:
-  --base <branch>     Base branch to merge from (default: derived from \`gh pr view\`
-                      base, falling back to "main").
+  --base <branch>     Base branch to merge from (default: the base of the one open pull
+                      request of the current branch, falling back to "main").
   --repo-root <dir>   Repo working tree to operate in (default: cwd).
   --no-verify         Skip the post-merge parse check and the post-resolve verification commands.
   --push              Push the resolved branch to origin after verify.
@@ -349,11 +349,11 @@ async function abortMerge({ cwd, env }: { cwd: string; env: Env }) {
   await run("git", ["merge", "--abort"], { cwd, env });
 }
 
-// The base of the one open pull request of the current branch in the repository of `origin`, else null. A rate
-// limit is thrown, so a merge never takes the default base because GitHub refused the read.
+// The base of the one open pull request of the current branch in the repository of `origin`, else null. Only a
+// repeated secondary rate limit is thrown: it has no `recovery`, which a used-up limit has.
 async function openPrBase({ cwd, env }: { cwd: string; env: Env }): Promise<string | null> {
   const branch = (await run("git", ["symbolic-ref", "--short", "-q", "HEAD"], { cwd, env })).stdout.trim();
-  const repo = detectRepoSlug(cwd);
+  const repo = detectRepoSlug(cwd, originHostTest(env));
   if (!branch || !repo) return null;
   try {
     const { owner, name } = parseRepoSlug(repo);
@@ -364,7 +364,7 @@ async function openPrBase({ cwd, env }: { cwd: string; env: Env }): Promise<stri
     const base = own.length === 1 ? own[0].baseRefName : null;
     return typeof base === "string" && base.trim() ? base.trim() : null;
   } catch (error: any) {
-    if (error?.code === "RATE_LIMITED") throw error;
+    if (error?.code === "RATE_LIMITED" && !error.recovery) throw error;
     return null;
   }
 }

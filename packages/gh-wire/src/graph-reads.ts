@@ -23,7 +23,10 @@ const SPEC_CHANGE_QUERY = `query SpecChangeFacts($owner:String!,$name:String!,$n
 /** The body, its `lastEditedAt` and the last 100 comments of an issue or pull request. */
 export async function getSpecChangeFacts(client: GitHubClient, { owner, repo, number }: RepoTarget & { number: number }): Promise<any> {
   const data: any = await client.graphql(SPEC_CHANGE_QUERY, { owner, name: repo, number });
-  return data?.repository?.issueOrPullRequest;
+  const node = data?.repository?.issueOrPullRequest;
+  // An absent node would read as an issue with an empty body and no comments.
+  if (!node) throw new Error(`GitHub answered no issue or pull request #${number}.`);
+  return node;
 }
 
 const COMMIT_PULLS_QUERY = `query CommitPullRequests($owner:String!,$name:String!,$oid:String!,$after:String) {
