@@ -202,7 +202,7 @@ export async function editPr(options: PrEditOptions, runtime: PrEditRuntime = {}
   const syncBody = async (current: PrEditOptions, readPrContext: () => Promise<PrContext | null>) => {
     const ctx = await readPrContext();
     if (ctx === null || typeof ctx.body !== "string") {
-      throw new Error(`--sync-checklists cannot read the body of PR #${current.pr} (gh pr view failed), so the checklists cannot be re-rendered — refusing on ambiguity (fail closed).`);
+      throw new Error(`--sync-checklists cannot read the body of PR #${current.pr} (the PR read failed), so the checklists cannot be re-rendered — refusing on ambiguity (fail closed).`);
     }
     const issue = extractClosingIssueNumber(ctx.body) ?? extractSliceRef(ctx.body)?.issue ?? resolveExpectedIssueFromPrContext(ctx);
     if (issue === null) {
