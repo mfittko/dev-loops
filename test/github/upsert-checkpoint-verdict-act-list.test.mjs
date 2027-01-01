@@ -75,6 +75,7 @@ function makeRunChild(posted, threadNodes = [], prFiles = [], labels = undefined
   return async (cmd, args = [], _env, stdin = "") => {
     if (cmd === "git") return { code: 0, stdout: "", stderr: "" };
     const a = args.join(" ");
+    if (a.includes("/actions/runs?head_sha=")) return { code: 0, stdout: '[{"workflow_runs":[]}]', stderr: "" };
     if (a.includes("pulls/17/reviews") && a.includes("-X POST")) {
       posted.push(String(stdin ?? ""));
       return { code: 0, stdout: '{"id":101,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-101"}\n', stderr: "" };
