@@ -221,6 +221,10 @@ export const ROWS = [
   row("every metadata flag", text("x", ["--assignee", "u", "--label", "a,b", "--milestone", "v1", "--reviewer", "u", "--project", "Queue", "--no-maintainer-edit"]),
     printed([create("x", "--no-maintainer-edit"), edit("--add-assignee", "u"), edit("--add-label", "a", "--add-label", "b"), edit("--milestone", "v1"), ["review request"], ["board add"]]),
     { dry: printed([], { stdout: ["Would have created a Pull Request with:", "title:\tt", "draft:\ttrue", "base:\tmain", "head:\tfeature", "labels:\ta, b", "reviewers:\tu", "assignees:\tu", "milestones:\tv1", "projects:\tQueue", "maintainerCanModify:\tfalse", "body:", "x"] }) }),
+  row("failed write after the create", text("x"), { exit: 1, stderr: [SKIP], calls: created("x"), refusal: {
+    error: "PR #1 was created (https://github.com/owner/repo/pull/1), but the write of its labels, assignees and milestone failed: edit failed: no edit",
+    recovery: "Do not rerun pr create. Landed: the pull request. Read PR #1 with view-pr.mjs, then set the rest with `pr edit --repo owner/repo --pr 1`.",
+  } }, { gh: { edit: "fail" }, dry: dryRun(created("x")) }),
   row("a milestone that does not exist", text("x", ["--milestone", "m"]), printed([], { exit: 1, stderr: [SKIP, "milestone 'm' not found"], stdout: [] })),
   row("a project that does not exist", text("x", ["--project", "Other"]), printed([], { exit: 1, stderr: [SKIP, "project 'Other' not found"], stdout: [] })),
   { name: "no title", argv: [...BASE.slice(0, -2), ...text("x")], expect: refused("--title is required: pass --title <text>, or --fill with --body/--body-file") },

@@ -44,6 +44,7 @@ if (args[0] === "pr" && args[1] === "create") {
   out(state.prs.map((pr) => ({ number: pr.number, url: url(pr.number), title: pr.title, body: pr.body, isDraft: true, headRepositoryOwner: { login: "owner" } })));
 } else if (args[0] === "issue" && args[1] === "edit") {
   log(["edit", ...args.slice(2)]);
+  if (s.edit === "fail") fail("no edit");
 } else if (args[0] === "api" && args[1].endsWith("/requested_reviewers")) {
   log(["review request"]);
   out({});

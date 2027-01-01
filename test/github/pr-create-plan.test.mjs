@@ -150,8 +150,8 @@ for (const row of ROWS) {
       for (const step of [row, ...(row.again ? [row.again] : [])]) {
         const want = dryRun ? step.dry ?? step.expect : step.expect;
         const reader = READER_REFUSALS[row.name];
-        // A lost answer ends in the write itself, which the command table covers.
-        if (want.refusal?.error.startsWith("pull request create failed")) {
+        // A lost answer and a failed later write end in the write itself, which the command table covers.
+        if (/^(pull request create failed|PR #1 was created)/u.test(want.refusal?.error ?? "")) {
           state.linked = !dryRun && /(Closes|Fixes) #5/.test(argv.join(" "));
           continue;
         }
