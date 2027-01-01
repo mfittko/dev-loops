@@ -13,9 +13,10 @@ import {
   lookupAcceptanceTemplate,
   buildWorktreeSlug,
   flattenSlugSegment,
-  resolveWorktreePath,
   UNIT_BOUNDARY,
 } from "../src/loop/handoff-envelope.mts";
+import { resolveWorktreePath } from "../src/loop/worktree-path.mts";
+import { buildCoordinatorWorkOrder } from "../src/loop/coordinator-work-order.mts";
 
 import {
   DEV_LOOP_TARGET_KIND,
@@ -488,6 +489,31 @@ test("validate: serialized terminal routing fields require the reconciliation ro
   for (const candidate of invalid) {
     assert.equal(validateHandoffEnvelope(candidate).ok, false);
   }
+});
+
+test("validate: the nextAction code decides, not the wording; an unknown code is refused with a new startup as recovery", () => {
+  // No linkage resolution, so the router reconciles.
+  const bundle = resolveAuthoritativeStartupResumeBundle({
+    currentState: { target: { kind: "issue", issue: 93 }, ownership: "copilot", nextActor: "user", status: "active", authorization: "needs_confirmation" },
+    artifactState: "not_applicable",
+    loopState: "active",
+  });
+  const envelope = buildDevLoopHandoffEnvelope(bundle, defaultSettings, {}, defaultOptions);
+  assert.equal(envelope.nextActionCode, "reconcile");
+  const reworded = { ...envelope, nextAction: "Fix the state first." };
+  assert.equal(validateHandoffEnvelope(reworded).ok, true);
+
+  const unknown = validateHandoffEnvelope({ ...envelope, nextActionCode: "resume" });
+  assert.deepEqual(unknown.errors.map((e) => e.field), ["nextActionCode"]);
+  assert.match(unknown.errors[0].reason, /run `loop startup` again/);
+  assert.throws(() => buildCoordinatorWorkOrder({ envelope: { ...envelope, nextActionCode: "resume" } }),
+    (error) => /run `loop startup` again/.test(error.recovery));
+
+  // An envelope of an earlier build has no code: its wording is checked as before.
+  const earlier = { ...envelope };
+  delete earlier.nextActionCode;
+  assert.equal(validateHandoffEnvelope(earlier).ok, true);
+  assert.equal(validateHandoffEnvelope({ ...earlier, nextAction: reworded.nextAction }).ok, false);
 });
 
 test("fail-closed: missing executionMode throws", () => {

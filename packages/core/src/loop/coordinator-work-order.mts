@@ -99,7 +99,10 @@ export function buildCoordinatorWorkOrder(input: { envelope?: any; pinnedReads?:
   if (unknown.length > 0) throw new CoordinatorWorkOrderRefusal(`coordinator work order accepts only envelope (plus the emitter's pinnedReads); refused: ${unknown.join(", ")}`);
   const { envelope, pinnedReads } = input ?? {};
   const valid = validateHandoffEnvelope(envelope);
-  if (!valid.ok) throw new CoordinatorWorkOrderRefusal(`handoff envelope is invalid: ${valid.errors.map((e) => e.field).join(", ")}`);
+  if (!valid.ok) {
+    throw new CoordinatorWorkOrderRefusal(`handoff envelope is invalid: ${valid.errors.map((e) => e.field).join(", ")}`,
+      valid.errors.some((e) => e.field === "nextActionCode") ? "run `loop startup` again, then build a new envelope from its output" : undefined);
+  }
   if (envelope.overrides !== undefined) throw new CoordinatorWorkOrderRefusal("handoff envelope overrides are not a coordinator source; re-resolve without overrides");
   // A unit needs an issue number; the PR number serves a lightweight (specSource pr_body) unit or a stateless route
   // (review, ui_review, ux_refine, wait_watch: no unitBoundaries and no routeKind), which is ownership-exempt.

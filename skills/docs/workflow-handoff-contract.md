@@ -154,7 +154,7 @@ The terminal reconciliation tuple uses `RECONCILIATION_ACCEPTANCE_TEMPLATE` in t
 
 Unknown strategy and gate combinations throw an explicit error listing known combos. A resolver result with `routeKind: "needs_reconcile"`, `selectedGate: "fail_closed_reconcile"`, and `selectedStrategy: null` is intentionally accepted as a terminal, actionable envelope; null remains invalid for routed work.
 
-For that terminal reconciliation tuple, the resolver remains the authority for the actual `nextAction`; the builder copies it unchanged. The validator checks the tuple, no-worktree boundary, canonical reconcile stop rules, a required `reconcile` acceptance criterion, and a recognized fail-closed directive prefix (including the router's canonical `Stop and reconcile ...` action). A wrapped startup result must carry `bundleKind: needs_reconcile` at both levels, the outer display key `selectedStrategy: none`, and nested `selectedStrategy: null`; an unwrapped canonical bundle remains supported. No worktree is required. The stop rules follow the terminal exception in [Stop rules](#stop-rules).
+For that terminal reconciliation tuple, the resolver remains the authority for the actual `nextAction`; the builder copies it unchanged. A reconcile bundle also carries `nextActionCode`, which the builder copies. The validator checks the tuple, no-worktree boundary, canonical reconcile stop rules, a required `reconcile` acceptance criterion, and the code; the wording of `nextAction` does not matter. An envelope with an unknown code is refused: run `loop startup` again and build a new envelope. An envelope without a code (an earlier build) still needs a recognized fail-closed directive prefix. A wrapped startup result must carry `bundleKind: needs_reconcile` at both levels, the outer display key `selectedStrategy: none`, and nested `selectedStrategy: null`; an unwrapped canonical bundle remains supported. No worktree is required. The stop rules follow the terminal exception in [Stop rules](#stop-rules).
 
 ## Stop rules
 
@@ -162,7 +162,7 @@ The terminal reconciliation tuple always uses `["reconcile"]`, plus `"merge"` on
 
 Otherwise stop rules are derived from `settings.autonomy.stopAt` when present.
 When absent, strategy defaults apply:
-`STRATEGY_DEFAULT_STOP_RULES` in `packages/core/src/loop/handoff-envelope.mts` is the source.
+`DEV_LOOP_STRATEGY_TRAITS` in `packages/core/src/loop/public-dev-loop-routing-contract.mts` is the source, exposed as `STRATEGY_DEFAULT_STOP_RULES`.
 
 ## Envelope schema
 
@@ -188,6 +188,7 @@ interface HandoffEnvelope {
   selectedStrategy?: null;       // present only with routeKind=needs_reconcile
 
   nextAction: string;
+  nextActionCode?: "reconcile"; // terminal reconciliation envelopes; absent from an earlier build
   requiredReads: string[];
 
   gateConfig?: {

@@ -7,7 +7,7 @@ import { mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:
 import path from "node:path";
 import { test } from "bun:test";
 import { ISSUE_PARENT_QUERY } from "@dev-loops/gh-wire";
-import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
+import { resolveWorktreePath } from "@dev-loops/core/loop/worktree-path";
 import { claimRunnerOwnership, loadRunnerCoordinationState } from "../../scripts/loop/_pr-runner-coordination.mts";
 import { initGitFixture, resolverTestEnv, runNode, withTempDir, writeGhStub } from "../_helpers.mjs";
 

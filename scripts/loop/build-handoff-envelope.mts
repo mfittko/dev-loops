@@ -23,7 +23,7 @@ import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
 import { parseCommandArgs } from "../_cli-primitives.mts";
 import { buildDevLoopHandoffEnvelope, CANONICAL_SPEC_SOURCE, STATELESS_UNIT_STRATEGIES } from "@dev-loops/core/loop/handoff-envelope";
-import { INTERNAL_DEV_LOOP_STRATEGY } from "@dev-loops/core/loop/public-dev-loop-routing-contract";
+import { DEV_LOOP_STRATEGY_TRAITS } from "@dev-loops/core/loop/public-dev-loop-routing-contract";
 import { trimmedOrNull } from "@dev-loops/core/loop/normalize";
 import { REFINEMENT_ARTIFACT_SPEC_SOURCE } from "@dev-loops/core/loop/pr-gate-coordination";
 import { ConfigLoadFailedError, loadDevLoopConfigStrict } from "@dev-loops/core/config";
@@ -90,6 +90,9 @@ const gitReadOptions = (): ExecFileSyncOptionsWithStringEncoding => ({ encoding:
 
 const isStateless = (strategy: string | null) => (STATELESS_UNIT_STRATEGIES as readonly (string | null)[]).includes(strategy);
 
+/** A `provisioned` strategy acquires its own checkout, so the CLI binds none. */
+const ownsCheckout = (strategy: string | null) => DEV_LOOP_STRATEGY_TRAITS[strategy ?? ""]?.worktree === "provisioned";
+
 // Target kinds whose worktree the CLI may bind to the running checkout.
 const LOCAL_WORKTREE_KINDS = new Set(["issue", "local_branch", "local_phase"]);
 
@@ -153,9 +156,9 @@ export function selectLinkedWorktreeRoot(registrations: Registration[] | null | 
 function resolveLocalWorktree(bundle: Json | null | undefined, repoRoot: string, cwd: string) {
   const artifact = bundle?.activeArtifact ?? bundle?.canonicalState?.target;
   const kind = typeof artifact?.kind === "string" ? artifact.kind.trim().toLowerCase() : null;
-  // UI-review provisioning owns checkout acquisition; a reconcile route has no worktree owner.
+  // A reconcile route has no worktree owner.
   if (!LOCAL_WORKTREE_KINDS.has(kind) || bundle?.routeKind === "needs_reconcile"
-    || trimmedOrNull(bundle?.selectedStrategy) === INTERNAL_DEV_LOOP_STRATEGY.UI_REVIEW) return undefined;
+    || ownsCheckout(trimmedOrNull(bundle?.selectedStrategy))) return undefined;
   const expectedBranchRef = expectedWorktreeBranchRef(artifact, kind);
   if (!expectedBranchRef) return undefined;
   try {
@@ -179,9 +182,9 @@ function resolveLocalWorktree(bundle: Json | null | undefined, repoRoot: string,
 async function resolvePrWorktree(bundle: Json | null | undefined, repoRoot: string, repoSlug: string) {
   const artifact = bundle?.activeArtifact ?? bundle?.canonicalState?.target;
   const kind = typeof artifact?.kind === "string" ? artifact.kind.trim().toLowerCase() : null;
-  // UI-review provisioning owns checkout acquisition and detaches at the PR head.
+  // UI-review provisioning detaches at the PR head.
   if (kind !== "pr" || bundle?.routeKind === "needs_reconcile"
-    || trimmedOrNull(bundle?.selectedStrategy) === INTERNAL_DEV_LOOP_STRATEGY.UI_REVIEW) return undefined;
+    || ownsCheckout(trimmedOrNull(bundle?.selectedStrategy))) return undefined;
   const refuse: (refusal: string, message: string) => never = (refusal, message) => { throw Object.assign(new Error(message), { refusal }); };
   try {
     const prNumber = artifact?.pr;

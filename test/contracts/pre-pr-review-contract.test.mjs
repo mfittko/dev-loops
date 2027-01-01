@@ -7,6 +7,7 @@ import { test } from "bun:test";
 
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { resolveRoleModel } from "@dev-loops/core/config/role-routing";
+import { DEV_LOOP_STRATEGY_TRAITS } from "@dev-loops/core/loop/public-dev-loop-routing-contract";
 
 import { assertRuleOwned } from "./_rule-helpers.mjs";
 
@@ -194,22 +195,16 @@ test("every PR-creating route loads Copilot Loop Operations or the local SKILL",
   for (const route of ["external_pr_followup", "reviewer_fixer", "final_approval"]) {
     assert.ok(row(route).includes("same as `copilot_pr_followup`"), `${route} must inherit the copilot_pr_followup pack`);
   }
-  // Runtime requiredReads: STRATEGY_REQUIRED_READS is not exported, so slice
-  // each strategy entry from the resolver source text.
-  const resolver = readRepo("scripts/loop/resolve-dev-loop-startup.mts");
+  // Runtime requiredReads of the strategy rows.
   for (const route of ["issue_intake", "copilot_pr_followup", "external_pr_followup", "reviewer_fixer", "final_approval"]) {
-    const start = resolver.indexOf(`  ${route}: [`);
-    const end = start === -1 ? -1 : resolver.indexOf("],", start);
-    assert.ok(start !== -1 && end !== -1, `STRATEGY_REQUIRED_READS entry for ${route} must exist in the startup resolver`);
     assert.ok(
-      resolver.slice(start, end).includes('"skills/docs/copilot-loop-operations.md"'),
+      DEV_LOOP_STRATEGY_TRAITS[route].requiredReads.includes("skills/docs/copilot-loop-operations.md"),
       `${route} runtime requiredReads must include skills/docs/copilot-loop-operations.md`,
     );
   }
   // issue_intake is the GitHub-first route that starts with no PR, so it loads the contract.
-  const intakeStart = resolver.indexOf("  issue_intake: [");
   assert.ok(
-    resolver.slice(intakeStart, resolver.indexOf("],", intakeStart)).includes('"skills/docs/pre-pr-review-contract.md"'),
+    DEV_LOOP_STRATEGY_TRAITS.issue_intake.requiredReads.includes("skills/docs/pre-pr-review-contract.md"),
     "issue_intake runtime requiredReads must include skills/docs/pre-pr-review-contract.md",
   );
 });

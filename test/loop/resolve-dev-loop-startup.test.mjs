@@ -30,7 +30,8 @@ import {
 } from "../../scripts/loop/resolve-dev-loop-startup.mts";
 import { inspectNewerMergeSinceCheckpoint } from "../../scripts/loop/_retrospective-checkpoint.mts";
 import { runGhStub } from "../_github-fake-preload.mjs";
-import { buildDevLoopHandoffEnvelope, resolveWorktreePath, validateHandoffEnvelope } from "@dev-loops/core/loop/handoff-envelope";
+import { buildDevLoopHandoffEnvelope, validateHandoffEnvelope } from "@dev-loops/core/loop/handoff-envelope";
+import { resolveWorktreePath } from "@dev-loops/core/loop/worktree-path";
 
 // The client reads of an in-process resolution answer from the `gh` stub of its env.
 function answerReadsFromStub(env) {
