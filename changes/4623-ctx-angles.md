@@ -1,1 +1,2 @@
 - The angle resolution of a head now has its own module; no other command loads the gate context writer (#4623)
+- The export `sha256Hex` of `@dev-loops/core/loop/review-dispatch-plan` moved to `@dev-loops/core/loop/sha256` (#4623)
