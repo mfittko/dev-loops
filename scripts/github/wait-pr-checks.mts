@@ -74,7 +74,7 @@ then wait again. When the result carries both "reissue" and "recovery", run the
 "recovery" first.
 "changed" means the head SHA advanced during the wait; "recovery" is the command
 that waits for the new head. A wait whose own runner claim expired stops (exit 1)
-and names the claim command as "recovery".
+and names the claim command as "recovery"; a --no-claim wait does not stop.
 "stuck" means a zero-allocation stall bail (#1631): every check-run stayed
 QUEUED with zero jobs allocated for ~5 min; bailed early instead of the full
 budget.
@@ -218,7 +218,7 @@ async function waitPrChecks(
   let baselineSha = requested.baselineSha;
   let stallStartedAtMs = requested.stallStartedAtMs;
   let result: WaitResult = await watchCiStatus(
-    { repo: requested.repo, pr: requested.pr, timeoutMs, requestedTimeoutMs: requested.timeoutMs, pollIntervalMs: capRemainingMs > 0 ? Math.min(requested.pollIntervalMs, timeoutMs) : requested.pollIntervalMs, baselineSha, stallStartedAtMs },
+    { repo: requested.repo, pr: requested.pr, timeoutMs, requestedTimeoutMs: requested.timeoutMs, noClaim: requested.noClaim, pollIntervalMs: capRemainingMs > 0 ? Math.min(requested.pollIntervalMs, timeoutMs) : requested.pollIntervalMs, baselineSha, stallStartedAtMs },
     {
       env, ghCommand, delayImpl, now, random, ensureOwnershipImpl, runChild, headsNeverCheckless,
       onBaseline: (sha) => { baselineSha = sha; },

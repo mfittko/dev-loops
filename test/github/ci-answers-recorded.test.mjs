@@ -206,8 +206,11 @@ const ROWS = [
     ["0 failure/failure", "0 pending/pending", "1 failure/failure", "1 ci-blocked", "1 ci-blocked", "1 no-run"]],
   ["status pending", status("pending"),
     ["0 pending/pending", "0 pending/pending", "2 pending/pending", "1 ci-blocked", "1 ci-blocked", "1 no-run"]],
-  ["gate-evidence failed, ci passed", { checks: [["ci", "SUCCESS"]], statuses: [["gate-evidence", "failure"]] },
+  // The run list names workflows, not these jobs, so it holds the ci run alone.
+  ["gate-evidence failed, ci passed", { checks: [["ci", "SUCCESS"], ["gate-evidence-runner", "CANCELLED"], ["head-declared-keys", "FAILURE"]], statuses: [["gate-evidence", "failure"]], runs: [PASSED] },
     ["0 success/success", "0 success/success", "0 success/success", "0 marked_ready w:ready", "1 draft-write w:draft", "1 green-run"]],
+  ["gate-evidence failed, ci failed", { checks: [["ci", "FAILURE"]], statuses: [["gate-evidence", "failure"]] },
+    ["0 failure/failure", "0 failure/failure", "1 failure/failure", "1 ci-blocked", "1 ci-blocked", "1 not-smoke"]],
   ["only gate-evidence, failed", { statuses: [["gate-evidence", "failure"]] },
     ["0 success/none", "0 pending/pending", "0 success/none", "1 ci-not-green", "1 ci-none", "1 no-run"]],
   ["head without checks", {},

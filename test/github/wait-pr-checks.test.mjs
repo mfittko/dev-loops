@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -8,7 +9,9 @@ import { githubPreloadEnv } from "../_github-fake-preload.mjs";
 
 import { exitCodeForWaitResult, parseWaitPrChecksCliArgs, runCli as entry } from "../../scripts/github/wait-pr-checks.mts";
 import { claimRunnerOwnership, ensureAsyncRunnerOwnership, handoffRunnerOwnership, loadRunnerCoordinationState } from "../../scripts/loop/_pr-runner-coordination.mts";
-import { runCli as probeEntry } from "../../scripts/github/probe-ci-status.mts";
+import { runCli as probeEntry, watchCiStatus } from "../../scripts/github/probe-ci-status.mts";
+
+const launcher = path.resolve(".claude/bin/dev-loops-run");
 
 const runCli = async (argv, io) => (await runMain(entry, argv, io)).code;
 
@@ -1086,17 +1089,73 @@ for (const [watcher, main, script] of [["watch-ci", probeEntry, "probe-ci-status
       const stopped = await wait();
       assert.equal(stopped.code, 1);
       assert.match(stopped.stderr, /expired/);
-      assert.match(JSON.parse(stopped.stderr.trim()).recovery, /pr-runner-coordination\.mjs claim --repo owner\/repo --pr 7 --run-id lane/);
       assert.equal(await readFile(claim.filePath, "utf8"), before);
-      // The named claim, then a restarted wait on the same head.
-      assert.equal((await claimRunnerOwnership({ repo: "owner/repo", pr: 7, runId: "lane", cwd })).status, "refreshed");
+      // The printed command, run as printed, then a restarted wait on the same head.
+      const recovery = JSON.parse(stopped.stderr.trim()).recovery;
+      const ran = spawnSync(recovery.replace(/^dev-loops-run/, () => launcher), { shell: true, encoding: "utf8", timeout: 30_000 });
+      assert.equal(JSON.parse(ran.stdout).status, "refreshed", ran.stderr);
+      const claimed = await readFile(claim.filePath, "utf8");
       for (const restarted of [await wait(), await wait()]) assert.equal(JSON.parse(restarted.stdout).status, "success");
+      assert.equal(await readFile(claim.filePath, "utf8"), claimed);
     } finally {
       process.chdir(previous);
       await rm(cwd, { recursive: true, force: true });
     }
   });
 }
+
+// A lane with a claim that expired by age, and a head whose one check has `status`.
+async function withExpiredClaim(status, fn) {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), "dev-loops-wait-expired-"));
+  const previous = process.cwd();
+  try {
+    process.chdir(cwd);
+    const claim = await claimRunnerOwnership({ repo: "owner/repo", pr: 7, runId: "lane", cwd, now: "2020-01-01T00:00:00.000Z" });
+    const runChild = useGhBridge(async (_command, args) => {
+      const argv = args.join(" ");
+      const stdout = argv.startsWith("pr view") ? prView("sha-a", ["build"]) : argv.includes("check-runs") ? checkRuns([{ status, conclusion: status === "completed" ? "success" : null, name: "build" }]) : statuses([]);
+      return { code: 0, stdout, stderr: "" };
+    });
+    await fn({ cwd, claim, runChild, env: { DEVLOOPS_RUN_ID: "lane" } });
+  } finally {
+    process.chdir(previous);
+    await rm(cwd, { recursive: true, force: true });
+  }
+}
+
+test("a wait without ownership writes no claim and does not stop on an expired one", async () => {
+  await withExpiredClaim("in_progress", async ({ claim, runChild, env }) => {
+    const wait = async () => {
+      let clock = 0;
+      return watchCiStatus({ repo: "owner/repo", pr: 7, timeoutMs: 100_000, pollIntervalMs: 60_000 }, { env, runChild, now: () => clock, delayImpl: async (ms) => { clock += ms; }, headsNeverCheckless: false });
+    };
+    const before = await readFile(claim.filePath, "utf8");
+    assert.equal((await wait()).status, "timeout");
+    assert.equal(await readFile(claim.filePath, "utf8"), before);
+    await rm(claim.filePath);
+    assert.equal((await wait()).status, "timeout");
+    await assert.rejects(readFile(claim.filePath, "utf8"), { code: "ENOENT" });
+  });
+});
+
+test("wait-pr-checks --no-claim of an expired claim runs the wait", async () => {
+  await withExpiredClaim("completed", async ({ runChild, env }) => {
+    const { code, stdout } = await runMain(entry, ["--repo", "owner/repo", "--pr", "7", "--timeout", "60", "--no-claim"], { env, runChild, headsNeverCheckless: false });
+    assert.equal(code, 0);
+    assert.equal(JSON.parse(stdout).status, "success");
+  });
+});
+
+test("wait-pr-checks with an unreadable claim file stops and names the file and the claim command", async () => {
+  await withExpiredClaim("completed", async ({ claim, runChild, env }) => {
+    await writeFile(claim.filePath, "{");
+    const { code, stderr } = await runMain(entry, ["--repo", "owner/repo", "--pr", "7", "--timeout", "60"], { env, runChild, headsNeverCheckless: false });
+    assert.equal(code, 1);
+    const { recovery } = JSON.parse(stderr.trim());
+    assert.match(recovery, /^Inspect or remove \S+, then run: dev-loops-run --repo-root \S+ scripts\/loop\/pr-runner-coordination\.mjs claim /);
+    assert.ok(recovery.includes(path.basename(claim.filePath)), recovery);
+  });
+});
 
 test("wait-pr-checks --help names --no-claim and the worker handoff recovery", async () => {
   const stdout = makeStream();

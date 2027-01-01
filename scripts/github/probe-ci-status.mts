@@ -577,14 +577,15 @@ export interface WaitResult extends Record<string, unknown> {
  * `ensureOwnershipImpl` renews a runner claim; only a command that owns a run passes it.
  */
 export async function watchCiStatus(
-  options: PrWatchOptions & { requestedTimeoutMs?: number },
+  options: PrWatchOptions & { requestedTimeoutMs?: number; noClaim?: boolean },
   seams: PollSeams = {},
 ): Promise<WaitResult> {
   const { env = process.env, ghCommand = "gh", delayImpl = delay, now = Date.now, runChild = defaultRunChild, random = Math.random, ensureOwnershipImpl, onBaseline, onStall } = seams;
   const requestedTimeoutMs = options.requestedTimeoutMs ?? options.timeoutMs;
   const capped = requestedTimeoutMs > options.timeoutMs;
   const leaseCwd = resolveRepoRoot(process.cwd());
-  if (ensureOwnershipImpl && requestedTimeoutMs > 0) {
+  // A --no-claim wait takes no claim, so an expired one does not stop it.
+  if (ensureOwnershipImpl && !options.noClaim && requestedTimeoutMs > 0) {
     await assertWaitClaimLive({ repo: options.repo, pr: Number(options.pr), env, cwd: leaseCwd });
   }
   // Remember the last rate-limit text of the watch: the shared wait helper rethrows its own message, which drops retry-after.

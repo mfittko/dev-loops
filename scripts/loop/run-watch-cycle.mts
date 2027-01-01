@@ -10,7 +10,7 @@ import { parseDecisionWatch, watchSignedDecision } from "../github/_signed-decis
 import { runHandoff } from "./copilot-pr-handoff.mts";
 import { STATE } from "@dev-loops/core/loop/copilot-loop-state";
 import { DEFAULT_POLL_INTERVAL_MS } from "@dev-loops/core/loop/policy-constants";
-import { ensureAsyncRunnerOwnership, recordWatchClaim as defaultRecordWatchClaim } from "./_pr-runner-coordination.mts";
+import { assertWaitClaimLive, ensureAsyncRunnerOwnership, recordWatchClaim as defaultRecordWatchClaim } from "./_pr-runner-coordination.mts";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { resolveStaleRunnerMaxAgeMs } from "./_stale-runner-detection.mts";
 import { resolveRunId, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
@@ -95,6 +95,10 @@ interface WatchResult {
   status?: string;
   settled?: boolean;
   headSha?: unknown;
+  // The refusal of a CI wait that a rate limit ends (`ok: false`).
+  code?: string;
+  error?: string;
+  resetAt?: string | null;
   newReviews?: CommentBody[];
   newComments?: CommentBody[];
   newIssueComments?: CommentBody[];
@@ -489,6 +493,8 @@ export async function runWatchCycle(
   }: CycleSeams = {},
 ): Promise<CycleResult> {
   const leaseCwd = resolveRepoRoot(cwd);
+  // Before the handoff and the watch claim, which both renew the caller's own claim without an age test.
+  await assertWaitClaimLive({ repo: options.repo, pr: options.pr, env, cwd: leaseCwd });
   const nowMs = Date.now();
   const exclusivityStaleAfterMs = resolveStaleRunnerMaxAgeMs({}, env);
   const gateExclusivity: GateExclusivity = (waitKind, head) => gateWatcherExclusivity(
@@ -621,8 +627,8 @@ export async function runWatchCycle(
       result.watcherExclusivity = { blocked: ciTransition.verdict?.ok === false, waitKind: "ci", target: ciGate.target, ...ciTransition };
     }
     // success/failure/changed all need authoritative re-detection (follow-up);
-    // a quiet timeout stays a healthy pending wait.
-    result.cycleDisposition = ciWatch.status === "timeout" ? "pending" : "needs_followup";
+    // a quiet timeout stays a healthy pending wait, and so does a rate limit (a new cycle hits it again).
+    result.cycleDisposition = ciWatch.ok === false || ciWatch.status === "timeout" ? "pending" : "needs_followup";
     result.terminal = false;
     result.contractTrace = buildWatchCycleContractTrace({
       handoff,
@@ -709,6 +715,10 @@ export function formatWatchCycleConcise(result: CycleResult) {
     `  terminal:            ${result.terminal ? "yes" : "no"}`,
     `  next action:         ${result.nextAction}`,
   ];
+  const ciWatch = result.ciWatch;
+  if (ciWatch?.ok === false) {
+    lines.push(`  watch error:         ${ciWatch.code}: ${ciWatch.error} (resets at ${ciWatch.resetAt ?? "unknown"})`);
+  }
   const watch = result.watch ?? {};
   const bodies = [
     ...(watch.newReviews ?? []).map((r) => ({ kind: "review", body: r.body })),

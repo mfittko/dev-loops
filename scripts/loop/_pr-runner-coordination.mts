@@ -11,7 +11,9 @@ import {
   withStateFileLock as withSharedStateFileLock,
 } from "./_steering-state-file.mts";
 import { shellQuote } from "../lib/checkout-delegation-refusal.mts";
-import { describeRunnerLiveness, detectStaleRunner, resolveStaleRunnerMaxAgeMs, STALE_RUNNER_ERROR } from "./_stale-runner-detection.mts";
+import { describeRunnerLiveness, detectStaleRunner, findStaleRunnerMatch, resolveStaleRunnerMaxAgeMs, STALE_RUNNER_ERROR } from "./_stale-runner-detection.mts";
+import { shellWord } from "../lib/timeout-flag.mts";
+import { resolveRepoRoot } from "../lib/repo-root.mts";
 export const RUNNER_COORDINATION_SCHEMA_VERSION = 2;
 export const RUNNER_COORDINATION_SUPPORTED_SCHEMA_VERSIONS = Object.freeze([1, 2]);
 export const RUNNER_COORDINATION_HISTORY_LIMIT = 50; // cap audit trail; heartbeats append per-round, keep the most recent 50 events
@@ -568,19 +570,27 @@ export async function claimRunnerOwnership({
   });
 }
 /**
- * A wait of an owner stops when that owner's claim expired. Reads only. A caller without a run id, and a
- * caller that another run's claim stands against, owns nothing here and passes.
+ * A wait of an owner stops when that owner's claim expired by age, the one reason a new claim clears.
+ * Reads only. A caller without a run id, and a caller that another run's claim stands against, owns
+ * nothing here and passes.
  */
 export async function assertWaitClaimLive({ repo, pr, env = process.env, cwd = process.cwd() }: { repo: string; pr: number; env?: NodeJS.ProcessEnv; cwd?: string }) {
   const runId = normalizeRunId(resolveRunId(env, { cwd }));
   if (runId === null) return;
-  const { state } = await loadRunnerCoordinationState({ repo, pr, cwd });
+  const claim = `dev-loops-run --repo-root ${shellWord(resolveRepoRoot(cwd))} scripts/loop/pr-runner-coordination.mjs claim --repo ${shellWord(repo)} --pr ${pr} --run-id ${shellWord(runId)}`;
+  let state;
+  try {
+    ({ state } = await loadRunnerCoordinationState({ repo, pr, cwd }));
+  } catch (error) {
+    const { filePath } = resolveRunnerTarget({ repo, pr, cwd });
+    throw Object.assign(error as Error, { recovery: `Inspect or remove ${shellWord(filePath)}, then run: ${claim}` }); // cast: the loader throws errors.
+  }
   if (state?.activeRun?.runId !== runId) return;
-  const { stale, staleReason } = ownerLiveness(state, { env });
-  if (!stale) return;
+  const match = findStaleRunnerMatch(state, { now: Date.now(), maxAgeMs: resolveStaleRunnerMaxAgeMs({}, env) });
+  if (match === null || match.corruptedTimestamp) return;
   throw Object.assign(
-    new Error(`The runner claim of run ${runId} on ${repo}#${pr} expired (${staleReason}); the wait stops.`),
-    { recovery: `dev-loops-run scripts/loop/pr-runner-coordination.mjs claim --repo ${shellQuote(repo)} --pr ${pr} --run-id ${shellQuote(runId)}, then run this wait again` },
+    new Error(`The runner claim of run ${runId} on ${repo}#${pr} expired (last updated ${match.updatedAgeMs}ms ago, max age ${match.maxAgeMs}ms); the wait stops. Claim it again, then run this wait again.`),
+    { recovery: claim },
   );
 }
 

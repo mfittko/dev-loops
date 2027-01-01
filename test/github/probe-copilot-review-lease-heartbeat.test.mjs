@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { claimRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mts";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -96,4 +97,27 @@ test("watchCopilotReview heartbeats under the run id from the run-context file w
       assert.ok(calls.every((resolved) => resolved === runId));
     });
   });
+});
+
+test("watchCopilotReview of an owner with an expired claim stops before it renews the claim", async () => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), "dev-loops-probe-expired-"));
+  const previous = process.cwd();
+  try {
+    process.chdir(cwd);
+    const claim = await claimRunnerOwnership({ repo: "owner/repo", pr: 17, runId: "lane", cwd, now: "2020-01-01T00:00:00.000Z" });
+    const before = await readFile(claim.filePath, "utf8");
+    let renewals = 0;
+    await assert.rejects(
+      watchCopilotReview(
+        { repo: "owner/repo", pr: 17, pollIntervalMs: 60_000, timeoutMs: 120_000 },
+        { env: { DEVLOOPS_RUN_ID: "lane" }, ensureOwnershipImpl: async () => { renewals += 1; } },
+      ),
+      (error) => /expired/.test(error.message) && / claim --repo owner\/repo --pr 17 --run-id lane$/.test(error.recovery),
+    );
+    assert.equal(renewals, 0);
+    assert.equal(await readFile(claim.filePath, "utf8"), before);
+  } finally {
+    process.chdir(previous);
+    await rm(cwd, { recursive: true, force: true });
+  }
 });
