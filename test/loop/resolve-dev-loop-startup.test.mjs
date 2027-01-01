@@ -10,6 +10,7 @@ import { afterAll as after, test } from "bun:test";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { captureStream, initGitFixture, resolverTestEnv, runNode as runNodeHelper, useGhBridge, withTempDir,writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 import { createPiAdapter } from "@dev-loops/core/harness";
+import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { runCli as runDetectorCli } from "../../scripts/loop/detect-refinement-grill-state.mts";
 import { boardRunChild } from "../projects/_fixtures.mjs";
 
@@ -6225,3 +6226,56 @@ test("--pr --claim refuses a second Claude Code session of the same linked workt
     assert.deepEqual(repeat.runnerClaim, { status: "refreshed", runId: first.runnerClaim.runId });
   }, { prefix: "resolve-dev-loop-two-sessions-" });
 }, 30000);
+
+for (const [flag, number, entries] of [
+  ["--issue", "735", ownedIssueEntries],
+  ["--pr", "740", () => ownedPrEntries()],
+]) {
+  test(`${flag} warns about a Claude Code session below the minimum version and changes nothing else`, async () => {
+    await withTempDir(async (tempDir) => {
+      await initRepoWithOrigin(tempDir);
+      const start = async (session) => {
+        const stubDir = await mkdtemp(path.join(tempDir, "stub-"));
+        const stub = await writeGhStubHelper(stubDir, entries(), { matchMode: "claims" });
+        // A newer `claude` on the PATH is another installation than the running session.
+        await writeFile(path.join(stubDir, "claude"), "#!/bin/sh\necho '2.1.999 (Claude Code)'\n", { mode: 0o755 });
+        const env = { ...stub.env, ...resolverTestEnv(), CODEX_THREAD_ID: undefined, ...session };
+        const result = await runNode([flag, number], { cwd: tempDir, env });
+        assert.equal(result.code, 0, result.stderr);
+        const { warnings = [], ...rest } = JSON.parse(result.stdout);
+        return { code: result.code, rest, warnings, version: warnings.filter((w) => w.includes("Claude Code")) };
+      };
+      const claude = (AI_AGENT) => ({ CLAUDECODE: "1", AI_AGENT });
+
+      const old = await start(claude("claude-code_2-1-281_agent"));
+      const current = await start(claude("claude-code_2-1-356_agent"));
+      assert.deepEqual(old.version, ["Tell the operator: this session runs Claude Code 2.1.281, and dev-loops is not verified below 2.1.356. Update Claude Code and start a new session."]);
+      assert.deepEqual(current.version, []);
+      assert.equal(old.code, current.code);
+      assert.deepEqual(old.rest, current.rest);
+      assert.deepEqual(old.warnings, [...current.warnings, ...old.version]);
+
+      // Both flags share one version check, so the no-warning rows run for one of them.
+      if (flag !== "--issue") return;
+      // `--input` passes `warnings` through unvalidated, so a non-array value must not fail the start.
+      const inputPath = await writeTempJson(tempDir, "startup.json", {
+        currentState: { target: { kind: "pr", issue: 89, pr: 92 }, ownership: "copilot", nextActor: "user", status: "approval_ready", authorization: "needs_confirmation" },
+        artifactState: "open",
+        issueLinkageResolution: "not_applicable",
+        loopState: "waiting_for_human_pr_approval",
+        warnings: 5,
+      });
+      const fromInput = await runNode(["--input", inputPath], { cwd: tempDir, env: { ...process.env, ...resolverTestEnv(), CODEX_THREAD_ID: undefined, ...claude("claude-code_2-1-281_agent") } });
+      assert.equal(fromInput.code, 0, fromInput.stderr);
+      assert.deepEqual(JSON.parse(fromInput.stdout).warnings, [5, ...old.version]);
+      for (const session of [
+        claude(undefined),
+        claude("claude-code_2.1.281"),
+        { CLAUDECODE: undefined, [NATIVE_PI_SESSION_MARKER]: "pi-session", AI_AGENT: "claude-code_2-1-281_agent" },
+        { CLAUDECODE: undefined, CODEX_THREAD_ID: "worker", AI_AGENT: "claude-code_2-1-281_agent" },
+      ]) {
+        assert.deepEqual((await start(session)).version, [], JSON.stringify(session));
+      }
+    }, { prefix: "resolve-dev-loop-claude-version-" });
+  }, 60000);
+}
