@@ -1,8 +1,9 @@
-// Two tables, recorded against the code before the field table existed. Every cell of finding-fields-table.json is
+// Tables, recorded against the code before the field table existed. Every cell of finding-fields-table.json is
 // the real output of the named function.
 // `fieldByCaller`: one full finding goes into each caller, once per field and per value of VALUES. A cell is "=" when
 // the output equals the output for the full finding, the refusal text, or the output keys that differ.
 // `faninRefusalPairs`: two causes apply to one `consolidate-fanin` round; the row holds the refusal that wins.
+// `addedRows`: cases that the full finding cannot reach, recorded against the same earlier code.
 // No row runs the `--findings-json` projection of upsert-checkpoint-verdict, which only the command reaches.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -120,6 +121,69 @@ async function fieldByCaller() {
 
 test("each caller of a finding field keeps its answer for a missing or wrong value", async () => {
   assert.deepEqual(await fieldByCaller(), await expected("fieldByCaller"));
+}, 60_000);
+
+// Rows that FULL cannot reach: `files` without `file`, two wrong fields for the findings log, and `resurfaces` with a closed prior round.
+async function addedRows() {
+  const root = await mkdtemp(path.join(os.tmpdir(), "finding-added-"));
+  const answer = async (call, show_) => {
+    try {
+      return show_(await call());
+    } catch (error) {
+      return `refused: ${error.message.split(root).join("<root>").split("\n")[0]}`;
+    }
+  };
+  try {
+    await writeFile(path.join(root, ".devloops"), "version: 1\n");
+    const table = {};
+    const { file: _file, ...noFile } = FULL;
+    for (const name of ["consolidateFanin", "toFindingsLogShape"]) {
+      const without = await CALLERS[name]({ ...noFile }, root);
+      const cells = [];
+      for (const value of VALUES) {
+        const finding = { ...noFile, files: value };
+        if (value === undefined) delete finding.files;
+        cells.push(await answer(() => CALLERS[name](finding, root), (out) => differences(without, out)));
+      }
+      table[`${name} without file`] = differences({}, without);
+      table[`${name}.files without file`] = cells;
+    }
+
+    const PAIRS_OF_FIELDS = {
+      "defectKey, line": { defectKey: "a b", line: 0 },
+      "remedyKind, fingerprint": { remedyKind: "bogus", fingerprint: "bogus" },
+      "followUpDraft, clusterId": { followUpDraft: 7, clusterId: -1 },
+    };
+    for (const [name, wrong] of Object.entries(PAIRS_OF_FIELDS)) {
+      table[`findingsLog ${name}`] = await answer(() => CALLERS.findingsLog({ ...FULL, ...wrong }, root), () => "accepted");
+    }
+
+    // `resurfaces` stays only when it names an act item of a closed prior round in the same file.
+    const prior = { severity: "high", angle: "correctness", summary: "prior", files: ["b.js"], judgeDisposition: "act" };
+    const fp = fingerprintFinding(prior);
+    const resurfaced = async (value) => {
+      await rm(path.join(root, "log"), { recursive: true, force: true });
+      await writeGateFindingsLog(
+        { repo: "o/r", pr: 7, gate: "review", headSha: "b2".repeat(20), verdict: "findings_present", findings: JSON.stringify([prior]), tmpRoot: path.join(root, "log") },
+        { repoRoot: root },
+      );
+      const finding = { ...FULL, resurfaces: value };
+      if (value === undefined) delete finding.resurfaces;
+      return writeLog(finding, root);
+    };
+    const kept = await resurfaced(fp);
+    table["findingsLog.resurfaces with a closed prior round"] = [show(kept.resurfaces === fp)];
+    for (const value of [...VALUES, ` ${fp} `, fp.toUpperCase(), "0123456789abcdef"]) {
+      table["findingsLog.resurfaces with a closed prior round"].push(await answer(() => resurfaced(value), (out) => differences(kept, out).split(fp).join("<fp>")));
+    }
+    return table;
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test("added rows: files without file, pairs of wrong findings-log fields, resurfaces against a prior round", async () => {
+  assert.deepEqual(await addedRows(), await expected("addedRows"));
 }, 60_000);
 
 // ---------------------------------------------------------------------------
