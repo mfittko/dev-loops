@@ -7,7 +7,7 @@ import { keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/g
 import { PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/gate-actions";
 import { ROUTINE_NEXT_ACTIONS } from "../loop/_coordinator-handback.mts";
 import type { Target } from "../loop/_pr-claim-rules.mts";
-import { startCoordinatorRun, type Options, type Outcome, type Started } from "./coordinator-run.mts";
+import { startCoordinatorRun, type HarnessCause, type Options, type Outcome, type Started } from "./coordinator-run.mts";
 import { operatorRefusal } from "./lock.mts";
 import type { openClaimStore } from "./store.mts";
 
@@ -47,16 +47,25 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
   const held = new Map<string, Wait>();
   /** Per target: the head and next action of its last routine start, and how many runs of them ended with a packet. */
   const repeats = new Map<string, { at: string; ended: number }>();
+  /** By run ID: why the harness could not work. The wait is open while one of these runs is unconfirmed. */
+  const causes = new Map<string, HarnessCause>();
   let current: Promise<Wait[]> | null = null;
   let closed = false;
+
+  /** The named wait of the runs that ended for a missing login or a used-up quota. */
+  function harnessWait(claim: Managed, runIds: string[]): Wait {
+    const { name, detail } = causes.get(runIds[0]!)!;
+    return waitOf(claim, name, `${detail} ${runIds.map((id) => `Run ${id}`).join(", ")} ended for this, and commands of such a run can still work. The controller starts no coordinator until the operator confirms the end.`,
+      "operator: log in or wait for the reset, check that no command of these runs is left, then run `dev-loops controller resume`. It confirms all of them; with --pr or --issue it confirms one.");
+  }
 
   /** `count` is the repeat count that this run adds to. A run for the merge order or a resume has none. */
   function track(key: string, claim: Managed, run: Started, count?: { ended: number }): void {
     const hold = (name: string, detail: string, recovery?: string) => void held.set(key, waitOf(claim, name, detail, recovery));
     const settled = run.done.then(
       (outcome: Outcome) => {
-        // A run without a packet waits in the store, so it needs no hold here.
-        if (!outcome.ok) return;
+        // A run without a packet waits in the store, so it needs no hold here. Its harness cause is kept in memory.
+        if (!outcome.ok) return void (outcome.cause && causes.set(outcome.runId, outcome.cause));
         if (count) count.ended += 1;
         const { packet } = outcome;
         if (packet.openQuestions?.length) hold("open_questions", JSON.stringify(packet.openQuestions));
@@ -144,6 +153,9 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
     }
     // Null means "started" to a direct caller.
     if (closed) return direct ? waitOf(claim, "controller_stopping", "The controller is stopping, so it started no run.", "operator: start it with `controller run`, then repeat the command.") : null;
+    // Every start of the loop and of the merge order passes here. Only the resume of such a run starts during the wait.
+    const waiting = store.pendingRuns().filter((run) => causes.has(run.runId)).map((run) => run.runId);
+    if (waiting.length > 0 && !causes.has(direct?.resumes ?? "")) return harnessWait(claim, waiting);
     try {
       const run = await startCoordinatorRun(store, target, { commands: options.commands, claudeBin: options.claudeBin, env: options.env, worktree, linkedIssue, resumes: direct?.resumes });
       if (!run.ok) {
@@ -177,7 +189,7 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
       if (busy.has(key)) continue;
       const pending = pendingOf(claim, unconfirmed);
       const kept = held.get(key);
-      const wait = pending ? waitOf(claim, "unconfirmed_run", pending.message, pending.recovery)
+      const wait = pending ? (causes.has(pending.runId) ? harnessWait(claim, [pending.runId]) : waitOf(claim, "unconfirmed_run", pending.message, pending.recovery))
         : kept ? await recheck(claim, kept)
           : claim.active ? waitOf(claim, "run_active", "A run that this loop did not start holds the claim.") : await act(key, claim);
       if (wait) waits.push(wait);

@@ -30,6 +30,7 @@ import { runCli as emitWorkOrder } from "../loop/emit-coordinator-work-order.mts
 import { ensureWorktree } from "../loop/ensure-worktree.mts";
 import { refreshPrBase } from "../loop/refresh-pr-base.mts";
 import { runCli as checkHandback } from "../loop/validate-coordinator-handback.mts";
+import { HARNESS_WAITS } from "./coordinator-run.mts";
 import { operatorRefusal } from "./lock.mts";
 import { createControllerLoop, type LoopOptions, type Wait } from "./loop.mts";
 import { createMergeOrder, type MergeOrderOptions } from "./merge-order.mts";
@@ -50,7 +51,8 @@ One controller for one checkout. The repository is the origin of the checkout.
   start     Ask the running controller to manage an issue or pull request.
   resume    Confirm that no command of an earlier run is left, and release the waits of the target.
             It confirms the run that waits when you give the command, not a later one.
-            Without a target: confirm the same for a new claim database.
+            Without a target: confirm the same for a new claim database, and confirm all runs that
+            wait for a missing login or a used-up quota.
   stop      Ask the running controller to stop the coordinator of a target.
   permit    Give the permission to merge one pull request into one base branch.
   withdraw  Withdraw that permission, until the merge is sent.
@@ -344,7 +346,7 @@ function status(root: string, env: NodeJS.ProcessEnv) {
       const waits = texts.filter((text) => same(target, text)).map(({ name, message }) => ({ name, message }));
       // A controller that ended wrote no text for a run that it did not see end.
       for (const run of pending.filter((entry) => same(target, entry))) {
-        if (!waits.some((wait) => wait.name === "unconfirmed_run")) waits.push({ name: "unconfirmed_run", message: run.message });
+        if (!waits.some((wait) => ["unconfirmed_run", ...HARNESS_WAITS].includes(wait.name))) waits.push({ name: "unconfirmed_run", message: run.message });
       }
       const permission = permissions.find((entry) => entry.repo === target.repo && entry.pr === target.pr);
       // With a permission, the merge order acts on a ready pull request itself.
@@ -358,7 +360,7 @@ function status(root: string, env: NodeJS.ProcessEnv) {
       // A failed run has no recorded end, so it also reads as running: it goes first.
       const next = !alive || has("run_failed") ? "run"
         : running ? `stop ${flag}`
-          : has("unconfirmed_runs") ? "resume"
+          : has("unconfirmed_runs", ...HARNESS_WAITS) ? "resume"
             : has("base_changed", ...MERGE_READY) ? `permit ${flag} --base <branch> --approved-by <login>`
               // Without a permission no pass repeats an unclear merge, so only `resume` releases its row.
               : has(...RESUMABLE) || (!permission && has("merge_unknown")) ? `resume ${flagOf(confirm)}`
@@ -408,6 +410,11 @@ async function operate(options: Options, context: CommandContext & Seams) {
   if (!controllerRuns(root)) return refusal("no_controller", "No controller runs for this checkout.", "start it with `dev-loops controller run` in a terminal, then run this command again.");
   if (!target) {
     store.confirmNoEarlierRuns();
+    // Only the runs that a wait of the last pass names: one request each, so each confirmation starts at most one run.
+    const named = store.waitTexts().filter((wait) => (HARNESS_WAITS as readonly string[]).includes(wait.name)).map((wait) => wait.message).join(" ");
+    for (const { runId, repo, issue, pr } of store.pendingRuns()) {
+      if (named.includes(runId)) store.addRequest({ action: "resume", target: pr === null ? { repo, issue: issue as number } : { repo, pr } });
+    }
     return { ok: true, message: "Confirmed: no command of an earlier run is left." };
   }
   if (command === "stop" && !store.runs().some((run) => run.repo === repo && run.endedAt === null && (options.pr === undefined ? run.issue === options.issue : run.pr === options.pr))) {

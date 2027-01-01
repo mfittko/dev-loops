@@ -62,6 +62,21 @@ test("a coordinator that ends without a valid packet is a crash", async () => {
   }
 }, 120_000);
 
+test("an end for a missing login or a used-up quota names its cause, and another error names none", async () => {
+  for (const [mode, name, detail] of [
+    ["login", "login_missing", "The login of Claude Code is missing."],
+    ["login_text", "login_missing", "The login of Claude Code is missing."],
+    ["quota", "quota_used_up", "The quota of Claude Code is used up. It resets at 2027-01-01T16:00:00.000Z."],
+    ["quota_no_reset", "quota_used_up", "The quota of Claude Code is used up. Claude Code named no reset time."],
+    ["throttle"],
+  ]) {
+    const site = checkout();
+    const outcome = await (await site.start(PR, mode)).done;
+    assert.deepEqual([outcome.result, outcome.cause], ["crashed", name && { name, detail }], mode);
+    assert.equal(site.store.pendingRuns().length, 1, mode);
+  }
+}, 60_000);
+
 test("stop ends the process of the run, and the pull request waits for the confirmation", async () => {
   const site = checkout();
   writeFileSync(path.join(site.root, "open-work"), "x");

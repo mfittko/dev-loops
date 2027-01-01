@@ -14,10 +14,13 @@ import type { openClaimStore } from "./store.mts";
 
 type Store = ReturnType<typeof openClaimStore>;
 type Packet = { pr?: number | null; head?: string | null; nextAction: string; status?: string; openQuestions?: unknown[] };
+/** The named waits for a harness that cannot work (record 2996, section 8). */
+export const HARNESS_WAITS = ["login_missing", "quota_used_up"] as const;
+export type HarnessCause = { name: (typeof HARNESS_WAITS)[number]; detail: string };
 export type Outcome =
   | { ok: true; runId: string; result: "handback"; packet: Packet }
   /** The pull request stops until the operator confirms the end of the run. */
-  | { ok: false; runId: string; result: "crashed" | "stopped"; reason: string; message: string; recovery: string };
+  | { ok: false; runId: string; result: "crashed" | "stopped"; reason: string; message: string; recovery: string; cause?: HarnessCause };
 export type Refusal = { ok: false; error?: string; message?: string; recovery?: string };
 export type Started = {
   ok: true;
@@ -71,6 +74,35 @@ function packetPath(log: string, worktree: string): string | null {
   // The answer is Markdown, so the line or the path can stand in backticks or asterisks.
   const named = typeof result === "string" ? [...result.matchAll(/^[`*]*handback-packet:(.+)$/gm)].at(-1)?.[1]?.replace(/^[\s`*]+|[\s`*]+$/g, "") : undefined;
   return named ? path.resolve(worktree, named) : null;
+}
+
+/**
+ * Why Claude Code ended the turn of the main thread with an error, or undefined for an unknown cause. The fields are
+ * those of the stream-json messages in the Claude Code documentation; `resetsAt` is in Unix seconds.
+ */
+function harnessCause(log: string): HarnessCause | undefined {
+  let error: unknown;
+  let rejected: { resetsAt?: unknown } | undefined;
+  let ended: { is_error?: unknown; result?: unknown } | undefined;
+  for (const line of readFileSync(log, "utf8").split("\n")) {
+    try {
+      const event = JSON.parse(line);
+      if (event.type === "result") ended = event;
+      else if (event.type === "assistant" && !event.parent_tool_use_id) error = event.error;
+      else if (event.type === "rate_limit_event") rejected = event.rate_limit_info?.status === "rejected" ? event.rate_limit_info : undefined;
+    } catch {
+      // stderr shares the file
+    }
+  }
+  if (ended?.is_error !== true) return undefined;
+  if (error === "authentication_failed" || String(ended.result).startsWith("Not logged in · Please run /login")) {
+    return { name: "login_missing", detail: "The login of Claude Code is missing." };
+  }
+  // `rate_limit` alone is also a server throttle, which names no rejected quota.
+  if (error !== "rate_limit" || !rejected) return undefined;
+  const reset = new Date(typeof rejected.resetsAt === "number" ? rejected.resetsAt * 1000 : NaN);
+  const when = Number.isNaN(reset.getTime()) ? "Claude Code named no reset time." : `It resets at ${reset.toISOString()}.`;
+  return { name: "quota_used_up", detail: `The quota of Claude Code is used up. ${when}` };
 }
 
 /** Emits the v1 work order and starts `claude -p` in its own process group. */
@@ -148,10 +180,10 @@ export async function startCoordinatorRun(store: Store, target: Target, options:
   }
 
   let stopped = false;
-  const fail = (result: "crashed" | "stopped", reason: string): Outcome => {
+  const fail = (result: "crashed" | "stopped", reason: string, cause?: HarnessCause): Outcome => {
     store.endRun(runId, result);
     const wait = store.pendingRuns().find((entry) => entry.runId === runId);
-    return { ok: false, runId, result, reason, message: `${wait?.message} Cause: ${reason}`, recovery: wait?.recovery ?? "" };
+    return { ok: false, runId, result, reason, message: `${wait?.message} Cause: ${reason}`, recovery: wait?.recovery ?? "", ...(cause && { cause }) };
   };
   const finish = async (): Promise<Outcome> => {
     if (stopped) return fail("stopped", "`stop` ended the coordinator.");
@@ -161,7 +193,8 @@ export async function startCoordinatorRun(store: Store, target: Target, options:
       if (!file) {
         // Only a stderr line counts: a tool result in the JSON stream can quote the same words.
         const untrusted = /^(?!\{).*this workspace has not been trusted/m.test(readFileSync(log, "utf8"));
-        return fail("crashed", `The output ${log} names no hand-back packet.${untrusted ? " Claude Code ignored the permissions.allow rules of the worktree, because the workspace has not been trusted." : ""}`);
+        const cause = harnessCause(log);
+        return fail("crashed", `The output ${log} names no hand-back packet.${untrusted ? " Claude Code ignored the permissions.allow rules of the worktree, because the workspace has not been trusted." : ""}${cause ? ` ${cause.detail}` : ""}`, cause);
       }
       const check = await json((stdout, stderr) => options.commands.checkHandback(["--packet", file, "--execution", execution], { stdout, stderr, cwd: worktree, env }));
       if (!check.ok) return fail("crashed", `The hand-back packet ${file} is refused: ${check.message ?? check.error}`);

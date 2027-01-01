@@ -545,6 +545,24 @@ test("a run for the merge order does not start over a held wait, and `stop` and 
   assert.equal((await loop.stop(PR)).name, "no_run");
 }, 60_000);
 
+test("the merge order starts no coordinator during a login wait, and `resume` of the run starts one", async () => {
+  const site = checkout();
+  manage(site.store, PR);
+  const other = { repo: "o/r", pr: 8 };
+  const { loop } = loopOn(site, { mode: "login" });
+  await loop.pass();
+  await loop.settled();
+  manage(site.store, other);
+  const refused = await loop.startRun(other);
+  assert.deepEqual([refused.ok, refused.error], [false, "login_missing"]);
+  assert.match(refused.message, /login of Claude Code is missing/);
+  assert.match(refused.recovery, /`dev-loops controller resume`/);
+  assert.equal(site.store.runs().length, 1);
+  assert.equal(await loop.resume(PR, site.store.pendingRuns()[0].runId), null);
+  await loop.settled();
+  assert.equal(site.store.runs().length, 2);
+}, 60_000);
+
 test("`resume` without the run that it confirms starts nothing over a run that waits", async () => {
   const site = checkout();
   manage(site.store, PR);

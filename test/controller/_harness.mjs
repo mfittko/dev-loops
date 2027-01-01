@@ -24,12 +24,20 @@ pull();
 const template = pull("--role", "coordinator");
 fs.writeFileSync("seen.json", JSON.stringify({ args: process.argv.slice(2), runId: process.env.DEVLOOPS_RUN_ID, interrupted: process.env.DEVLOOPS_INTERRUPTED_RUN_START ?? null, template }));
 const mode = process.env.FAKE_MODE;
+const emit = (event) => console.log(JSON.stringify(event));
+// A mode with "late_" ends only when the case writes \`release\`.
+while (mode.startsWith("late_") && !fs.existsSync("release")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+// The ends for a missing login, a used-up quota and a server throttle, with the fields of the Claude Code documentation.
+const ended = mode.replace("late_", "");
 if (mode === "sleep") setInterval(() => {}, 1000);
-else {
+else if (["login", "login_text", "quota", "quota_no_reset", "throttle"].includes(ended)) {
+  const login = ended.startsWith("login");
+  if (ended.startsWith("quota")) emit({ type: "rate_limit_event", rate_limit_info: { status: "rejected", ...(ended === "quota" && { resetsAt: 1798819200 }) } });
+  if (ended !== "login_text") emit({ type: "assistant", parent_tool_use_id: null, error: login ? "authentication_failed" : "rate_limit" });
+  emit({ type: "result", is_error: true, result: login ? "Not logged in · Please run /login" : "You've hit your session limit · resets 3:45pm" });
+} else {
   const packet = { pr: 7, head: "a".repeat(40), nextAction: process.env.FAKE_NEXT ?? "wait_for_ci", status: "blocked", workerRunning: mode === "worker" };
   if (mode === "no_pr") { delete packet.pr; delete packet.head; }
-  // "late_question" ends only when the case writes \`release\`.
-  while (mode === "late_question" && !fs.existsSync("release")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
   if (mode.endsWith("question")) packet.openQuestions = [{ question: "Which store?", scope: "mechanism_choice" }];
   fs.writeFileSync("packet.json", JSON.stringify(packet));
   if (mode === "untrusted") console.error("Ignoring 8 permissions.allow entries from .claude/settings.json: this workspace has not been trusted.");
