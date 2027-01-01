@@ -190,7 +190,7 @@ async function readRunRule(target, deps) {
   const unreadable = runs === null && await hasUnfinishedActionsSuite(target, deps) ? [{ status: "in_progress" }] : [];
   return (entries, canShowPending) => {
     const selected = selectCountedCheckEntries(entries, runs, canShowPending);
-    return { entries: [...selected.entries, ...unreadable], pendingRunIds: selected.pendingRunIds };
+    return { entries: [...selected.entries, ...unreadable], unfinishedRunIds: selected.unfinishedRunIds };
   };
 }
 
@@ -199,7 +199,7 @@ async function readRunRule(target, deps) {
  * then the rollup. `rollup` is null when that read fails or the head moved.
  * `rawRollup` is the same read without the rule.
  *
- * @returns {Promise<{ rollup: Array<object>|null, rawRollup: Array<object>|null, pendingRunIds: Array<number> }>}
+ * @returns {Promise<{ rollup: Array<object>|null, rawRollup: Array<object>|null, unfinishedRunIds: Array<number> }>}
  */
 export async function readCountedRollup({ repo, pr, headSha }, { env, ghCommand, runChild = defaultRunChild }) {
   const select = await readRunRule({ repo, headSha }, { env, ghCommand, runChild });
@@ -208,9 +208,9 @@ export async function readCountedRollup({ repo, pr, headSha }, { env, ghCommand,
   try {
     if (result.code === 0) view = JSON.parse(result.stdout);
   } catch { /* unreadable */ }
-  if (view?.headRefOid !== headSha || !Array.isArray(view.statusCheckRollup)) return { rollup: null, rawRollup: null, pendingRunIds: [] };
-  const { entries, pendingRunIds } = select(view.statusCheckRollup);
-  return { rollup: entries, rawRollup: view.statusCheckRollup, pendingRunIds };
+  if (view?.headRefOid !== headSha || !Array.isArray(view.statusCheckRollup)) return { rollup: null, rawRollup: null, unfinishedRunIds: [] };
+  const { entries, unfinishedRunIds } = select(view.statusCheckRollup);
+  return { rollup: entries, rawRollup: view.statusCheckRollup, unfinishedRunIds };
 }
 
 /**

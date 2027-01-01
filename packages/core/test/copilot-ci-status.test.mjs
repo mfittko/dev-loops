@@ -66,11 +66,11 @@ for (const [shape, build] of Object.entries(SHAPES)) {
   });
 }
 
-test("selectCountedCheckEntries names only the unfinished runs that add a pending entry", () => {
+test("selectCountedCheckEntries names every unfinished run, also one with its own pending check", () => {
   const runs = [RUNNING, laterRun({ id: 40, workflow_id: 4, status: "queued", conclusion: null })];
   const own = SHAPES.rest(job(40, "build", null, "in_progress"));
-  assert.deepEqual(selectCountedCheckEntries([own], runs).pendingRunIds, [20]);
-  assert.deepEqual(selectCountedCheckEntries([own], null).pendingRunIds, []);
+  assert.deepEqual(selectCountedCheckEntries([own], runs).unfinishedRunIds, [20, 40]);
+  assert.deepEqual(selectCountedCheckEntries([own], null).unfinishedRunIds, []);
 });
 
 // A gate-evidence commit status entry (StatusContext-shaped: `.state`).

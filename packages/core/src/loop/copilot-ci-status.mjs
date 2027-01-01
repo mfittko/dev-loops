@@ -76,12 +76,13 @@ const GATE_EVIDENCE_WORKFLOW_NAME = "Gate evidence";
  * @param {Array<object>} entries
  * @param {Array<object>|null} runs The head's workflow runs; null (unreadable) counts every check.
  * @param {(entry: object) => boolean} [canShowPending] False for a check that the caller's later filters drop.
- * @returns {{ entries: Array<object>, pendingRunIds: Array<number> }} The counted
- *   entries, plus one nameless pending entry for each id in `pendingRunIds`.
+ * @returns {{ entries: Array<object>, unfinishedRunIds: Array<number> }} The counted
+ *   entries plus the nameless pending entries, and the ids of all unfinished runs
+ *   except Gate evidence runs.
  */
 export function selectCountedCheckEntries(entries, runs, canShowPending = () => true) {
   const list = Array.isArray(entries) ? entries : [];
-  if (!Array.isArray(runs)) return { entries: list, pendingRunIds: [] };
+  if (!Array.isArray(runs)) return { entries: list, unfinishedRunIds: [] };
   const runIdOf = (entry) => actionsJobRunId(entry?.details_url ?? entry?.detailsUrl);
   const laterRuns = (run) => (run?.status === "completed" && run.conclusion === "cancelled" && Number.isInteger(run.workflow_id)
     && Number.isInteger(run.run_number) && typeof run.event === "string"
@@ -103,10 +104,10 @@ export function selectCountedCheckEntries(entries, runs, canShowPending = () => 
   });
   const showsPending = new Set(counted.filter((entry) => lower(entry?.status) && lower(entry.status) !== "completed"
     && !LOOP_DERIVED_CI_CHECK_NAMES.includes(checkEntryName(entry)) && canShowPending(entry)).map(runIdOf));
-  const pending = runs.filter((run) => run && run.status !== "completed" && run.name !== GATE_EVIDENCE_WORKFLOW_NAME && !showsPending.has(run.id));
+  const unfinished = runs.filter((run) => run && run.status !== "completed" && run.name !== GATE_EVIDENCE_WORKFLOW_NAME);
   return {
-    entries: [...counted, ...pending.map((run) => ({ status: run.status ?? "in_progress" }))],
-    pendingRunIds: pending.map((run) => run.id),
+    entries: [...counted, ...unfinished.filter((run) => !showsPending.has(run.id)).map((run) => ({ status: run.status ?? "in_progress" }))],
+    unfinishedRunIds: unfinished.map((run) => run.id),
   };
 }
 

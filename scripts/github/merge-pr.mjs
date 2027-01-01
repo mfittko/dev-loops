@@ -672,10 +672,10 @@ async function hasPassingValidationArtifact({ repo, pr, headSha, cwd }) {
 // Only absent, pending or cancelled checks are waived; a failed check and an unreadable rollup keep their refusal.
 // A failed check of either read is not waived either, also when the replaced-run rule drops it.
 async function resolveCiFact({ firstRollup, config, repo, pr, headSha, baseRefName, cwd, env, ghCommand, runChild }) {
-  const { rollup, rawRollup, pendingRunIds } = await readCountedRollup({ repo, pr, headSha }, { env, ghCommand, runChild });
+  const { rollup, rawRollup, unfinishedRunIds } =await readCountedRollup({ repo, pr, headSha }, { env, ghCommand, runChild });
   let ciGreen = resolveCiGreenFromRollup(rollup);
-  if (pendingRunIds.length > 0 && !ciGreen.green && deriveLoopCiStatusFromRollup(rollup).status === "pending") {
-    ciGreen = { ...ciGreen, reason: `${ciGreen.reason}; workflow run ${pendingRunIds.join(", ")} at head ${headSha} is unfinished; recovery: wait for the run, or cancel it when it never starts` };
+  if (unfinishedRunIds.length > 0 &&!ciGreen.green && deriveLoopCiStatusFromRollup(rollup).status === "pending") {
+    ciGreen = { ...ciGreen, reason: `${ciGreen.reason}; workflow run ${unfinishedRunIds.join(", ")} at head ${headSha} is unfinished; recovery: wait for the run, or cancel it when it never starts` };
   }
   if (!ciGreen.green && config?.merge?.requireCi !== false && Array.isArray(rollup) && deriveLoopCiStatusFromRollup(rollup).status === "none") {
     const reason = `${ciGreen.reason}; for a repository without a CI workflow, set merge.requireCi: false and validation.mode: local in .devloops; merge.requireCi: false counts when the PR base branch holds it, and validation.mode: local counts when the default branch holds it`;

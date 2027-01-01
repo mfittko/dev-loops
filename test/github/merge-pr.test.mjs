@@ -3202,7 +3202,12 @@ test("a cancelled check that the later green run skipped still refuses", async (
 
 test("a green old run beside an unfinished run refuses, naming the run and the recovery", async () => {
   const result = await checkRuntime({ workflowRuns: RUNNING_RUNS }).check();
-  assert.equal(ciFailure(result).reason, `CI is not green on the current head (status=pending); workflow run 2 at head ${HEAD} is unfinished; recovery: wait for the run, or cancel it when it never starts`);
+  const reason = `CI is not green on the current head (status=pending); workflow run 2 at head ${HEAD} is unfinished; recovery: wait for the run, or cancel it when it never starts`;
+  assert.equal(ciFailure(result).reason, reason);
+  // A queued run that already shows its own queued check is named too.
+  const queued = { name: "verify", status: "QUEUED", conclusion: "", detailsUrl: "https://github.com/mfittko/dev-loops/actions/runs/2/job/1" };
+  const runs = [workflowRun({ conclusion: "success" }), workflowRun({ id: 2, run_number: 2, status: "queued", conclusion: null })];
+  assert.equal(ciFailure(await checkRuntime({ prView: { statusCheckRollup: [queued] }, workflowRuns: runs }).check()).reason, reason);
 });
 
 test("a head that moved before the second rollup read refuses", async () => {

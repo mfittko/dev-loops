@@ -59,9 +59,9 @@ Output (stdout, JSON):
     "runCount": N, "attempts": N }
 Replaced workflow runs (PR-scoped; skills/docs/copilot-ci-status-contract.md):
   A check of a replaced workflow run does not count. A failed or cancelled one
-  still counts when no later run ran that job. An unfinished run at the head,
-  except a Gate evidence run, keeps it pending; recovery for a run that never
-  starts: cancel it.
+  still counts when no later run is unfinished or ran every job of that name.
+  An unfinished run at the head, except a Gate evidence run, keeps it pending
+  unless a failed check counts; recovery for a run that never starts: cancel it.
 Statuses:
   success    Combined CI is green (or no checks present — see no-checks rule)
   failure    At least one check/status failed (failedChecks populated)
