@@ -669,7 +669,12 @@ function project(value, tree) {
 
 export function answerGh(state, args, stdin) {
   const [group, verb] = args;
-  // Only `--repo <repo> --json <fields>` and the one `--jq` filter below: a repeated flag or another filter stays unknown.
+  // The deferral comment reads the closing references with a repeated `--json`, which gh adds up.
+  if (args.join(" ") === `pr view ${state.pr.number} --repo ${state.repo} --json closingIssuesReferences --json body`) {
+    const { closingIssuesReferences, body } = state.pr;
+    return { closingIssuesReferences, body };
+  }
+  // Only `--repo <repo> --json <fields>` and the one `--jq` filter below: another repeated flag or filter stays unknown.
   if (group === "pr" && verb === "view" && args.join(" ") === `pr view ${state.pr.number} --repo ${state.repo} --json files --jq .files[].path`) {
     return state.pr.files.map((file) => `${file.path}\n`).join("");
   }
@@ -801,11 +806,14 @@ export function answerGh(state, args, stdin) {
       },
       [`${commit}/status`]: { state: "success", statuses: [] },
       [`${commit}/check-runs`]: { total_count: state.checks.length, check_runs: state.checks },
+      // The replaced-run rule reads these; no workflow run exists.
+      [`${commit}/check-suites`]: { total_count: 0, check_suites: [] },
+      [`repos/${state.repo}/actions/runs?head_sha=${state.pr.headRefOid}`]: { total_count: 0, workflow_runs: [] },
       [`repos/${state.repo}/issues/${state.pr.number}/comments`]: state.comments,
       [`repos/${state.repo}/pulls/${state.pr.number}/reviews`]: state.reviews,
       [`repos/${state.repo}/pulls/${state.pr.number}/files`]: state.pr.files.map(({ path: filename, ...file }) => ({ filename, ...file })),
     };
-    const route = paths[0].replace(/\?per_page=\d+$/, "");
+    const route = paths[0].replace(/[?&]per_page=\d+$/, "");
     if (route in reads) return args.includes("--slurp") ? [reads[route]] : reads[route];
     if (route === `repos/${state.repo}/pulls/${state.pr.number}/requested_reviewers`) return { users: [], teams: [] };
   }

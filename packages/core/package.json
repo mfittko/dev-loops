@@ -55,6 +55,7 @@
     "./loop/copilot-loop-iterations": "./src/loop/copilot-loop-iterations.mts",
     "./loop/copilot-loop-state": "./src/loop/copilot-loop-state.mts",
     "./loop/base-merge-verdict-carry": "./src/loop/base-merge-verdict-carry.mts",
+    "./loop/finding": "./src/loop/finding.mts",
     "./loop/finding-cluster": "./src/loop/finding-cluster.mts",
     "./loop/fanout-provenance": "./src/loop/fanout-provenance.mts",
     "./loop/fixer-disposition": "./src/loop/fixer-disposition.mts",

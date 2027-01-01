@@ -8,6 +8,7 @@ import { loadDevLoopConfigStrict, resolveGatePostFindingsComments } from "@dev-l
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 // Severity vocabulary and its most-urgent-first ordering are owned by finding.mts (re-exported by gate-fanin).
 import { SEVERITY_ORDER, VALID_SEVERITIES, UNJUDGED_DISPOSITION, normalizeSeverity } from "@dev-loops/core/loop/gate-fanin";
+import { FINDING_FIELDS, REMEDY_KINDS, isRemedyKind } from "@dev-loops/core/loop/finding";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { resolveFindingsInput } from "./_findings-input.mts";
@@ -53,6 +54,8 @@ Exit codes:
 
 const parseError = buildParseError(USAGE);
 
+/** The optional fields that the findings comment renders. */
+const POSTED_FIELDS = ["files", "disposition", "judgeDisposition", "judgeRationale"] as const;
 /** One validated finding of the findings JSON. */
 type Finding = { severity: string; angle: string; summary: string; files?: string[]; disposition?: string; judgeDisposition?: string; remedyKind?: string; judgeRationale?: string };
 type PostOptions = { help?: boolean; repo: string; pr: number; gate: string; headSha: string; findings?: string; findingsFile?: string; jq?: string; silent?: boolean; fields?: string };
@@ -96,24 +99,14 @@ function validateFindingsArray(parsed: any, flagLabel: string) {
       angle: f.angle.trim(),
       summary: f.summary.trim(),
     };
-    if (Array.isArray(f.files)) {
-      entry.files = f.files.filter((x: any) => typeof x === "string" && x.trim().length > 0).map((x: any) => x.trim());
+    if (f.remedyKind !== undefined && !isRemedyKind(f.remedyKind)) throw parseError(`${flagLabel}[${i}].remedyKind must be one of: ${REMEDY_KINDS.join(", ")}`);
+    // The judge fields feed the judge suffix of renderFindingsCommentBody.
+    for (const field of POSTED_FIELDS) {
+      const kept = FINDING_FIELDS[field].keep(f[field]);
+      if (kept !== undefined) Object.assign(entry, { [field]: kept });
     }
-    if ("disposition" in f && typeof f.disposition === "string" && f.disposition.trim().length > 0) {
-      entry.disposition = f.disposition.trim();
-    } else {
-      entry.disposition = UNJUDGED_DISPOSITION;
-    }
-    // Preserve the judge's relevance-based dispositions: without this,
-    // the judge suffix in renderFindingsCommentBody is unreachable dead code.
-    if (f.remedyKind !== undefined && f.remedyKind !== "evidence_only" && f.remedyKind !== "pr_body") throw parseError(`${flagLabel}[${i}].remedyKind must be one of: evidence_only, pr_body`);
-    if (typeof f.judgeDisposition === "string" && f.judgeDisposition.trim().length > 0) {
-      entry.judgeDisposition = f.judgeDisposition.trim();
-      if (f.remedyKind !== undefined) entry.remedyKind = f.remedyKind;
-    }
-    if (typeof f.judgeRationale === "string" && f.judgeRationale.trim().length > 0) {
-      entry.judgeRationale = f.judgeRationale.trim();
-    }
+    entry.disposition ??= UNJUDGED_DISPOSITION;
+    if (entry.judgeDisposition !== undefined && f.remedyKind !== undefined) entry.remedyKind = f.remedyKind;
     return entry;
   });
 }

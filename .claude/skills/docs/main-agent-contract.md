@@ -6,6 +6,8 @@ The main agent delegates repo mutations to the async dev-loop coordinator and ru
 
 On Claude Code, the main session dispatches the `dev-loops:dev-loop` coordinator (`dev-loop` inside this repository) under [MAIN-CLAUDE-DISPATCH-MODEL](#model-tier-at-dispatch-pi-and-claude). A standalone review starts with `loop startup --pr <n> --review` and the interactive submit choice stays with the main session. ADR 3876 makes the Agent/Task guard refuse a main-session `review` or `judge` dispatch that pulls a gate work order (`GATE_COORDINATOR_REQUIRED`). The coordinator write and verification guards are opt-in under `DEVLOOPS_COORDINATOR_READONLY=1` and fail closed once active. The main-session write guard uses `DEVLOOPS_MAIN_AGENT_READONLY=1`. The delegation boundary also covers tool forms outside these guards. Prefer structured CI evidence after push. Local full-repository verification goes through the producers in [Validation Policy](validation-policy.md).
 
+Before the first coordinator dispatch for a slice of a multi-slice issue, the one that starts the slice, including an `--entry fresh` start, the main agent of every harness runs the check of [Fresh reader before a slice starts](../loop-grill/SKILL.md#fresh-reader-before-a-slice-starts). A replacement or resumed dispatch does not repeat the check. That read-only `review` dispatch belongs to the main agent: it is no gate step and carries no work order.
+
 ## Dispatching corrections and checks
 
 - Record scope and remedies on the authoritative issue, PR body or plan before emitting a worker order. Verify referenced issues exist and quote the spec's actor and requirement wherever it applies. Cite the owning rule and the fixture convention where the change extends a fixture (for example, one `RULE_FIXTURES` entry per reason variant). Check the recipient's actual tool list before assigning a tool.
@@ -39,7 +41,7 @@ subagent routes them to the orchestrator.
 1. Trigger. `merge-pr.mjs --check` lists `base_not_integrated` as its only failure, or its only other failure is an `operator_path_commit` refusal that prints the hook diff question (`HOOK-DIFF-ASK-APPROVAL`), and the coordinator of the PR has handed back. This is a stale base with no other open lane work.
 2. Dispatch. The orchestrator writes the instruction file `{ "correction": "<text>" }` to a gitignored path under `tmp/` of the lane worktree. The text is fixed: `Base refresh only: run dev-loops-run --repo-root <lane worktree> scripts/loop/refresh-pr-base.mjs --repo <owner/name> --pr <n> once, edit no file, and hand back its stdout JSON and exit code.` It then runs `dev-loops-run --repo-root <lane worktree> scripts/loop/emit-worker-work-order.mjs --role developer --harness <claude|pi|codex> --repo <owner/name> --pr <n> --instruction-file <path>` and dispatches the printed `dispatchPayload` unchanged. It dispatches this refresh worker in place of a full coordinator.
 3. Outcome. On `verdict_current` the orchestrator runs `merge-pr.mjs --check` again. On `coordinator_required` it dispatches a coordinator, whose base refresh follows `COORDINATOR-ROUND-BOUNDARY-HANDBACK` unchanged. On exit 1 with a recovery that starts with `run the script again` it dispatches the refresh worker once more. When the refusal reports the PR state `CLOSED` or `MERGED`, it dispatches no worker and no coordinator and follows the printed recovery. After a reopen, this rule starts again at step 1. In every other case, on a repeated refusal, any other recovery, a hand-back without the script's JSON, or a refused work-order emission, it dispatches a coordinator.
-4. Boundary. The main agent runs `refresh-pr-base.mjs` never itself, and runs no `git merge`, `git commit` or `git push` on a lane branch. The emitted developer refresh order is the only developer dispatch of the main agent; every other worker dispatch stays inside `dev-loop`.
+4. Boundary. The main agent runs `refresh-pr-base.mjs` never itself, and runs no `git merge`, `git commit` or `git push` on a lane branch. The emitted developer refresh order is the only developer dispatch of the main agent; every other worker dispatch stays inside `dev-loop`, except the read-only [fresh reader before a slice](../loop-grill/SKILL.md#fresh-reader-before-a-slice-starts), a review dispatch that is no gate step and carries no work order.
 
 Review-thread unresolve (`scripts/github/unresolve-review-thread.mjs`) is listed under lifecycle. Any actor except a read-only role may run it. The read-only roles are the judge on Claude Code, and the judge, the review role and an unresolved role on Pi. The judge stays denied through the read-only judge boundary of the Claude Code Bash hook (see `COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER`).
 
@@ -176,11 +178,11 @@ A discussion starts no implementation, moves no board item, files no issue and r
 
 ## Generic Codex dispatch
 
-Generic `collaboration.spawn_agent` does not automatically load repository role definitions. The developer, docs, quality, refiner, reviewer, judge, fixer, gate-coordinator and coordinator roles dispatch with their exact emitted payloads and learn their setup from their bound role templates after the canonical pull (ADR 2482).
+Generic `collaboration.spawn_agent` does not automatically load repository role definitions. The developer, docs, quality, refiner, reviewer, judge, fixer, gate-coordinator and coordinator roles dispatch with their exact emitted payloads and learn their setup from their bound role templates after the canonical pull (ADR 2482). The fresh reader before a slice is the one reviewer dispatch with no emitted payload.
 Preserve the mandatory initial startup/envelope and exact pull-first protocols.
 
 For dispatches without a work-order emitter (the
-pre-push-reviewer and `discussion`), run `dev-loops-run cli/index.mjs gate resolve-role --role <name> --harness codex`
+pre-push-reviewer, `discussion` and the [fresh reader before a slice](../loop-grill/SKILL.md#fresh-reader-before-a-slice-starts) with the role name `review`), run `dev-loops-run cli/index.mjs gate resolve-role --role <name> --harness codex`
 from the target repository. Only exit 0 permits dispatch; exit 1 (config refusal)
 and exit 2 (argument or runtime error) stop it. Pass the returned `nativeOverrides`
 unchanged as `collaboration.spawn_agent` fields with the authorized task and
@@ -401,7 +403,7 @@ The rule binds the coordinator on every harness, so it stays outside the section
 `dispatchPayload`. The worker emitter also passes the resolved role model in its printed `dispatchPayload` for `developer`, `docs`, `quality` and `refiner`. The gate-coordinator emitter (`scripts/loop/emit-gate-coordinator-work-order.mjs`) passes it in its printed `dispatchPayload` as well. Every other Claude dispatch (
 `review`, `judge`, the pre-push reviewer, `discussion`) passes it from the dispatching
 agent: the `dev-loop` agent for its own sub-delegates, the `gate-coordinator` for its review and
-judge dispatches, the main session for `discussion`. A review dispatch uses its angles' resolved model
+judge dispatches, the main session for `discussion` and the fresh reader before a slice. A review dispatch uses its angles' resolved model
 (`gate resolve-role --gate <operation> --angle <angle> --harness claude`, default: the repo's `models.roles.review` or `models.roleTiers.review`, else the high tier); a unit whose angles resolve to different models uses the `review` role model (`gate resolve-role --role review --harness claude`), per ADR 0278. The Agent `model` parameter takes an alias (`sonnet`, `opus`, `haiku`,
 `fable`), so `.devloops` Claude tier values (`models.tiers.<alias>.claude`) should be aliases
 for dispatch; no code maps a full model id to an alias.
