@@ -3,3 +3,5 @@
 - `edit-comment`, `close-pr`, `record-operator-decision`, `offer-human-handoff`, `resolve-handoff-candidates` and `manage-sub-issues` use the GitHub client for these calls, so a failed call reports the answer of GitHub without the `gh` text (#4628)
 - `offer-human-handoff` adds the assignees and then requests the reviewers; a failed review request keeps the assignees and names them (#4628)
 - `validate-pr-body-spec`, `usability-judge` and the board move of `validate-coordinator-handback` read the PR through the GitHub client, so a failed read reports the answer of GitHub without the `gh` text (#4628)
+- The ready checks use the GitHub client; a failed check read and a list of over 100 closing issues now refuse the ready flip (#4628)
+- The body check of `pr edit` and the read-back list of `pr create` use the GitHub client (#4628)
