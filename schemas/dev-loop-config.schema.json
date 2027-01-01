@@ -2417,6 +2417,36 @@
       },
       "additionalProperties": false,
       "description": "CI watcher facts about this repository."
+    },
+    "uiE2e": {
+      "type": "object",
+      "properties": {
+        "pages": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Glob (`**/`, `**`, `*` within one segment, everything else literal) anchored to the whole repo-relative path; case-sensitive. Must be repo-relative: no surrounding whitespace, no leading `./` or `/`, no trailing `/`, and no empty, `.` or `..` segments."
+          },
+          "description": "Globs of the pages that need a browser test, in the form of `validation.paths`."
+        },
+        "checks": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "CI check names of the browser test."
+        }
+      },
+      "required": [
+        "pages",
+        "checks"
+      ],
+      "additionalProperties": false,
+      "description": "Browser test policy. No command reads this key yet."
     }
   },
   "required": [
