@@ -354,7 +354,7 @@ test("createIssue (#3796): an allowlisted --label reaches gh issue create", asyn
   assert.equal(calls[0].includes("bug"), true);
 
   // An answer that drops the label is a partial create, and its recovery names the skipped board step.
-  const github = fakeGitHubFetch({ "GET /repos/o/n/labels/bug": {}, "POST /repos/o/n/issues": { number: 42, html_url: "https://github.com/o/n/issues/42" } });
+  const github = fakeGitHubFetch({ "GET /repos/o/n/labels/bug": {}, "POST /repos/o/n/issues": { number: 42, html_url: "https://github.com/o/n/issues/42", labels: [] } });
   github.fetch[Symbol.for("dev-loops.fake-github")] = true;
   globalThis.fetch = github.fetch;
   await assert.rejects(createIssue({ repo: "o/n", title: "T", body: "b", labels: ["bug"], assignees: [] }, { run, loadAllowlist: async () => ["bug"] }), {
