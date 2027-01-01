@@ -46,7 +46,7 @@ coordinator then runs Phase 3.5 (`REVIEW-GATE-JUDGE-PHASE`) before it posts the 
 `--submit comment --auto` on an `--auto` run) and, on an interactive run, hands back the review URL, the opener path and the submit command with `nextAction: phase4_submit_choice`.
 The interactive submit choice stays with the main session, which dispatched the coordinator. `skills/review/SKILL.md` states the mechanics.
 
-Outside any gate round, the dev-loop coordinator dispatches the thread-mode judge (`EXTERNAL-REVIEW-JUDGE-BEFORE-FIX`). The agent guard allows a `judge` dispatch from the dev-loop coordinator only for an emitted pointer whose work-order ref names `review` or `external_threads`.
+Outside any gate round, the dev-loop coordinator dispatches the thread-mode judge (`EXTERNAL-REVIEW-JUDGE-BEFORE-FIX`) and the triage judge of an issue (`ARTIFACT-TRIAGE-START-ORDER`). The agent guard allows a `judge` dispatch from the dev-loop coordinator only for an emitted pointer whose work-order ref names `review`, `external_threads` or `issue_triage`.
 
 A PR that edits the rule block of a rule ID that `agents/templates/gate-coordinator.md` names reviews, in the same PR, every template step that cites that ID and updates the steps the edit makes stale (parent: `GATE-EXEC-GATE-COORDINATOR`, ADR 2482).
 

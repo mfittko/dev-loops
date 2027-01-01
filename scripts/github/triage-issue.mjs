@@ -31,7 +31,7 @@ A rerun of a recorded order posts no second comment. When the issue has no prior
 A failed label write keeps the verdict: the output holds label.ok false and label.recovery.
 Output: { ok, repo, issue, decision, level, posted, commentUrl?, label: { ok, added?, skipped?, error?, recovery? } }
 A refusal writes nothing and prints { ok: false, refusal, error, recovery }.
-Exit codes: 0 recorded, 1 refused or a failed GitHub read or write, 2 usage error.`;
+Exit codes: 0 recorded, 1 refused or a failed GitHub read or write, 2 usage error, 3 refused comment-trust config load.`;
 
 class Refusal extends Error {
   constructor(refusal, message, recovery) { super(message); this.refusal = refusal; this.recovery = recovery; }

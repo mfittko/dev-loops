@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { ASYNC_CONTEXT_ENV_MARKERS, RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";
 import { formatIssueSummary } from "../../scripts/loop/info.mjs";
-import { ensureTrustConfigCheckout, initGitFixture, runNode as runNodeHelper } from "../_helpers.mjs";
+import { ensureTrustConfigCheckout, initGitFixture, resolverTestEnv, runNode as runNodeHelper, writeGhStub } from "../_helpers.mjs";
 
 const infoScriptPath = path.resolve("scripts/loop/info.mjs");
 
@@ -1050,4 +1050,49 @@ test("info.mjs --pr exits 0 with Gate: unavailable and gate.error when the detec
   const json = await spawnPrInfo(["--json"]);
   assert.equal(json.code, 0, json.stderr);
   assert.match(JSON.parse(json.stdout).gate.error, /detect-pr-gate-coordination-state/);
+});
+
+test("info.mjs --issue shows the startup state and the triage answer of an ineligible issue, in text and JSON", async () => {
+  const dir = realpathSync(await mkdtemp(path.join(os.tmpdir(), "info-test-triage-")));
+  try {
+    initGitFixture(dir, { remote: "git@github.com:mfittko/dev-loops.git" });
+    const git = (...args) => execFileSync("git", args, { cwd: dir, stdio: "ignore" });
+    // The comment-trust load of the start check reads the default branch.
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    const noLinkedPr = { assertArgs: ["api", "graphql"], stdout: JSON.stringify({ data: { repository: { issue: { timelineItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } } }) };
+    const entries = [
+      { assertArgs: ["issue", "view", "number,title,body,state,labels,assignees,milestone,url"], stdout: JSON.stringify({ number: 7, title: "T", body: "B", state: "OPEN", labels: [], assignees: [] }) },
+      { assertArgs: ["issue", "view", "labels,comments"], stdout: JSON.stringify({ labels: [{ name: "prio:3" }], comments: [] }) },
+      { assertArgs: ["issue", "view", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
+      noLinkedPr,
+      noLinkedPr,
+      { assertArgs: ["api", "graphql", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify({
+        body: "## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| it works | a test proves it |\n\n## Non-goals\n\n- none\n\n## Simplest design\n\nOne predicate.\n",
+        lastEditedAt: null,
+        comments: { nodes: [{ body: "## 🔬 Grill / refinement results\n\nVerdict: grill-clean.\n\nsimplicity-review: 1 findings, 1 corrected, 0 rejected", createdAt: "2026-11-06T10:00:00Z" }] },
+      }) },
+      { assertArgs: ["api", "graphql", "number=7"], stdout: JSON.stringify({ data: { repository: { issue: { parent: null } } } }) },
+    ];
+    const run = async (extra) => {
+      const stubDir = await mkdtemp(path.join(os.tmpdir(), "info-test-triage-gh-"));
+      try {
+        const stub = await writeGhStub(stubDir, entries, { matchMode: "claims" });
+        const result = await runNode(["--issue", "7", ...extra], { cwd: dir, env: { ...stub.env, ...resolverTestEnv() } });
+        assert.equal(result.code, 0, result.stderr);
+        return result.stdout;
+      } finally {
+        await rm(stubDir, { recursive: true, force: true });
+      }
+    };
+    const text = await run([]);
+    for (const line of [/^ {2}Loop state: /m, /^ {2}Strategy: /m, /^ {2}Route: /m, /^ {2}Next: /m, /^ {2}Triage: priority_p3: /m]) assert.match(text, line);
+    assert.doesNotMatch(text, /Startup: unavailable/);
+    const { startup } = JSON.parse(await run(["--json"]));
+    assert.equal(startup.triage.answer, "priority_p3");
+    assert.match(startup.triage.recovery, /Approve start of mfittko\/dev-loops issue #7\?/);
+    assert.equal(startup.error, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

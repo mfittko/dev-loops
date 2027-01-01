@@ -1060,7 +1060,7 @@ function detectOpenLinkedPr({ repo, issue, repoRoot, env }) {
     );
   }
 }
-export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, inputSource, uiReview = false, uxRefine = false, review = false, claim = false, expectedIssue, env = process.env }) {
+export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, inputSource, uiReview = false, uxRefine = false, review = false, claim = false, expectedIssue, env = process.env, onTriageRefusal }) {
   // The viewer-login memo exists to dedupe gh calls WITHIN one resolution
   // (PR + linked-issue checks); reset it per invocation so a long-lived
   // process (or test) never reuses a stale login across resolutions.
@@ -1098,8 +1098,12 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
         triageRefusal = triageStartRefusal({ repo, issue, repoRoot, env });
       } catch (error) {
         spikeWarnings.push(`triage: ${error.message}`);
+        onTriageRefusal?.(error);
       }
-      if (triageRefusal && !detectOpenLinkedPr({ repo, issue, repoRoot, env }).hasOpenLinkedPr) throw triageRefusal;
+      if (triageRefusal && !detectOpenLinkedPr({ repo, issue, repoRoot, env }).hasOpenLinkedPr) {
+        if (!onTriageRefusal) throw triageRefusal;
+        onTriageRefusal(triageRefusal);
+      }
       return {
         ...(spikeWarnings.length ? { warnings: spikeWarnings } : {}),
         intent: "start_issue_locally",
@@ -1133,9 +1137,15 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
         targetPreference: resolvedTargetPreference, inputSource, claim, expectedIssue: issue, env });
     }
     // Before any claim, assignee, board or worktree write.
+    // `onTriageRefusal` is the read-only preview of `loop info`, which reports the refusal and resolves on. No flag or env var sets it.
     if (!uxRefine) {
-      const refusal = triageStartRefusal({ repo, issue, repoRoot, env });
-      if (refusal) throw refusal;
+      try {
+        const refusal = triageStartRefusal({ repo, issue, repoRoot, env });
+        if (refusal) throw refusal;
+      } catch (error) {
+        if (!onTriageRefusal) throw error;
+        onTriageRefusal(error);
+      }
     }
     let issueReadinessReason;
     let grillState;
@@ -2068,7 +2078,7 @@ function withIssueLaneCommits(result, { issue, cwd, config, env, baseBranch }) {
   }
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, adapter = createPiAdapter(), runChild } = {}) {
+export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, adapter = createPiAdapter(), runChild, onTriageRefusal } = {}) {
   const sessionCwd = adapter.getCwd();
   const options = parseResolveDevLoopStartupCliArgs(argv);
   if (options.help) {
@@ -2146,6 +2156,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       uxRefine: options.uxRefine,
       claim: options.claim,
       env: adapter.getEnv(),
+      onTriageRefusal,
     });
     // --lightweight modifier: the PR body becomes the spec-of-record for
     // this local session — no phase/plan doc minted.

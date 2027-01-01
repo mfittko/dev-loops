@@ -16,6 +16,8 @@ import { loadRunnerCoordinationState } from "./_pr-runner-coordination.mjs";
 import { resolveMainWorktreeRoot } from "./_repo-root-resolver.mjs";
 import { classifyBenignGateEvidenceUnstable, normalizeStatusCheckRollupStatus, partitionEntriesByCheckName } from "@dev-loops/core/loop/copilot-ci-status";
 import { parseArgs } from "node:util";
+import { createPiAdapter } from "@dev-loops/core/harness";
+import { runCli as runStartup } from "./resolve-dev-loop-startup.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 // REPO_ROOT resolves to the git repo root (scripts/loop/info.mjs → scripts/ → repo/)
@@ -353,7 +355,10 @@ export function formatIssueSummary(issueData, startupBundle, linkedPrData) {
   } else if (startupBundle?.error) {
     lines.push(`  Startup: unavailable (${startupBundle.error})`);
   }
-  
+  if (startupBundle?.triage) {
+    lines.push(`  Triage: ${startupBundle.triage.message.replace(/\s+/g, " ")}`);
+  }
+
   if (issueData.body) {
     const artifact = detectIssueRefinementArtifact({ body: issueData.body });
     lines.push(`  Acceptance criteria: ${artifact.acItems.length > 0 || artifact.matrix.found ? "present" : "missing"}`);
@@ -421,27 +426,37 @@ function detectLinkage(issueNumber, repo, cwd) {
   }
 }
 
-function buildIssueInfo(issueNumber, repo, cwd, linkage) {
+// Resolves the startup state in process, so a triage refusal is reported beside the state instead of replacing it.
+// It never starts or claims anything, so it opts out of the ownership gate: the preview would otherwise fail
+// closed for any issue the viewer has not claimed. The run id is a neutral placeholder for the async-start contract.
+async function previewStartup(issueNumber, cwd) {
+  const env = { ...process.env, ...runContextEnv("info-readonly-placeholder"), DEVLOOPS_OWNERSHIP_BYPASS: "1" };
+  let out = "";
+  let err = "";
+  let triage = null;
+  const exitCode = process.exitCode;
+  try {
+    await runStartup(["--issue", String(issueNumber), "--no-reconcile"], {
+      adapter: createPiAdapter({ cwd, env }),
+      stdout: { write: (text) => { out += text; } },
+      stderr: { write: (text) => { err += text; } },
+      onTriageRefusal: (error) => { triage = { answer: error.reason, message: error.message, recovery: error.recovery }; },
+    });
+    if (!out) return { error: err.trim() };
+    const bundle = JSON.parse(out);
+    return triage ? { ...bundle, triage } : bundle;
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    process.exitCode = exitCode ?? 0;
+  }
+}
+
+async function buildIssueInfo(issueNumber, repo, cwd, linkage) {
   const issueData = ghJson(["issue", "view", String(issueNumber), "--repo", repo, "--json", "number,title,body,state,labels,assignees,milestone,url"], cwd);
   
-  // Run startup resolver with a synthetic neutral run id to avoid
-  // async-start contract rejection for GitHub-first issue routes.
-  let startupBundle = null;
-  try {
-    const startupScript = path.join(REPO_ROOT, "scripts/loop/resolve-dev-loop-startup.mjs");
-    // info.mjs only previews routing (read-only); it never starts or claims
-    // anything, so it opts out of the single-contributor ownership gate —
-    // otherwise this preview would fail closed for any issue the
-    // viewer hasn't claimed yet.
-    const env = { ...process.env, ...runContextEnv("info-readonly-placeholder"), DEVLOOPS_OWNERSHIP_BYPASS: "1" };
-    const raw = execFileSync(process.execPath, [startupScript, "--issue", String(issueNumber)], {
-      cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env,
-    });
-    startupBundle = JSON.parse(raw);
-  } catch (err) {
-    startupBundle = { error: err instanceof Error ? err.message : String(err) };
-  }
-  
+  const startupBundle = await previewStartup(issueNumber, cwd);
+
   let linkedPrInfo = null;
   try {
     if (linkage?.hasOpenLinkedPr && linkage.prNumber) {
@@ -530,7 +545,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     // The lane is read before any handoff readback: that readback can refresh the claim it reports.
     const linkage = detectLinkage(opts.issue, repo, cwd);
     const lane = await buildLaneInfo({ kind: "issue", number: opts.issue, repo, prNumber: linkage?.hasOpenLinkedPr ? linkage.prNumber ?? null : null, cwd });
-    const { issueData, startupBundle, linkedPrInfo } = buildIssueInfo(opts.issue, repo, cwd, linkage);
+    const { issueData, startupBundle, linkedPrInfo } = await buildIssueInfo(opts.issue, repo, cwd, linkage);
 
     if (opts.json) {
       process.exitCode = emitResult({ ok: true, kind: "issue", issue: issueData, startup: startupBundle, linkedPr: linkedPrInfo, lane }, { jq: opts.jq, silent: opts.silent, fields: opts.fields, stdout, stderr });
