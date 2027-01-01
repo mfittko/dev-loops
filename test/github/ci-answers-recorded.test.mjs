@@ -207,13 +207,13 @@ const ROWS = [
   ["status pending", status("pending"),
     ["0 pending/pending", "0 pending/pending", "2 pending/pending", "1 ci-blocked", "1 ci-blocked", "1 no-run"]],
   ["gate-evidence failed, ci passed", { checks: [["ci", "SUCCESS"]], statuses: [["gate-evidence", "failure"]] },
-    ["0 success/success", "0 success/success", "0 success/success", "1 ci-blocked", "1 ci-blocked", "1 green-run"]],
+    ["0 success/success", "0 success/success", "0 success/success", "0 marked_ready w:ready", "1 draft-write w:draft", "1 green-run"]],
   ["only gate-evidence, failed", { statuses: [["gate-evidence", "failure"]] },
-    ["0 success/none", "0 pending/pending", "0 success/none", "1 ci-blocked", "1 ci-blocked", "1 no-run"]],
+    ["0 success/none", "0 pending/pending", "0 success/none", "1 ci-not-green", "1 ci-none", "1 no-run"]],
   ["head without checks", {},
     ["0 success/none", "0 pending/pending", "0 success/none", "1 ci-not-green", "1 ci-none", "1 no-run"]],
   ["head without checks, gh prints an empty list", { emptyList: true },
-    ["0 success/none", "0 pending/pending", "0 success/none", "0 marked_ready w:ready", "1 ci-none", "1 no-run"]],
+    ["0 success/none", "0 pending/pending", "0 success/none", "1 ci-not-green", "1 ci-none", "1 no-run"]],
   ["every read refused", all("refused"),
     ["0 pending/pending", "1 read", "2 pending/pending", "1 ci-not-green", "1 ci-read", "1 read"]],
   ["every read unreadable", all("unreadable"),
@@ -223,9 +223,9 @@ const ROWS = [
   ["check suites refused, head without checks", { fail: { suites: "refused" } },
     ["0 pending/pending", "0 pending/pending", "2 pending/pending", "1 ci-not-green", "1 ci-none", "1 no-run"]],
   ["completed check without a conclusion", one(""),
-    ["0 pending/none", "0 success/success", "2 pending/none", "1 ci-blocked", "1 ci-blocked", "1 not-smoke"]],
+    ["0 pending/none", "0 pending/pending", "2 pending/none", "1 ci-blocked", "1 ci-blocked", "1 not-smoke"]],
   ["cut run list: 100 passed runs", { checks: [["ci", "SUCCESS"]], runs: Array.from({ length: 100 }, (_, i) => ({ ...PASSED, databaseId: i + 1 })) },
-    ["0 success/success", "0 success/success", "0 success/success", "0 marked_ready w:ready", "1 draft-write w:draft", "1 green-run"]],
+    ["0 success/success", "0 pending/pending", "0 success/success", "0 marked_ready w:ready", "1 draft-write w:draft", "1 green-run"]],
 ];
 
 for (const [name, answer, expected] of ROWS) {

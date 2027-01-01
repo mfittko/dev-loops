@@ -443,16 +443,17 @@ const FAILURE_RUN_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "a
 
 /**
  * Classify the workflow runs of one commit (`gh run list` fields). `noChecks` is the caller's rule for a
- * commit without runs.
+ * commit without runs, and `limit` is the most runs its read returns. A list at the limit can be cut, and a
+ * completed run without a conclusion has no result: neither is green.
  */
-export function classifyWorkflowRuns(runs: readonly { name?: unknown; status?: unknown; conclusion?: unknown }[], { noChecks }: { noChecks: "pending" }) {
+export function classifyWorkflowRuns(runs: readonly { name?: unknown; status?: unknown; conclusion?: unknown }[], { noChecks, limit }: { noChecks: "pending"; limit: number }) {
   const failedRuns = runs
     .filter((run) => FAILURE_RUN_CONCLUSIONS.has(run?.conclusion as string))
     .map((run) => ({ name: typeof run?.name === "string" ? run.name : "unknown", conclusion: run.conclusion as string }));
   let ciStatus: "success" | "failure" | "pending" = "success";
   if (failedRuns.length > 0) ciStatus = "failure";
   else if (runs.length === 0) ciStatus = noChecks;
-  else if (runs.some((run) => run?.status !== "completed")) ciStatus = "pending";
+  else if (runs.length >= limit || runs.some((run) => run?.status !== "completed" || !run.conclusion)) ciStatus = "pending";
   return { ciStatus, failedRuns, runCount: runs.length };
 }
 
@@ -460,10 +461,11 @@ export function classifyWorkflowRuns(runs: readonly { name?: unknown; status?: u
 export const isGreenRun = (run: { status: string; conclusion: string }) => run.status === "completed" && ["success", "skipped", "neutral"].includes(run.conclusion);
 
 /**
- * Classify the rows of `gh pr checks` by their bucket. `noChecks` is the caller's rule for a head without
- * checks.
+ * Classify the rows of `gh pr checks` by their bucket, without the loop's own Gate-evidence rows. `noChecks`
+ * is the caller's rule for a head without other checks.
  */
-export function classifyPrChecks<Row extends { bucket: string }>(checks: readonly Row[], { noChecks }: { noChecks: "success" | "none" }): { status: "success" | "blocked" | "none"; blocking: Row[] } {
+export function classifyPrChecks<Row extends { bucket: string; name?: unknown }>(rows: readonly Row[], { noChecks }: { noChecks: "none" }): { status: "success" | "blocked" | "none"; blocking: Row[] } {
+  const { rest: checks } = partitionEntriesByCheckName(rows, LOOP_DERIVED_CI_CHECK_NAMES);
   if (checks.length === 0) return { status: noChecks, blocking: [] };
   const blocking = checks.filter((check) => !["pass", "skipping"].includes(check.bucket));
   return { status: blocking.length === 0 ? "success" : "blocked", blocking };

@@ -48,7 +48,7 @@ async function writeGhStub(tempDir, entries, options = {}) {
   const { runChild: mock } = makeGhMock(trustGhEntries(entries), { repeatLastOnOverflow: true, ...options });
   // CI is green in every case here; the CI refusals are rows of ready-checks-recorded.test.mjs.
   const runChild = async (command, args, ...rest) => (args[0] === "pr" && args[1] === "checks"
-    ? { code: 0, stdout: "[]", stderr: "" }
+    ? { code: 0, stdout: "[{\"bucket\":\"pass\",\"name\":\"ci\"}]", stderr: "" }
     : mock(command, args, ...rest));
   return { env: { DEVLOOPS_RUN_ID: "", [GH_RUNNER]: runChild } };
 }

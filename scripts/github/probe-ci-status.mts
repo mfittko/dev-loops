@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, parsePrNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { listCommitRuns, readPrHead, readRateLimit } from "@dev-loops/core/github/ci-reads";
+import { COMMIT_RUN_LIMIT, listCommitRuns, readPrHead, readRateLimit } from "@dev-loops/core/github/ci-reads";
 import { isRateLimitError, rateLimitedResult, withGraphqlRateLimitWait } from "@dev-loops/core/github/gh";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { WAIT_CAP_MS, capWait, freshWaitCommand, parseBaselineSha, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mts";
@@ -54,7 +54,9 @@ Output (stdout, JSON):
   --check-state-mismatch command for that run; run it once per head, then wait again.
   Commit-scoped (--commit): the COMBINED GitHub Actions workflow-run state for
   that commit (e.g. the post-merge "main jobs green" check) — any run failure
-  is "failure", any run still queued/in_progress is "pending", otherwise "success".
+  is "failure"; a run still queued/in_progress, a completed run without a
+  conclusion, no run, or a run list at the read limit (100) is "pending"; otherwise
+  "success".
   { "ok": true, "status": "success"|"failure"|"pending"|"timeout",
     "settled": bool, "ciStatus": "success"|"failure"|"pending",
     "failedRuns": [{ "name": "...", "conclusion": "..." }], "commit": "...",
@@ -697,7 +699,7 @@ export async function watchCiStatus(
  * @returns {{ ciStatus: "success"|"failure"|"pending", failedRuns: Array<{ name: string, conclusion: string }>, runCount: number }}
  */
 async function fetchCommitCiState({ repo, commit }: { repo: string; commit: string }, { env }: { env: NodeJS.ProcessEnv }) {
-  return classifyWorkflowRuns(await listCommitRuns({ repo, commit }, { env }), { noChecks: "pending" });
+  return classifyWorkflowRuns(await listCommitRuns({ repo, commit }, { env }), { noChecks: "pending", limit: COMMIT_RUN_LIMIT });
 }
 
 function commitSettledResult(commit: string, state: Awaited<ReturnType<typeof fetchCommitCiState>>, { settled, status, attempts }: { settled: boolean; status: string; attempts: number }) {

@@ -102,7 +102,7 @@ export async function fetchCiStatus({ repo, pr }: { repo: string; pr: number }, 
   if (!stdout) return { status: "none" };
   const payload = parseJsonText(stdout);
   if (!Array.isArray(payload)) return { status: "none" };
-  const { status, blocking } = classifyPrChecks(payload.map(c => ({ bucket: normalizeCheckBucket(c) })), { noChecks: "success" });
+  const { status, blocking } = classifyPrChecks(payload.map(c => ({ name: c?.name, bucket: normalizeCheckBucket(c) })), { noChecks: "none" });
   return { status, blockingSummary: blocking.length > 0 ? `Blocking: ${blocking.map(c=>c.bucket).join(", ")}` : null };
 }
 
