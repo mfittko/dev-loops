@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { makeGhMock } from "../_helpers.mjs";
+import { makeGhMock, useGhBridge } from "../_helpers.mjs";
 import { DEFAULT_MAX_ATTEMPTS, isRerunnableAttempt, isSmokeOnly, isSmokeTimeoutOnlyRun, parseRerunFailedCiCliArgs, rerunFailedCi } from "../../scripts/github/rerun-failed-ci.mts";
 
 // Annotation texts GitHub writes on a real timeout (issue 3251): a job past timeout-minutes concludes `cancelled`,
@@ -76,7 +76,7 @@ test("the wait budget is wall time: gh call time counts, so fewer intervals are 
   const { runChild, calls } = makeGhMock([list({ status: "in_progress" }), list({ status: "in_progress" }), list({ status: "in_progress" })]);
   let clock = 0;
   let sleeps = 0;
-  const timedRunChild = async (...args) => { clock += 4_000; return runChild(...args); };
+  const timedRunChild = useGhBridge(async (...args) => { clock += 4_000; return runChild(...args); });
   const call = rerunFailedCi(opts, { env: {}, runChild: timedRunChild, now: () => clock, sleep: async (ms) => { sleeps += 1; clock += ms; }, waitBudgetMs: 30_000, waitIntervalMs: 10_000 });
   await assert.rejects(call, /run_in_progress/);
   assert.equal(sleeps, 2); // a sleep-only count would allow 3

@@ -140,7 +140,11 @@ function boardCommand(query, variables) {
 }
 
 // GitHub answers a rate limit with 403, which the client waits for or names.
-const limitStatus = (message) => (/rate limit/iu.test(message) ? 403 : 422);
+let workflowRows = [];
+// The signed address of a job log, on another host than the API.
+const SIGNED_LOG = "https://logs.fake.invalid/job";
+
+const limitStatus =(message) => (/rate limit/iu.test(message) ? 403 : 422);
 
 // The `gh` command that a read stood for, and the answer of GitHub that its output stands for.
 function ghCommandOf(url, { query = "", variables = {} }) {
@@ -286,8 +290,12 @@ function ghCommandOf(url, { query = "", variables = {} }) {
         // A row with an id answers the full run read too: a field that the stub leaves out reads as null.
         const full = (row) => (row.databaseId === undefined ? row : {
           run_attempt: null, created_at: null, display_title: null, event: null, head_branch: null, head_sha: null, updated_at: null,
-          html_url: null, workflow_id: null, name: null, status: null, conclusion: null, ...row, id: row.databaseId,
+          html_url: null, name: null, status: null, conclusion: null, ...row, id: row.databaseId,
+          run_attempt: row.attempt ?? row.run_attempt ?? null, workflow_id: row.workflowDatabaseId ?? row.workflow_id ?? row.workflowName ?? null,
+          head_sha: row.headSha ?? row.head_sha ?? null,
         });
+        // The workflow list that the next read needs holds the names of these rows.
+        workflowRows = (Array.isArray(rows) ? rows : []).filter((row) => row.workflowName).map((row) => ({ id: row.workflowDatabaseId ?? row.workflowName, name: row.workflowName }));
         return Array.isArray(rows) ? { workflow_runs: rows.map(full) } : {};
       },
     };
@@ -323,7 +331,11 @@ function ghCommandOf(url, { query = "", variables = {} }) {
     };
   }
   if (path === "rate_limit") return { args: ["api", "rate_limit"], answer: (stdout) => parsed(stdout) ?? {} };
-  if (/^repos\/.+\/actions\/workflows$/u.test(path)) return { body: { total_count: 0, workflows: [] } };
+  if (/^repos\/.+\/actions\/workflows$/u.test(path)) return { body: { total_count: workflowRows.length, workflows: workflowRows } };
+  if (/^repos\/.+\/check-runs\/\d+\/annotations$/u.test(path)) return { args: ["api", `${path}?per_page=100`], answer: (stdout) => parsed(stdout) ?? [] };
+  if (/^repos\/.+\/actions\/jobs\/\d+\/logs$/u.test(path)) {
+    return { args: ["api", path], answer: (stdout) => new Response("", { status: 302, headers: { location: `${SIGNED_LOG}?text=${encodeURIComponent(stdout)}` } }) };
+  }
   if (path !== "graphql") return undefined;
   const repo = `${variables.owner}/${variables.name}`;
   if (query.startsWith("query PullRequestChecks(")) {
@@ -589,6 +601,7 @@ export function installGhBridge(runChild) {
     // An abort after the race, or on a route without one, is not an unhandled rejection.
     aborted.catch(() => {});
     const url = new URL(address);
+    if (url.href.startsWith(SIGNED_LOG)) return new Response(url.searchParams.get("text"));
     const sent = body ? JSON.parse(body) : {};
     const command = ghWriteOf(method, url, sent, headers?.accept) ?? (method === "GET" || url.pathname === "/graphql" ? ghCommandOf(url, sent) : undefined);
     const jobsOf = url.pathname.match(/\/actions\/runs\/(\d+)\/jobs$/u)?.[1];
