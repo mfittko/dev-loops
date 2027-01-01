@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { REPLACED_CHECK_RUNS, REPLACED_RUNS, workflowRun } from "./_replaced-run-fixture.mjs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -37,6 +38,8 @@ async function withGhStub(routes, fn) {
       'for (const r of routes) {',
       '  if (match(r.match)) { process.stdout.write(r.stdout); process.exit(r.exitCode ?? 0); }',
       '}',
+      // A head without workflow runs, unless a route above says otherwise.
+      `if (argv.includes("/actions/runs?head_sha=")) { process.stdout.write('{"workflow_runs":[]}'); process.exit(0); }`,
       'process.stderr.write(`unexpected gh args: ${argv}\\n`); process.exit(97);',
       "",
     ].join("\n");
@@ -65,6 +68,7 @@ async function withPollingGh(routes, fn) {
   const responses = new Map(args.map((argv, i) => [JSON.stringify(argv), routes[i]]));
   return fn(async (command, argv) => {
     assert.equal(command, "gh", "unexpected executable");
+    if (argv.at(-1) === `repos/owner/repo/actions/runs?head_sha=${sha}&per_page=100`) return { code: 0, stdout: '{"workflow_runs":[]}', stderr: "" };
     const route = responses.get(JSON.stringify(argv));
     assert.ok(route, `unexpected gh args: ${JSON.stringify(argv)}`);
     return { code: route.exitCode ?? 0, stdout: route.stdout, stderr: "" };
@@ -73,6 +77,32 @@ async function withPollingGh(routes, fn) {
 
 // headsNeverCheckless is pinned off so the repo's own `.devloops` opt-in does not leak into these tests.
 const fastDeps = (env) => ({ env, ghCommand: "gh", delayImpl: async () => {}, now: () => 1_000, headsNeverCheckless: false });
+
+for (const [label, runs, checks, exit] of [
+  ["a cancelled run that a later green run replaced exits green", REPLACED_RUNS, REPLACED_CHECK_RUNS, 0],
+  ["a green old run beside an unfinished run without checks stays unsettled", [workflowRun({ conclusion: "success" }), workflowRun({ id: 2, run_number: 2, status: "in_progress", conclusion: null })], [{ status: "completed", conclusion: "success", name: "verify" }], 2],
+]) {
+  test(`wait-pr-checks: ${label}`, async () => {
+    await withGhStub([
+      { match: ["pr", "view"], stdout: prView("sha-a", ["verify"]) },
+      { match: ["/actions/runs?head_sha=sha-a"], stdout: JSON.stringify({ workflow_runs: runs }) },
+      { match: ["commits/sha-a/check-runs"], stdout: checkRuns(checks) },
+      { match: ["commits/sha-a/status"], stdout: statuses([]) },
+    ], async (env) => {
+      const { code } = await runNode(["--repo", "owner/repo", "--pr", "7", "--timeout", "0"], { env });
+      assert.equal(code, exit);
+    });
+  });
+}
+
+test("the help of both watchers and both contracts state the replaced-run rule", async () => {
+  const probe = await runNodeHelper(path.resolve("scripts/github/probe-ci-status.mjs"), ["--help"]);
+  const wait = await runNode(["--help"]);
+  for (const text of [probe.stdout, wait.stdout, await readFile("skills/docs/copilot-ci-status-contract.md", "utf8")]) {
+    assert.match(text, /A check of a replaced workflow run does not count/);
+  }
+  assert.match(await readFile("skills/docs/merge-preconditions.md", "utf8"), /copilot-ci-status-contract\.md#replaced-workflow-runs/);
+});
 
 test("wait-pr-checks reports mixed check state on the current head without settling a green aggregate", async () => {
   const completed_at = "2026-11-20T12:00:00Z";
@@ -219,6 +249,7 @@ test("wait-pr-checks scopes mixed-state diagnostics to the refreshed head after 
       views += 1;
       return { code: 0, stdout: prView(views === 1 ? "sha-a" : "sha-b", ["new-build"]), stderr: "" };
     }
+    if (argv.includes("/actions/runs?head_sha=sha-b")) return { code: 0, stdout: '{"workflow_runs":[]}', stderr: "" };
     assert.ok(argv.includes("commits/sha-b/"), argv);
     return { code: 0, stderr: "", stdout: argv.includes("check-runs")
       ? checkRuns([{ name: "new-build", status: "in_progress", conclusion: "success", completed_at: "2026-11-20T12:00:00Z" }])
@@ -586,6 +617,7 @@ function rateLimitedRunChild(resetEpochSeconds, { noChecks = false } = {}) {
       return { code: 0, stdout: checkRuns(noChecks ? [] : [{ status: "completed", conclusion: "success", name: "build" }]), stderr: "" };
     }
     if (argv.includes("/status")) return { code: 0, stdout: statuses([]), stderr: "" };
+    if (argv.includes("/actions/runs?head_sha=")) return { code: 0, stdout: '{"workflow_runs":[]}', stderr: "" };
     return { code: 97, stdout: "", stderr: `unexpected gh args: ${argv}` };
   };
   return { runChild, calls };
@@ -848,6 +880,7 @@ function secondaryLimitedRunChild({ failures = 1, message = "GraphQL: You have e
     }
     if (argv.includes("check-runs")) return { code: 0, stdout: checkRuns([{ status: "completed", conclusion: "success", name: "build" }]), stderr: "" };
     if (argv.includes("/status")) return { code: 0, stdout: statuses([]), stderr: "" };
+    if (argv.includes("/actions/runs?head_sha=")) return { code: 0, stdout: '{"workflow_runs":[]}', stderr: "" };
     return { code: 97, stdout: "", stderr: `unexpected gh args: ${argv}` };
   };
   return runChild;

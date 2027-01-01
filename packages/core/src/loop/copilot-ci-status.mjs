@@ -57,6 +57,60 @@ function checkEntryName(entry) {
   return "";
 }
 
+// The run id in an Actions job URL, else null (a check Actions does not own).
+export function actionsJobRunId(url) {
+  const match = /\/actions\/runs\/([1-9]\d*)\/job\/\d+$/.exec(typeof url === "string" ? url : "");
+  return match ? Number(match[1]) : null;
+}
+
+const lower = (value) => (typeof value === "string" ? value.toLowerCase() : "");
+
+// The loop never waits for its own signal: such a run adds no pending entry, so it replaces no run either.
+const GATE_EVIDENCE_WORKFLOW_NAME = "Gate evidence";
+
+/**
+ * Apply the replaced-run rule to the checks of one head ("Replaced workflow runs"
+ * in skills/docs/copilot-ci-status-contract.md). Accepts check runs
+ * (`details_url`) and `statusCheckRollup` entries (`detailsUrl`).
+ *
+ * @param {Array<object>} entries
+ * @param {Array<object>|null} runs The head's workflow runs; null (unreadable) counts every check.
+ * @param {(entry: object) => boolean} [canShowPending] False for a check that the caller's later filters drop.
+ * @returns {{ entries: Array<object>, unfinishedRunIds: Array<number> }} The counted
+ *   entries plus the nameless pending entries, and the ids of all unfinished runs
+ *   except Gate evidence runs.
+ */
+export function selectCountedCheckEntries(entries, runs, canShowPending = () => true) {
+  const list = Array.isArray(entries) ? entries : [];
+  if (!Array.isArray(runs)) return { entries: list, unfinishedRunIds: [] };
+  const runIdOf = (entry) => actionsJobRunId(entry?.details_url ?? entry?.detailsUrl);
+  // The newest later run of the same workflow and event, which alone decides; only a cancelled run has one.
+  const newestLaterRun = (run) => (run?.status === "completed" && run.conclusion === "cancelled" && Number.isInteger(run.workflow_id)
+    && Number.isInteger(run.run_number) && typeof run.event === "string"
+    ? runs.filter((later) => later?.workflow_id === run.workflow_id && later.event === run.event && later.run_number > run.run_number
+      && later.name !== GATE_EVIDENCE_WORKFLOW_NAME).sort((a, b) => b.run_number - a.run_number)[0]
+    : undefined);
+  const byId = new Map(runs.map((run) => [run?.id, run]));
+  const counted = list.filter((entry) => {
+    const runId = runIdOf(entry);
+    const newest = runId === null ? undefined : newestLaterRun(byId.get(runId));
+    if (!newest) return true;
+    if (newest.status !== "completed") return false;
+    if (newest.conclusion !== "success") return true;
+    if (SUCCESS_CONCLUSIONS.has(lower(entry.conclusion).toUpperCase())) return false;
+    const name = checkEntryName(entry);
+    const twins = list.filter((other) => runIdOf(other) === newest.id && checkEntryName(other) === name);
+    return !name || twins.length === 0 || twins.some((other) => ["skipped", "cancelled"].includes(lower(other.conclusion)));
+  });
+  const showsPending = new Set(counted.filter((entry) => lower(entry?.status) && lower(entry.status) !== "completed"
+    && !LOOP_DERIVED_CI_CHECK_NAMES.includes(checkEntryName(entry)) && canShowPending(entry)).map(runIdOf));
+  const unfinished = runs.filter((run) => run && run.status !== "completed" && run.name !== GATE_EVIDENCE_WORKFLOW_NAME);
+  return {
+    entries: [...counted, ...unfinished.filter((run) => !showsPending.has(run.id)).map((run) => ({ status: run.status ?? "in_progress" }))],
+    unfinishedRunIds: unfinished.map((run) => run.id),
+  };
+}
+
 /**
  * Split rollup/check-run entries into those matching `targetName` and the rest.
  * Shared by both statusCheckRollup-shaped and check-runs-shaped payloads —

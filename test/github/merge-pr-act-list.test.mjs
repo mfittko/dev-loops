@@ -1,6 +1,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { mergePr } from "../../scripts/github/merge-pr.mjs";
+import { ciReadStub } from "./_replaced-run-fixture.mjs";
 import { buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mjs";
 
 // Merge refuses a current-head pre_approval_gate ledger whose judge act list
@@ -46,7 +47,12 @@ function makeRuntime(detectEvidence) {
         if (args.includes("mergeCommit,state")) return { mergeCommit: { oid: MERGE_COMMIT }, state: "MERGED" };
         return view;
       },
-      runChild: async (cmd, args, env) => { calls.runChild.push({ cmd, args, env }); return { stdout: "", stderr: "", code: 0 }; },
+      runChild: async (cmd, args, env) => {
+        const ciRead = ciReadStub(args, view);
+        if (ciRead) return ciRead;
+        calls.runChild.push({ cmd, args, env });
+        return { stdout: "", stderr: "", code: 0 };
+      },
       detectEvidence,
       fetchHeadDeclaredKeys: async () => [],
       // Copilot gate disabled (maxCopilotRounds 0): a head without a current-head

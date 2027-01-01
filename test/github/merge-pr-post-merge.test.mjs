@@ -8,6 +8,7 @@ import { mergePr, main, runDeferralFollowUp } from "../../scripts/github/merge-p
 import { captureStream, initGitFixture, writeGhStub } from "../_helpers.mjs";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { boardRunChild } from "../projects/_fixtures.mjs";
+import { ciReadStub } from "./_replaced-run-fixture.mjs";
 
 // Each case builds real git repos, which can outlast the shared per-test ceiling under CI load.
 setDefaultTimeout(30000);
@@ -88,7 +89,7 @@ function makeRuntime(repo, { prView = {}, mergeCode = 0, postMergeState = "MERGE
       if (args.includes("mergeCommit,state")) return { mergeCommit: { oid: MERGE_COMMIT }, state: postMergeState };
       return view;
     },
-    runChild: async (cmd, args) => (args[0] === "pr" && args[1] === "merge"
+    runChild: async (cmd, args) => ciReadStub(args, view) ?? (args[0] === "pr" && args[1] === "merge"
       ? { stdout: "", stderr: mergeCode ? "merge blocked" : "", code: mergeCode }
       : { stdout: "", stderr: "", code: 0 }),
     detectEvidence: async () => ({ ok: true, sizeOutcome: "pass", touchesT1: false, failures: [], currentHeadSha: head }),
