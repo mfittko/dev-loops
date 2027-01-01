@@ -16,7 +16,7 @@ import { REVIEWER_STATE, REVIEWER_TRANSITIONS } from '@dev-loops/core/loop/revie
 import { GRILL_STATE, GRILL_TRANSITIONS } from '@dev-loops/core/loop/refinement-grill-state';
 import { FIX_LOOP_STATE, FIX_LOOP_TRANSITIONS } from '@dev-loops/core/loop/fix-loop-state';
 import { OUTER_STATE, OUTER_TRANSITIONS } from '@dev-loops/core/loop/conductor-routing';
-import { PUBLIC_DEV_LOOP_GATE_CONTRACT } from '@dev-loops/core/loop/public-dev-loop-routing-contract';
+import { DEV_LOOP_STRATEGY_TRAITS, PUBLIC_DEV_LOOP_GATE_CONTRACT } from '@dev-loops/core/loop/public-dev-loop-routing-contract';
 import { PR_LIFECYCLE_STATES, PR_LIFECYCLE_TRANSITIONS } from '@dev-loops/core/loop/pr-lifecycle';
 
 // Classify a state/gate id by name into one of four visual classes. Colors are
@@ -87,7 +87,8 @@ function gateClass(row: GateRow) {
 function renderGateFlowchart(contract: readonly GateRow[]) {
   const lines = ['flowchart LR', '    router(["dev-loop router"])'];
   for (const row of contract) {
-    const strategy = row.selectedStrategy ?? 'none';
+    let strategy = row.selectedStrategy ?? 'none';
+    if (DEV_LOOP_STRATEGY_TRAITS[strategy]?.ownershipGate === false) strategy += ' (no ownership gate)';
     lines.push(`    router -->|${row.routeKind}| ${row.gate}["${row.gate} — ${strategy}"]`);
   }
   lines.push(...CLASSDEFS);

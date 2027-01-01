@@ -25,12 +25,15 @@ import {
   DEV_LOOP_ROUTE_KIND,
   DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND,
   DEV_LOOP_STATUS,
+  DEV_LOOP_STRATEGY_TRAITS,
   DEV_LOOP_TARGET_KIND,
   DEV_LOOP_TARGET_PREFERENCE,
   DEV_LOOP_VARIATION_PARAMETER_CONTRACT,
   DEV_LOOP_WAIT_SEMANTICS,
   INTERNAL_DEV_LOOP_STRATEGY,
   PUBLIC_DEV_LOOP_ENTRYPOINT,
+  PUBLIC_DEV_LOOP_GATE_CONTRACT,
+  RECONCILE_NEXT_ACTION_CODE,
 } from "./public-dev-loop-routing-contract.mts";
 
 export * from "./public-dev-loop-routing-contract.mts";
@@ -673,18 +676,6 @@ function routeForState(
     });
   }
 
-  if (selectedGate === DEV_LOOP_GATE.LOCAL_IMPLEMENTATION) {
-    return buildResult({
-      selectedGate,
-      routeKind: DEV_LOOP_ROUTE_KIND.ROUTE,
-      selectedStrategy: INTERNAL_DEV_LOOP_STRATEGY.LOCAL_IMPLEMENTATION,
-      executionMode,
-      canonicalState: routableCanonicalState,
-      nextAction: "Run the local implementation strategy for the current branch or phase slice.",
-      reason: "Local branch/phase targets stay on the local implementation strategy.",
-    });
-  }
-
   if (selectedGate === DEV_LOOP_GATE.ISSUE_INTAKE) {
     if (targetPreference === DEV_LOOP_TARGET_PREFERENCE.PREFER_LOCAL) {
       const localPhase = routableCanonicalState.target.issue
@@ -723,75 +714,17 @@ function routeForState(
     });
   }
 
-  if (selectedGate === DEV_LOOP_GATE.EXTERNAL_PR_FOLLOWUP) {
+  // A strategy branch without a condition of its own takes its answer from the strategy row.
+  const gateRow = PUBLIC_DEV_LOOP_GATE_CONTRACT.find((row) => row.gate === selectedGate);
+  const route = DEV_LOOP_STRATEGY_TRAITS[gateRow?.selectedStrategy ?? ""]?.route;
+  if (gateRow && route) {
     return buildResult({
       selectedGate,
-      routeKind: DEV_LOOP_ROUTE_KIND.ROUTE,
-      selectedStrategy: INTERNAL_DEV_LOOP_STRATEGY.EXTERNAL_PR_FOLLOWUP,
+      routeKind: gateRow.routeKind,
+      selectedStrategy: gateRow.selectedStrategy,
       executionMode,
       canonicalState: routableCanonicalState,
-      nextAction: "Run the external-contributor PR follow-up strategy against the current PR state.",
-      reason: "External-human PR ownership routes to the external PR follow-up strategy.",
-    });
-  }
-
-  if (selectedGate === DEV_LOOP_GATE.REVIEWER_FIXER) {
-    return buildResult({
-      selectedGate,
-      routeKind: DEV_LOOP_ROUTE_KIND.ROUTE,
-      selectedStrategy: INTERNAL_DEV_LOOP_STRATEGY.REVIEWER_FIXER,
-      executionMode,
-      canonicalState: routableCanonicalState,
-      nextAction: "Run the reviewer/fixer strategy for the current PR.",
-      reason: "Reviewer-owned or reviewer-next PR states route to the reviewer/fixer strategy.",
-    });
-  }
-
-  if (selectedGate === DEV_LOOP_GATE.COPILOT_PR_FOLLOWUP) {
-    return buildResult({
-      selectedGate,
-      routeKind: DEV_LOOP_ROUTE_KIND.ROUTE,
-      selectedStrategy: INTERNAL_DEV_LOOP_STRATEGY.COPILOT_PR_FOLLOWUP,
-      executionMode,
-      canonicalState: routableCanonicalState,
-      nextAction: "Run the Copilot PR follow-up strategy for the current PR; treat it as the canonical artifact for the issue and do not open a second PR.",
-      reason: "Copilot-owned PR states route to the Copilot PR follow-up strategy; an already-open linked PR must stay canonical until reconciled.",
-    });
-  }
-
-  if (selectedGate === DEV_LOOP_GATE.UI_REVIEW) {
-    return buildResult({
-      selectedGate,
-      routeKind: DEV_LOOP_ROUTE_KIND.ROUTE,
-      selectedStrategy: INTERNAL_DEV_LOOP_STRATEGY.UI_REVIEW,
-      executionMode,
-      canonicalState: routableCanonicalState,
-      nextAction: "Run the UI-review route for the current PR: prove the change in the running app from an isolated worktree. Do not write product code; keep any outward review pending/draft; acknowledge destructive migrations before running them.",
-      reason: "An explicit UI-review request on a PR target routes to the ui_review strategy — the running-app review sibling of the reviewer/fixer route.",
-    });
-  }
-
-  if (selectedGate === DEV_LOOP_GATE.UX_REFINE) {
-    return buildResult({
-      selectedGate,
-      routeKind: DEV_LOOP_ROUTE_KIND.ROUTE,
-      selectedStrategy: INTERNAL_DEV_LOOP_STRATEGY.UX_REFINE,
-      executionMode,
-      canonicalState: routableCanonicalState,
-      nextAction: "Run the UX-refinement route for the issue: dispatch the persona agents, collect findings and return each owner question as an openQuestions entry. Never claim the issue, write the issue body, create a branch, worktree or PR, or move a board item.",
-      reason: "An explicit UX-refinement request on an issue target routes to the read-only ux_refine strategy, part of the grill.",
-    });
-  }
-
-  if (selectedGate === DEV_LOOP_GATE.REVIEW) {
-    return buildResult({
-      selectedGate,
-      routeKind: DEV_LOOP_ROUTE_KIND.ROUTE,
-      selectedStrategy: INTERNAL_DEV_LOOP_STRATEGY.REVIEW,
-      executionMode,
-      canonicalState: routableCanonicalState,
-      nextAction: "Run the read-only review route for the current PR: one informational review-gate round; never fix, never flip ready-for-review, never move a board item, and never satisfy lifecycle gate evidence.",
-      reason: "An explicit plain-review request on a PR target routes to the read-only review strategy.",
+      ...route,
     });
   }
 
@@ -836,6 +769,7 @@ function buildStartupResumeBundleReconcile({
     issueLinkageResolution,
     loopState: loopState ?? "unknown",
     nextAction,
+    nextActionCode: RECONCILE_NEXT_ACTION_CODE,
     selectedGate: DEV_LOOP_GATE.FAIL_CLOSED_RECONCILE,
     routeKind: DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE,
     selectedStrategy: INTERNAL_DEV_LOOP_STRATEGY.NONE,

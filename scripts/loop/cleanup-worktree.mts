@@ -34,7 +34,7 @@ import { readdirSync } from "node:fs";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
-import { resolveWorktreePath, WORKTREE_NAMESPACE } from "@dev-loops/core/loop/handoff-envelope";
+import { resolveWorktreePath, WORKTREE_NAMESPACE } from "@dev-loops/core/loop/worktree-path";
 import { WORKTREE_CLEANUP_TIMEOUT_MS } from "@dev-loops/core/loop/main-checkout-ff";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mts";

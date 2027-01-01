@@ -7,7 +7,8 @@ import { resolveAuthoritativeStartupResumeBundle } from "@dev-loops/core/loop/pu
 import { GH_CALL_TIMEOUT_MS, GH_READ_TIMEOUT_MS, inspectNewerMergeSinceCheckpoint, resolvePendingRetrospectives } from "./_retrospective-checkpoint.mts";
 import { WORKTREE_LIST_FAILED, WORKTREE_REFUSALS } from "./_worktree-refusals.mts";
 import { ensureLaneRunContext, refreshRunContextHeartbeat, resolveNativeCodexContext, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
-import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
+import { resolveWorktreePath } from "@dev-loops/core/loop/worktree-path";
+import { DEV_LOOP_STRATEGY_TRAITS, RECONCILE_NEXT_ACTION_CODE, STARTUP_REFUSED_NEXT_ACTION_CODE } from "@dev-loops/core/loop/public-dev-loop-routing-contract";
 import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mts";
 import { shellWord } from "../lib/timeout-flag.mts";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
@@ -74,7 +75,6 @@ import { checkClaudeCodeVersion } from "../lib/semver.mts";
 const SPEC_CHANGE_READ_FAILED_REASON = "spec_change_read_failed";
 type Env = NodeJS.ProcessEnv;
 type Config = Awaited<ReturnType<typeof loadDevLoopConfig>>["config"];
-type StrategyKey = keyof typeof STRATEGY_OWNERSHIP_GATE;
 
 /** The parsed options. */
 interface Args extends OutputOptions {
@@ -289,73 +289,8 @@ export function shouldRunStartupReconcile(options: Partial<Args>) {
 // a wrapper added to SANCTIONED_COMMANDS needs no edit here.
 export const OPERATOR_BRIEFING =
   "Sanctioned GitHub-operation tooling is indexed in scripts/loop/sanctioned-commands.mjs (SANCTIONED_COMMANDS). Ownership rules, including the orchestrator-owned operations, are in skills/docs/main-agent-contract.md#sanctioned-tooling.";
-const SHARED_PUBLIC_CONTRACT = "skills/docs/public-dev-loop-contract.md";
-const SHARED_RETROSPECTIVE_CONTRACT = "skills/docs/retrospective-checkpoint-contract.md";
-const STRATEGY_REQUIRED_READS = {
-  local_implementation: [
-    SHARED_PUBLIC_CONTRACT,
-    "skills/local-implementation/SKILL.md",
-  ],
-  issue_intake: [
-    SHARED_PUBLIC_CONTRACT,
-    "skills/copilot-pr-followup/SKILL.md",
-    "skills/docs/copilot-loop-operations.md",
-    "skills/docs/issue-intake-procedure.md",
-    "skills/docs/pre-pr-review-contract.md",
-  ],
-  copilot_pr_followup: [
-    SHARED_PUBLIC_CONTRACT,
-    "skills/copilot-pr-followup/SKILL.md",
-    "skills/docs/copilot-loop-operations.md",
-  ],
-  external_pr_followup: [
-    SHARED_PUBLIC_CONTRACT,
-    "skills/copilot-pr-followup/SKILL.md",
-    "skills/docs/copilot-loop-operations.md",
-  ],
-  reviewer_fixer: [
-    SHARED_PUBLIC_CONTRACT,
-    "skills/copilot-pr-followup/SKILL.md",
-    "skills/docs/copilot-loop-operations.md",
-  ],
-  wait_watch: [
-    SHARED_PUBLIC_CONTRACT,
-    "skills/docs/wait-watch-procedure.md",
-  ],
-  final_approval: [
-    SHARED_PUBLIC_CONTRACT,
-    SHARED_RETROSPECTIVE_CONTRACT,
-    "skills/copilot-pr-followup/SKILL.md",
-    "skills/docs/copilot-loop-operations.md",
-    "skills/final-approval/SKILL.md",
-  ],
-  ui_review: [
-    SHARED_PUBLIC_CONTRACT,
-    "skills/ui-review/SKILL.md",
-  ],
-  review: [
-    SHARED_PUBLIC_CONTRACT,
-    "skills/review/SKILL.md",
-  ],
-  ux_refine: [
-    "skills/loop-grill/SKILL.md",
-    "skills/docs/main-agent-contract.md",
-  ],
-  none: [SHARED_PUBLIC_CONTRACT],
-};
-const STRATEGY_ASYNC_DISPATCH = {
-  local_implementation: false,
-  issue_intake: true,
-  copilot_pr_followup: true,
-  external_pr_followup: true,
-  reviewer_fixer: true,
-  wait_watch: true,
-  final_approval: false,
-  ui_review: false,
-  ux_refine: false,
-  review: false,
-  none: false,
-};
+// The reads of a result that selects no strategy.
+const NO_STRATEGY_REQUIRED_READS = ["skills/docs/public-dev-loop-contract.md"];
 // Single-contributor ownership gate scope (ADR 0042, refining ADR 0033's
 // universal gate): only code-changing or merge-authoritative sub-loops
 // require ownership. Pure read/observe strategies (plain review, running-app
@@ -363,20 +298,8 @@ const STRATEGY_ASYNC_DISPATCH = {
 // so a reviewer must be able to run them against work they do not own.
 // Unknown/unlisted strategies resolve to gated via the `?? true` fallback
 // below — fail closed, matching every other unknown-key posture in this file.
-export const STRATEGY_OWNERSHIP_GATE = {
-  local_implementation: true,
-  issue_intake: true,
-  copilot_pr_followup: true,
-  external_pr_followup: true,
-  reviewer_fixer: true,
-  final_approval: true,
-  ui_review: false,
-  ux_refine: false,
-  review: false,
-  wait_watch: false,
-};
 export function ownershipGateAppliesToStrategy(strategyKey: string) {
-  return STRATEGY_OWNERSHIP_GATE[strategyKey as StrategyKey] ?? true;
+  return DEV_LOOP_STRATEGY_TRAITS[strategyKey]?.ownershipGate ?? true;
 }
 const parseError = (message: string) => buildParseError(USAGE)(message);
 const flag: OptionSpec = { type: "boolean", inline: "ignore" };
@@ -540,7 +463,7 @@ function mapGhState(ghState: unknown) {
   if (s === "MERGED") return "merged";
   throw new Error(`Unknown GitHub state: "${ghState}"`);
 }
-function buildNeedsReconcileStartupResult(bundle: BundleLike, nextAction: string, pendingRetrospectives?: unknown) {
+function buildNeedsReconcileStartupResult(bundle: BundleLike, nextAction: string, pendingRetrospectives?: unknown, nextActionCode = RECONCILE_NEXT_ACTION_CODE) {
   const reconciliationBundle = {
     ...bundle,
     bundleKind: "needs_reconcile",
@@ -548,13 +471,14 @@ function buildNeedsReconcileStartupResult(bundle: BundleLike, nextAction: string
     selectedGate: "fail_closed_reconcile",
     selectedStrategy: null,
     nextAction,
+    nextActionCode,
     pendingRetrospectives,
   };
   return {
     ok: true,
     bundleKind: "needs_reconcile",
     selectedStrategy: "none",
-    requiredReads: STRATEGY_REQUIRED_READS.none,
+    requiredReads: NO_STRATEGY_REQUIRED_READS,
     operatorBriefing: OPERATOR_BRIEFING,
     nextAction,
     canonicalStateSummary: summarizeCanonicalState(reconciliationBundle),
@@ -856,7 +780,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
     // Scoped single-contributor ownership gate (ADR 0042): peek the strategy
     // the pure routing evaluator would select for this exact canonical
     // state, then enforce ownership only when that strategy is gated
-    // (STRATEGY_OWNERSHIP_GATE). The peek skips the ownership check for the
+    // (the `ownershipGate` column of the strategy rows). The peek skips the ownership check for the
     // exempt ux_refine strategy on the --issue path, so a --ux-refine start
     // runs on an issue assigned to another user or to no one. It is the one
     // mechanism, shared with the --pr path below. Bypassed
@@ -1300,9 +1224,7 @@ export function summarizeCanonicalState(bundle: BundleLike) {
     selectedGate: bundle.selectedGate ?? null,
     executionMode: bundle.executionMode ?? null,
     waitSemantics: bundle.waitSemantics ?? null,
-    requiresAsyncDispatch: bundle.selectedStrategy !== null
-      ? (STRATEGY_ASYNC_DISPATCH[bundle.selectedStrategy as StrategyKey] ?? false)
-      : false,
+    requiresAsyncDispatch: DEV_LOOP_STRATEGY_TRAITS[bundle.selectedStrategy ?? ""]?.asyncDispatch ?? false,
   };
 }
 const worktreeBypassed = (env: Env) => (env.DEVLOOPS_WORKTREE_BYPASS ?? "").trim() === "1";
@@ -1430,8 +1352,8 @@ export async function buildResolveDevLoopStartupResult(input: StartupInput | nul
   if (issueReadinessReason) {
     const issue = input.currentState?.target?.issue;
     // Report the worktree refusal the clean-grill route would hit, so the lane fixes both in one round.
-    const wouldBeLocal = resolveAuthoritativeStartupResumeBundle({ ...input, issueReadiness: "ready" }).selectedStrategy === "local_implementation";
-    const worktreeRefusal = wouldBeLocal && !planFileExempt && !worktreeBypassed(effectiveEnv)
+    const readyStrategy = resolveAuthoritativeStartupResumeBundle({ ...input, issueReadiness: "ready" }).selectedStrategy;
+    const worktreeRefusal = DEV_LOOP_STRATEGY_TRAITS[readyStrategy ?? ""]?.worktree === "startup_isolated" && !planFileExempt && !worktreeBypassed(effectiveEnv)
       ? worktreeIsolationRefusal({ cwd: effectiveCwd, env: effectiveEnv, issue, baseFlag: worktreeHintBaseFlag })
       : null;
     return withGrillState({
@@ -1446,16 +1368,14 @@ export async function buildResolveDevLoopStartupResult(input: StartupInput | nul
     });
   }
   const strategyKey = bundle.selectedStrategy ?? "none";
-  if (!(strategyKey in STRATEGY_REQUIRED_READS)) {
+  const traits = DEV_LOOP_STRATEGY_TRAITS[strategyKey];
+  if (!traits && strategyKey !== "none") {
     throw new Error(
-      `Unknown strategy key "${strategyKey}" is not in the allowed strategy required-reads map. ` +
-      `Update STRATEGY_REQUIRED_READS to include this strategy or check for a core routing contract drift.`,
+      `Unknown strategy key "${strategyKey}" has no strategy row. ` +
+      `Update DEV_LOOP_STRATEGY_TRAITS to include this strategy or check for a core routing contract drift.`,
     );
   }
-  const requiresAsyncDispatch = bundle.selectedStrategy !== null
-    ? (STRATEGY_ASYNC_DISPATCH[bundle.selectedStrategy as StrategyKey] ?? false)
-    : false;
-  if (requiresAsyncDispatch) {
+  if (traits?.asyncDispatch) {
     // The configured async-start mode is relaxed to "allowed" under the Claude
     // harness, where the Pi async-subagent start contract does not apply.
     const effectiveAsyncStartMode = resolveEffectiveAsyncStartMode(asyncStartMode, effectiveEnv);
@@ -1466,7 +1386,7 @@ export async function buildResolveDevLoopStartupResult(input: StartupInput | nul
       return withGrillState({ ...buildAsyncStartRejection(validation), pendingRetrospectives });
     }
   }
-  if (strategyKey === "local_implementation" && !planFileExempt && !worktreeBypassed(effectiveEnv)) {
+  if (traits?.worktree === "startup_isolated" && !planFileExempt && !worktreeBypassed(effectiveEnv)) {
     const refusal = worktreeIsolationRefusal({ cwd: effectiveCwd, env: effectiveEnv, issue: input.currentState?.target?.issue, baseFlag: worktreeHintBaseFlag });
     if (refusal) return withGrillState(buildNeedsReconcileStartupResult(bundle, refusal, pendingRetrospectives));
   }
@@ -1480,7 +1400,7 @@ export async function buildResolveDevLoopStartupResult(input: StartupInput | nul
     ok: true,
     bundleKind: bundle.bundleKind,
     selectedStrategy: strategyKey,
-    requiredReads: STRATEGY_REQUIRED_READS[strategyKey as StrategyKey],
+    requiredReads: traits ? [...traits.requiredReads] : NO_STRATEGY_REQUIRED_READS,
     operatorBriefing: OPERATOR_BRIEFING,
     nextAction: routedBundle.nextAction,
     canonicalStateSummary: summarizeCanonicalState(routedBundle),
@@ -1509,7 +1429,7 @@ export function withClaimRunContext(result: StartupResult, { claim, env, cwd, re
   } catch (error) {
     const failure = error as Failure;
     if (failure?.code !== "RUN_CONTEXT_SYMLINK") throw error;
-    return buildNeedsReconcileStartupResult(result.bundle ?? {}, `\`loop startup --claim\` refused: ${failure.message}. Remove the symlink at ${failure.path} (\`rm ${shellWord(failure.path!)}\`), then re-run \`loop startup --claim\`.`, result.bundle?.pendingRetrospectives);
+    return buildNeedsReconcileStartupResult(result.bundle ?? {}, `\`loop startup --claim\` refused: ${failure.message}. Remove the symlink at ${failure.path} (\`rm ${shellWord(failure.path!)}\`), then re-run \`loop startup --claim\`.`, result.bundle?.pendingRetrospectives, STARTUP_REFUSED_NEXT_ACTION_CODE);
   }
   if (runContext !== null) return { ...result, runContext };
   if (resolveRuntimeHarness(env) === "codex") return result;
@@ -1517,7 +1437,7 @@ export function withClaimRunContext(result: StartupResult, { claim, env, cwd, re
   const worktree = resolveWorktreePath({ repoRoot, kind: kind as string, number: n as number });
   const root = shellWord(repoRoot);
   const nextAction = `\`loop startup --claim\` must run from the lane's linked worktree: ${cwd} is not one, so no run-context file can be written and later gate writers would return skipped_no_async_run_id. If \`git worktree list\` already shows the lane's branch (for a PR, its head branch) in a worktree under tmp/worktrees/dev-loops/, re-run \`loop startup ${flag} ${n} --claim\` from that worktree. Otherwise run \`dev-loops-run --repo-root ${root} cli/index.mjs loop ensure-worktree --repo-root ${root} ${flag} ${n}${baseBranch ? ` --base origin/${baseBranch}` : ""}\` to create or reuse the worktree at ${worktree}, then re-run \`loop startup ${flag} ${n} --claim\` from there.`;
-  return buildNeedsReconcileStartupResult(result.bundle ?? {}, nextAction, result.bundle?.pendingRetrospectives);
+  return buildNeedsReconcileStartupResult(result.bundle ?? {}, nextAction, result.bundle?.pendingRetrospectives, STARTUP_REFUSED_NEXT_ACTION_CODE);
 }
 /**
  * `--pr --claim` also takes the PR runner claim for the lane run id (a handoff may have released
@@ -1532,7 +1452,7 @@ async function withPrRunnerClaim(result: StartupResult, { pr, repo, cwd }: { pr?
   if (claim.ok) return { ...result, runnerClaim: { status: claim.status, runId } };
   if (claim.error !== RUNNER_OWNERSHIP_ERROR.ACTIVE_RUN_EXISTS) throw new Error(claim.message);
   // cast: each refusal of the claim sets a message.
-  return { ...buildNeedsReconcileStartupResult(result.bundle ?? {}, claim.message as string, result.bundle?.pendingRetrospectives), reason: claim.error };
+  return { ...buildNeedsReconcileStartupResult(result.bundle ?? {}, claim.message as string, result.bundle?.pendingRetrospectives, STARTUP_REFUSED_NEXT_ACTION_CODE), reason: claim.error };
 }
 // The assignee write follows every refusal and the PR runner claim; only best-effort board writes come after it.
 // A failed write releases that claim, so the refused start leaves neither.
@@ -1658,7 +1578,7 @@ async function operate(options: Args, context: CommandContext & Seams): Promise<
   if (configError) {
     const unknown = configError.unknownKeys.length ? ` Unknown key(s): ${configError.unknownKeys.join(", ")}.` : "";
     const nextAction = `Stop. dev-loops ${configError.runningVersion ?? "(unknown version)"} could not load .devloops (config_load_failed).${unknown} ${configError.errors.join("; ")} Fix the named settings file or run a dev-loops that supports it, then rerun startup.`;
-    return buildNeedsReconcileStartupResult({ configError, loopState: "unknown", executionMode: "bounded_handoff" }, nextAction);
+    return buildNeedsReconcileStartupResult({ configError, loopState: "unknown", executionMode: "bounded_handoff" }, nextAction, undefined, STARTUP_REFUSED_NEXT_ACTION_CODE);
   }
   const asyncStartMode = resolveWorkflowConfig(devLoopConfig, "asyncStartMode");
   const targetPreference = devLoopConfig?.strategy === "local-first"
