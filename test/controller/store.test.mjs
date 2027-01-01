@@ -293,7 +293,7 @@ test("a damaged or unreadable lock file refuses the start and names the recovery
     const root = tempRoot();
     mkdirSync(path.dirname(dbFile(root)), { recursive: true });
     damage(path.join(path.dirname(dbFile(root)), "controller.lock.db"));
-    assert.throws(() => startController(root), /controller\.lock\.db cannot be taken.*delete this file/s);
+    assert.throws(() => startController(root), /controller\.lock\.db cannot be (read|taken).*delete this file/s);
     assert.throws(() => controllerRuns(root), { message: /controller\.lock\.db cannot be read.*delete this file/s, recovery: /^operator: / });
   }
 });
@@ -348,7 +348,8 @@ test("a second controller fails at once and names the running one; a kill frees 
   assert.equal(first.first, "running");
   const started = performance.now();
   assert.throws(() => startController(root), /already runs.*pid \d+.*Use it, or stop it/s);
-  assert.ok(performance.now() - started < 2000);
+  // Below the busy timeout of the take, so the refusal did not wait for it.
+  assert.ok(performance.now() - started < 900);
   await first.kill();
   start(root);
 });

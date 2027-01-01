@@ -129,7 +129,8 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
     } catch (error) {
       return waitOf(claim, "read_failed", (error as Error).message);
     }
-    if (closed) return null;
+    // Null means "started" to a direct caller.
+    if (closed) return direct ? waitOf(claim, "controller_stopping", "The controller is stopping, so it started no run.", "operator: start it with `controller run`, then repeat the command.") : null;
     try {
       const run = await startCoordinatorRun(store, target, { commands: options.commands, claudeBin: options.claudeBin, env: options.env, worktree, linkedIssue, resumes: direct?.resumes });
       if (!run.ok) {

@@ -32,6 +32,8 @@ export function controllerLockHeld(file: string): boolean {
 
 /** Returns the release function, or null when another process holds the lock. */
 export function acquireControllerLock(file: string): (() => void) | null {
+  // A running controller is refused at once. The read of a `status` does not count as one.
+  if (controllerLockHeld(file)) return null;
   let db: DatabaseSync | undefined;
   try {
     // The read of `controllerLockHeld` holds a shared lock for a moment, so a short wait outlasts it.

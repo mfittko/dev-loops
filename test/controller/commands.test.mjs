@@ -104,6 +104,9 @@ test("in a harness session `run`, `resume` and `permit` refuse before a write; `
   assert.equal(made.store.grantMerge(PR, { base: "main", approvedBy: "human" }).ok, true);
   assert.equal((await call(made.root, ["withdraw", "--pr", "7"], { env })).json.ok, true);
   assert.deepEqual(made.store.mergePermissions(), []);
+  // A terminal-only command stays in the form for a terminal.
+  made.store.saveWaits([{ repo: "o/r", issue: null, pr: 7, name: "open_questions", message: "why" }]);
+  assert.equal((await call(made.root, ["status"], { env })).json.targets[0].next, "dev-loops controller resume --pr 7");
   assert.equal((await call(made.root, ["start", "--issue", "5"], { env })).json.ok, true);
   made.store.beginRun(PR, { runId: "live", worktree: made.root, linkedIssue: null, startCommit: "a", clean: true });
   assert.equal((await call(made.root, ["stop", "--pr", "7"], { env })).json.ok, true);
@@ -131,6 +134,8 @@ test("a wrong call is refused with the usage as recovery", async () => {
   for (const [argv, message] of [
     [[], /one subcommand/],
     [["restart"], /one subcommand/],
+    [["toString"], /one subcommand/],
+    [["constructor"], /one subcommand/],
     [["run", "--pr", "7"], /takes no --pr/],
     [["start"], /needs --issue or --pr/],
     [["start", "--pr", "7", "--issue", "5"], /one of --issue and --pr/],
@@ -165,7 +170,8 @@ test("status names for each wait who must act and the next command", async () =>
     ["base_changed", "operator", "permit --pr 7 --base <branch> --approved-by <login>"],
     ["refresh_refused", "operator", "status"],
     ["merge_refused", "operator", "status"],
-    ["merge_unknown", "operator", "status"],
+    ["merge_unknown", "operator", "resume --pr 7"],
+    ["active_run_exists", "operator", "start --pr 7"],
     ["after_merge_unproven", "operator", "resume --pr 7"],
     ["push_unknown", "operator", "status"],
     ["rerun_unknown", "operator", "status"],
@@ -189,6 +195,9 @@ test("status names for each wait who must act and the next command", async () =>
     const permitted = await row(made);
     assert.deepEqual([permitted.permission, permitted.mustAct, permitted.next], [{ base: "main", approvedBy: "human" }, "controller", "dev-loops controller withdraw --pr 7"], name);
   }
+  // With a permission the controller repeats the merge itself.
+  made.store.saveWaits([{ repo: "o/r", issue: null, pr: 7, name: "merge_unknown", message: "no answer" }]);
+  assert.equal((await row(made)).next, "dev-loops controller status");
   // The failed run has no recorded end, so it still reads as running.
   assert.equal(made.store.beginRun(PR, { runId: "open", worktree: made.root, linkedIssue: null, startCommit: "a", clean: true }).ok, true);
   made.store.saveWaits([{ repo: "o/r", issue: null, pr: 7, name: "run_failed", message: "no end" }]);

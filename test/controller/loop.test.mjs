@@ -317,6 +317,17 @@ test("shutdown stops the coordinators or waits for them, and starts nothing more
   assert.deepEqual(await read, []);
   assert.equal(site.store.read(PR).activeRun, null);
   assert.throws(() => site.seen(), /ENOENT/);
+  // A `resume` whose read ends after the shutdown began says that it started nothing.
+  assert.equal(site.store.beginRun(PR, { runId: "ctl-lost", worktree: site.root, linkedIssue: null, startCommit: "a", clean: true }).ok, true);
+  site.store.endRun("ctl-lost", "crashed");
+  const answer = Promise.withResolvers();
+  const late = loopOn(site, { options: { readPr: () => answer.promise } });
+  const resumed = late.loop.resume(PR, "ctl-lost");
+  late.loop.close();
+  answer.resolve({ closingIssuesReferences: [], body: "" });
+  const { name, recovery } = await resumed;
+  assert.deepEqual([name, recovery.startsWith("operator: ")], ["controller_stopping", true]);
+  assert.equal(site.store.pendingRuns().length, 1);
 }, 60_000);
 
 test("a running target is not read", async () => {

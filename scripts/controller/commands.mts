@@ -75,7 +75,7 @@ const TERMINAL_ONLY = new Set(["run", "resume", "permit"]);
 const AUTOMATIC: string[] = [PR_CHECKPOINT_ACTION.WAIT_FOR_CI, PR_CHECKPOINT_ACTION.WAIT_FOR_COPILOT_REVIEW, "run_active", "parked"];
 const MERGE_READY: string[] = [PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL, PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY];
 /** Waits that only `resume` ends: the holds of the loop, the repeat limit, a run to confirm and a write that only a release ends. */
-const RESUMABLE = ["open_questions", "pre_pr_handback", "coordinator_not_started", "start_failed", "active_run_exists", "nothing_to_confirm", "repeated_run", "unconfirmed_run", "after_merge_unproven"];
+const RESUMABLE = ["open_questions", "pre_pr_handback", "coordinator_not_started", "start_failed", "nothing_to_confirm", "repeated_run", "unconfirmed_run", "after_merge_unproven"];
 const PASS_MS = 60_000;
 const REQUEST_MS = 1000;
 const READ_LIMIT_MS = 5 * 60_000;
@@ -110,7 +110,7 @@ function parse(argv: string[]): Options {
   if (args.help) return { command: "", help: true };
   const command = named ? argv[0]! : "";
   const fail = (message: string): never => { throw Object.assign(new Error(message), { recovery: "run the command with --help for the usage" }); };
-  const spec = SUBCOMMANDS[command] ?? fail(`Name one subcommand: ${Object.keys(SUBCOMMANDS).join(", ")}.`);
+  const spec = Object.hasOwn(SUBCOMMANDS, command) ? SUBCOMMANDS[command]! : fail(`Name one subcommand: ${Object.keys(SUBCOMMANDS).join(", ")}.`);
   for (const flag of ["issue", "pr", "base", "approvedBy"] as const) {
     if (args[flag] !== undefined && !spec.flags.includes(flag)) fail(`\`${command}\` takes no --${flag === "approvedBy" ? "approved-by" : flag}.`);
   }
@@ -317,7 +317,11 @@ function status(root: string, env: NodeJS.ProcessEnv) {
   for (const { repo, issue, pr } of [...claims, ...texts, ...pending]) {
     if (!targets.some((item) => same(item, { repo, issue, pr }))) targets.push({ repo, issue, pr });
   }
-  const command = (text: string) => renderCliText(`dev-loops controller ${text}`, { env });
+  // A terminal-only command keeps the plain form: the launcher form is for the session, which gets a refusal.
+  const command = (text: string) => {
+    const plain = `dev-loops controller ${text}`;
+    return TERMINAL_ONLY.has(text.split(" ")[0]!) ? plain : renderCliText(plain, { env });
+  };
   return {
     ok: true,
     controller: alive ? "running" : "stopped",
@@ -345,8 +349,9 @@ function status(root: string, env: NodeJS.ProcessEnv) {
         : running ? `stop ${flag}`
           : has("unconfirmed_runs") ? "resume"
             : has("base_changed", ...MERGE_READY) ? `permit ${flag} --base <branch> --approved-by <login>`
-              : has(...RESUMABLE) ? `resume ${flagOf(confirm)}`
-                : has("not_managed") ? `start ${flag}`
+              // Without a permission no pass repeats an unclear merge, so only `resume` releases its row.
+              : has(...RESUMABLE) || (!permission && has("merge_unknown")) ? `resume ${flagOf(confirm)}`
+                : has("not_managed", "active_run_exists") ? `start ${flag}`
                   // Every other wait is read again at each pass, and its message carries the recovery.
                   : blocked.length === 0 && permission ? `withdraw ${flag}` : "status";
       return {
