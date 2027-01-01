@@ -285,7 +285,7 @@ function factReaders(runtime: CreateRuntime): { [K in Need]: (request: Request) 
         return { error: (error as Error).message };
       }
     },
-    created: ({ ghArgs }) => writePullRequest(ghArgs!, { cwd: cwd(), env: env(), runChild: runtime.runChild, stdout: runtime.stdout, stderr: runtime.stderr }),
+    created: ({ ghArgs, boardStep }) => writePullRequest(ghArgs!, { cwd: cwd(), env: env(), runChild: runtime.runChild, stdout: runtime.stdout, stderr: runtime.stderr, boardStep }),
     earlySurface: ({ base, head, body }) => {
       const surface: EarlySurface = runtime.evaluateEarlySurface ?? evaluateEarlySurface;
       return surface({ baseRefName: base!, head: head!, prBody: body!, repoRoot: cwd(), evaluateAdrTripwireFn: evaluateAdrTripwire, evaluatePrSizeBudgetFn: evaluatePrSizeBudget });

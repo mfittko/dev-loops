@@ -64,9 +64,11 @@ const LOST_WRITES = [
   ["requestReviewers", (c) => wire.requestReviewers(c, { ...one, reviewers: ["me"] }), "POST /repos/o/r/pulls/7/requested_reviewers", {}, "unknown"],
   ["removeReviewers", (c) => wire.removeReviewers(c, { ...one, reviewers: ["me"] }), "DELETE /repos/o/r/pulls/7/requested_reviewers", {}, "unknown"],
   ["createLabel", (c) => wire.createLabel(c, { ...at, name: "bug", color: "D73A4A" }), "POST /repos/o/r/labels", { "GET /repos/o/r/labels/bug": { color: "d73a4a" } }, "confirmed"],
-  ["deleteBranch", (c) => wire.deleteBranch(c, { ...at, branch: "b" }), "DELETE /repos/o/r/git/refs/heads/b", {}, "unknown"],
+  ["deleteBranch", (c) => wire.deleteBranch(c, { ...at, branch: "b" }), "DELETE /repos/o/r/git/refs/heads/b", {}, "confirmed"],
+  ["deleteBranch that stays", (c) => wire.deleteBranch(c, { ...at, branch: "b" }), "DELETE /repos/o/r/git/refs/heads/b", { "GET /repos/o/r/git/ref/heads/b": {} }, "unknown"],
   ["createGist", (c) => wire.createGist(c, { description: "d", filename: "f", content: "c" }), "POST /gists", {}, "unknown"],
-  ["deleteGist", (c) => wire.deleteGist(c, { gistId: "g" }), "DELETE /gists/g", {}, "unknown"],
+  ["deleteGist", (c) => wire.deleteGist(c, { gistId: "g" }), "DELETE /gists/g", {}, "confirmed"],
+  ["deleteGist that stays", (c) => wire.deleteGist(c, { gistId: "g" }), "DELETE /gists/g", { "GET /gists/g": {} }, "unknown"],
 ];
 
 for (const [name, run, route, reads, result] of LOST_WRITES) {
@@ -76,6 +78,21 @@ for (const [name, run, route, reads, result] of LOST_WRITES) {
     assert.equal(sent.length, 1);
   });
 }
+
+test("the read back of a lost create filters by the owner-qualified head and the base", async () => {
+  for (const [head, filter] of [["feature", "o:feature"], ["bob:feature", "bob:feature"]]) {
+    const queries = [];
+    const fetch = async (address, { method }) => {
+      const url = new URL(address);
+      if (method !== "GET") throw new TypeError("connection lost");
+      queries.push([url.searchParams.get("head"), url.searchParams.get("base")]);
+      return Object.defineProperty(json([]), "url", { value: url.href });
+    };
+    const client = await wire.createGitHubClient({ env, fetch, retryBaseMs: 1, sleep: async () => assert.fail("no wait") });
+    await wire.createPullRequest(client, { ...at, title: "t", body: "b", head, base: "main", draft: true });
+    assert.deepEqual(queries, [[filter, "main"]]);
+  }
+});
 
 // The state writes read first, so their second read sees the state after the lost write.
 for (const [name, run, mutation, read, before, after] of [
@@ -313,6 +330,15 @@ test("a reviewer or team that cannot be requested is refused while the names are
     const { client, sent } = await github({});
     const outcome = await wire.resolvePullRequestNames(client, at, { reviewers: [name] });
     assert.deepEqual([outcome.result, outcome.reason, sent], ["rejected", "not requestable", []], name);
+  }
+});
+
+test("a project title resolves to the open project, and a closed one alone is not found", async () => {
+  const rows = (...nodes) => ({ data: { user: { projectsV2: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } } } });
+  const closed = { id: "P1", title: "Queue", closed: true };
+  for (const [nodes, expected] of [[[closed, { id: "P2", title: "Queue", closed: false }], ["P2"]], [[closed], undefined]]) {
+    const { client } = await github({ "GET /repos/o/r": { owner: { type: "User" } }, projectsV2: rows(...nodes) });
+    assert.deepEqual((await wire.resolvePullRequestNames(client, at, { projects: ["queue"] })).projectIds, expected);
   }
 });
 

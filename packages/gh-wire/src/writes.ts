@@ -371,7 +371,7 @@ export async function resolvePullRequestNames(client: GitHubClient, target: Repo
       const kind = (await rest(client, "GET /repos/{owner}/{repo}", { owner, repo })).owner?.type === "Organization" ? "org" : "user";
       const rows = await listProjects(client, { login: owner, kind });
       for (const title of projects) {
-        const found = rows.find((row) => row?.title?.toLowerCase() === title.toLowerCase());
+        const found = rows.find((row) => !row?.closed && row?.title?.toLowerCase() === title.toLowerCase());
         if (!found) return rejected("not found", `project '${title}' not found`);
         projectIds.push(found.id);
       }
@@ -486,8 +486,11 @@ export const removeReviewers = (client: GitHubClient, { owner, repo, number, rev
 // ── branches ───────────────────────────────────────────────────────────
 
 /** A `#` or `?` is legal in a branch name, so each segment is encoded here. */
-export const deleteBranch = (client: GitHubClient, { owner, repo, branch }: RepoTarget & { branch: string }) =>
-  post(client, "DELETE /repos/{owner}/{repo}/git/refs/{+ref}", { owner, repo, ref: `heads/${branch.split("/").map(encodeURIComponent).join("/")}` }, () => done);
+export const deleteBranch = (client: GitHubClient, { owner, repo, branch }: RepoTarget & { branch: string }) => {
+  const target = { owner, repo, ref: `heads/${branch.split("/").map(encodeURIComponent).join("/")}` };
+  return post(client, "DELETE /repos/{owner}/{repo}/git/refs/{+ref}", target, () => done,
+    async () => (await exists(client, "GET /repos/{owner}/{repo}/git/ref/{+ref}", target) ? undefined : done));
+};
 
 // ── labels ─────────────────────────────────────────────────────────────
 
@@ -584,4 +587,5 @@ export const createGist = (client: GitHubClient, { description, filename, conten
   });
 
 export const deleteGist = (client: GitHubClient, { gistId }: { gistId: string }) =>
-  post(client, "DELETE /gists/{gist_id}", { gist_id: gistId }, () => done);
+  post(client, "DELETE /gists/{gist_id}", { gist_id: gistId }, () => done,
+    async () => (await exists(client, "GET /gists/{gist_id}", { gist_id: gistId }) ? undefined : done));

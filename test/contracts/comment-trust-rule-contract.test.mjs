@@ -111,7 +111,8 @@ const REST_READ_NAMES = new Map([
   ["scripts/loop/_inspect-run.mjs", ["createGitHubClient", "getPullRequestHeadSha", "listPullRequestCommits", "listPullRequestReviewsPage", "listReviewCommentsPage", "listTimelinePage"]],
   ["scripts/loop/_inspect-run-viewer-adapter.mjs", ["createGitHubClient", "searchPullRequests"]],
   ["scripts/loop/_loop-pr-aggregation.mjs", ["createGitHubClient", "listPullRequests"]],
-  ["scripts/github/create-pr.mjs", ["createGitHubClient", "listPullRequests"]],
+  // edit-comment reads the marker line of the comment that it edits and shows no text of it.
+  ["scripts/github/edit-comment.mjs", ["createGitHubClient", "getIssueComment"]],
   ["scripts/loop/info.mjs", ["createGitHubClient", "listBranchRules"]],
   ["scripts/loop/_retrospective-checkpoint.mjs", ["createGitHubClient", "listCommitPullRequests"]],
   ["scripts/loop/detect-tracker-first-loop-state.mjs", ["createGitHubClient", "listPullRequests"]],
@@ -143,8 +144,7 @@ function rawReadViolations(file, source) {
   visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true));
   return [
     ...(importsPrReads && !PR_READS_IMPORTERS.includes(commandName(file)) ? [`${file}: imports github/pr-reads`] : []),
-    // edit-comment reads the marker line of the comment that it edits and shows no text of it.
-    ...(importsRestReads && !["scripts/github/gh-read.mjs", "scripts/github/edit-comment.mjs"].map(commandName).includes(commandName(file)) ? [`${file}: imports github/rest-reads`] : []),
+    ...(importsRestReads && commandName(file) !== commandName("scripts/github/gh-read.mjs") ? [`${file}: imports github/rest-reads`] : []),
     ...(RAW_THREAD_NAMES.some((name) => used.has(name)) && !THREAD_FILTERS.some((name) => used.has(name)) ? [`${file}: takes raw threads without a trust filter`] : []),
   ];
 }

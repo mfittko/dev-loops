@@ -3,7 +3,7 @@ import { test } from "bun:test";
 import { createGitHubClient } from "@dev-loops/gh-wire";
 
 import { FAKE_GITHUB_ENV, fakeGitHubFetch, githubAnswer } from "../../../test/_github-fake.mjs";
-import { listCommitRuns, readHeadCheckSuites, readHeadCi, readPrChecks, readPrHead } from "../src/github/ci-reads.mts";
+import { listCommitRuns, readHeadCheckSuites, readHeadCi, readJobLog, readPrChecks, readPrHead } from "../src/github/ci-reads.mts";
 
 const COMMIT = "GET /repos/o/r/commits/abc";
 const EMPTY = { [`${COMMIT}/check-runs`]: { check_runs: [] }, [`${COMMIT}/status`]: { statuses: [] } };
@@ -13,6 +13,19 @@ const runtime = async (routes) => {
 };
 const head = async (routes) => readHeadCi({ repo: "o/r", headSha: "abc" }, await runtime({ ...EMPTY, ...routes }));
 const LIMITED = githubAnswer({ message: "API rate limit exceeded" }, 403);
+
+test("readJobLog gives the download of the log a deadline", async () => {
+  const realFetch = globalThis.fetch;
+  let signal;
+  globalThis.fetch = async (_address, options) => { signal = options.signal; return new Response("log"); };
+  try {
+    const client = { request: async () => ({ headers: { location: "https://logs.example/1" } }) };
+    assert.equal(await readJobLog({ repo: "o/r", jobId: 1 }, { client }), "log");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.ok(signal instanceof AbortSignal);
+});
 
 test("readHeadCi returns every check run and status of all pages", async () => {
   const first = Array.from({ length: 100 }, (_, id) => ({ id }));

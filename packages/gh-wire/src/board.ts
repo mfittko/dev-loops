@@ -91,7 +91,7 @@ const listProjectsQuery = (root: string) => `query($login:String!, $after:String
   ${root}(login:$login) {
     projectsV2(first:50, after:$after) {
       pageInfo { hasNextPage endCursor }
-      nodes { id number title url }
+      nodes { id number title url closed }
     }
   }
 }`;

@@ -8,7 +8,7 @@ import { runNodeWithPrePrRecord, writeGhStub as writeGhStubHelper, initSizeBudge
 
 import { detectClosingKeyword, extractClosingIssueNumber } from "@dev-loops/core/github/closing-ref-guard";
 import { createPr, resolveBaseDefault } from "../../scripts/github/create-pr.mts";
-import { buildCreatePrArgs, createFields }from "../../scripts/github/_pr-create-plan.mts";
+import { buildCreatePrArgs, createFields } from "../../scripts/github/_pr-create-plan.mts";
 import { hasSpikePrMarker } from "../../scripts/github/_spike-pr-marker.mts";
 import { renderPrChecklistSections } from "@dev-loops/core/loop/pr-body-spec";
 import { writePrePrReviewRecord } from "../../scripts/loop/_pre-pr-review-record.mts";

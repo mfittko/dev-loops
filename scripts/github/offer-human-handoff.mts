@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
-import { parsePrNumber, runChild } from "../_cli-primitives.mts";
+import { parsePrNumber } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { editPullRequest, requestReviewers } from "@dev-loops/core/github/pr-writes";
+import { checkReviewers, editPullRequest, requestReviewers } from "@dev-loops/core/github/pr-writes";
 import { parseCommandArgs } from "@dev-loops/core/cli/primitives";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
@@ -96,6 +96,8 @@ export function parseOfferCliArgs(argv: string[]): OfferOptions {
  */
 export async function applyHandoff({ repo, pr, assign, requestReview }: Handoff, { env = process.env, run }: { env?: NodeJS.ProcessEnv; run?: Run } = {}) {
   const runtime = { env, ...(run && { runChild: run }) };
+  // A reviewer that cannot be requested is refused before the assignee write.
+  if (requestReview.length > 0) await checkReviewers({ repo, reviewers: requestReview }, runtime);
   if (assign.length > 0) await editPullRequest({ repo, pr, addAssignees: assign }, runtime);
   if (requestReview.length > 0) {
     await requestReviewers({ repo, pr, reviewers: requestReview }, runtime).catch((error: Error) => {
@@ -108,7 +110,7 @@ export async function applyHandoff({ repo, pr, assign, requestReview }: Handoff,
 
 type Seams = Pick<HandoffDeps, "config" | "repoRoot" | "run" | "readFile">;
 
-async function operate(options: OfferOptions, { env, cwd, repoRoot = cwd ?? process.cwd(), run = (cmd, args, childEnv = env) => runChild(cmd, args, childEnv), config, readFile }: CommandContext & Seams) { // spawn-timeout:allow the starts of this command are unchanged
+async function operate(options: OfferOptions, { env, cwd, repoRoot = cwd ?? process.cwd(), run, config, readFile }: CommandContext & Seams) {
   // Loaded before the apply branch, so a broken file refuses the write too.
   const settings = config !== undefined ? config : (await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) })).config;
   // Apply mode: operator confirmed an assignee/reviewer.

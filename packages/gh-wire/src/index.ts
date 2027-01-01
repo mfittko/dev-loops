@@ -60,7 +60,7 @@ export {
   type CommitTarget,
 } from "./ci-reads.ts";
 export { getIssue, listIssues, type IssueFilter } from "./issue-reads.ts";
-export { ISSUE_PARENT_QUERY, countBranchPullRequests, getPullRequestCloseFacts, getIssueParent,getReviewThread, getSpecChangeFacts, listCommitPullRequests, listIssuePullLinks, listIssuePullLinksBatch } from "./graph-reads.ts";
+export { ISSUE_PARENT_QUERY, countBranchPullRequests, getPullRequestCloseFacts, getIssueParent, getReviewThread, getSpecChangeFacts, listCommitPullRequests, listIssuePullLinks, listIssuePullLinksBatch } from "./graph-reads.ts";
 export { getPullRequest, getPullRequestGateFacts } from "./pr-reads.ts";
 export {
   dedupeRepoSlugOptions,

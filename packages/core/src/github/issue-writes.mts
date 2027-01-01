@@ -164,7 +164,7 @@ export async function addSubIssue({ repo, issue, subIssueId }: SubIssueTarget, {
   const github = await open(repo, { env, client, signal });
   const outcome = await sendSubIssue(github.client, { ...github.target, number: issue, subIssueId });
   nameStatus(outcome);
-  unwrapWrite(outcome, `gh api command failed for repos/${repo}/issues/${issue}/sub_issues`, readFirst(`the sub-issues of #${issue} of ${repo}`));
+  unwrapWrite(outcome, `Sub-issue add failed for repos/${repo}/issues/${issue}/sub_issues`, readFirst(`the sub-issues of #${issue} of ${repo}`));
 }
 
 /** Moves a sub-issue after `afterId` or before `beforeId`. */
@@ -173,7 +173,7 @@ export async function reorderSubIssue({ repo, issue, ...move }: SubIssueTarget &
   const github = await open(repo, { env, client, signal });
   const outcome = await sendSubIssueMove(github.client, { ...github.target, number: issue, ...move });
   nameStatus(outcome);
-  unwrapWrite(outcome, `gh api command failed for repos/${repo}/issues/${issue}/sub_issues/priority`, readFirst(`the sub-issues of #${issue} of ${repo}`));
+  unwrapWrite(outcome, `Sub-issue reorder failed for repos/${repo}/issues/${issue}/sub_issues/priority`, readFirst(`the sub-issues of #${issue} of ${repo}`));
 }
 
 // ── comments ────────────────────────────────────────────────────────────
@@ -214,6 +214,6 @@ export async function updateIssueComment({ repo, commentId, body }: { repo: stri
   assertGithubWriteStubbedInTestMode(run, "issue comment edit", { env });
   const github = await open(repo, { env, client, signal });
   const outcome = await sendCommentEdit(github.client, { ...github.target, commentId, body });
-  const { url } = unwrapWrite(outcome, "gh api PATCH issues/comments failed", readFirst(`comment ${commentId} of ${repo}`));
+  const { url } = unwrapWrite(outcome, "Comment edit failed", readFirst(`comment ${commentId} of ${repo}`));
   return { ok: true, repo, commentId, commentUrl: url };
 }

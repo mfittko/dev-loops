@@ -6,6 +6,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { parsePrNumber, runChild } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { isConfigRefusal } from "@dev-loops/core/github/gh";
 import { viewPr } from "@dev-loops/core/github/pr-reads";
 import { parseCommandArgs } from "@dev-loops/core/cli/primitives";
 import {
@@ -345,6 +346,7 @@ export async function resolveHandoffCandidates(input: HandoffTarget, deps: Hando
       if (changedFiles === undefined) changedFiles = facts.files;
       if (prAuthor === null) prAuthor = facts.author;
     } catch (error) {
+      if (isConfigRefusal(error)) throw error;
       warnings.push(`pr-facts: ${error instanceof Error ? error.message : String(error)}`);
       if (changedFiles === undefined) changedFiles = [];
     }

@@ -73,16 +73,23 @@ test("applyHandoff: surfaces a failed write and names the landed assignees", asy
   );
 });
 
-test("applyHandoff: a team of another organization is refused with no request", async () => {
+test("applyHandoff: a team of another organization is refused before the assignee write", async () => {
   const calls = [];
   await assert.rejects(
     applyHandoff(
-      { repo: "o/n", pr: 9, assign: [], requestReview: ["other/team"] },
+      { repo: "o/n", pr: 9, assign: ["alice"], requestReview: ["other/team"] },
       { run: useGhBridge(async (cmd, args) => { calls.push(args); return { code: 0, stdout: "", stderr: "" }; }) },
     ),
-    /'other\/team' is not a team of o/,
+    /reviewer 'other\/team' cannot be requested/,
   );
   assert.deepEqual(calls, []);
+});
+
+test("main apply mode: without an injected run, the test-mode write guard refuses the write", async () => {
+  let stderr = "";
+  const code = await main(["--repo", "o/n", "--pr", "2", "--assign", "alice"], { env: {}, stderr: { write: (text) => { stderr += text; } } });
+  assert.equal(code, 1);
+  assert.match(stderr, /called in test mode without an injected stub/);
 });
 
 test("main offer mode: prints candidates, assigns no one (disabled => no-op)", async () => {

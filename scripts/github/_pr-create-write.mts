@@ -1,5 +1,6 @@
 /** The write of `pr create`: the fields of the planned call go to the client, with the output that `gh pr create` printed. */
 import { execFileSync } from "node:child_process";
+import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { createPullRequest, type NewPullRequest } from "@dev-loops/core/github/pr-writes";
 import { detectRepoSlug } from "@dev-loops/core/github/repo-slug";
 import type { runChild as RunChild } from "../_cli-primitives.mts";
@@ -7,7 +8,7 @@ import { gitEnvNoDirOverrides, originHostTest } from "../loop/_repo-root-resolve
 import type { Sink } from "../lib/jq-output.mts";
 import { createFields } from "./_pr-create-plan.mts";
 
-interface WriteContext { cwd: string; env: NodeJS.ProcessEnv; runChild?: typeof RunChild; stdout: Sink; stderr: Sink }
+interface WriteContext { cwd: string; env: NodeJS.ProcessEnv; runChild?: typeof RunChild; stdout: Sink; stderr: Sink; boardStep?: boolean }
 
 const git = (args: string[], { cwd, env }: WriteContext) =>
   execFileSync("git", args, { cwd, env: gitEnvNoDirOverrides(env), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 }).trim();
@@ -45,7 +46,9 @@ export async function writePullRequest(ghArgs: string[], context: WriteContext):
   try {
     created = await createPullRequest(fields, { env: context.env, runChild: context.runChild, dryRun });
   } catch (error) {
-    if ((error as { result?: string }).result !== "rejected") throw error;
+    const failed = error as Error & { result?: string; recovery: string; number?: number };
+    if (failed.result === "partial" && context.boardStep) failed.recovery += ` The board step was skipped: run \`add-queue-item.mjs --repo ${shellQuote(repo)} --item ${failed.number} --column 'In Progress'\`.`;
+    if (failed.result !== "rejected") throw error;
     context.stderr.write(`${(error as Error).message}\n`);
     return { code: 1, stdout: "" };
   }

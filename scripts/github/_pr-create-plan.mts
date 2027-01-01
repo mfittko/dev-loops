@@ -183,7 +183,7 @@ export function createFields(ghArgs: readonly string[]) {
   };
 }
 
-export type LinkedPr ={ hasOpenLinkedPr?: boolean; prNumber?: number | null; prUrl?: string | null; error?: string };
+export type LinkedPr = { hasOpenLinkedPr?: boolean; prNumber?: number | null; prUrl?: string | null; error?: string };
 
 // FACADE-LINKED-PR-SINGLE-ARTIFACT: refuse opening a PR whose closing
 // keyword/`--issue` names an issue with an already-open same-repo linked PR
@@ -244,7 +244,7 @@ export type Need = Exclude<keyof Facts, "argv" | "usage">;
 type Input = {
   file?: string; argv?: string[]; allowEmptyBody?: boolean; inlineBody?: string | null; inlineBodyFile?: string | null;
   head?: string; base?: string; branch?: string; title?: string | null; repo?: string | null; issue?: number; body?: string | null;
-  ghArgs?: string[]; prNumber?: number | null;
+  ghArgs?: string[]; prNumber?: number | null; boardStep?: boolean;
 };
 /** The next step. `stdout` and `stderr` hold every line that the command prints up to this step. */
 export type Step = { stdout: string[]; stderr: string[] } & (
@@ -477,13 +477,14 @@ function decide(facts: Facts, out: { stdout: string[]; stderr: string[] }): Step
     else if (facts.labels.names!.includes(SECOND_MODEL_LABEL)) ghArgs = [...ghArgs, "--label", SECOND_MODEL_LABEL];
   }
   // A title comes from --title or, with --fill*, from the commits; no prompt asks for it.
-  if (!sources.title && !flagTokens(forwardedArgv).some((token) => token.name.startsWith("fill") && booleanFlagValue(token.value))) {
+  if (!sources.title && createFields(ghArgs).fill === null) {
     throw parseError("--title is required: pass --title <text>, or --fill with --body/--body-file");
   }
   // Emit the skip notice only after every later wrapper check passed, so a refusal keeps stderr JSON-only.
   out.stderr.push(...skipNotices.map((line) => `[create-pr] ${line}`), ...warnings.map((line) => `[create-pr] warning: ${line}`));
   // The write.
-  if (facts.created === undefined) return need("created", { ghArgs });
+  // A failed write after the create skips the board step, so its recovery names that step.
+  if (facts.created === undefined) return need("created", { ghArgs, ...(issueLess && { boardStep: true }) });
   const { code, stdout } = facts.created;
   // ADR-TRIPWIRE-EARLY-SURFACE: report the tripwire and size budget once the PR
   // exists. Advisory only: a block never refuses creation.

@@ -40,6 +40,13 @@ export async function deleteGist({ gistId }: { gistId: string }, { env = process
 
 type ReviewerWrite = { repo: string; pr: number | string; reviewers: string[] };
 
+/** Refuses a reviewer or team that cannot be requested, so a caller can check before its first write. */
+export async function checkReviewers({ repo, reviewers }: { repo: string; reviewers: string[] }, { env = process.env, client, signal }: WriteRuntime = {}) {
+  const github = await open(repo, { env, client, signal });
+  const names = await sendNames(github.client, github.target, { reviewers });
+  if ("result" in names) throw Object.assign(new Error(names.error.message), { result: "rejected", writeReason: names.reason });
+}
+
 /** A refused reviewer who cannot be requested has `writeReason: "not requestable"`, and `cause` holds GitHub's error. */
 export async function requestReviewers({ repo, pr, reviewers }: ReviewerWrite, { env = process.env, runChild = defaultRunChild, client, signal }: WriteRuntime = {}) {
   assertGithubWriteStubbedInTestMode(runChild, "review request", { env });
@@ -58,6 +65,33 @@ export async function removeReviewers({ repo, pr, reviewers }: ReviewerWrite, { 
 export interface NewPullRequest {
   repo: string; title: string; body: string; head: string; base: string; draft: boolean; maintainerCanModify?: boolean;
   assignees?: string[]; labels?: string[]; milestone?: string; reviewers?: string[]; projects?: string[];
+}
+
+/** One thing that `pr create` sets after the create; `id` is the id of a project. */
+interface Part { kind: "assignee" | "label" | "milestone" | "reviewer" | "project"; value: string; id?: string }
+
+// A transport module imports no `cli` module, so the quoting of `cli/primitives` is repeated here.
+const shellQuote = (value: unknown) => {
+  const text = String(value);
+  return /^[\w./:=@-]+$/u.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
+};
+
+// The commands that set the parts a failed create left out.
+function repairs(repo: string, number: number, missing: Part[]): string {
+  const copilot = (part: Part) => part.kind === "reviewer" && /^@?copilot$/iu.test(part.value);
+  const flags = (kind: Part["kind"], flag: string) => missing.filter((part) => part.kind === kind && !copilot(part)).map((part) => ` ${flag} ${shellQuote(part.value)}`).join("");
+  const labels = flags("label", "--add-label");
+  const edit = flags("assignee", "--add-assignee") + flags("milestone", "--milestone");
+  const people = flags("reviewer", "--request-review");
+  const at = `--repo ${shellQuote(repo)}`;
+  return [
+    labels && `\`edit-issue.mjs ${at} --issue ${number}${labels}\``,
+    edit && `\`edit-pr.mjs ${at} --pr ${number}${edit}\``,
+    people && `\`offer-human-handoff.mjs ${at} --pr ${number}${people}\``,
+    // The human handoff cannot request Copilot.
+    missing.some(copilot) && `\`request-copilot-review.mjs ${at} --pr ${number}\``,
+    ...missing.filter((part) => part.kind === "project").map((part) => `\`add-queue-item.mjs ${at} --project ${shellQuote(part.id)} --item ${number}\` (needs a Backlog column; else add the PR in the GitHub UI)`),
+  ].filter(Boolean).join("; ");
 }
 
 /**
@@ -85,21 +119,35 @@ export async function createPullRequest(
   }
   const created = unwrapWrite(outcome, "pull request create failed", `Read the open pull requests of branch ${head} of ${repo} before a retry: the pull request may exist.`);
   const number = created.number;
-  const steps: [string, () => Promise<unknown>][] = [];
-  if (labels.length || assignees.length || milestone) steps.push(["labels, assignees and milestone", async () => unwrapWrite(await sendEdit(github.client, { ...github.target, number, ...fields }), "edit failed", "Read it before a retry.")]);
-  if (reviewers.length) steps.push(["reviewers", async () => unwrapWrite(await sendRequest(github.client, { ...github.target, number, reviewers: names.reviewers }), "review request failed", "Read it before a retry.")]);
-  for (const projectId of names.projectIds) steps.push(["project", async () => unwrapWrite(await sendBoardMutation(github.client, addItemMutation(projectId, created.nodeId!)), "project add failed", "Read it before a retry.")]);
-  const landed = ["the pull request"];
-  for (const [what, write] of steps) {
+  const steps: { what: string; parts: Part[]; write: () => Promise<unknown> }[] = [];
+  const edits: Part[] = [
+    ...assignees.map((value): Part => ({ kind: "assignee", value })),
+    ...labels.map((value): Part => ({ kind: "label", value })),
+    ...(milestone ? [{ kind: "milestone", value: milestone } as Part] : []),
+  ];
+  if (edits.length) steps.push({ what: "labels, assignees and milestone", parts: edits, write: async () => unwrapWrite(await sendEdit(github.client, { ...github.target, number, ...fields }), "edit failed", "Read it before a retry.") });
+  if (reviewers.length) steps.push({ what: "reviewers", parts: reviewers.map((value): Part => ({ kind: "reviewer", value })), write: async () => unwrapWrite(await sendRequest(github.client, { ...github.target, number, reviewers: names.reviewers }), "review request failed", "Read it before a retry.") });
+  for (const [index, projectId] of names.projectIds.entries()) steps.push({ what: "project", parts: [{ kind: "project", value: projects[index]!, id: projectId }], write: async () => unwrapWrite(await sendBoardMutation(github.client, addItemMutation(projectId, created.nodeId!)), "project add failed", "Read it before a retry.") });
+  const landed: Part[] = [];
+  for (const [index, { what, parts, write }] of steps.entries()) {
     try {
       await write();
     } catch (error) {
+      // The edit names what it applied as `add-assignee` or `add-label`, and a partly dropped one also by value.
+      const applied = (error as { applied?: string[] }).applied ?? [];
+      const isApplied = ({ kind, value }: Part) => {
+        const step = kind === "milestone" ? kind : `add-${kind}`;
+        return applied.includes(step) || applied.includes(`${step} ${value}`);
+      };
+      const missing = [...parts.filter((part) => !isApplied(part)), ...steps.slice(index + 1).flatMap((step) => step.parts)];
+      const listed = (rows: Part[]) => rows.map(({ kind, value }) => `${kind} ${value}`);
       throw Object.assign(new Error(`PR #${number} was created (${created.url}), but the write of its ${what} failed: ${(error as Error).message}`, { cause: error }), {
         result: "partial",
-        recovery: `Do not rerun pr create. Landed: ${landed.join(", ")}. Read PR #${number} with view-pr.mjs, then set the rest with \`pr edit --repo ${repo} --pr ${number}\`.`,
+        number,
+        recovery: `Do not rerun pr create. Landed: ${["the pull request", ...listed([...landed, ...parts.filter(isApplied)])].join(", ")}. Not landed: ${listed(missing).join(", ")}. Read PR #${number} with view-pr.mjs, then run: ${repairs(repo, number, missing)}.`,
       });
     }
-    landed.push(what);
+    landed.push(...parts);
   }
   return { dryRun: false as const, ...created, readBack: outcome.result === "confirmed" && outcome.readBack === true };
 }
@@ -140,7 +188,7 @@ export async function editPullRequest(edit: any, runtime: WriteRuntime = {}) {
 
 async function runPrStateWrite(verb: "close" | "reopen", state: "open" | "closed", { repo, pr }: PrTarget, runtime: WriteRuntime = {}) {
   const { client, target } = await openPr(`pr ${verb}`, { repo, pr }, runtime);
-  const label = `gh pr ${verb} failed`;
+  const label = `Pull request ${verb} failed`;
   const outcome = await setPullRequestState(client, { ...target, state }).catch(named(label));
   unwrapWrite(outcome, label, readFirst(repo, pr));
 }
@@ -195,7 +243,7 @@ export async function resolveThread(threadId: string, { env = process.env, runCh
 export async function unresolveThread(threadId: string, { env = process.env, runChild = defaultRunChild, client, signal }: WriteRuntime = {}) {
   assertGithubWriteStubbedInTestMode(runChild, "review thread unresolve", { env });
   const outcome = await unresolveReviewThread(client ?? await createGitHubClient({ env, signal }), { threadId });
-  return unwrapWrite(outcome, "gh command failed", `Read review thread ${threadId} before a retry: the write may have landed.`);
+  return unwrapWrite(outcome, "Review thread unresolve failed", `Read review thread ${threadId} before a retry: the write may have landed.`);
 }
 
 export async function rerunWorkflowRun({ repo, runId, failedOnly }: { repo: string; runId: number | string; failedOnly?: boolean }, { env = process.env, runChild = defaultRunChild, client, signal }: WriteRuntime = {}) {

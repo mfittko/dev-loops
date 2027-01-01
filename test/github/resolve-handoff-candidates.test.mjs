@@ -245,3 +245,10 @@ test("a failed pull request read is named in the warnings", async () => {
   );
   assert.match(out.warnings.join("\n"), /^pr-facts: .*HTTP 502/);
 });
+
+test("a malformed GH_HOST ends the resolve instead of a warning", async () => {
+  await assert.rejects(resolveHandoffCandidates(
+    { repo: "o/n", pr: 7, prAuthor: null },
+    { config: enabled(["recent-committers"]), env: { GH_HOST: "bad host/", GH_TOKEN: "x" } },
+  ), /GH_HOST/);
+});

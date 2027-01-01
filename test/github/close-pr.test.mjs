@@ -168,6 +168,22 @@ test("close --delete-branch: a failed ref DELETE after the close reports branch_
   assert.doesNotMatch(refusal.recovery, /by hand/);
 });
 
+test("close --delete-branch: an unconfirmed delete names the branch read and does not claim the branch stays", async () => {
+  const { run: stub } = makeGhStub([
+    { match: isRead, resp: { stdout: prPayload() } },
+    { match: isOthers, resp: { stdout: othersPayload() } },
+    { match: isComment, resp: { stdout: `${COMMENT_URL}\n` } },
+    { match: isClose, resp: {} },
+    { match: isDelete, resp: { code: 1, stderr: "Something went wrong" } },
+  ]);
+  const stderr = captureStream();
+  assert.equal(await runCli([...BASE, "--reason", "superseded", "--delete-branch"], { run: stub, stdout: captureStream(), stderr }), 1);
+  const refusal = JSON.parse(stderr.get());
+  assert.equal(refusal.reason, "branch_delete_failed");
+  assert.match(refusal.recovery, /Read branch feat\/x of o\/n before a retry/);
+  assert.doesNotMatch(refusal.recovery, /stays/);
+});
+
 test("close --delete-branch: deletes a same-repo non-default head that backs no other open PR", async () => {
   const { code, calls, out } = await run([...BASE, "--reason", "superseded", "--delete-branch"]);
   assert.equal(code, 0);

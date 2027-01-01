@@ -955,7 +955,7 @@ test("manage-sub-issues add fails when gh returns an error", async () => {
     assert.equal(result.code, 1);
     const parsed = JSON.parse(result.stderr);
     assert.equal(parsed.ok, false);
-    assert.match(parsed.error, /gh api command failed/i);
+    assert.match(parsed.error, /Sub-issue add failed/);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

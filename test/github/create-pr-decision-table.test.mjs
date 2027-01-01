@@ -44,9 +44,10 @@ if (args[0] === "pr" && args[1] === "create") {
   out(state.prs.map((pr) => ({ number: pr.number, url: url(pr.number), title: pr.title, body: pr.body, isDraft: true, headRepositoryOwner: { login: "owner" } })));
 } else if (args[0] === "issue" && args[1] === "edit") {
   log(["edit", ...args.slice(2)]);
-  if (s.edit === "fail") fail("no edit");
+  if (s.edit === "fail" || (s.edit === "fail-label" && args.includes("--add-label"))) fail("no edit");
 } else if (args[0] === "api" && args[1].endsWith("/requested_reviewers")) {
   log(["review request"]);
+  if (s.review === "fail") fail("no review");
   out({});
 } else if (args[0] === "issue" && args[1] === "view") {
   const fields = args[args.indexOf("--json") + 1];
@@ -67,7 +68,7 @@ if (args[0] === "pr" && args[1] === "create") {
   }))) } } } });
 } else if (args[0] === "api" && args[1] === "graphql") {
   const has = (text) => line.includes(text);
-  if (has("addProjectV2ItemById")) { log(["board add"]); out({ data: { addProjectV2ItemById: { item: { id: "PVTI_1" } } } }); }
+  if (has("addProjectV2ItemById")) { log(["board add"]); if (s.project === "fail") fail("no project"); out({ data: { addProjectV2ItemById: { item: { id: "PVTI_1" } } } }); }
   else if (has("updateProjectV2ItemFieldValue")) { log(["board status"]); out({ data: { updateProjectV2ItemFieldValue: { projectV2Item: { id: "PVTI_1" } } } }); }
   else if (has("projectItems")) out({ data: { repository: { issueOrPullRequest: { projectItems: page([]) } } } });
   else if (has("projectsV2")) out({ data: { user: { projectsV2: page([{ id: "PVT_1", number: 7, title: "Queue", url: "https://github.com/users/owner/projects/7" }]) } } });

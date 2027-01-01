@@ -184,7 +184,7 @@ test("editComment: refuses a body containing a raw issue/PR id (guard, #1731)", 
 
 test("editComment: throws when gh fails", async () => {
   const { run } = stubGh([{ code: 1, stderr: "not found" }]);
-  await assert.rejects(() => editComment({ repo: "o/n", commentId: 7, body: "x" }, { run }), /gh api PATCH issues\/comments failed: not found/);
+  await assert.rejects(() => editComment({ repo: "o/n", commentId: 7, body: "x" }, { run }), /Comment edit failed: not found/);
 });
 
 test("editComment: throws when gh returns no html_url", async () => {

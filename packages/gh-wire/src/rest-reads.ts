@@ -35,7 +35,7 @@ export const listSubIssues = (client: GitHubClient, { owner, repo, issue }: Repo
 /** The REST answer for an issue, which holds the database `id` that `--json` does not give. */
 export const getRestIssue = (client: GitHubClient, { owner, repo, issue }: RepoTarget & { issue: number }) =>
   get(client, "GET /repos/{owner}/{repo}/issues/{issue_number}", { owner, repo, issue_number: issue });
-export const getIssueComment =(client: GitHubClient, { owner, repo, commentId }: RepoTarget & { commentId: number }) =>
+export const getIssueComment = (client: GitHubClient, { owner, repo, commentId }: RepoTarget & { commentId: number }) =>
   get(client, "GET /repos/{owner}/{repo}/issues/comments/{comment_id}", { owner, repo, comment_id: commentId });
 export const getReviewComment = (client: GitHubClient, { owner, repo, commentId }: RepoTarget & { commentId: number }) =>
   get(client, "GET /repos/{owner}/{repo}/pulls/comments/{comment_id}", { owner, repo, comment_id: commentId });

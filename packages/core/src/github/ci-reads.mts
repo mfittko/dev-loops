@@ -189,10 +189,13 @@ export async function readCheckRunAnnotations({ repo, checkRunId }: { repo: stri
   return listCheckRunAnnotations(client, { ...target, checkRunId });
 }
 
+const JOB_LOG_TIMEOUT_MS = 120_000;
+
 /** The plain text log of one job. */
 export async function readJobLog({ repo, jobId }: { repo: string; jobId: number }, runtime: Runtime = {}): Promise<string> {
   const { client, target } = await open(repo, runtime);
-  return downloadJobLog(client, { ...target, jobId });
+  // The log host is outside the client, so the download needs its own deadline.
+  return downloadJobLog(client, { ...target, jobId, signal: runtime.signal ?? AbortSignal.timeout(JOB_LOG_TIMEOUT_MS) });
 }
 
 /** One review thread by its node id, with its first comment, or null when no such node exists. */
