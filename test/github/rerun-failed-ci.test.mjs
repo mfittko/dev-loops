@@ -193,11 +193,11 @@ test("two not-green newest runs refuse ambiguous_run naming each run, with a --r
 
 test("one non-cancelled not-green run beside a cancelled one is the candidate; two cancelled or two non-cancelled still refuse; a lone cancelled stays", async () => {
   const cancelled = (id, wfId, name) => wf(id, wfId, name, { conclusion: "cancelled" });
-  const picked = await run([runs(wf(99, 1, "CI"), cancelled(98, 2, "Gate evidence")), ...smokeCauses, rerun99]);
+  const picked = await run([runs(wf(99, 1, "CI"), cancelled(98, 2, "lint")), ...smokeCauses, rerun99]);
   assert.equal((await picked.call()).runId, 99);
-  const bothCancelled = await run([runs(cancelled(99, 1, "CI"), cancelled(98, 2, "Gate evidence"))]);
+  const bothCancelled = await run([runs(cancelled(99, 1, "CI"), cancelled(98, 2, "lint"))]);
   await assert.rejects(bothCancelled.call(), (error) => /^ambiguous_run/.test(error.message));
-  const bothFailed = await run([runs(wf(99, 1, "CI"), wf(98, 2, "other-ci"), cancelled(97, 3, "Gate evidence"))]);
+  const bothFailed = await run([runs(wf(99, 1, "CI"), wf(98, 2, "other-ci"), cancelled(97, 3, "lint"))]);
   await assert.rejects(bothFailed.call(), (error) => /^ambiguous_run/.test(error.message));
   const lone = await run([runs(cancelled(99, 1, "CI"), wf(98, 2, "docs", { conclusion: "success" })), ...smokeCauses, rerun99]);
   assert.equal((await lone.call()).runId, 99);

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
-import { LOOP_DERIVED_CI_CHECK_NAMES } from "@dev-loops/core/loop/copilot-ci-status";
+import { LOOP_DERIVED_CI_CHECK_NAMES, LOOP_DERIVED_CI_WORKFLOW_NAME } from "@dev-loops/core/loop/copilot-ci-status";
 
 // Pins #1385 + #1464: gate-evidence must re-fire when a NEW unresolved thread
 // can appear (review submitted, or a review comment opens a thread) AND when a
@@ -30,6 +30,8 @@ test("gate-evidence workflow re-fires on review submission, review comments, and
   const content = await readRepo(".github/workflows/gate-evidence.yml");
   const workflow = parseYaml(content);
   const triggers = workflow.on;
+  // A list of workflow runs names the workflow, so the CI classification leaves it out by this name.
+  assert.equal(workflow.name, LOOP_DERIVED_CI_WORKFLOW_NAME);
 
   // #2752 (ADR 0186): `synchronize` is a trigger so a base-merge push recomputes a verdict carry
   // without a new review event. The draft guard still skips draft pushes, so development

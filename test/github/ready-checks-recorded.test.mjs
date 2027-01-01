@@ -270,7 +270,7 @@ const ROWS = [
   [["ciFail"], "1 ci-blocked", "1 ci-blocked"], // today: prepr `0 ok`
   [["ciPending"], "1 ci-blocked", "1 ci-blocked"], // today: prepr `0 ok`
   [["ciNone"], "1 ci-not-green", "1 ci-not-green"], // today: prepr `0 ok`
-  [["ciEmptyList"], READY_OK, PREPR_OK],
+  [["ciEmptyList"], "1 ci-not-green", "1 ci-not-green"],
   [["ciUnread"], "1 ci-read", "1 ci-read +hint"], // today: prepr `0 ok`
   [["carried"], READY_OK, PREPR_OK],
   [["carried", "ciFail"], "1 ci-blocked", "1 ci-blocked"], // today: prepr `1 carried-ci-blocked +gate=false/0`
