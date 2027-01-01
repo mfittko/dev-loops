@@ -5,6 +5,11 @@ import { test } from "bun:test";
 
 const ci = await readFile(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
 
+test("verify-suite stops after 20 minutes at the latest", () => {
+  const block = ci.split(/^  verify-suite:\n/m)[1].split(/^  \S/m)[0];
+  assert.match(block, /^    timeout-minutes: 20$/m);
+});
+
 // Value: the WebKit setup step plus each run step. viewer-smoke also runs the UI review drive spec.
 for (const [job, stepCount] of Object.entries({ "viewer-smoke": 3, "deck-smoke": 2, "article-smoke": 2 })) {
   test(`${job} sets timeout-minutes on the job, the WebKit setup step and the run step`, () => {

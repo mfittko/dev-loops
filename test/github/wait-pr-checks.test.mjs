@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -7,7 +8,10 @@ import { runMain, runNode as runNodeHelper, useGhBridge } from "../_helpers.mjs"
 import { githubPreloadEnv } from "../_github-fake-preload.mjs";
 
 import { exitCodeForWaitResult, parseWaitPrChecksCliArgs, runCli as entry } from "../../scripts/github/wait-pr-checks.mts";
-import { ensureAsyncRunnerOwnership, handoffRunnerOwnership, loadRunnerCoordinationState } from "../../scripts/loop/_pr-runner-coordination.mts";
+import { claimRunnerOwnership, ensureAsyncRunnerOwnership, handoffRunnerOwnership, loadRunnerCoordinationState } from "../../scripts/loop/_pr-runner-coordination.mts";
+import { runCli as probeEntry, watchCiStatus } from "../../scripts/github/probe-ci-status.mts";
+
+const launcher = path.resolve(".claude/bin/dev-loops-run");
 
 const runCli = async (argv, io) => (await runMain(entry, argv, io)).code;
 
@@ -149,7 +153,7 @@ test("wait-pr-checks carries no recovery when a mismatch sits next to a failed c
   });
 });
 
-test("wait-pr-checks carries no recovery on a changed result", async () => {
+test("wait-pr-checks names the next wait, not the rerun, as the recovery of a changed result", async () => {
   const owned = { name: "image", status: "in_progress", conclusion: "success", completed_at: "2026-11-20T12:00:00Z", details_url: "https://github.com/o/r/actions/runs/123/job/456" };
   let views = 0;
   const stdout = makeStream();
@@ -161,7 +165,7 @@ test("wait-pr-checks carries no recovery on a changed result", async () => {
   useGhBridge(runChild);
   await runCli(["--repo", "owner/repo", "--pr", "7", "--timeout", "0"], { stdout, stderr: makeStream(), runChild });
   assert.equal(JSON.parse(stdout.text()).status, "changed");
-  assert.ok(!Object.hasOwn(JSON.parse(stdout.text()), "recovery"));
+  assert.match(JSON.parse(stdout.text()).recovery, /^dev-loops-run --repo-root \S+ scripts\/github\/wait-pr-checks\.mjs --repo owner\/repo --pr 7 --timeout 0$/);
 });
 
 test("wait-pr-checks omits mixed-state diagnostics for active, completed, invalid-time and excluded checks", async () => {
@@ -734,48 +738,6 @@ test("wait-pr-checks returns pending with a re-issue, not RATE_LIMITED, when the
   assert.equal(JSON.parse(farOut.text()).code, "RATE_LIMITED");
 });
 
-test("wait-pr-checks returns changed (exit 2) when the head advances during the rate-limit wait", async () => {
-  let clock = 1_000_000_000_000;
-  let prViews = 0;
-  const runChild = async (_command, args) => {
-    const argv = args.join(" ");
-    if (argv === "api rate_limit") {
-      return { code: 0, stdout: JSON.stringify({ resources: { graphql: { remaining: 0, reset: clock / 1000 + 100 } } }), stderr: "" };
-    }
-    if (argv.startsWith("pr view")) {
-      prViews += 1;
-      // View 1 baselines sha-a; view 2 (first poll) hits the limit; a push lands during the wait.
-      if (prViews === 2) return { code: 1, stdout: "", stderr: "GraphQL: API rate limit exceeded for user ID 1." };
-      return { code: 0, stdout: prView(prViews === 1 ? "sha-a" : "sha-b", ["build"]), stderr: "" };
-    }
-    if (argv.includes("check-runs")) {
-      return { code: 0, stdout: checkRuns([{ status: "completed", conclusion: "success", name: "build" }]), stderr: "" };
-    }
-    if (argv.includes("/status")) return { code: 0, stdout: statuses([]), stderr: "" };
-    return { code: 97, stdout: "", stderr: `unexpected gh args: ${argv}` };
-  };
-  useGhBridge(runChild);
-  const originalWrite = process.stderr.write;
-  process.stderr.write = () => true;
-  const stdout = makeStream();
-  let code;
-  try {
-    code = await runCli(["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "300"], {
-      stdout, stderr: makeStream(), env: {}, runChild,
-      delayImpl: async (ms) => { clock += ms; },
-      now: () => clock,
-      ensureOwnershipImpl: async () => ({ ok: true }),
-    });
-  } finally {
-    process.stderr.write = originalWrite;
-  }
-  const result = JSON.parse(stdout.text());
-  assert.equal(result.status, "changed");
-  assert.equal(result.settled, false);
-  assert.equal(result.headSha, "sha-b");
-  assert.equal(code, 2);
-});
-
 test("wait-pr-checks --help names the RATE_LIMITED result and its resetAt field", async () => {
   const stdout = makeStream();
   assert.equal(await runCli(["--help"], { stdout }), 0);
@@ -997,6 +959,9 @@ test("Pi and Codex shape: a fixer wait claims the PR and blocks its conductor, -
     const handoff = await handoffRunnerOwnership({ repo: "owner/repo", pr: 7, runId: "fixer-1", env: { DEVLOOPS_RUN_ID: "fixer-1" }, cwd });
     assert.equal(handoff.status, "handoff_recorded");
     assert.equal((await assertAs("conductor-1", cwd, true)).status, "claimed_new");
+    // A poll delay of one chunk has no heartbeat, so the call renews the claim once after it.
+    const short = await mkdtemp(path.join(cwd, "short-poll-"));
+    assert.deepEqual((await pendingWaitAs("fixer-1", short, ["--poll", "30"])).map((r) => r.status), ["claimed_new"]);
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
@@ -1028,6 +993,131 @@ test("Claude Code shape: --no-claim refreshes the claim of the shared lane run i
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
+});
+
+for (const [watcher, main, script] of [["watch-ci", probeEntry, "probe-ci-status"], ["wait-pr-checks", entry, "wait-pr-checks"]]) {
+  // The second head read is the first poll. It hits the limit; `headAfter` is the head once the reset passed.
+  const limitedWait = async (headAfter) => {
+    let clock = 1_000_000_000_000;
+    let views = 0;
+    const slept = [];
+    const runChild = useGhBridge(async (_command, args) => {
+      const argv = args.join(" ");
+      const ok = (stdout) => ({ code: 0, stdout, stderr: "" });
+      if (argv === "api rate_limit") return ok(JSON.stringify({ resources: { graphql: { remaining: 0, reset: clock / 1000 + 100 } } }));
+      if (argv.startsWith("pr view")) {
+        views += 1;
+        if (views === 2) return { code: 1, stdout: "", stderr: "GraphQL: API rate limit exceeded for user ID 1." };
+        if (argv.includes("statusCheckRollup")) return ok(prView(views === 1 ? "sha-a" : headAfter, ["build"]));
+      }
+      if (argv.includes("check-runs")) return ok(checkRuns([{ status: "completed", conclusion: "success", name: "build" }]));
+      if (argv.includes("/status")) return ok(statuses([]));
+      // The REST head read of the limited poll is refused too, so the wait sits out the reset.
+      return { code: 1, stdout: "", stderr: "GraphQL: API rate limit exceeded for user ID 1." };
+    });
+    const { code, stdout } = await runMain(main, ["--repo", "owner/repo", "--pr", "7", "--timeout", "150"], {
+      env: {}, runChild, headsNeverCheckless: false, now: () => clock, delayImpl: async (ms) => { slept.push(ms); clock += ms; }, ensureOwnershipImpl: async () => ({ ok: true }),
+    });
+    return { code, result: JSON.parse(stdout), slept: slept.reduce((sum, ms) => sum + ms, 0) };
+  };
+
+  test(`${watcher} goes on after a rate limit`, async () => {
+    const { result, slept } = await limitedWait("sha-a");
+    assert.equal(result.status, "success");
+    assert.equal(slept, 100_000);
+  });
+
+  test(`${watcher} ends with the new head and the next command when the head moved during a rate limit`, async () => {
+    const { code, result } = await limitedWait("sha-b");
+    assert.equal(code, watcher === "watch-ci" ? 0 : 2);
+    assert.equal(result.settled, false);
+    assert.equal(result.status, "changed");
+    assert.equal(result.headSha, "sha-b");
+    assert.match(result.recovery, new RegExp(`^dev-loops-run --repo-root \\S+ scripts/github/${script}\\.mjs --repo owner/repo --pr 7 --timeout 150$`));
+  });
+
+  test(`${watcher} of an owner with an expired claim stops with the claim command, and runs after it`, async () => {
+    const cwd = await mkdtemp(path.join(os.tmpdir(), "dev-loops-wait-expired-"));
+    const previous = process.cwd();
+    try {
+      process.chdir(cwd);
+      const claim = await claimRunnerOwnership({ repo: "owner/repo", pr: 7, runId: "lane", cwd, now: "2020-01-01T00:00:00.000Z" });
+      const runChild = useGhBridge(async (_command, args) => {
+        const argv = args.join(" ");
+        const stdout = argv.startsWith("pr view") ? prView("sha-a", ["build"]) : argv.includes("check-runs") ? checkRuns([{ status: "completed", conclusion: "success", name: "build" }]) : statuses([]);
+        return { code: 0, stdout, stderr: "" };
+      });
+      const wait = () => runMain(main, ["--repo", "owner/repo", "--pr", "7", "--timeout", "60"], { env: { DEVLOOPS_RUN_ID: "lane" }, runChild, headsNeverCheckless: false });
+      const before = await readFile(claim.filePath, "utf8");
+      const stopped = await wait();
+      assert.equal(stopped.code, 1);
+      assert.match(stopped.stderr, /expired/);
+      assert.equal(await readFile(claim.filePath, "utf8"), before);
+      // The printed command, run as printed, then a restarted wait on the same head.
+      const recovery = JSON.parse(stopped.stderr.trim()).recovery;
+      const ran = spawnSync(recovery.replace(/^dev-loops-run/, () => launcher), { shell: true, encoding: "utf8", timeout: 30_000 });
+      assert.equal(JSON.parse(ran.stdout).status, "refreshed", ran.stderr);
+      const claimed = await readFile(claim.filePath, "utf8");
+      for (const restarted of [await wait(), await wait()]) assert.equal(JSON.parse(restarted.stdout).status, "success");
+      assert.equal(await readFile(claim.filePath, "utf8"), claimed);
+    } finally {
+      process.chdir(previous);
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+}
+
+// A lane with a claim that expired by age, and a head whose one check has `status`.
+async function withExpiredClaim(status, fn) {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), "dev-loops-wait-expired-"));
+  const previous = process.cwd();
+  try {
+    process.chdir(cwd);
+    const claim = await claimRunnerOwnership({ repo: "owner/repo", pr: 7, runId: "lane", cwd, now: "2020-01-01T00:00:00.000Z" });
+    const runChild = useGhBridge(async (_command, args) => {
+      const argv = args.join(" ");
+      const stdout = argv.startsWith("pr view") ? prView("sha-a", ["build"]) : argv.includes("check-runs") ? checkRuns([{ status, conclusion: status === "completed" ? "success" : null, name: "build" }]) : statuses([]);
+      return { code: 0, stdout, stderr: "" };
+    });
+    await fn({ cwd, claim, runChild, env: { DEVLOOPS_RUN_ID: "lane" } });
+  } finally {
+    process.chdir(previous);
+    await rm(cwd, { recursive: true, force: true });
+  }
+}
+
+test("a wait without ownership writes no claim and does not stop on an expired one", async () => {
+  await withExpiredClaim("in_progress", async ({ claim, runChild, env }) => {
+    const wait = async () => {
+      let clock = 0;
+      return watchCiStatus({ repo: "owner/repo", pr: 7, timeoutMs: 100_000, pollIntervalMs: 60_000 }, { env, runChild, now: () => clock, delayImpl: async (ms) => { clock += ms; }, headsNeverCheckless: false });
+    };
+    const before = await readFile(claim.filePath, "utf8");
+    assert.equal((await wait()).status, "timeout");
+    assert.equal(await readFile(claim.filePath, "utf8"), before);
+    await rm(claim.filePath);
+    assert.equal((await wait()).status, "timeout");
+    await assert.rejects(readFile(claim.filePath, "utf8"), { code: "ENOENT" });
+  });
+});
+
+test("wait-pr-checks --no-claim of an expired claim runs the wait", async () => {
+  await withExpiredClaim("completed", async ({ runChild, env }) => {
+    const { code, stdout } = await runMain(entry, ["--repo", "owner/repo", "--pr", "7", "--timeout", "60", "--no-claim"], { env, runChild, headsNeverCheckless: false });
+    assert.equal(code, 0);
+    assert.equal(JSON.parse(stdout).status, "success");
+  });
+});
+
+test("wait-pr-checks with an unreadable claim file stops and names the file and the claim command", async () => {
+  await withExpiredClaim("completed", async ({ claim, runChild, env }) => {
+    await writeFile(claim.filePath, "{");
+    const { code, stderr } = await runMain(entry, ["--repo", "owner/repo", "--pr", "7", "--timeout", "60"], { env, runChild, headsNeverCheckless: false });
+    assert.equal(code, 1);
+    const { recovery } = JSON.parse(stderr.trim());
+    assert.match(recovery, /^Inspect or remove \S+, then run: dev-loops-run --repo-root \S+ scripts\/loop\/pr-runner-coordination\.mjs claim /);
+    assert.ok(recovery.includes(path.basename(claim.filePath)), recovery);
+  });
 });
 
 test("wait-pr-checks --help names --no-claim and the worker handoff recovery", async () => {

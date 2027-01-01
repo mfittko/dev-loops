@@ -10,7 +10,7 @@ import { parseDecisionWatch, watchSignedDecision } from "../github/_signed-decis
 import { runHandoff } from "./copilot-pr-handoff.mts";
 import { STATE } from "@dev-loops/core/loop/copilot-loop-state";
 import { DEFAULT_POLL_INTERVAL_MS } from "@dev-loops/core/loop/policy-constants";
-import { ensureAsyncRunnerOwnership, recordWatchClaim as defaultRecordWatchClaim } from "./_pr-runner-coordination.mts";
+import { assertWaitClaimLive, ensureAsyncRunnerOwnership, recordWatchClaim as defaultRecordWatchClaim } from "./_pr-runner-coordination.mts";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { resolveStaleRunnerMaxAgeMs } from "./_stale-runner-detection.mts";
 import { resolveRunId, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
@@ -38,6 +38,8 @@ Output (stdout, JSON):
     "watchTimeoutPolicy"?: { "classification": "...", "minimumTimeoutMs": N, "defaultTimeoutMs": N },
     "contractTrace"?: { ... },
     "watchStatus"?: "changed"|"timeout"|"idle"|"no_review_pending", "watch"?: { ... },
+    "ciWatchArgs"?: { ... }, "ciWatch"?: { ... },  (a CI rate limit that the wait
+    cannot sit out gives "ok": false with the refusal in "ciWatch")
     "loopDisposition": "pending"|"unresolved_feedback"|"clean_converged"|"blocked"|"action_required"|"done",
     "cycleDisposition": "pending"|"needs_followup"|"terminal",
     "roundCapCleanEligible": true|false,
@@ -51,6 +53,10 @@ Error output (stderr, JSON):
     { "ok": false, "error": "...", "usage": "..." }
   runtime failures:
     { "ok": false, "error": "..." }
+  An expired own runner claim stops the cycle (exit 1); "recovery" is the claim command:
+    { "ok": false, "error": "...", "recovery": "..." }
+  A claim file that cannot be read stops the cycle of a caller with a run id too; "recovery" names
+  the file and the claim command.
   An unusable compare answer prints one plain-text line on stderr, before any JSON error, and does not change the exit code.
 Concise mode:
   --concise, --summary      Human-readable summary: loop state, copilot rounds,
@@ -95,6 +101,10 @@ interface WatchResult {
   status?: string;
   settled?: boolean;
   headSha?: unknown;
+  // The refusal of a CI wait that a rate limit ends (`ok: false`).
+  code?: string;
+  error?: string;
+  resetAt?: string | null;
   newReviews?: CommentBody[];
   newComments?: CommentBody[];
   newIssueComments?: CommentBody[];
@@ -489,6 +499,8 @@ export async function runWatchCycle(
   }: CycleSeams = {},
 ): Promise<CycleResult> {
   const leaseCwd = resolveRepoRoot(cwd);
+  // Before the handoff and the watch claim, which both renew the caller's own claim without an age test.
+  await assertWaitClaimLive({ repo: options.repo, pr: options.pr, env, cwd: leaseCwd });
   const nowMs = Date.now();
   const exclusivityStaleAfterMs = resolveStaleRunnerMaxAgeMs({}, env);
   const gateExclusivity: GateExclusivity = (waitKind, head) => gateWatcherExclusivity(
@@ -603,7 +615,9 @@ export async function runWatchCycle(
       attachExecutionRecord(ciGate.owner ?? null);
       return result;
     }
-    const ciWatch = await watchCiStatusImpl(ciWatchArgs, { env, ghCommand, runChild: countedRunChild });
+    const ciWatch = await watchCiStatusImpl(ciWatchArgs, { env, ghCommand, runChild: countedRunChild, ensureOwnershipImpl });
+    // A rate limit that the wait cannot sit out fails the cycle.
+    if (ciWatch.ok === false) result.ok = false;
     result.ciWatchArgs = ciWatchArgs;
     result.ciWatch = ciWatch;
     result.watchStatus = ciWatch.status;
@@ -619,8 +633,8 @@ export async function runWatchCycle(
       result.watcherExclusivity = { blocked: ciTransition.verdict?.ok === false, waitKind: "ci", target: ciGate.target, ...ciTransition };
     }
     // success/failure/changed all need authoritative re-detection (follow-up);
-    // a quiet timeout stays a healthy pending wait.
-    result.cycleDisposition = ciWatch.status === "timeout" ? "pending" : "needs_followup";
+    // a quiet timeout stays a healthy pending wait, and so does a rate limit (a new cycle hits it again).
+    result.cycleDisposition = ciWatch.ok === false || ciWatch.status === "timeout" ? "pending" : "needs_followup";
     result.terminal = false;
     result.contractTrace = buildWatchCycleContractTrace({
       handoff,
@@ -660,7 +674,7 @@ export async function runWatchCycle(
     ...handoff.watchArgs!,
     timeoutMs: persistentWatchTimeoutMs,
   } as WatchArgs & { repo: string; pr: number };
-  const watch = await watchCopilotReviewImpl(watchOptions, { env, ghCommand, runChild: countedRunChild });
+  const watch = await watchCopilotReviewImpl(watchOptions, { env, ghCommand, runChild: countedRunChild, ensureOwnershipImpl });
   result.watchArgs = watchOptions;
   result.watchStatus = watch.status;
   result.watch = watch;
@@ -707,6 +721,10 @@ export function formatWatchCycleConcise(result: CycleResult) {
     `  terminal:            ${result.terminal ? "yes" : "no"}`,
     `  next action:         ${result.nextAction}`,
   ];
+  const ciWatch = result.ciWatch;
+  if (ciWatch?.ok === false) {
+    lines.push(`  watch error:         ${ciWatch.code}: ${ciWatch.error} (resets at ${ciWatch.resetAt ?? "unknown"})`);
+  }
   const watch = result.watch ?? {};
   const bodies = [
     ...(watch.newReviews ?? []).map((r) => ({ kind: "review", body: r.body })),
