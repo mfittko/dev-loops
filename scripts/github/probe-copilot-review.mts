@@ -63,7 +63,7 @@ Diagnostic output (stderr):
     legitimate watch look like a stall. Use --timeout 0 for a non-watch single check.
   Argument/usage errors:
     { "ok": false, "error": "...", "usage": "..." }
-  gh/runtime failures:
+  GitHub/runtime failures:
     { "ok": false, "error": "..." }
   An expired own runner claim stops a watch (--timeout > 0, exit 1); "recovery" is the claim command:
     { "ok": false, "error": "...", "recovery": "..." }

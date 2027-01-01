@@ -137,11 +137,11 @@ export async function editComment(options: EditTarget, { env = process.env, ghCo
   const { owner, name } = parseRepoSlug(options.repo);
   const client = await createGitHubClient({ env });
   const current = await getIssueComment(client, { owner, repo: name, commentId: options.commentId }).catch((error: Error) => {
-    throw new Error(`gh api GET issues/comments failed: ${error.message}`);
+    throw new Error(`Comment read failed: ${error.message}`);
   });
   const currentBody = current?.body;
   if (typeof currentBody !== "string") {
-    throw new Error(`gh api GET issues/comments did not return a comment body (got: ${JSON.stringify(current)})`);
+    throw new Error(`Comment read returned no comment body (got: ${JSON.stringify(current)})`);
   }
   const keepMarker = firstLine(currentBody) === LOOP_COMMENT_MARKER && !isAlreadyMarked(body);
   return updateIssueComment(

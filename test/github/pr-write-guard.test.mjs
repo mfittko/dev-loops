@@ -12,11 +12,11 @@ import {
   reopenPullRequest,
   rerunWorkflowRun,
   resolveThread,
-  spawnCreatePr,
+  createPullRequest,
 } from "../../packages/core/src/github/pr-writes.mts";
 
 // PR-side-helper fail-closed regression for issue 2216: the guard is wired
-// into mergePr/editPr/spawnCreatePr, but nothing asserted they actually throw
+// into mergePr/editPr/createPullRequest, but nothing asserted they actually throw
 // unstubbed — deleting the guard line would fail no test. These run under
 // `bun test` (NODE_ENV=test) with the DEFAULT (live) seam and a fake repo
 // slug, so a guard regression here would reach a live `gh` call rather than
@@ -36,12 +36,9 @@ test("editPr fails closed when unstubbed in test mode", async () => {
   );
 });
 
-test("spawnCreatePr fails closed when unstubbed in test mode", async () => {
-  // spawnCreatePr throws the guard error synchronously (before constructing its
-  // Promise), so the check must be wrapped in an async fn: assert.rejects only
-  // catches an actual rejected promise, not a bare sync throw.
+test("createPullRequest fails closed when unstubbed in test mode", async () => {
   await assert.rejects(
-    async () => spawnCreatePr(["pr", "create", "--repo", "owner/repo"], { env: process.env }),
+    () => createPullRequest({ repo: "owner/repo", title: "t", body: "b", head: "h", base: "main", draft: true }),
     (err) => err.code === "GH_WRITE_UNSTUBBED_IN_TEST",
   );
 });

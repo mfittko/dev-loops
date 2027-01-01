@@ -161,7 +161,29 @@ export function buildCreatePrArgs(argv: readonly string[], { baseDefault = null,
   };
 }
 
-export type LinkedPr = { hasOpenLinkedPr?: boolean; prNumber?: number | null; prUrl?: string | null; error?: string };
+/** The values of the create call that `buildCreatePrArgs` built: the last value wins, and a list option repeats and splits at commas. */
+export function createFields(ghArgs: readonly string[]) {
+  const values: Record<string, string[]> = {};
+  const on: Record<string, boolean> = {};
+  for (const token of flagTokens(ghArgs.slice(2))) {
+    if (OPTIONS[token.name]?.type !== "string") { on[token.name] = booleanFlagValue(token.value); continue; }
+    let value = token.value ?? "";
+    // pflag strips one leading "=" from an inline short value (`-a=x`); parseArgs keeps it.
+    if (token.inlineValue && /^-[^-]/u.test(token.rawName) && value.startsWith("=")) value = value.slice(1);
+    (values[token.name] ??= []).push(value);
+  }
+  const last = (name: string) => values[name]?.at(-1);
+  const list = (name: string) => [...new Set((values[name] ?? []).flatMap((value) => value.split(",")).map((value) => value.trim()).filter(Boolean))];
+  return {
+    repo: last("repo") ?? null, title: last("title") ?? null, body: last("body") ?? "", head: last("head") ?? null, base: last("base") ?? null,
+    milestone: last("milestone") || undefined,
+    assignees: list("assignee"), labels: list("label"), reviewers: list("reviewer"), projects: list("project"),
+    maintainerCanModify: !on["no-maintainer-edit"], dryRun: on["dry-run"] === true,
+    fill: on["fill-first"] ? "first" as const : on.fill || on["fill-verbose"] ? "all" as const : null,
+  };
+}
+
+export type LinkedPr ={ hasOpenLinkedPr?: boolean; prNumber?: number | null; prUrl?: string | null; error?: string };
 
 // FACADE-LINKED-PR-SINGLE-ARTIFACT: refuse opening a PR whose closing
 // keyword/`--issue` names an issue with an already-open same-repo linked PR
@@ -191,18 +213,9 @@ export function linkedPrGuard({ repo, issue, allowReplacementPr, body = null, li
   return { refusal: `FACADE-LINKED-PR-SINGLE-ARTIFACT: issue #${issue} already has an open linked PR #${linked.prNumber} (${linked.prUrl}) — refusing to open a duplicate. Pass --allow-replacement-pr ${linked.prNumber} to record a deliberate replacement.` };
 }
 
-/** The fields of the open PR list that the read-back asks for. */
-export interface ListedPr {
-  number?: number;
-  url?: string;
-  baseRefName?: string;
-  headRepositoryOwner?: { login?: string };
-  isCrossRepository?: boolean;
-}
-
 /**
  * What the command has read and written. An absent field was not asked for yet. A failed read either throws in the
- * command or gives a value that the plan handles, for example an `error` or a `listed` without `prs`.
+ * command or gives a value that the plan handles, for example an `error`.
  */
 export interface Facts {
   argv: string[];
@@ -222,8 +235,7 @@ export interface Facts {
   rendered?: { body?: string; error?: string };
   linked?: LinkedPr;
   labels?: { names?: string[]; error?: string };
-  created?: { code: number; stdout: string; stderr: string };
-  listed?: { prs?: ListedPr[] };
+  created?: { code: number; stdout: string };
   earlySurface?: unknown;
   board?: BoardResult;
 }
@@ -232,7 +244,7 @@ export type Need = Exclude<keyof Facts, "argv" | "usage">;
 type Input = {
   file?: string; argv?: string[]; allowEmptyBody?: boolean; inlineBody?: string | null; inlineBodyFile?: string | null;
   head?: string; base?: string; branch?: string; title?: string | null; repo?: string | null; issue?: number; body?: string | null;
-  ghArgs?: string[]; captureStdout?: boolean; prNumber?: number | null;
+  ghArgs?: string[]; prNumber?: number | null;
 };
 /** The next step. `stdout` and `stderr` hold every line that the command prints up to this step. */
 export type Step = { stdout: string[]; stderr: string[] } & (
@@ -464,45 +476,15 @@ function decide(facts: Facts, out: { stdout: string[]; stderr: string[] }): Step
     if (facts.labels.error !== undefined) warnings.push(`could not read the labels of issue ${issue} (${facts.labels.error}); creating the PR without ${SECOND_MODEL_LABEL}. Only the operator adds that label.`);
     else if (facts.labels.names!.includes(SECOND_MODEL_LABEL)) ghArgs = [...ghArgs, "--label", SECOND_MODEL_LABEL];
   }
+  // A title comes from --title or, with --fill*, from the commits; no prompt asks for it.
+  if (!sources.title && !flagTokens(forwardedArgv).some((token) => token.name.startsWith("fill") && booleanFlagValue(token.value))) {
+    throw parseError("--title is required: pass --title <text>, or --fill with --body/--body-file");
+  }
   // Emit the skip notice only after every later wrapper check passed, so a refusal keeps stderr JSON-only.
   out.stderr.push(...skipNotices.map((line) => `[create-pr] ${line}`), ...warnings.map((line) => `[create-pr] warning: ${line}`));
-  // The write. `captureStdout` keeps the PR number for the board step.
-  if (facts.created === undefined) return need("created", { ghArgs, captureStdout: issueLess });
-  let { code, stdout } = facts.created;
-  // GitHub can land the create and still return "Something went wrong": read the open PRs for the head once
-  // before reporting a failure, so the caller never blind-retries into a duplicate PR.
-  if (code !== 0 && facts.created.stderr.includes("Something went wrong")) {
-    if (!headBranch && facts.currentBranch === undefined) return need("currentBranch");
-    const branch = headBranch || facts.currentBranch;
-    // `gh pr list --head` ignores the owner: keep only PRs from the expected head owner (same-repo when no prefix).
-    const headOwner = sources.head?.includes(":") ? sources.head.trim().split(":")[0] : "";
-    let found: ListedPr[] = [];
-    let cause = branch ? "" : "the head branch could not be derived";
-    if (branch) {
-      if (facts.listed === undefined) return need("listed", { repo: sources.repo, branch });
-      if (!facts.listed.prs) cause = "the open PR list could not be read";
-      else {
-        found = facts.listed.prs.filter((pr) => (!bareBase || pr.baseRefName === bareBase)
-          && (headOwner ? pr.headRepositoryOwner?.login === headOwner : pr.isCrossRepository === false));
-        if (found.length !== 1) cause = found.length === 0 ? "no open PR was found" : `found ${found.length} open PRs`;
-      }
-    }
-    if (!cause && typeof found[0].url === "string") {
-      out.stderr.push(`[create-pr] read-back: gh reported an error, but PR #${found[0].number} exists for ${branch}; treating the create as landed.`);
-      stdout = found[0].url;
-      out.stdout.push(stdout);
-      code = 0;
-    } else {
-      // view-pr.mjs reads by number only, so name the found PRs; with none found, the read-back saw no open PR for the branch.
-      const nums = found.filter((pr) => Number.isInteger(pr.number)).map((pr) => pr.number);
-      const read = nums.length > 0
-        ? `Read ${nums.map((n) => `PR #${n}`).join(" and ")} with view-pr.mjs --pr <number>`
-        : `The read-back found no open PR for ${branch ?? "the current branch"}; read a PR you already know with view-pr.mjs --pr <number>`;
-      throw Object.assign(new Error(`gh pr create failed with "Something went wrong"; ${cause || "the found PR has no url"} for ${branch ?? "the current branch"}`), {
-        recovery: `${read} and rerun pr create only when no PR exists.`,
-      });
-    }
-  }
+  // The write.
+  if (facts.created === undefined) return need("created", { ghArgs });
+  const { code, stdout } = facts.created;
   // ADR-TRIPWIRE-EARLY-SURFACE: report the tripwire and size budget once the PR
   // exists. Advisory only: a block never refuses creation.
   if (code === 0 && hasDiffBase) {

@@ -4,6 +4,7 @@
  * and a second read can decide it, the operation reads it.
  */
 
+import { listProjects } from "./board.ts";
 import type { GitHubClient } from "./client.ts";
 import { getPullRequest } from "./pr-reads.ts";
 import type { RepoTarget } from "./rest-reads.ts";
@@ -343,12 +344,49 @@ export async function markPullRequestReady(client: GitHubClient, { owner, repo, 
 
 // ── pull requests ──────────────────────────────────────────────────────
 
-export function createPullRequest(client: GitHubClient, { owner, repo, title, body, head, base, draft }: RepoTarget & { title: string; body: string; head: string; base: string; draft: boolean }) {
+export interface NewPullRequestNames extends IssueFields { reviewers?: string[]; projects?: string[] }
+
+/**
+ * Resolve every name of a new pull request, so a wrong one is refused before the create. `reviewers` takes
+ * logins, `@copilot` and `org/team` entries, and `projects` takes titles of projects of the repository owner.
+ */
+export async function resolvePullRequestNames(client: GitHubClient, target: RepoTarget, { reviewers = [], projects = [], ...fields }: NewPullRequestNames): Promise<Rejected | { reviewers: string[]; projectIds: string[] }> {
+  const resolved = await resolveFields(client, target, fields);
+  if ("result" in resolved) return resolved;
+  const { owner, repo } = target;
+  const read = await sendRead(async () => {
+    const names: string[] = [];
+    for (const name of reviewers) {
+      if (/^@?copilot$/iu.test(name)) { names.push("copilot-pull-request-reviewer[bot]"); continue; }
+      const [org, slug] = name.split("/");
+      const unsafe = [org!, slug].some((part) => part !== undefined && changesPath(part));
+      const found = !unsafe && (slug === undefined
+        ? await exists(client, "GET /repos/{owner}/{repo}/collaborators/{username}", { owner, repo, username: name })
+        : org!.toLowerCase() === owner.toLowerCase() && await exists(client, "GET /orgs/{org}/teams/{team_slug}", { org, team_slug: slug }));
+      if (!found) return rejected("not requestable", `reviewer '${name}' cannot be requested`);
+      names.push(name);
+    }
+    const projectIds: string[] = [];
+    if (projects.length > 0) {
+      const kind = (await rest(client, "GET /repos/{owner}/{repo}", { owner, repo })).owner?.type === "Organization" ? "org" : "user";
+      const rows = await listProjects(client, { login: owner, kind });
+      for (const title of projects) {
+        const found = rows.find((row) => row?.title?.toLowerCase() === title.toLowerCase());
+        if (!found) return rejected("not found", `project '${title}' not found`);
+        projectIds.push(found.id);
+      }
+    }
+    return { reviewers: names, projectIds };
+  });
+  return read.result === "rejected" ? read : read.data;
+}
+
+export function createPullRequest(client: GitHubClient, { owner, repo, title, body, head, base, draft, maintainerCanModify }: RepoTarget & { title: string; body: string; head: string; base: string; draft: boolean; maintainerCanModify?: boolean }) {
   const map = (data: any) => {
     if (!Number.isInteger(data?.number) || !data.html_url) throw unusable("The answer holds no pull request number and URL.");
-    return { number: data.number as number, url: data.html_url as string };
+    return { number: data.number as number, url: data.html_url as string, ...(data.node_id && { nodeId: data.node_id as string }) };
   };
-  return post(client, "POST /repos/{owner}/{repo}/pulls", { owner, repo, title, body, head, base, draft }, map, async () => {
+  return post(client, "POST /repos/{owner}/{repo}/pulls", { owner, repo, title, body, head, base, draft, ...(maintainerCanModify !== undefined && { maintainer_can_modify: maintainerCanModify }) }, map, async () => {
     // GitHub keeps one open pull request for a head and base; the head filter needs the owner.
     const open = await rest(client, "GET /repos/{owner}/{repo}/pulls", { owner, repo, state: "open", head: head.includes(":") ? head : `${owner}:${head}`, base });
     const found = open.find((pr: any) => sameText(pr.title, title) && sameText(pr.body ?? "", body) && pr.draft === draft);

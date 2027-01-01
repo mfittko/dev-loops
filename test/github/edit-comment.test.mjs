@@ -51,12 +51,12 @@ test("editComment: a new body that opens with the grill results heading is writt
 
 test("editComment: throws when the read of the current comment fails", async () => {
   const run = useGhBridge(async () => ({ code: 1, stdout: "", stderr: "gone" }));
-  await assert.rejects(() => editComment({ repo: "o/n", commentId: 5, body: "x" }, { run }), /gh api GET issues\/comments failed: gone/);
+  await assert.rejects(() => editComment({ repo: "o/n", commentId: 5, body: "x" }, { run }), /Comment read failed: gone/);
 });
 
 test("editComment: throws when the current comment read holds no string body", async () => {
   const run = useGhBridge(async () => ({ code: 0, stdout: "{}", stderr: "" }));
-  await assert.rejects(() => editComment({ repo: "o/n", commentId: 5, body: "x" }, { run }), /did not return a comment body/);
+  await assert.rejects(() => editComment({ repo: "o/n", commentId: 5, body: "x" }, { run }), /returned no comment body/);
 });
 
 test("parseEditCommentCliArgs: parses repo/comment-id/body", () => {

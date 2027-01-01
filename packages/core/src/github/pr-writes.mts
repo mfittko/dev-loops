@@ -6,10 +6,7 @@
  * landed. It and a partial write have `recovery`, the step before a retry. `runtime.client` replaces the client.
  */
 
-import { gitEnvNoDirOverrides } from "../loop/git-env.mts";
 import { createGitHubClient } from "./ci-issue-transport.mts";
-import { spawnRecorded } from "./gh-call-log.mts";
-import { takeGhSlot } from "./gh-throttle.mts";
 import { open } from "./issue-reads.mts";
 import type { WriteRuntime } from "./issue-writes.mts";
 import { runChild as defaultRunChild } from "./run-child.mts";
@@ -18,6 +15,7 @@ import {
   convertPullRequestToDraft as sendDraft, createPendingReview, editPullRequest as sendEdit, markPullRequestReady as sendReady, mergePullRequest as sendMerge, replyToReviewComment,
   rerunWorkflowRun as sendRerun, removeReviewers as sendRemoval, requestReviewers as sendRequest, resolveReviewThread, setPullRequestState, unresolveReviewThread, unwrapWrite,
   createGist as sendGist, deleteGist as sendGistRemoval, deleteBranch as sendBranchRemoval,
+  createPullRequest as sendPullRequest, resolvePullRequestNames as sendNames, sendBoardMutation, addItemMutation, listPullRequests,
 } from "./write-transport.mts";
 
 export async function deleteBranch({ repo, branch }: { repo: string; branch: string }, { env = process.env, runChild = defaultRunChild, client, signal }: WriteRuntime = {}) {
@@ -57,45 +55,53 @@ export async function removeReviewers({ repo, pr, reviewers }: ReviewerWrite, { 
     "Review request removal failed", `Read the requested reviewers of ${repo}#${pr} before a retry: the removal may have landed.`);
 }
 
-// captureStdout tees gh's stdout to a buffer (still writing it straight through to
-// process.stdout, unbuffered) so the PR URL can be parsed once gh exits, without
-// changing what a caller/terminal sees. When captureStdout is false, stdout is
-// inherited unchanged.
-export function spawnCreatePr(ghArgs: string[], { ghCommand = "gh", env = process.env }: { ghCommand?: string; env?: NodeJS.ProcessEnv } = {}, { captureStdout = false } = {}) {
-  // Spawn-based helper: no in-process `run` seam, so pass undefined (treated as
-  // the live executor). In test mode this fails closed unless gh is stubbed at
-  // the process boundary (writeGhStub sets DEV_LOOPS_GH_STUB).
-  assertGithubWriteStubbedInTestMode(undefined, "pr create", { env });
-  return (ghCommand === "gh" ? takeGhSlot({ env }) : Promise.resolve()).then(() => new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
-    // `gh pr create` never reads stdin (body comes from --body/--body-file), so
-    // the captured path ignores it rather than inheriting: inheriting a
-    // never-closing stdin (e.g. an in-process test runner) would hang any child
-    // that waits for stdin to end.
-    const child = spawnRecorded(ghCommand, ghArgs, {
-      env: gitEnvNoDirOverrides(env),
-      stdio: captureStdout ? ["ignore", "pipe", "pipe"] : ["inherit", "inherit", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    // `!` on the streams: each of them is a "pipe" in `stdio` above.
-    child.stderr!.setEncoding("utf8");
-    if (captureStdout) {
-      child.stdout!.setEncoding("utf8");
-      child.stdout!.on("data", (chunk) => {
-        stdout += chunk;
-        process.stdout.write(chunk);
+export interface NewPullRequest {
+  repo: string; title: string; body: string; head: string; base: string; draft: boolean; maintainerCanModify?: boolean;
+  assignees?: string[]; labels?: string[]; milestone?: string; reviewers?: string[]; projects?: string[];
+}
+
+/**
+ * Create a pull request. Every name is resolved before the create, so a wrong one writes nothing. Labels,
+ * assignees, milestone, reviewers and projects are separate writes after it; a failed one names the pull
+ * request that exists. `dryRun` resolves the names and writes nothing.
+ */
+export async function createPullRequest(
+  { repo, title, body, head, base, draft, maintainerCanModify, assignees = [], labels = [], milestone, reviewers = [], projects = [] }: NewPullRequest,
+  { env = process.env, runChild = defaultRunChild, client, signal, dryRun = false }: WriteRuntime & { dryRun?: boolean } = {},
+) {
+  assertGithubWriteStubbedInTestMode(runChild, "pr create", { env });
+  const github = await open(repo, { env, client, signal });
+  const fields = { addLabels: labels, addAssignees: assignees, milestone };
+  const names = await sendNames(github.client, github.target, { ...fields, reviewers, projects });
+  if ("result" in names) throw Object.assign(new Error(names.error.message), { result: "rejected" });
+  if (dryRun) return { dryRun: true as const };
+  const outcome = await sendPullRequest(github.client, { ...github.target, title, body, head, base, draft, maintainerCanModify });
+  if (outcome.result === "rejected" && outcome.reason === "already exists") {
+    // `gh` named the open pull request of the head branch, which the answer of GitHub does not.
+    const [owner, branch] = head.includes(":") ? head.split(":") : [github.target.owner, head];
+    const open = await listPullRequests(github.client, { ...github.target, state: "open", head: branch!, base, fields: ["url", "headRepositoryOwner"], limit: 100 }).catch(() => []);
+    const found = open.find((pr: any) => pr.headRepositoryOwner?.login?.toLowerCase() === owner!.toLowerCase());
+    if (found) throw Object.assign(new Error(`a pull request for branch "${branch}" into branch "${base}" already exists: ${found.url}`), { result: "rejected" });
+  }
+  const created = unwrapWrite(outcome, "pull request create failed", `Read the open pull requests of branch ${head} of ${repo} before a retry: the pull request may exist.`);
+  const number = created.number;
+  const steps: [string, () => Promise<unknown>][] = [];
+  if (labels.length || assignees.length || milestone) steps.push(["labels, assignees and milestone", async () => unwrapWrite(await sendEdit(github.client, { ...github.target, number, ...fields }), "edit failed", "Read it before a retry.")]);
+  if (reviewers.length) steps.push(["reviewers", async () => unwrapWrite(await sendRequest(github.client, { ...github.target, number, reviewers: names.reviewers }), "review request failed", "Read it before a retry.")]);
+  for (const projectId of names.projectIds) steps.push(["project", async () => unwrapWrite(await sendBoardMutation(github.client, addItemMutation(projectId, created.nodeId!)), "project add failed", "Read it before a retry.")]);
+  const landed = ["the pull request"];
+  for (const [what, write] of steps) {
+    try {
+      await write();
+    } catch (error) {
+      throw Object.assign(new Error(`PR #${number} was created (${created.url}), but the write of its ${what} failed: ${(error as Error).message}`, { cause: error }), {
+        result: "partial",
+        recovery: `Do not rerun pr create. Landed: ${landed.join(", ")}. Read PR #${number} with view-pr.mjs, then set the rest with \`pr edit --repo ${repo} --pr ${number}\`.`,
       });
     }
-    // Tee stderr: the caller still sees it unchanged, and the returned copy lets the caller spot the GraphQL error.
-    child.stderr!.on("data", (chunk) => {
-      stderr += chunk;
-      process.stderr.write(chunk);
-    });
-    child.on("error", reject);
-    child.on("close", (code) => {
-      resolve({ code: typeof code === "number" ? code : 1, stdout, stderr });
-    });
-  }));
+    landed.push(what);
+  }
+  return { dryRun: false as const, ...created, readBack: outcome.result === "confirmed" && outcome.readBack === true };
 }
 
 interface PrTarget { repo: string; pr: number | string }

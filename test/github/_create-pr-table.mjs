@@ -40,33 +40,43 @@ const linkedPr = (number) => `FACADE-LINKED-PR-SINGLE-ARTIFACT: issue #5 already
 const ISSUE_BODY = ["issue view", "body"];
 const ISSUE_LABELS = ["issue view", "labels"];
 const LINKED_READ = ["linked PR read"];
-const create = (...extra) => ["create", ...BASE, ...extra];
-const created = (body, ...extra) => create("--body", body, "--assignee", "@me", "--draft", ...extra);
-const createdWithoutBody = create("--assignee", "@me", "--draft", "--body", "");
-const LIST = ["list", "--repo", "owner/repo", "--state", "open", "--limit", "100", "--json", "number,url,baseRefName,headRepositoryOwner,isCrossRepository", "--head", "feature"];
+const create = (body, ...extra) => ["create", ...BASE, "--body", body, "--draft", ...extra];
+const edit = (...flags) => ["edit", "1", "--repo", "owner/repo", ...flags];
+const ASSIGN = edit("--add-assignee", "@me");
+/** The create and its follow-up writes, in order. */
+const created = (body, ...more) => [create(body), ASSIGN, ...more];
+const createdWithoutBody = created("");
+/** The read of the open pull requests after a lost answer. */
+const LIST = ["list", "--repo", "owner/repo", "--state", "open", "--head", "feature"];
 
 // --- printed lines ---
 const URL = "https://github.com/owner/repo/pull/1";
 const SKIP = "[create-pr] changelog completeness check skipped: changelog.required is not set (LIFECYCLE-CHANGELOG-COMPLETENESS)";
 const SPEC_WARNING = "[create-pr] warning: tracker-backed PR body fails the PR-description contract (validate-pr-body-spec: missing_objective, missing_in_scope, missing_explicit_non_goals); the ready flip refuses until the body independently carries Objective, In scope, Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #5/Fixes #5 reference (or a Refs #5 [slice: <id>] line). Recovery: run `dev-loops-run --repo-root <checkout> cli/index.mjs pr edit --repo <owner/name> --pr <n> --body-file <file>` so the body carries the sections named in the error (skeleton: skills/dev-loop/templates/pr-body.md), then rerun the ready flip";
-const WENT_WRONG = "GraphQL: Something went wrong while executing your query";
 const RENDERED = "Closes #5\n\n## Acceptance criteria\n\n- [ ] it works\n\n## Definition of done\n\n- [ ] tests pass\n";
-const printed = (calls, { exit = 0, stderr = [SKIP], stdout = [URL] } = {}) => ({ exit, stderr, ...(stdout.length ? { stdout } : {}), calls });
-/** A live run and its dry run, which `gh pr create --dry-run` answers with one line and no write. */
-const bothRuns = (calls, stderr = [SKIP]) => ({ live: printed(calls, { stderr }), dry: printed(calls.filter((call) => call !== LIST).map((call) => (call[0] === "create" ? ["create", "--dry-run", ...call.slice(1)] : call)), { stderr, stdout: ["dry run"] }) });
-
-/** The two expectations of a run with one create call. */
-const both = (call) => [bothRuns([call]).live, { dry: bothRuns([call]).dry }];
-const spread = ([expect, rest]) => ({ expect, ...rest });
-const tracked = bothRuns([ISSUE_BODY, LINKED_READ, created("Closes #5", "--body", RENDERED)], [SKIP, SPEC_WARNING]);
-const lostError = (cause, read) => ({
-  error: `gh pr create failed with "Something went wrong"; ${cause} for feature`,
-  recovery: `${read} and rerun pr create only when no PR exists.`,
-});
-const NONE_FOUND = "The read-back found no open PR for feature; read a PR you already know with view-pr.mjs --pr <number>";
+const flat = (calls) => calls.flatMap((call) => (Array.isArray(call[0]) ? call : [call]));
+const printed = (calls, { exit = 0, stderr = [SKIP], stdout = [URL] } = {}) => ({ exit, stderr, ...(stdout.length ? { stdout } : {}), calls: flat(calls) });
+const WRITES = ["create", "edit"];
+/** What `--dry-run` prints for the fields of the recorded writes. */
+function dryText(calls) {
+  const values = (name, of) => of.flatMap((call) => call.flatMap((word, index) => (word === name ? [call[index + 1]] : [])));
+  const writes = flat(calls).filter((call) => WRITES.includes(call[0]));
+  const labels = values("--add-label", writes);
+  return [
+    "Would have created a Pull Request with:", "title:\tt", "draft:\ttrue", "base:\tmain", "head:\tfeature",
+    ...(labels.length ? [`labels:\t${labels.join(", ")}`] : []), "assignees:\t@me", "maintainerCanModify:\ttrue", "body:",
+    ...values("--body", writes).at(-1).split("\n").filter(Boolean),
+  ];
+}
+/** The dry run of a run: the same reads, no write. */
+const dryRun = (calls, options = {}) => printed(flat(calls).filter((call) => !WRITES.includes(call[0])), { stdout: dryText(calls), ...options });
+const bothRuns = (calls, stderr = [SKIP]) => ({ live: printed(calls, { stderr }), dry: dryRun(calls, { stderr }) });
+const tracked = bothRuns([ISSUE_BODY, LINKED_READ, created(RENDERED)], [SKIP, SPEC_WARNING]);
+const LOST = "pull request create failed: GraphQL: Something went wrong while executing your query. Read the open pull requests of branch feature of owner/repo before a retry: the pull request may exist.";
+const lostError = { error: LOST, recovery: "Read the open pull requests of branch feature of owner/repo before a retry: the pull request may exist." };
 /** A lost answer: the dry run writes nothing, so it succeeds. */
-const lost = (name, gh, cause, read) => row(name, text("x"), { exit: 1, refusal: lostError(cause, read), stderr: [SKIP, WENT_WRONG], calls: [created("x"), LIST] },
-  { gh, dry: bothRuns([created("x")]).dry });
+const lost = (name, gh) => row(name, text("x"), { exit: 1, refusal: lostError, stderr: [SKIP], calls: [create("x"), LIST] },
+  { gh, dry: dryRun(created("x")) });
 
 const onBranch = BASE.filter((arg) => arg !== "--head" && arg !== "feature");
 const reviewRefused = (name, head, detail) => ({ name, argv: [...headed(head), ...text("x")], expect: coded("pre_pr_review_missing", `${detail} (PRE-PR-BEFORE-FIRST-PUSH)${REVIEW_MISSING.split("(PRE-PR-BEFORE-FIRST-PUSH)")[1]}`) });
@@ -153,54 +163,42 @@ export const ROWS = [
   row("failed linked PR read", text("Closes #5"), refused("FACADE-LINKED-PR-SINGLE-ARTIFACT: could not verify whether issue #5 already has an open linked PR because the GitHub API was unavailable (api down) — refusing on ambiguity (fail closed).", [ISSUE_BODY, LINKED_READ]), { gh: { linkedFail: true } }),
   row("open linked PR", text("Closes #5"), refused(linkedPr(7), [ISSUE_BODY, LINKED_READ]), { gh: LINKED }),
   row("--allow-replacement-pr that names another PR", text("Closes #5", ["--allow-replacement-pr", "9"]), refused(linkedPr(7), [ISSUE_BODY, LINKED_READ]), { gh: LINKED }),
-  row("failed gh pr create", text("x"), printed([created("x")], { exit: 1, stderr: [SKIP, "boom"], stdout: [] }), { gh: { create: "fail" }, dry: printed([["create", "--dry-run", ...created("x").slice(1)]], { exit: 1, stderr: [SKIP, "boom"], stdout: [] }) }),
-  {
-    name: "gh that cannot be started", argv: [...BASE, ...text("x")], noSpawn: true,
-    expect: { exit: 1, refusal: { error: "ENOENT: no such file or directory, posix_spawn 'gh'" }, stderr: [SKIP], calls: [] },
-  },
+  row("failed create", text("x"), printed([create("x")], { exit: 1, stderr: [SKIP, "pull request create failed: boom"], stdout: [] }), { gh: { create: "fail" }, dry: dryRun(created("x")) }),
 
-  row("success", text("x"), bothRuns([created("x")]).live, { dry: bothRuns([created("x")]).dry }),
-  row("success without a body", [], bothRuns([createdWithoutBody]).live, { dry: bothRuns([createdWithoutBody]).dry }),
-  row("success with --body-file", ["--body-file", "body.md"], bothRuns([created("from the file\n")]).live, { dry: bothRuns([created("from the file\n")]).dry, files: { "body.md": "from the file\n" } }),
+  row("success", text("x"), bothRuns([created("x")]).live, { dry: dryRun(created("x")) }),
+  row("success without a body", [], bothRuns([createdWithoutBody]).live, { dry: dryRun(createdWithoutBody) }),
+  row("success with --body-file", ["--body-file", "body.md"], bothRuns([created("from the file\n")]).live, { dry: dryRun(created("from the file\n")), files: { "body.md": "from the file\n" } }),
   row("success of a tracker-backed PR with the second-model label", text("Closes #5", ["--issue", "5"]),
-    printed([ISSUE_BODY, LINKED_READ, ISSUE_LABELS, created("Closes #5", "--body", RENDERED, "--label", "gate:adversarial")], { stderr: [SKIP, SPEC_WARNING] }),
-    { gh: { labels: ["gate:adversarial"] }, dry: printed([ISSUE_BODY, LINKED_READ, ISSUE_LABELS, ["create", "--dry-run", ...created("Closes #5", "--body", RENDERED, "--label", "gate:adversarial").slice(1)]], { stderr: [SKIP, SPEC_WARNING], stdout: ["dry run"] }) }),
+    printed([ISSUE_BODY, LINKED_READ, ISSUE_LABELS, created(RENDERED, edit("--add-label", "gate:adversarial"))], { stderr: [SKIP, SPEC_WARNING] }),
+    { gh: { labels: ["gate:adversarial"] }, dry: dryRun([ISSUE_BODY, LINKED_READ, ISSUE_LABELS, ...created(RENDERED, edit("--add-label", "gate:adversarial"))], { stderr: [SKIP, SPEC_WARNING] }) }),
   row("success after a failed label read", text("Closes #5", ["--issue", "5"]),
-    printed([ISSUE_BODY, LINKED_READ, ISSUE_LABELS, created("Closes #5", "--body", RENDERED)], { stderr: [SKIP, SPEC_WARNING, "[create-pr] warning: could not read the labels of issue 5 (no labels); creating the PR without gate:adversarial. Only the operator adds that label."] }),
-    { gh: { labelsFail: true }, dry: printed([ISSUE_BODY, LINKED_READ, ISSUE_LABELS, ["create", "--dry-run", ...created("Closes #5", "--body", RENDERED).slice(1)]], { stderr: [SKIP, SPEC_WARNING, "[create-pr] warning: could not read the labels of issue 5 (no labels); creating the PR without gate:adversarial. Only the operator adds that label."], stdout: ["dry run"] }) }),
+    printed([ISSUE_BODY, LINKED_READ, ISSUE_LABELS, created(RENDERED)], { stderr: [SKIP, SPEC_WARNING, "[create-pr] warning: could not read the labels of issue 5 (no labels); creating the PR without gate:adversarial. Only the operator adds that label."] }),
+    { gh: { labelsFail: true }, dry: dryRun([ISSUE_BODY, LINKED_READ, ISSUE_LABELS, ...created(RENDERED)], { stderr: [SKIP, SPEC_WARNING, "[create-pr] warning: could not read the labels of issue 5 (no labels); creating the PR without gate:adversarial. Only the operator adds that label."] }) }),
   row("success of a replacement PR", text("Closes #5", ["--allow-replacement-pr", "7"]),
-    printed([ISSUE_BODY, LINKED_READ, created("Closes #5", "--body", RENDERED)], { stderr: ["[create-pr] FACADE-LINKED-PR-SINGLE-ARTIFACT: opening replacement PR, replacing linked PR #7 for issue #5.", SKIP, SPEC_WARNING] }),
-    { gh: LINKED, dry: printed([ISSUE_BODY, LINKED_READ, ["create", "--dry-run", ...created("Closes #5", "--body", RENDERED).slice(1)]], { stderr: ["[create-pr] FACADE-LINKED-PR-SINGLE-ARTIFACT: opening replacement PR, replacing linked PR #7 for issue #5.", SKIP, SPEC_WARNING], stdout: ["dry run"] }) }),
-  row("success of a spike PR", text("x", ["--spike-file", "spike.md"]), bothRuns([created("x", "--body", `x\n\n${SPIKE_PR_MARKER}\n`)]).live,
-    { files: SPIKE, dry: bothRuns([created("x", "--body", `x\n\n${SPIKE_PR_MARKER}\n`)]).dry }),
+    printed([ISSUE_BODY, LINKED_READ, created(RENDERED)], { stderr: ["[create-pr] FACADE-LINKED-PR-SINGLE-ARTIFACT: opening replacement PR, replacing linked PR #7 for issue #5.", SKIP, SPEC_WARNING] }),
+    { gh: LINKED, dry: dryRun([ISSUE_BODY, LINKED_READ, ...created(RENDERED)], { stderr: ["[create-pr] FACADE-LINKED-PR-SINGLE-ARTIFACT: opening replacement PR, replacing linked PR #7 for issue #5.", SKIP, SPEC_WARNING] }) }),
+  row("success of a spike PR", text("x", ["--spike-file", "spike.md"]), bothRuns([created(`x\n\n${SPIKE_PR_MARKER}\n`)]).live,
+    { files: SPIKE, dry: dryRun(created(`x\n\n${SPIKE_PR_MARKER}\n`)) }),
   row("success of a tracker-backed spike PR", text("Closes #5", ["--spike-file", "spike.md"]),
-    printed([ISSUE_BODY, LINKED_READ, created("Closes #5", "--body", `Closes #5\n\n${SPIKE_PR_MARKER}\n`, "--body", `${RENDERED}\n\n${SPIKE_PR_MARKER}\n`)], { stderr: [SKIP, SPEC_WARNING] }),
-    { files: SPIKE, dry: printed([ISSUE_BODY, LINKED_READ, ["create", "--dry-run", ...created("Closes #5", "--body", `Closes #5\n\n${SPIKE_PR_MARKER}\n`, "--body", `${RENDERED}\n\n${SPIKE_PR_MARKER}\n`).slice(1)]], { stderr: [SKIP, SPEC_WARNING], stdout: ["dry run"] }) }),
+    printed([ISSUE_BODY, LINKED_READ, created(`${RENDERED}\n\n${SPIKE_PR_MARKER}\n`)], { stderr: [SKIP, SPEC_WARNING] }),
+    { files: SPIKE, dry: dryRun([ISSUE_BODY, LINKED_READ, ...created(`${RENDERED}\n\n${SPIKE_PR_MARKER}\n`)], { stderr: [SKIP, SPEC_WARNING] }) }),
   row("success that enqueues a lightweight PR", text("x", ["--lightweight"]),
     printed([created("x"), ["board add"], ["board status"]], { stdout: [URL, '{"board":{"enqueued":true,"itemId":"PVTI_1","prNumber":1,"status":"In Progress","alreadyPresent":false}}'] }),
-    { files: { ".devloops": BOARD }, dry: printed([["create", "--dry-run", ...created("x").slice(1)]], { stderr: [SKIP, "[create-pr] Board note: PR not enqueued (pr-number-not-parsed)."], stdout: ["dry run", '{"board":{"enqueued":false,"reason":"pr-number-not-parsed"}}'] }) }),
+    { files: { ".devloops": BOARD }, dry: dryRun(created("x"), { stderr: [SKIP, "[create-pr] Board note: PR not enqueued (pr-number-not-parsed)."], stdout: [...dryText(created("x")), '{"board":{"enqueued":false,"reason":"pr-number-not-parsed"}}'] }) }),
   row("success of a lightweight PR without a body", ["--lightweight"],
     printed([createdWithoutBody], { stderr: [SKIP, "[create-pr] Board note: PR not enqueued (body-not-provided)."], stdout: [URL, '{"board":{"enqueued":false,"reason":"body-not-provided"}}'] }),
-    { files: { ".devloops": BOARD }, dry: printed([["create", "--dry-run", ...createdWithoutBody.slice(1)]], { stderr: [SKIP, "[create-pr] Board note: PR not enqueued (body-not-provided)."], stdout: ["dry run", '{"board":{"enqueued":false,"reason":"body-not-provided"}}'] }) }),
+    { files: { ".devloops": BOARD }, dry: dryRun(createdWithoutBody, { stderr: [SKIP, "[create-pr] Board note: PR not enqueued (body-not-provided)."], stdout: [...dryText(createdWithoutBody), '{"board":{"enqueued":false,"reason":"body-not-provided"}}'] }) }),
 
   row("lost answer, the PR exists", text("x"),
-    printed([created("x"), LIST], { stderr: [SKIP, WENT_WRONG, "[create-pr] read-back: gh reported an error, but PR #1 exists for feature; treating the create as landed."] }),
-    { gh: { create: "lost" }, dry: bothRuns([created("x")]).dry }),
-  lost("lost answer, no PR", { create: "lost-unlanded" }, "no open PR was found", NONE_FOUND),
-  lost("lost answer, two PRs", {
-    create: "lost",
-    list: [7, 8].map((n) => ({ number: n, url: `https://github.com/owner/repo/pull/${n}`, baseRefName: "main", headRepositoryOwner: { login: "owner" }, isCrossRepository: false })),
-  }, "found 2 open PRs", "Read PR #7 and PR #8 with view-pr.mjs --pr <number>"),
-  lost("lost answer, failed PR list", { create: "lost", list: "fail" }, "the open PR list could not be read", NONE_FOUND),
-  lost("lost answer, PR list that is no list", { create: "lost", list: {} }, "the open PR list could not be read", NONE_FOUND),
-  lost("lost answer, PR list with a null entry", { create: "lost", list: [null] }, "the open PR list could not be read", NONE_FOUND),
-  lost("lost answer, listed PR without a url", { create: "lost", list: [{ number: 7, baseRefName: "main", headRepositoryOwner: { login: "owner" }, isCrossRepository: false }] },
-    "the found PR has no url", "Read PR #7 with view-pr.mjs --pr <number>"),
+    printed([create("x"), LIST, ASSIGN], { stderr: [SKIP, "[create-pr] read-back: the answer of the create was lost, but PR #1 exists for feature; treating the create as landed."] }),
+    { gh: { create: "lost" }, dry: dryRun(created("x")) }),
+  lost("lost answer, no PR", { create: "lost-unlanded" }),
+  lost("lost answer, failed PR list", { create: "lost", list: "fail" }),
   row("repeated call after a lost answer, tracker-backed", text("Closes #5"), {
     exit: 1,
-    refusal: lostError("the open PR list could not be read", NONE_FOUND),
-    stderr: [SKIP, SPEC_WARNING, WENT_WRONG],
-    calls: [ISSUE_BODY, LINKED_READ, created("Closes #5", "--body", RENDERED), LIST],
+    refusal: lostError,
+    stderr: [SKIP, SPEC_WARNING],
+    calls: flat([ISSUE_BODY, LINKED_READ, create(RENDERED), LIST]),
   }, {
     gh: { create: "lost", list: "fail" },
     dry: tracked.dry,
@@ -208,19 +206,25 @@ export const ROWS = [
   }),
   row("repeated call after a lost answer, no issue", text("x"), {
     exit: 1,
-    refusal: lostError("the open PR list could not be read", NONE_FOUND),
-    stderr: [SKIP, WENT_WRONG],
-    calls: [created("x"), LIST],
+    refusal: lostError,
+    stderr: [SKIP],
+    calls: [create("x"), LIST],
   }, {
     gh: { create: "lost", list: "fail" },
-    dry: bothRuns([created("x")]).dry,
+    dry: dryRun(created("x")),
     again: {
       gh: {},
-      expect: printed([created("x")], { exit: 1, stderr: [SKIP, 'a pull request for branch "feature" into branch "main" already exists: https://github.com/owner/repo/pull/1'], stdout: [] }),
-      dry: bothRuns([created("x")]).dry,
+      expect: printed([create("x"), ["open list"]], { exit: 1, stderr: [SKIP, 'a pull request for branch "feature" into branch "main" already exists: https://github.com/owner/repo/pull/1'], stdout: [] }),
+      dry: dryRun(created("x")),
     },
   }),
-  row("present answer, every metadata flag", text("x", ["--assignee", "u", "--label", "a,b", "--milestone", "m", "--reviewer", "u", "--project", "Queue", "--no-maintainer-edit"]),
-    ...both(create("--body", "x", "--assignee", "u", "--label", "a,b", "--milestone", "m", "--reviewer", "u", "--project", "Queue", "--no-maintainer-edit", "--draft"))),
-  { name: "present answer, no title", argv: [...BASE.slice(0, -2), ...text("x")], ...spread(both(["create", ...BASE.slice(0, -2), "--body", "x", "--assignee", "@me", "--draft"])) },
+  row("every metadata flag", text("x", ["--assignee", "u", "--label", "a,b", "--milestone", "v1", "--reviewer", "u", "--project", "Queue", "--no-maintainer-edit"]),
+    printed([create("x", "--no-maintainer-edit"), edit("--add-assignee", "u"), edit("--add-label", "a", "--add-label", "b"), edit("--milestone", "v1"), ["review request"], ["board add"]]),
+    { dry: printed([], { stdout: ["Would have created a Pull Request with:", "title:\tt", "draft:\ttrue", "base:\tmain", "head:\tfeature", "labels:\ta, b", "reviewers:\tu", "assignees:\tu", "milestones:\tv1", "projects:\tQueue", "maintainerCanModify:\tfalse", "body:", "x"] }) }),
+  row("a milestone that does not exist", text("x", ["--milestone", "m"]), printed([], { exit: 1, stderr: [SKIP, "milestone 'm' not found"], stdout: [] })),
+  row("a project that does not exist", text("x", ["--project", "Other"]), printed([], { exit: 1, stderr: [SKIP, "project 'Other' not found"], stdout: [] })),
+  { name: "no title", argv: [...BASE.slice(0, -2), ...text("x")], expect: refused("--title is required: pass --title <text>, or --fill with --body/--body-file") },
+  { name: "--fill takes the title from the only commit", argv: [...BASE.slice(0, -2), ...text("x"), "--fill"],
+    expect: printed([["create", ...BASE.slice(0, -2), "--title", "docs: note", "--body", "x", "--draft"], ASSIGN]),
+    dry: printed([], { stdout: dryText(created("x")).map((line) => (line === "title:\tt" ? "title:\tdocs: note" : line)) }) },
 ];

@@ -87,6 +87,8 @@ export {
   createMilestone,
   createPendingReview,
   createPullRequest,
+  resolvePullRequestNames,
+  type NewPullRequestNames,
   deleteBranch,
   createGist,
   deleteGist,

@@ -118,7 +118,7 @@ Request statuses:
 Error output (stderr, JSON):
   Argument/usage errors:
     { "ok": false, "error": "...", "usage": "..." }
-  gh/runtime failures:
+  GitHub/runtime failures:
     { "ok": false, "error": "...", "recovery"?: "..." }
 ${JQ_OUTPUT_USAGE}
 Status contract: "ok": true means the helper ran without error, NOT that a

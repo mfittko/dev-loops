@@ -532,7 +532,17 @@ function ghWriteOf(method, url, body = {}, accept = "") {
     // The `@me` lookup of a write. A command's viewer read has the other media type and asks the stub.
     if (path === "user" && accept !== "application/vnd.github+json") return { body: { login: "@me" } };
     if (/^repos\/[^/]+\/[^/]+\/milestones$/u.test(path)) return { body: MILESTONES.map((title, index) => ({ title, number: index + 1 })) };
-    return /^repos\/[^/]+\/[^/]+\/(?:labels|assignees)\/[^/]+$/u.test(path) ? { body: {} } : undefined;
+    // The reads of a new pull request: the owner kind for its projects, and the list after a lost answer.
+    if (/^repos\/[^/]+\/[^/]+$/u.test(path)) return { body: { owner: { type: "User" } } };
+    const openOf = path.match(/^repos\/([^/]+\/[^/]+)\/pulls$/u);
+    if (openOf && url.searchParams.has("head")) {
+      const head = url.searchParams.get("head").replace(/^[^:]*:/u, "");
+      return {
+        args: ["pr", "list", "--repo", openOf[1], "--state", "open", "--head", head],
+        answer: (stdout) => [parsed(stdout)].flat().filter(Boolean).map((row) => ({ ...row, html_url: row.url, draft: row.isDraft })),
+      };
+    }
+    return /^repos\/[^/]+\/[^/]+\/(?:labels|assignees|collaborators)\/[^/]+$/u.test(path) ? { body: {} } : undefined;
   }
   if (path === "gists" && method === "POST") {
     // The stub prints the URL of the new gist as its last line.
@@ -569,6 +579,16 @@ function ghWriteOf(method, url, body = {}, accept = "") {
   if ((match = rest.match(/^labels(?:\/(.+))?$/u))) {
     const name = match[1] ? decodeURIComponent(match[1]) : body.name;
     return run(["label", "create", name, "--repo", repo, "--color", body.color, ...given([["--description", body.description]]), ...(method === "PATCH" ? ["--force"] : [])]);
+  }
+  if (rest === "pulls" && method === "POST") {
+    const args = [
+      "pr", "create", "--repo", repo, "--base", body.base, "--head", body.head, "--title", body.title, "--body", body.body,
+      ...(body.draft ? ["--draft"] : []), ...(body.maintainer_can_modify === false ? ["--no-maintainer-edit"] : []),
+    ];
+    return run(args, (stdout) => {
+      const url = lastLine(stdout).startsWith("http") ? lastLine(stdout) : `https://github.com/${repo}/pull/1`;
+      return { html_url: url, number: Number(url.match(/\/pull\/(\d+)/u)?.[1] ?? 1), node_id: "PR_1" };
+    });
   }
   if (rest === "issues") {
     const args = [

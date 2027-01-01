@@ -6,7 +6,11 @@ import { test } from "bun:test";
 import { createPr } from "../../scripts/github/create-pr.mts";
 import { enqueueBoardItem as enqueueWith, enqueueIssuelessLightweightPr as enqueueIssuelessWith } from "../../scripts/lib/enqueue-board-item.mts";
 import { main as addItem } from "../../scripts/projects/add-queue-item.mts";
-import { initGitFixture, runGitFixture, runNodeWithPrePrRecord, useGhBridge, writeGhStub } from "../_helpers.mjs";
+import { initGitFixture, runGitFixture, runNodeWithPrePrRecord, useGhBridge, writeGhStub as writeSharedGhStub } from "../_helpers.mjs";
+
+// The assignee write after the create reuses the last entry of a stub.
+const writeGhStub = (dir, entries, options) => writeSharedGhStub(dir, entries, { repeatLastOnOverflow: true, ...options });
+const isFollowUp = (line) => line.includes('"edit"');
 
 const enqueueBoardItem = (target) => enqueueWith({ addItem, ...target });
 const enqueueIssuelessLightweightPr = (target) => enqueueIssuelessWith({ addItem, ...target });
@@ -40,7 +44,10 @@ function graphqlNoLinkedPrPayload() {
 const mockRunChild = (responses) => useGhBridge(ghMock(responses));
 function ghMock(responses) {
   let callIndex = 0;
-  return async () => {
+  return async (_command, args) => {
+    // The create and its assignee write take no mocked answer.
+    if (args[0] === "pr" && args[1] === "create") return { code: 0, stdout: "https://github.com/owner/repo/pull/42\n", stderr: "" };
+    if (args[0] === "issue" && args[1] === "edit") return { code: 0, stdout: "", stderr: "" };
     if (callIndex >= responses.length) {
       throw new Error(`Unexpected gh call #${callIndex + 1} (only ${responses.length} mocked)`);
     }
@@ -342,7 +349,7 @@ test("create-pr --lightweight with a Closes #N body is tracker-backed and byte-i
 
     assert.equal(result.code, 0);
     assert.equal(withoutEarlySurface(result.stdout), "https://github.com/owner/repo/pull/42\n");
-    const ghCalls = (await readFile(ghLogPath, "utf8")).trim().split("\n").filter(Boolean);
+    const ghCalls = (await readFile(ghLogPath, "utf8")).trim().split("\n").filter((line) => line && !isFollowUp(line));
     // issue read + linked-PR probe + gh pr create — no board calls
     assert.equal(ghCalls.length, 3);
   });
@@ -387,7 +394,7 @@ test("create-pr --lightweight without --body/--body-file never enqueues: reason 
     assert.equal(result.code, 0);
     const boardLine = result.stdout.trim().split("\n").at(-1);
     assert.deepEqual(JSON.parse(boardLine), { board: { enqueued: false, reason: "body-not-provided" } });
-    const ghCalls = (await readFile(ghLogPath, "utf8")).trim().split("\n").filter(Boolean);
+    const ghCalls = (await readFile(ghLogPath, "utf8")).trim().split("\n").filter((line) => line && !isFollowUp(line));
     assert.equal(ghCalls.length, 1); // gh pr create only — no board calls
   });
 });
@@ -445,7 +452,7 @@ test("create-pr without --lightweight never calls the board and never prints a b
 
     assert.equal(result.code, 0);
     assert.equal(withoutEarlySurface(result.stdout), "https://github.com/owner/repo/pull/42\n");
-    const ghCalls = (await readFile(ghLogPath, "utf8")).trim().split("\n").filter(Boolean);
+    const ghCalls = (await readFile(ghLogPath, "utf8")).trim().split("\n").filter((line) => line && !isFollowUp(line));
     assert.equal(ghCalls.length, 1); // gh pr create only — no board calls
   });
 });
@@ -463,7 +470,7 @@ async function runLightweightForms(tempDir, lightweightTokens) {
     { env, cwd: tempDir },
   );
   assert.equal(result.code, 0);
-  const ghCalls = (await readFile(ghLogPath, "utf8")).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  const ghCalls = (await readFile(ghLogPath, "utf8")).trim().split("\n").filter((line) => line && !isFollowUp(line)).map((line) => JSON.parse(line));
   assert.equal(ghCalls.length, 1); // gh pr create only — no board calls (no board configured)
   assert.equal(ghCalls[0].some((arg) => arg.startsWith("--lightweight")), false); // consumed, never forwarded
   return result.stdout;

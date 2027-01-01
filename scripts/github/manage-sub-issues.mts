@@ -205,7 +205,7 @@ async function listSubIssues(repo: string, issue: number, { env }: GhIo) {
 // The database id that the sub-issue writes take.
 async function getIssueId(repo: string, issueNumber: number, { env }: GhIo) {
   const id = await readIssueDatabaseId({ repo, issue: issueNumber }, { env, signal: AbortSignal.timeout(30_000) }).catch((error: Error) => {
-    throw new Error(`gh api command failed for repos/${repo}/issues/${issueNumber}: ${error.message}`);
+    throw new Error(`Issue read failed for ${repo}#${issueNumber}: ${error.message}`);
   });
   if (id === undefined) {
     throw new Error(`Could not resolve id for issue #${issueNumber}`);
