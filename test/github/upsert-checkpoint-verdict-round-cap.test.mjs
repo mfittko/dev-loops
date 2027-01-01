@@ -737,6 +737,65 @@ test("past the ceiling the pre_approval_gate poster accepts the body-only rerun 
   }, { prefix: "dev-loops-pre-bodyonly-rerun-" });
 });
 
+// Issue 4819: the retained mixed round is round cap+2. The rerun's stamped ledger keeps the poster at that round; an unstamped one is past the ceiling.
+test("4819: past the scoped rounds the pre_approval_gate poster accepts the stamped body-only rerun of a mixed round and counts an unstamped ledger", async () => {
+  await withTempDir(async (tempDir) => {
+    const bodyAct = { ...finding("medium", "act", { judgeFix: "edit the PR body" }), remedyKind: "pr_body", file: "README.md", line: 1 };
+    const codeAct = finding("medium", "act", { judgeFix: "add the guard" });
+    for (const stamp of [true, false]) {
+      const setup = async (root) => {
+        const dir = path.join(root, "tmp", "gate-findings", "owner-repo", "pr-17");
+        await mkdir(dir, { recursive: true });
+        const base = { repo: "owner/repo", pr: 17, gate: "pre_approval_gate", headSha: HEAD };
+        await writeFile(path.join(dir, `pre_approval_gate-${HEAD}.round-1.json`), JSON.stringify({ ...base, verdict: "findings_present", loggedAt: "2026-11-06T00:00:00.000Z", prBodySha256: prBodySha256("the old body"), findings: [bodyAct, codeAct] }), "utf8");
+        await writeFile(path.join(dir, `pre_approval_gate-${HEAD}.json`), JSON.stringify({ ...base, verdict: "clean", loggedAt: "2026-11-07T00:00:00.000Z", prBodySha256: prBodySha256(DEFAULT_TEST_PR_BODY), findings: [], ...(stamp ? { bodyOnlyRerun: true } : {}) }), "utf8");
+        return { head: HEAD, priors: priorHeads };
+      };
+      const out = await postPreApprovalRound(tempDir, [finding("low", "reject")], 0, { setup });
+      if (stamp) assert.equal(out.error, undefined, out.error);
+      else assert.match(out.error ?? "", /^round_cap_reached: this would be pre_approval_gate round 5 and the ceiling is 4/);
+    }
+  }, { prefix: "dev-loops-pre-mixed-rerun-" });
+});
+
+// Round cap+3, opened by the operator: the finished rerun posts. A later decision never turns an unstamped full round into a rerun.
+test("4819: at cap+3 the pre_approval_gate poster posts the stamped rerun of a mixed list and refuses an unstamped round with a later decision", async () => {
+  await withTempDir(async (tempDir) => {
+    const bodyAct = { ...finding("medium", "act", { judgeFix: "edit the PR body" }), remedyKind: "pr_body", file: "README.md", line: 1 };
+    const codeAct = { ...finding("medium", "act", { judgeFix: "add the guard" }), summary: "a code finding" };
+    const focus = path.join(tempDir, "focus.json");
+    await writeFile(focus, JSON.stringify({ items: actFingerprintSet({ findings: [codeAct] }).map((fingerprint) => ({ fingerprint, decision: "defer" })) }), "utf8");
+    // Unstamped first: the stamped case seeds one more prior round into the same directory.
+    for (const stamp of [false, true]) {
+      const setup = async (root) => {
+        const dir = path.join(root, "tmp", "gate-findings", "owner-repo", "pr-17");
+        await mkdir(dir, { recursive: true });
+        const base = { repo: "owner/repo", pr: 17, gate: "pre_approval_gate", headSha: HEAD };
+        await writeFile(path.join(dir, `pre_approval_gate-${HEAD}.round-1.json`), JSON.stringify({ ...base, verdict: "findings_present", loggedAt: "2026-11-06T00:00:00.000Z", prBodySha256: prBodySha256("the old body"), findings: [bodyAct, codeAct] }), "utf8");
+        await writeFile(path.join(dir, `pre_approval_gate-${HEAD}.json`), JSON.stringify({ ...base, verdict: "clean", loggedAt: "2026-11-07T00:00:00.000Z", prBodySha256: prBodySha256(DEFAULT_TEST_PR_BODY), findings: [], ...(stamp ? { bodyOnlyRerun: true } : {}) }), "utf8");
+        return { head: HEAD, priors: stamp ? [...priorHeads, extraPriors[0]] : priorHeads };
+      };
+      const out = await postPreApprovalRound(tempDir, [finding("low", "reject")], 0, { setup, extraArgs: ["--operator-focus-file", focus] });
+      if (stamp) assert.equal(out.error, undefined, out.error);
+      else assert.match(out.error ?? "", /^round_cap_reached: this would be pre_approval_gate round 5 and the ceiling is 4/);
+    }
+  }, { prefix: "dev-loops-pre-mixed-cap3-" });
+});
+
+for (const [label, extra, severity] of [["high", {}, "high"], ["fail-open", { failOpen: true }, "medium"]]) {
+  test(`4819: pre_approval_gate past the cap: a mixed list with a ${label} item the operator closed with every other item posts clean`, async () => {
+    await withTempDir(async (tempDir) => {
+      const bodyAct = { ...finding("medium", "act", { judgeFix: "edit the PR body" }), remedyKind: "pr_body", file: "README.md", line: 1 };
+      const act = { ...finding(severity, "act", { judgeFix: "add the guard" }), summary: "a code finding", ...extra };
+      const focus = path.join(tempDir, "focus.json");
+      await writeFile(focus, JSON.stringify({ items: actFingerprintSet({ findings: [bodyAct, act] }).map((fingerprint) => ({ fingerprint, decision: "defer" })) }), "utf8");
+      const out = await postPreApprovalRound(tempDir, [bodyAct, act], 2, { extraArgs: ["--operator-focus-file", focus] });
+      assert.equal(out.error, undefined, out.error);
+      assert.equal(verdictOf(out), "clean");
+    }, { prefix: "dev-loops-pre-cap-mixed-closed-" });
+  });
+}
+
 test("an operator-deferred act item on a ready PR posts clean on pre_approval_gate with the focus file", async () => {
   await withTempDir(async (tempDir) => {
     const act = finding("medium", "act", { judgeFix: "add the guard" });
