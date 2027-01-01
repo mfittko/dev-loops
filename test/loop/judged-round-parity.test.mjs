@@ -136,7 +136,7 @@ const FANOUT = `version: 1\ngates:\n  preApproval:\n    angles:\n${optional("pr-
 const fanout = (scenario) => ({ config: FANOUT, ...scenario, logInput: { executionMode: "fanout_fanin", ...scenario.logInput } });
 const run = (scenario) => round(fanout(scenario));
 
-test("an act and a defer: judge-pass stamps fingerprints, the deferral target and no composed verdict", async () => {
+test("an act and a defer: judge-pass stamps fingerprints and the deferral target", async () => {
   const findings = [finding(), finding({ summary: "later", clusterId: 1 })];
   assert.deepEqual(differences(await run({ findings, dispositions: [disposed(), defer({ index: 1 })] })), {
     ...stamp(0, findings[0]),

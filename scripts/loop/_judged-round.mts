@@ -1,5 +1,6 @@
 // One application of a judge verdict to the findings of a round. `judge-pass` and the findings-log writer both use it.
-// Where the two commands give another result, `JUDGE_PASS_RULES` and `FINDINGS_LOG_RULES` name the difference.
+// Where the dispose step, the settle step or the acts for the verdict give another result per command,
+// `JUDGE_PASS_RULES` and `FINDINGS_LOG_RULES` name the difference. `readSiblingSpecOutcomes` states those of the spec verdict.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { applyJudgeDispositions, assertNoProjectedForbiddenDefer, isOpenActItem, validateJudgeVerdict } from "@dev-loops/core/loop/gate-fanin";
@@ -178,6 +179,12 @@ export async function readJsonArtifact(artifactPath: string, label: string, pars
 /**
  * The spec outcomes of the fixed sibling `spec-authority-verdict.json` of a judge verdict (ADR 0089). An absent sibling
  * gives null. An unreadable, invalid or identity-mismatched one fails closed. `findings` are the findings read only.
+ *
+ * The findings log reads the verdict here; `judge-pass` reads it through `enforceSpecAuthority`. Three differences
+ * stay, because the log keeps the behavior it had before this module and only `judge-pass` feeds the fixer:
+ * - no seal check here, so a seal mismatch refuses only in `judge-pass`;
+ * - an absent verdict is accepted here, and `judge-pass` refuses it;
+ * - the criterion ids come from the identity file, because this step gets no spec file.
  */
 export async function readSiblingSpecOutcomes(findings: Json[], judgePath: string, identity: Json, order: Json, parseErr: ParseError) {
   const verdictPath = path.join(path.dirname(judgePath), "spec-authority-verdict.json");
