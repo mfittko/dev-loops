@@ -47,7 +47,7 @@ const issueNode = ({ labels = [], assignees = [], comments = [], ...issue }) => 
   milestone: null, state: "OPEN", title: "", updatedAt: "2026-01-01T00:00:00Z", url: `https://github.com/o/r/issues/${issue.number}`,
   ...issue,
   labels: { nodes: labels.map((label) => ({ id: `L_${label.name}`, description: "", color: "000000", ...label })) },
-  assignees: { nodes: assignees.map((user) => ({ id: `U_${user.login}`, name: "", databaseId: 1, ...user })) },
+  assignees: { nodes: assignees.map((user) => user && { id: `U_${user.login}`, name: "", databaseId: 1, ...user }) },
   comments: {
     pageInfo: { hasNextPage: false, endCursor: null },
     // A field that a stub leaves out reads as GitHub's null or false, so a case can leave an author out.
@@ -149,7 +149,12 @@ function ghCommandOf(url, { query = "", variables = {} }) {
   if (path === "user") return { args: ["api", "user"], answer: (stdout) => parsed(stdout) ?? {} };
   const slug = ["-f", `query=${query}`, "-f", `owner=${variables.owner}`, "-f", `name=${variables.name}`];
   if (query.startsWith("query IssueParent(")) {
-    return { args: ["api", "graphql", ...slug, "-F", `number=${variables.number}`], answer: (stdout) => parsed(stdout) ?? {} };
+    // A stub that answers every call with one JSON object has no `data` here: the issue then has no parent.
+    const answer = (stdout) => {
+      const payload = parsed(stdout);
+      return payload === undefined ? {} : { data: {}, ...payload };
+    };
+    return { args: ["api", "graphql", ...slug, "-F", `number=${variables.number}`], answer };
   }
   if (query.startsWith("query SpecChangeFacts(")) {
     // The stub prints the node, as `--jq .data.repository.issueOrPullRequest` did.
