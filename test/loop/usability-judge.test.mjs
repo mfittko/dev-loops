@@ -226,7 +226,7 @@ test("write seeds no spike without a redesign cluster and refuses a missing scre
 
 test("a failed PR read stops write with a recovery", async () => {
   const { write } = await judgedRun();
-  await assert.rejects(writeJudgeOutput({ ...write, pr: 3 }, { run: async () => ({ code: 1, stdout: "", stderr: "offline" }) }), /cannot read PR #3: offline\. Recovery: run write again/u);
+  await assert.rejects(writeJudgeOutput({ ...write, pr: 3 }, { run: useGhBridge(async () => ({ code: 1, stdout: "", stderr: "offline" })) }), /cannot read PR #3: offline\. Recovery: run write again/u);
 });
 
 test("an unclosed code fence in the issue body sets no hold and edits nothing", async () => {
@@ -305,7 +305,7 @@ test("a second write keeps the recorded hold for a concluded spike and for a fai
   const summaryPath = path.join(run.runDir, "run-summary.json");
   const held = () => JSON.parse(readFileSync(summaryPath, "utf8")).hold.filter((h) => h.set).map((h) => h.issue);
 
-  await assert.rejects(writeJudgeOutput({ ...write, pr: 3 }, { run: async () => ({ code: 1, stdout: "", stderr: "offline" }) }), /cannot read PR #3/u);
+  await assert.rejects(writeJudgeOutput({ ...write, pr: 3 }, { run: useGhBridge(async () => ({ code: 1, stdout: "", stderr: "offline" })) }), /cannot read PR #3/u);
   assert.deepEqual(held(), [7]);
 
   const spikeFile = path.join(run.runDir, "spike.md");
