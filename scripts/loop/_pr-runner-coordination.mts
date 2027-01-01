@@ -572,7 +572,8 @@ export async function claimRunnerOwnership({
 /**
  * A wait of an owner stops when that owner's claim expired by age, the one reason a new claim clears.
  * Reads only. A caller without a run id, and a caller that another run's claim stands against, owns
- * nothing here and passes.
+ * nothing here and passes. A claim file that cannot be read stops a caller with a run id too, since
+ * its claim may have expired; `recovery` names the file and the claim command.
  */
 export async function assertWaitClaimLive({ repo, pr, env = process.env, cwd = process.cwd() }: { repo: string; pr: number; env?: NodeJS.ProcessEnv; cwd?: string }) {
   const runId = normalizeRunId(resolveRunId(env, { cwd }));
