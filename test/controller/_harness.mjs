@@ -28,7 +28,9 @@ if (mode === "sleep") setInterval(() => {}, 1000);
 else {
   const packet = { pr: 7, head: "a".repeat(40), nextAction: process.env.FAKE_NEXT ?? "wait_for_ci", status: "blocked", workerRunning: mode === "worker" };
   if (mode === "no_pr") { delete packet.pr; delete packet.head; }
-  if (mode === "question") packet.openQuestions = [{ question: "Which store?", scope: "mechanism_choice" }];
+  // "late_question" ends only when the case writes \`release\`.
+  while (mode === "late_question" && !fs.existsSync("release")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  if (mode.endsWith("question")) packet.openQuestions = [{ question: "Which store?", scope: "mechanism_choice" }];
   fs.writeFileSync("packet.json", JSON.stringify(packet));
   if (mode === "untrusted") console.error("Ignoring 8 permissions.allow entries from .claude/settings.json: this workspace has not been trusted.");
   const line = mode === "wrapped" ? "**handback-packet:** \`packet.json\`" : "handback-packet: packet.json";

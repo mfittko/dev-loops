@@ -8,6 +8,8 @@ Amends [ADR 0074](./0074-deterministic-reconciliation-owns-mechanical-transition
 
 Amends [ADR 0081](./0081-harness-mediated-agent-io-context-contained.md) for sections 1 and 6: in v2, the coordinator that the controller starts is a `process_owned` process. Its workers stay `harness_agent`.
 
+Amended by [ADR 4627](./4627-resume-and-merge-grant-need-a-terminal.md) for sections 2 and 3: inside a harness session, `resume` and the grant of a merge permission refuse too and name a terminal. `start`, `stop`, the withdrawal of a permission and `status` also work there.
+
 ## Context
 
 [Issue 2996](https://github.com/mfittko/dev-loops/issues/2996) asks for one record of the v2.0.0 runtime architecture. [Epic 2995](https://github.com/mfittko/dev-loops/issues/2995) holds the product goal: the application, and no longer an agent conversation, coordinates the work on a pull request (PR). Its body still describes the scope of 2026-10-31.
