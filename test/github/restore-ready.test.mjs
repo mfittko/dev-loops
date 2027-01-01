@@ -6,7 +6,7 @@ import { test } from "bun:test";
 import { initSizeBudgetFixtureRepo, makeGhMock, trustGhEntries, runIdFreeEnv, runNode as runNodeHelper } from "../_helpers.mjs";
 
 import { parseRestoreReadyCliArgs, restoreReady } from "../../scripts/github/restore-ready.mts";
-import { buildFindingMarker } from "../../scripts/github/_gate-finding-surface.mts";
+import { buildFindingMarker } from "../../scripts/github/_gate-finding-text.mts";
 
 const scriptPath = path.resolve("scripts/github/restore-ready.mts");
 const GH_RUNNER = Symbol("restore-ready-gh-runner");

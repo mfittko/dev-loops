@@ -4,6 +4,7 @@
  * the round_cap_reached brakes and the low_floor refusal. Every fact comes through the injected `io` readers; the module reads no git, GitHub or file.
  */
 import { BLOCKED_BY_OPERATOR_STEPS, normalizeSeverity, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
+import { isLifecycleGate } from "@dev-loops/core/loop/gates";
 import { decideCapRound } from "@dev-loops/core/loop/review-round-cap";
 import { WorkOrderRefusal } from "../github/_work-order-protocol.mts";
 import { closureFromHeadOf } from "../github/_gate-round-cap.mts";
@@ -48,7 +49,7 @@ async function readCapRoundLedger(ledgerFile: string, probeHead: string, gate: s
  */
 export async function decideFixerRoundAuthority({ gate, headSha, guardFile, guardParsed, ciActFile, lowNitOnly, actSeverities, operatorFocusRaw }: { gate: string; headSha: string; guardFile?: string | null; guardParsed: any[]; ciActFile?: unknown; lowNitOnly?: boolean; actSeverities: string[]; operatorFocusRaw?: any }, io: RoundReaders) {
   let capRoundHead = headSha;
-  if ((gate === "pre_approval_gate" || gate === "draft_gate") && guardFile) {
+  if (isLifecycleGate(gate) && guardFile) {
     // A posted blocked verdict whose causes hold no findings entry has no fix round, except a --ci-file order that also carries --act-list-file and is blocked by ci alone; each cause names its next step from BLOCKED_BY_OPERATOR_STEPS.
     // A ledger-less head carries the origin head's round and verdict (the carry seam), so both reads follow the origin head.
     const guardHead = (!io.ledgerFileExists(io.ledgerPath(headSha)) && (await io.carryOriginHead() || await io.baseMergeCapHead())) || headSha;

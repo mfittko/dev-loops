@@ -13,7 +13,7 @@ import { parseArgs } from "node:util";
 import { rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
 import { fileURLToPath } from "node:url";
 import { loadDevLoopConfigStrict, resolveGateConfig } from "@dev-loops/core/config";
-import { GATE_CONFIG_KEY } from "@dev-loops/core/loop/gate-fanin";
+import { gatePolicyKey } from "@dev-loops/core/loop/gates";
 import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { SPEC_AUTHORITY_VERDICT_SCHEMA, computeSpecDigest, specCriterionIds, stampSpecAuthorityIdentity } from "@dev-loops/core/loop/spec-authority";
@@ -329,7 +329,7 @@ export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile
     harness,
     // Judge inputs, never a deferral rule: the gate round and the medium fix window. The judge decides act, defer or reject for every cluster in every round.
     round,
-    mediumFixWindow: resolveGateConfig(config, GATE_CONFIG_KEY[gate as keyof typeof GATE_CONFIG_KEY] ?? "preApproval").mediumFixWindow, // a gate without an entry takes the fallback
+    mediumFixWindow: resolveGateConfig(config, gatePolicyKey(gate)).mediumFixWindow,
     // Act items of the closed prior rounds. A cluster that repeats one sets `resurfaces` to its fingerprint; every other act item is new.
     // A closure round carries its own list in the context (it may come from another --tmp-root); copy it rather than re-reading this checkout's history.
     ...(copilotBody ? { copilotBodyClusterId } : {}),

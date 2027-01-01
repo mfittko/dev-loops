@@ -6,7 +6,7 @@ import { test } from "bun:test";
 
 import { closeGateFindings } from "../../scripts/github/close-gate-findings.mts";
 import { readyForReview } from "../../scripts/github/ready-for-review.mts";
-import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
 import { buildGateEmitPlanPath, buildPreApprovalVerificationPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { prBodySha256 } from "../../scripts/github/_gate-context-reader.mts";

@@ -37,7 +37,7 @@ import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, listWorktreeE
 import { authenticateOriginalPlan, beginFixerEmission } from "../github/_fixer-emission-evidence.mts";
 import { flattenPaginatedSlurp } from "../github/post-gate-findings.mts";
 import { normalizePrReviewsPayload } from "../github/_round-ledger.mts";
-import { listRestPrReviews } from "../github/_gate-finding-surface.mts";
+import { listRestPrReviews } from "@dev-loops/core/github/pr-reads";
 import { resolveTrustedEvidencePredicate } from "../github/_finding-markers.mts";
 import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/gate-verdict-comment";
 import { isSanctionedCopilotReviewerLogin, isTrustedAssociation, isTrustedRestComment } from "@dev-loops/core/github/comment-trust";

@@ -12,7 +12,8 @@ import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { resolveFindingsInput } from "./_findings-input.mts";
-import { DEFECT_KEY_RE, GATE_CONFIG_KEY, SEVERITY_ORDER, VALID_SEVERITIES, applyJudgeDispositions, assertNoProjectedForbiddenDefer, neverDeferredSeverity, UNJUDGED_DISPOSITION, checkFanoutAngleCoverage, fanoutReviewerPairingError, isFixerActItem, listOpenActItems, ledgerAngleNames, isValidDefectKey, normalizeSeverity, provenanceConsistencyError, resolveFindingFile, resolveGateAngleCatalogKey, QUESTION_DEFER_REASON } from "@dev-loops/core/loop/gate-fanin";
+import { EXECUTION_MODES, gatePolicyKey } from "@dev-loops/core/loop/gates";
+import { DEFECT_KEY_RE, SEVERITY_ORDER, VALID_SEVERITIES, applyJudgeDispositions, assertNoProjectedForbiddenDefer, neverDeferredSeverity, UNJUDGED_DISPOSITION, checkFanoutAngleCoverage, fanoutReviewerPairingError, isFixerActItem, listOpenActItems, ledgerAngleNames, isValidDefectKey, normalizeSeverity, provenanceConsistencyError, resolveFindingFile, resolveGateAngleCatalogKey, QUESTION_DEFER_REASON } from "@dev-loops/core/loop/gate-fanin";
 // JUDGE_DISPOSITIONS is a frozen array in the core export; wrap as a Set for
 // the validator's membership check so validateFindingsArray stays self-contained.
 import { JUDGE_DISPOSITIONS as _JUDGE_DISPOSITIONS_ARRAY } from "@dev-loops/core/loop/gate-fanin";
@@ -175,12 +176,8 @@ type RoundIdentity = { roundId: string | null; judgeExecution: string | null; co
 function parseError(message: string) {
   return Object.assign(new Error(message), { usage: USAGE });
 }
-// Mirrors upsert-checkpoint-verdict.mjs's own GATE_EXECUTION_MODES/
-// DEFAULT_EXECUTION_MODE vocabulary so the fanout/inline distinction resolves
-// the SAME way in both CLIs. Not imported from there (a two-line vocabulary,
-// not worth a shared module) — see the write-time provenance guard below,
-// the one behavior this vocabulary drives in this file.
-const GATE_EXECUTION_MODES = new Set(["fanout_fanin", "inline_single_agent"]);
+// The vocabulary of the gate table drives one behavior in this file: the write-time provenance guard below.
+const GATE_EXECUTION_MODES = new Set<string>(EXECUTION_MODES);
 const DEFAULT_EXECUTION_MODE = "inline_single_agent";
 function normalizeExecutionMode(value: unknown) {
   const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
@@ -1341,8 +1338,7 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
   // An acted blocking Copilot body cluster raises a clean verdict, as judge-pass does for its --ledger-out (GATE-EXEC-COPILOT-BODY-TO-JUDGE).
   if (copilotActedSeverities.length > 0) {
     const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
-    // cast: a gate without a config key falls back to `preApproval`.
-    const blocking = resolveGateConfig(config, GATE_CONFIG_KEY[options.gate as keyof typeof GATE_CONFIG_KEY] ?? "preApproval").blockCleanOnFindingSeverities;
+    const blocking = resolveGateConfig(config, gatePolicyKey(options.gate)).blockCleanOnFindingSeverities;
     const severities = copilotActedSeverities;
     persistedVerdict = raiseVerdictForActedCopilotBlock(persistedVerdict, severities, blocking);
     if (normalizedOverallVerdict !== undefined) normalizedOverallVerdict = raiseVerdictForActedCopilotBlock(normalizedOverallVerdict, severities, blocking);

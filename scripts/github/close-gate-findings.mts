@@ -23,14 +23,14 @@ import {
 } from "./_round-ledger.mts";
 import { commentDeferredFindings, isBelowInlineFloor } from "./_review-writes.mts";
 import { escapeProse, fingerprintFinding, isDeferredAtRound } from "./_gate-finding-text.mts";
-import { isFileableDeferral } from "./_gate-finding-surface.mts";
 import { FINDING_MARKER_RE, collectFingerprints, filterTrustedRoundInputs, fixedActThreadMembers, parseFindingMarker, unreadableFindingMarkers } from "./_finding-markers.mts";
 import { extractFindingSummary, parseRenderedJudgeDisposition } from "./_finding-rendering.mts";
 import { assertReplyTargetFromSnapshot, replyAndMaybeResolve, validateReplyTarget } from "./_review-thread-mutations.mts";
 import { resolveThread } from "@dev-loops/core/github/pr-writes";
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { loadDevLoopConfigStrict, resolveGateConfig, resolveTrackerProvider } from "@dev-loops/core/config";
-import { GATE_CONFIG_KEY, isOpenActItem, provenanceConsistencyError, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
+import { isOpenActItem, provenanceConsistencyError, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
+import { gateRow } from "@dev-loops/core/loop/gates";
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { isDeltaBodyItem, isLowOnlyActItem } from "@dev-loops/core/loop/fixer-disposition";
 import { parseGateReviewCommentBody } from "@dev-loops/core/github/gate-verdict-comment";
@@ -103,7 +103,7 @@ closingRelationship { issue, released, reason, recovery }. A FILED thread's mark
 on a linked-issue target the deferral is never parked only in the thread marker and the ephemeral tmp
 findings ledger (on a PR target a stamped thread's marker and resolving reply are the record). A contract-violating disposition=deferred stamp — on a thread the judge did not
 dispose defer (a subagent bypass of
-selectDispositionTargets/isFileableDeferral), or missing its target number — is
+selectDispositionTargets/isDeferredAtRound), or missing its target number — is
 detected and rejected before the pass runs.
 
 Round number = the MAXIMUM of three worktree-independent-first sources:
@@ -343,7 +343,7 @@ async function stampDeferredDisposition({ repo, commentId, judgeDisposition, iss
   // runDispositionPass only calls this for a FILEABLE target, so this should
   // never fire in normal flow; it catches a direct/manual bypass call, where
   // skipping silently would proceed straight to reply+resolve (GATE-EXEC-THREAD-DISPOSITION).
-  if (!isFileableDeferral(judgeDisposition)) {
+  if (!isDeferredAtRound(judgeDisposition)) {
     throw new Error(`Review comment ${commentId} carries no judge defer disposition (judgeDisposition=${judgeDisposition}); refuse to stamp or resolve a contract-violating disposition=deferred (GATE-EXEC-THREAD-DISPOSITION).`);
   }
   if (marker.disposition === "deferred") {
@@ -382,8 +382,8 @@ async function runDispositionPass({ repo, pr, gate, headSha, tmpRoot, repoRoot, 
   // Every target is a judge-deferred thread. Every non-nit target is recorded on the
   // deferral comment target and stamped disposition=deferred; a nit is the one no-stamp thread.
   // A nit member of a deferred mixed cluster is never stamped or filed (GATE-EXEC-THREAD-DISPOSITION); it is resolved with the cluster rationale.
-  const nitTargets = targets.filter((target) => isFileableDeferral(target.judgeDisposition) && target.severity === "nit");
-  const fileableTargets = targets.filter((target) => isFileableDeferral(target.judgeDisposition) && target.severity !== "nit");
+  const nitTargets = targets.filter((target) => isDeferredAtRound(target.judgeDisposition) && target.severity === "nit");
+  const fileableTargets = targets.filter((target) => isDeferredAtRound(target.judgeDisposition) && target.severity !== "nit");
 
   // Build (and thereby validate) every reply BEFORE any mutating GitHub call:
   // a throw after the PATCH/comment would leave a target stamped-but-unresolved
@@ -1058,7 +1058,7 @@ async function runRejectClosePass({ repo, pr, gate, headSha, round, threads, sna
 // body-filed thread of its own — upsert-checkpoint-verdict.mjs folds it into
 // the verdict body's Details block instead (renderVerdictDetailsBlock),
 // so it never reaches selectDispositionTargets. The filing rule is the judge's
-// alone (isFileableDeferral): a folded finding the judge disposed `defer` joins
+// alone (isDeferredAtRound): a folded finding the judge disposed `defer` joins
 // the round's batched deferral comment, exactly like a fileable THREAD target
 // (on a linked spec issue target only; a PR target posts no comment). A folded
 // finding with any other disposition is never filed (already recorded, visible,
@@ -1071,7 +1071,7 @@ function selectFoldedFileableEntries({ findings, floor }: { findings: Json[]; fl
     .filter((f) => f.severity !== "nit")
     // An act finding goes to the fixer, never the deferral record (ADR 0089);
     // a fingerprint whose ledger entries disagree is ambiguous and fails closed.
-    .filter((f) => isFileableDeferral(f.judgeDisposition))
+    .filter((f) => isDeferredAtRound(f.judgeDisposition))
     .filter((f) => !currentLedgerActOrAmbiguous(findings, fingerprintFinding(f)))
     .map((f) => ({ fingerprint: fingerprintFinding(f), severity: f.severity, angle: f.angle, summary: f.summary }));
 }
@@ -1211,7 +1211,7 @@ export async function closeGateFindings(options: CloseOptions, { env = process.e
 
   // 3. Resolve this gate's per-gate medium fix window and inline severity
   // floor (GATE-COMMENT-INLINE-SEVERITY-FLOOR) together.
-  const gateConfigKey = GATE_CONFIG_KEY[gate as keyof typeof GATE_CONFIG_KEY] ?? gate; // cast: a gate without a config key falls back to its name.
+  const gateConfigKey = gateRow(gate)?.settingsKey ?? gate; // a gate without a section reads its name, which gets the built-in defaults.
   const inlineSeverityFloor = resolveGateConfig(config, gateConfigKey)?.inlineSeverityFloor ?? "medium";
 
   // 4. Thread snapshot for the disposition pass. A carried-open thread from an

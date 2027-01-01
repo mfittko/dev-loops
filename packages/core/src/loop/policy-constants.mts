@@ -6,6 +6,8 @@
  * --probe-only, --force, --force-rerequest-review). The wait scripts still
  * take `--timeout <seconds>`.
  */
+import { GATE_VERDICTS } from "./gates.mts";
+
 export const DEFAULT_POLL_INTERVAL_MS = 60_000;
 
 /** Copilot review wait: external healthy-wait budget */
@@ -19,7 +21,7 @@ export const COPILOT_REVIEW_WAIT_TIMEOUT_MS = 1_800_000;
 export const GRAPHQL_RATE_LIMIT_MAX_WAIT_MS = 540_000;
 
 /** Gate review verdict vocabulary shared by tracker/public-routing normalizers. */
-export const GATE_REVIEW_VERDICT_SET = new Set(["clean", "findings_present", "blocked"]);
+export const GATE_REVIEW_VERDICT_SET = new Set<string>(GATE_VERDICTS);
 
 /** Causes a `blocked` gate verdict names in its `**Blocked by:**` line (GATE-COMMENT-BLOCKED-BY). */
 export const BLOCKED_BY_VALUES = Object.freeze(["findings", "unticked_checkboxes", "size_budget", "ci"]);

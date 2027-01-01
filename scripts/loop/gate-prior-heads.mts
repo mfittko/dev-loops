@@ -8,6 +8,7 @@ import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import { OUT_OF_BAND_WRITE } from "../github/_gate-artifact-seal.mts";
+import { GATE_NAMES } from "../github/_gate-names.mts";
 import { readClosedPriorRoundLogs } from "../github/_gate-rounds.mts";
 import { resolveGateArtifactTmpRoot } from "./_repo-root-resolver.mts";
 
@@ -38,7 +39,7 @@ function parseCliArgs(argv: string[]): Options {
   for (const key of ["repo", "pr", "gate", "head-sha"] as const) if (!values[key]) throw parseError(`--${key} is required`);
   if (!/^[1-9]\d*$/u.test(pr)) throw parseError("--pr must be a positive integer");
   if (!/^[^/\\\s]+\/[^/\\\s]+$/u.test(repo) || repo.split("/").some((s) => s === "." || s === "..")) throw parseError("--repo must be <owner/name>");
-  if (!["draft_gate", "pre_approval_gate", "review"].includes(gate)) throw parseError("--gate must be draft_gate, pre_approval_gate or review");
+  if (!GATE_NAMES.includes(gate)) throw parseError("--gate must be draft_gate, pre_approval_gate or review");
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(headSha)) throw parseError("--head-sha must be a full 40 or 64 hex character sha");
   return options;
 }

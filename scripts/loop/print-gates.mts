@@ -6,13 +6,12 @@ import { resolveGateConfig } from "@dev-loops/core/config";
 import { resolveReviewerRole } from "@dev-loops/core/config/role-routing";
 import { resolveGateAngles } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
+import { GATES, LIFECYCLE_GATES } from "@dev-loops/core/loop/gates";
 async function run({ stdout = process.stdout, repoRoot = process.cwd() } = {}) {
   // Report read: it prints gate settings and writes nothing.
   const { config } = await loadSettingsForReport({ repoRoot: resolveRepoRoot(repoRoot) });
-  const gates = [
-    { name: "draft_gate", label: "draft gate", gate: "draft" },
-    { name: "pre_approval_gate", label: "pre-approval gate", gate: "preApproval" },
-  ];
+  // `pre_approval_gate` prints as "pre-approval gate".
+  const gates = LIFECYCLE_GATES.map((name) => ({ label: `${name.replace(/_gate$/u, "").replaceAll("_", "-")} gate`, gate: GATES[name].settingsKey }));
   for (const { label, gate } of gates) {
     const gateConfig = resolveGateConfig(config, gate);
     const angles = resolveGateAngles(config, gate);

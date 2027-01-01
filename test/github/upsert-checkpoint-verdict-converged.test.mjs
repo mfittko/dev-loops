@@ -11,7 +11,7 @@ import { writeFixerDelivery } from "../_fixer-delivery.mjs";
 import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mts";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { prBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
-import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
 
 // The body-only converged post (GATE-EXEC-NO-DEAD-END): a draft_gate round whose act items are all PR-body items
 // updates the comment at A to clean with the Converged field while the PR head is the fixer commit. Everything
