@@ -1,6 +1,6 @@
 // Each write against a stubbed `fetch` that answers by route. No request leaves this machine.
 import assert from "node:assert/strict";
-import { beforeEach, test } from "bun:test";
+import { beforeEach, describe, test } from "bun:test";
 
 import * as wire from "../src/index.ts";
 
@@ -215,30 +215,64 @@ test("an edit sends its parts in order, and a failure after the first one is par
   assert.deepEqual([removed.result, removed.applied], ["partial", ["remove-label bug"]]);
 });
 
-test("a write answer without a requested field is not confirmed", async () => {
-  const reads = { "GET /repos/o/r/labels/bug": {}, "GET /repos/o/r/assignees/me": {}, "GET /repos/o/r/milestones": [{ title: "v1", number: 2 }] };
-  const issue = { number: 8, html_url: "https://x/8", labels: [{ name: "bug" }], assignees: [{ login: "me" }], milestone: { number: 2 } };
-  const fields = { milestone: "v1", labels: ["bug"], assignees: ["me"] };
-  for (const [dropped, named] of [[{ labels: [] }, "label bug"], [{ assignees: [] }, "assignee me"], [{ milestone: null }, "milestone"]]) {
-    const { client } = await github({ ...reads, "POST /repos/o/r/issues": { ...issue, ...dropped } });
-    const outcome = await wire.createIssue(client, { ...at, title: "t", body: "b", ...fields });
-    assert.deepEqual([outcome.result, outcome.applied, outcome.missing, outcome.error.message], ["partial", ["issue https://x/8"], [named], `GitHub did not apply: ${named}`]);
+describe("a write answer without a requested field needs evidence", () => {
+  const reads = {
+    "GET /repos/o/r/labels/bug": {}, "GET /repos/o/r/assignees/me": {}, "GET /repos/o/r/milestones": [{ title: "v1", number: 2 }],
+    "GET /user": { login: "alice" }, "GET /repos/o/r/assignees/alice": {},
+  };
+  const issue = { number: 8, html_url: "https://x/8", labels: [{ name: "bug" }], assignees: [{ login: "alice" }], milestone: { number: 2 } };
+  const fields = { milestone: "v1", labels: ["bug"], assignees: ["@me"] };
+  for (const [dropped, named] of [[{ labels: [] }, "label bug"], [{ assignees: [] }, "assignee @me"], [{ milestone: null }, "milestone"]]) {
+    test(`create reports a dropped ${named}`, async () => {
+      const { client, sent } = await github({ ...reads, "POST /repos/o/r/issues": { ...issue, ...dropped } });
+      const outcome = await wire.createIssue(client, { ...at, title: "t", body: "b", ...fields });
+      assert.deepEqual([outcome.result, outcome.applied, outcome.missing, outcome.error.message], ["partial", ["issue https://x/8"], [named], `GitHub did not apply: ${named}`]);
+      assert.equal(sent.length, 1);
+    });
   }
-  for (const [edit, route, answer, result, applied] of [
+  for (const answer of [{ number: 8, html_url: "https://x/8" }, { ...issue, assignees: [{}] }, { ...issue, milestone: {} }]) {
+    test(`create keeps the issue URL when metadata is unknown: ${JSON.stringify(answer)}`, async () => {
+      const { client, sent } = await github({ ...reads, "POST /repos/o/r/issues": answer });
+      const outcome = await wire.createIssue(client, { ...at, title: "t", body: "b", ...fields });
+      assert.deepEqual([outcome.result, outcome.reason, outcome.applied, outcome.missing], ["unknown", "unknown", ["issue https://x/8"], undefined]);
+      assert.equal(sent.length, 1);
+    });
+  }
+  for (const [edit, route, answer, result, applied, readBack] of [
     [{ addLabels: ["bug"] }, "POST /repos/o/r/issues/7/labels", [], "rejected"],
     [{ addAssignees: ["me"] }, "POST /repos/o/r/issues/7/assignees", { assignees: [] }, "rejected"],
-    [{ removeAssignees: ["me"] }, "DELETE /repos/o/r/issues/7/assignees", { assignees: [{ login: "me" }] }, "rejected"],
+    [{ removeAssignees: ["@me"] }, "DELETE /repos/o/r/issues/7/assignees", { assignees: [{ login: "alice" }] }, "rejected"],
     [{ removeLabels: ["bug"] }, "DELETE /repos/o/r/issues/7/labels/bug", [{ name: "bug" }], "rejected"],
     [{ milestone: "v1" }, "PATCH /repos/o/r/issues/7", { milestone: null }, "rejected"],
     [{ title: "t", milestone: "v1" }, "PATCH /repos/o/r/issues/7", { milestone: null }, "partial", ["title"]],
+    [{ addAssignees: ["@me"] }, "POST /repos/o/r/issues/7/assignees", {}, "confirmed", undefined, { assignees: [{ login: "alice" }] }],
+    [{ addAssignees: ["me"] }, "POST /repos/o/r/issues/7/assignees", { assignees: [{ login: "me" }, {}] }, "unknown", undefined, {}],
+    [{ removeAssignees: ["me"] }, "DELETE /repos/o/r/issues/7/assignees", LOST, "unknown", undefined, {}],
+    [{ removeAssignees: ["me"] }, "DELETE /repos/o/r/issues/7/assignees", { assignees: [{}] }, "confirmed", undefined, { assignees: [] }],
+    [{ addLabels: ["bug"] }, "POST /repos/o/r/issues/7/labels", [{}], "unknown", undefined, { labels: null }],
+    [{ removeLabels: ["bug"] }, "DELETE /repos/o/r/issues/7/labels/bug", null, "confirmed", undefined, { labels: [] }],
+    [{ removeLabels: ["bug"] }, "DELETE /repos/o/r/issues/7/labels/bug", LOST, "unknown", undefined, { labels: null }],
+    [{ milestone: "" }, "PATCH /repos/o/r/issues/7", { milestone: {} }, "confirmed", undefined, { milestone: null }],
+    [{ milestone: "" }, "PATCH /repos/o/r/issues/7", LOST, "unknown", undefined, {}],
+    [{ milestone: "v1" }, "PATCH /repos/o/r/issues/7", {}, "confirmed", undefined, { milestone: { number: 2 } }],
+    [{ title: "t", milestone: "v1" }, "PATCH /repos/o/r/issues/7", { title: "t" }, "unknown", ["title"], { title: "t", milestone: {} }],
   ]) {
-    const { client } = await github({ ...reads, [route]: answer });
-    const outcome = await wire.editIssue(client, { ...one, ...edit });
-    assert.deepEqual([outcome.result, outcome.reason, outcome.applied], [result, "blocked by policy", applied], JSON.stringify(edit));
-    assert.deepEqual(outcome.missing, result === "partial" ? ["milestone"] : undefined);
+    // Only the issue edit sends title and milestone in the same PATCH.
+    for (const run of edit.title ? [wire.editIssue] : [wire.editIssue, wire.editPullRequest]) {
+      test(`${run.name} ${JSON.stringify(edit)}: ${JSON.stringify(answer) ?? "lost"} is ${result}`, async () => {
+        let checks = 0;
+        const { client, sent } = await github({ ...reads, [route]: answer, get "GET /repos/o/r/issues/7"() { checks++; return readBack; } });
+        const outcome = await run(client, { ...one, ...edit });
+        const reason = result === "confirmed" ? undefined : result === "unknown" ? "unknown" : "blocked by policy";
+        assert.deepEqual([outcome.result, outcome.reason, outcome.applied], [result, reason, applied]);
+        if (result === "rejected" && edit.removeAssignees) assert.equal(outcome.error.message, "GitHub did not apply: remove-assignee @me");
+        assert.deepEqual(outcome.missing, result === "partial" ? ["milestone"] : undefined);
+        assert.equal(outcome.readBack, result === "confirmed" ? true : undefined);
+        assert.equal(checks, readBack ? 1 : 0);
+        assert.equal(sent.length, 1);
+      });
+    }
   }
-  const { client } = await github({ ...reads, "PATCH /repos/o/r/issues/7": { milestone: null } });
-  assert.equal((await wire.editPullRequest(client, { ...one, milestone: "v1" })).result, "rejected");
 });
 
 test("a throw after a first part keeps the applied names", async () => {

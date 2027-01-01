@@ -74,9 +74,9 @@ async function runSteps(steps: Step[]): Promise<WriteOutcome<{ applied: string[]
       throw error;
     }
     if (outcome.result !== "confirmed") {
+      if (outcome.result === "unknown" || outcome.result === "rejected") applied.push(...((outcome.error as Dropped).landed ?? []));
       if (outcome.result === "rejected") {
         const dropped = outcome.error as Dropped;
-        applied.push(...(dropped.landed ?? []));
         const missing = [...(dropped.missing ?? names), ...steps.slice(index + 1).flatMap((step) => step.names)];
         return applied.length > 0 ? { result: "partial", applied, missing, reason: outcome.reason, error: outcome.error } : outcome;
       }
@@ -101,9 +101,21 @@ async function exists(client: GitHubClient, route: string, params: object): Prom
 const COPILOT = "copilot-swe-agent[bot]";
 // A write names Copilot by its bot login, and an answer names it `Copilot`.
 const sameLogin = (name: string) => (/^(@?copilot|copilot-swe-agent(\[bot\])?)$/iu.test(name) ? COPILOT : name.toLowerCase());
-const assigned = (rows: any[], name: string) => rows.some((row) => sameLogin(row.login) === sameLogin(name));
-const labelled = (rows: any[], name: string) => rows.some((row) => row.name.toLowerCase() === name.toLowerCase());
-const milestoneIs = (issue: any, wanted: number | null) => (issue?.milestone?.number ?? null) === wanted;
+// Validate the full list before using membership or absence as proof of a change.
+function namesIn(rows: unknown, key: "login" | "name"): string[] {
+  if (!Array.isArray(rows) || rows.some((row) => typeof row?.[key] !== "string" || !row[key].trim())) {
+    throw unusable(`The answer holds no usable ${key === "login" ? "assignee" : "label"} list.`);
+  }
+  return rows.map((row) => row[key]);
+}
+const assigned = (rows: unknown, name: string) => namesIn(rows, "login").some((login) => sameLogin(login) === sameLogin(name));
+const labelled = (rows: unknown, name: string) => namesIn(rows, "name").some((label) => label.toLowerCase() === name.toLowerCase());
+function milestoneIs(issue: any, wanted: number | null, landed: string[] = []): boolean {
+  if (issue?.milestone === null) return wanted === null;
+  const number = issue?.milestone?.number;
+  if (!Number.isSafeInteger(number) || number < 1) throw Object.assign(unusable("The answer holds no usable milestone."), { landed });
+  return number === wanted;
+}
 
 // The assignable check of REST does not list Copilot; only this GraphQL read does.
 async function copilotAssignable(client: GitHubClient, { owner, repo }: RepoTarget): Promise<boolean> {
@@ -179,16 +191,17 @@ function listSteps(client: GitHubClient, { owner, repo, number }: RepoTarget & {
   const labels = "/repos/{owner}/{repo}/issues/{issue_number}/labels";
   return [
     ...(add.length ? [step("add-assignee", `POST ${assignees}`, { assignees: add }, (issue) =>
-      add.map((login, index) => [`add-assignee ${fields.addAssignees![index]}`, assigned(issue?.assignees ?? [], login)]))] : []),
-    ...(remove.length ? [step("remove-assignee", `DELETE ${assignees}`, { assignees: remove }, (issue) => remove.map((name) => [`remove-assignee ${name}`, !assigned(issue?.assignees ?? [], name)]))] : []),
-    ...(fields.addLabels?.length ? [step("add-label", `POST ${labels}`, { labels: fields.addLabels }, (issue) => fields.addLabels!.map((name) => [`add-label ${name}`, labelled(issue.labels ?? [], name)]), labelList)] : []),
+      add.map((login, index) => [`add-assignee ${fields.addAssignees![index]}`, assigned(issue?.assignees, login)]))] : []),
+    ...(remove.length ? [step("remove-assignee", `DELETE ${assignees}`, { assignees: remove }, (issue) =>
+      remove.map((login, index) => [`remove-assignee ${fields.removeAssignees![index]}`, !assigned(issue?.assignees, login)]))] : []),
+    ...(fields.addLabels?.length ? [step("add-label", `POST ${labels}`, { labels: fields.addLabels }, (issue) => fields.addLabels!.map((name) => [`add-label ${name}`, labelled(issue?.labels, name)]), labelList)] : []),
     ...(fields.removeLabels ?? []).map((name): Step => ({
       names: [`remove-label ${name}`],
-      check: landed((issue) => [[`remove-label ${name}`, !labelled(issue.labels ?? [], name)]]),
+      check: landed((issue) => [[`remove-label ${name}`, !labelled(issue?.labels, name)]]),
       send: async (request) => {
         try {
           const rows: any = await rest(client, `DELETE ${labels}/{name}`, { ...target, name }, request);
-          refuseDropped([[`remove-label ${name}`, !labelled(rows ?? [], name)]]);
+          refuseDropped([[`remove-label ${name}`, !labelled(rows, name)]]);
         } catch (error: any) {
           // The label exists in the repository, so this 404 says that the issue does not carry it.
           if (error.status !== 404 || !await exists(client, "GET /repos/{owner}/{repo}/issues/{issue_number}", target)) throw error;
@@ -203,6 +216,7 @@ export interface NewIssue extends RepoTarget { title: string; body: string; mile
 export async function createIssue(client: GitHubClient, { owner, repo, title, body, milestone, labels = [], assignees = [] }: NewIssue): Promise<WriteOutcome<{ number: number; url: string }>> {
   const fields = await resolveFields(client, { owner, repo }, { milestone, addLabels: labels, addAssignees: assignees });
   if ("result" in fields) return fields;
+  const applied: string[] = [];
   let missing: string[] = [];
   const outcome = await post(client, "POST /repos/{owner}/{repo}/issues", {
     owner, repo, title, body,
@@ -211,15 +225,17 @@ export async function createIssue(client: GitHubClient, { owner, repo, title, bo
     ...(fields.add.length && { assignees: fields.add }),
   }, (data) => {
     if (!Number.isInteger(data?.number) || !data.html_url) throw unusable("The answer holds no parseable issue URL.");
+    applied.push(`issue ${data.html_url}`);
     missing = [
-      ...labels.filter((name) => !labelled(data.labels ?? [], name)).map((name) => `label ${name}`),
-      ...fields.add.filter((name) => !assigned(data.assignees ?? [], name)).map((name) => `assignee ${name}`),
+      ...labels.filter((name) => !labelled(data.labels, name)).map((name) => `label ${name}`),
+      ...assignees.filter((_, index) => !assigned(data.assignees, fields.add[index]!)).map((name) => `assignee ${name}`),
       ...(typeof fields.milestone === "number" && !milestoneIs(data, fields.milestone) ? ["milestone"] : []),
     ];
     return { number: data.number as number, url: data.html_url as string };
   });
+  if (outcome.result === "unknown" && applied.length) return { ...outcome, applied };
   return outcome.result === "confirmed" && missing.length > 0
-    ? { result: "partial", applied: [`issue ${outcome.data.url}`], missing, reason: "blocked by policy", error: new Error(`GitHub did not apply: ${missing.join(", ")}`) }
+    ? { result: "partial", applied, missing, reason: "blocked by policy", error: new Error(`GitHub did not apply: ${missing.join(", ")}`) }
     : outcome;
 }
 
@@ -234,7 +250,10 @@ export async function editIssue(client: GitHubClient, { owner, repo, number, tit
     send: async (request) => {
       const answer = await rest(client, "PATCH /repos/{owner}/{repo}/issues/{issue_number}", { ...target, ...(title !== undefined && { title }), ...(body !== undefined && { body }), ...(milestone !== undefined && { milestone }) }, request);
       // Only the milestone needs push access; title and body are never dropped.
-      if (milestone !== undefined) refuseDropped(names.map((name) => [name, name !== "milestone" || milestoneIs(answer, milestone)]));
+      if (milestone !== undefined) {
+        const matches = milestoneIs(answer, milestone, names.filter((name) => name !== "milestone"));
+        refuseDropped(names.map((name) => [name, name !== "milestone" || matches]));
+      }
     },
     check: async () => {
       const issue = await rest(client, "GET /repos/{owner}/{repo}/issues/{issue_number}", target);
