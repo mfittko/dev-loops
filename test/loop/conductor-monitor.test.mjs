@@ -72,7 +72,7 @@ function buildRequestedReviewersPayload(pr) {
 
 function buildGhEntries({ repo = "owner/repo", prs }) {
   const entries = [{
-    assertArgs: ["pr", "list", "--repo", repo, "--state", "open", "--limit", "1000", "--json", "number,title,url,isDraft,headRefName,author"],
+    assertArgs: ["pr", "list", "--repo", repo, "--state", "open", "--limit", "100", "--json", "number,title,url,isDraft,headRefName,author"],
     stdout: `${JSON.stringify(prs.map((pr) => buildPrListEntry({ ...pr, repo })))}\n`,
   }];
 
@@ -122,7 +122,7 @@ test("conductor-monitor reports queue_complete and no phase summaries when no op
     await mkdir(subagentsDir, { recursive: true });
     await writeFile(path.join(subagentsDir, "run-failed.md"), "- agent: fixer\n- status: failed\n", "utf8");
     const env = await writeGhStub(tempDir, [{
-      assertArgs: ["pr", "list", "--repo", "owner/repo", "--state", "open", "--limit", "1000", "--json", "number,title,url,isDraft,headRefName,author"],
+      assertArgs: ["pr", "list", "--repo", "owner/repo", "--state", "open", "--limit", "100", "--json", "number,title,url,isDraft,headRefName,author"],
       stdout: "[]\n",
     }]);
 
@@ -179,7 +179,7 @@ test("conductor-monitor reports gh runtime failures", async () => {
 
   try {
     const env = await writeGhStub(tempDir, [{
-      assertArgs: ["pr", "list", "--repo", "owner/repo", "--state", "open", "--limit", "1000", "--json", "number,title,url,isDraft,headRefName,author"],
+      assertArgs: ["pr", "list", "--repo", "owner/repo", "--state", "open", "--limit", "100", "--json", "number,title,url,isDraft,headRefName,author"],
       stderr: "gh exploded\n",
       exitCode: 1,
     }]);
@@ -190,18 +190,18 @@ test("conductor-monitor reports gh runtime failures", async () => {
     assert.equal(result.stdout, "");
     const payload = JSON.parse(result.stderr);
     assert.equal(payload.ok, false);
-    assert.match(payload.error, /gh command failed/i);
+    assert.match(payload.error, /gh exploded/i);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
 });
 
-test("conductor-monitor fails closed when gh pr list returns non-array JSON", async () => {
+test("conductor-monitor fails closed when the PR list answer is no list", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-conductor-monitor-invalid-list-"));
 
   try {
     const env = await writeGhStub(tempDir, [{
-      assertArgs: ["pr", "list", "--repo", "owner/repo", "--state", "open", "--limit", "1000", "--json", "number,title,url,isDraft,headRefName,author"],
+      assertArgs: ["pr", "list", "--repo", "owner/repo", "--state", "open", "--limit", "100", "--json", "number,title,url,isDraft,headRefName,author"],
       stdout: "{}\n",
     }]);
 
@@ -211,7 +211,7 @@ test("conductor-monitor fails closed when gh pr list returns non-array JSON", as
     assert.equal(result.stdout, "");
     const payload = JSON.parse(result.stderr);
     assert.equal(payload.ok, false);
-    assert.match(payload.error, /expected an array/i);
+    assert.match(payload.error, /nodes/i);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

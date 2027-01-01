@@ -220,7 +220,7 @@ export async function editIssue(options: EditRequest, { env = process.env, ghCom
     options.body !== undefined || options.bodyFile !== undefined || options.state !== undefined ||
     (options.addLabels ?? []).length > 0 || (options.removeLabels ?? []).length > 0
   ) {
-    await assertIssuePromotable({ issueNumber: options.issue!, repo: options.repo!, env, runChild: (_gh: string, args: string[]) => run(ghCommand, args, env) });
+    await assertIssuePromotable({ issueNumber: options.issue!, repo: options.repo!, env });
   }
   // ADR-TRIPWIRE-STANDING-WAIVER: a PR is also an issue, so `gh issue edit` can
   // rewrite a PR body. A body write may not add, change or remove an

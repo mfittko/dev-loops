@@ -158,61 +158,39 @@ test("createInspectRunViewerServer answers /healthz without touching the adapter
 });
 
 test("createInspectRunViewerServer surfaces a failed inbox lookup with a rate-limit retry time", async () => {
-  let rateLimitProbes = 0;
   const adapter = {
     async loadSnapshot() {
       return makeSnapshot({});
     },
     async listAssignedPullRequests() {
-      throw new Error("gh command failed: GraphQL: API rate limit already exceeded for user ID 1.");
+      throw Object.assign(new Error("GitHub rate limit exceeded."), { code: "RATE_LIMITED", resetAt: new Date(Date.now() + (14 * 60_000)).toISOString() });
     },
   };
 
-  await withViewerServer({ host: "127.0.0.1", port: 0 }, {
-    adapter,
-    // Injected: without this seam the rate-limit branch spawns a real
-    // `gh api -i graphql`, spending a GraphQL point per test run.
-    readRateLimitResetMsImpl: async () => {
-      rateLimitProbes += 1;
-      return Date.now() + (14 * 60_000);
-    },
-  }, async (base) => {
+  await withViewerServer({ host: "127.0.0.1", port: 0 }, { adapter }, async (base) => {
     const response = await requestOnce(`${base}/`);
 
     assert.equal(response.statusCode, 200);
-    assert.match(response.body, /PR lookup failed: gh command failed: GraphQL: API rate limit already exceeded/);
+    assert.match(response.body, /PR lookup failed: GitHub rate limit exceeded\./);
     assert.match(response.body, /Retry in ~14 min \(resets at \d{2}:\d{2} UTC\)\./);
     assert.match(response.body, /data-inbox-error/);
-    assert.equal(rateLimitProbes, 1);
-
-    // The reset moment does not move, so a second render reuses the probe.
-    await requestOnce(`${base}/`);
-    assert.equal(rateLimitProbes, 1);
   });
 });
 
-test("createInspectRunViewerServer does not probe the rate limit for an unrelated inbox failure", async () => {
-  let rateLimitProbes = 0;
+test("createInspectRunViewerServer adds no retry hint to an unrelated inbox failure", async () => {
   const adapter = {
     async loadSnapshot() {
       return makeSnapshot({});
     },
     async listAssignedPullRequests() {
-      // A PR title echoed back by `gh search` is not a rate limit.
+      // A PR title echoed back by the search is not a rate limit.
       throw new Error("gh command failed: no results for \"raise the rate limit doc\"");
     },
   };
 
-  await withViewerServer({ host: "127.0.0.1", port: 0 }, {
-    adapter,
-    readRateLimitResetMsImpl: async () => {
-      rateLimitProbes += 1;
-      return Date.now() + 60_000;
-    },
-  }, async (base) => {
+  await withViewerServer({ host: "127.0.0.1", port: 0 }, { adapter }, async (base) => {
     const response = await requestOnce(`${base}/`);
     assert.equal(response.statusCode, 200);
-    assert.equal(rateLimitProbes, 0);
     assert.doesNotMatch(response.body, /Retry in ~/);
   });
 });

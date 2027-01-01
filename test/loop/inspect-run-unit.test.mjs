@@ -1031,6 +1031,18 @@ test("inspectRunLoopIterations answers the deferred fragment without a live GitH
   );
 });
 
+test("a configuration refusal ends the inspection", async () => {
+  await withTempDir(async (tempDir) => {
+    const env = { ...process.env, GH_HOST: "bad host" };
+    const copilotInputPath = path.join(tempDir, "copilot.json");
+    await writeJson(copilotInputPath, { prExists: true, prNumber: 7 });
+    await assert.rejects(inspectRun({ repo: "o/r", pr: 7 }, { env }), /GH_HOST is not a host name/);
+    // With a file for the copilot evidence, the reviewer read is the first request.
+    await assert.rejects(inspectRun({ repo: "o/r", pr: 7, copilotInputPath }, { env }), /GH_HOST is not a host name/);
+    await assert.rejects(inspectRunLoopIterations({ repo: "o/r", pr: 7 }, { env }), /GH_HOST is not a host name/);
+  });
+});
+
 test("inspectRun honors includeLoopIterations:false and keeps the full fan-out on by default", async () => {
   // The viewer's page render is the only caller that passes the flag, and the
   // server test asserts what the ADAPTER received, not what inspectRun does with

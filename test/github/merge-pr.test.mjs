@@ -1830,7 +1830,7 @@ test("retrospective_checkpoint: startup and merge-pr report the same pending ent
   for (const record of records) {
     const { runtime, dir } = retroRuntime({ record });
     try {
-      const startup = buildResolveDevLoopStartupResult({
+      const startup = await buildResolveDevLoopStartupResult({
         currentState: { target: { kind: "local_branch", branch: "feature/x" }, ownership: "local", nextActor: "local", status: "active", authorization: "needs_confirmation" },
         artifactState: "not_applicable",
         loopState: "active",

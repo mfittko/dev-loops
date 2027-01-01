@@ -93,11 +93,11 @@ export function decideEnqueueRefinementGate({ artifact, targetIsPickup, auto = f
  * so add-only (divert/park) and move-only (refined-flag) handling stays with
  * each caller.
  *
- * @param {{ issueNumber: number, repo: string, env: object, runChild: Function, auto?: boolean }} input
+ * @param {{ issueNumber: number, repo: string, env?: object, signal?: AbortSignal, auto?: boolean }} input
  * @returns {Promise<{ action: "enqueue" } | { action: "divert"|"block", reason: string, missing: string[] }>}
  */
-export async function runPickupRefinementGate({ issueNumber, repo, env, runChild, auto = false, repoRoot = null }: { issueNumber: number; repo: string; env: object; runChild: Function; auto?: boolean; repoRoot?: string | null }) {
-  const { body, lastEditedAt, comments, commentsTruncated } = await fetchSpecChangeFacts({ repo, number: issueNumber, env, runChild });
+export async function runPickupRefinementGate({ issueNumber, repo, env, signal, auto = false, repoRoot = null }: { issueNumber: number; repo: string; env?: NodeJS.ProcessEnv; signal?: AbortSignal; auto?: boolean; repoRoot?: string | null }) {
+  const { body, lastEditedAt, comments, commentsTruncated } = await fetchSpecChangeFacts({ repo, number: issueNumber, env, signal });
   // a linked refinement doc satisfies the gate only when it actually
   // resolves. Paths follow the `tmp/refinement/*.md` convention and are
   // anchored to the caller's repo root (`repoRoot` option, falling back to

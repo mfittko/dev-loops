@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
-import { ISSUE_PARENT_QUERY } from "@dev-loops/core/github/issue-ops";
+import { ISSUE_PARENT_QUERY } from "@dev-loops/gh-wire";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { claimRunnerOwnership, loadRunnerCoordinationState } from "../../scripts/loop/_pr-runner-coordination.mts";
 import { initGitFixture, resolverTestEnv, runNode, withTempDir, writeGhStub } from "../_helpers.mjs";
@@ -272,8 +272,8 @@ const EXPECTED = {
   "refused: unlisted directory under tmp/worktrees": stopped("worktree. Current directory is under tmp/worktrees/ but is n"),
   "refused: core link escapes the worktree": stopped("worktree. node_modules/@dev-loops/core in this worktree reso"),
   "refused: unassigned without --claim": refused("Issue #511 is not claimed by any contributor; fail closed — "),
-  "refused: unreadable viewer login": refused("Unable to resolve the current GitHub viewer login (gh api us"),
-  "refused: unreadable parent issue": refused("gh command failed: Command failed: gh api graphql -f query=q"),
+  "refused: unreadable viewer login": refused("Unable to resolve the current GitHub viewer login (the viewe"),
+  "refused: unreadable parent issue": refused("Reading the parent of issue #511 failed: HTTP 502"),
   "refused: invalid Base branch line": refused("base_branch_line_invalid: issue #511 needs at most one `Base"),
   "refused: unreadable PR author": refused("PR #740 author could not be read; fail closed — do not guess"),
   "refused: linked PR closes another issue": refused("issue #511 is linked to PR #740, but that PR closes no issue"),
