@@ -275,19 +275,19 @@ test("CI gates the Playwright WebKit smoke behind inspect-run viewer change dete
 });
 
 // The ownership-gate section must list every write-capable strategy as gated and
-// `review` as exempt through STRATEGY_OWNERSHIP_GATE. Sentences are located by
+// `review` as exempt through DEV_LOOP_STRATEGY_TRAITS. Sentences are located by
 // role (gated list, exempt list); their wording may change.
 const OWNERSHIP_GATED_STRATEGIES = ["local_implementation", "issue_intake", "copilot_pr_followup", "external_pr_followup", "reviewer_fixer", "final_approval"];
 function assertReviewOwnershipExempt(content) {
   const section = content.split("## Single-contributor ownership gate")[1]?.split("\n## ")[0] ?? "";
   const sentences = section.split(/(?<=\.)\s+/);
   const tokens = (s) => new Set([...(s ?? "").matchAll(/`([^`]+)`/g)].map((m) => m[1]));
-  const namesGate = (s) => s.includes("STRATEGY_OWNERSHIP_GATE");
+  const namesGate = (s) => s.includes("DEV_LOOP_STRATEGY_TRAITS");
   const gated = tokens(sentences.find((s) => namesGate(s) && !/exempt/i.test(s)));
   for (const id of OWNERSHIP_GATED_STRATEGIES) assert.ok(gated.has(id), `ownership gate must cover ${id}`);
   assert.ok(!gated.has("review"), "ownership gate must not cover review");
   const exempt = tokens(sentences.find((s) => namesGate(s) && /exempt/i.test(s)));
-  assert.ok(exempt.has("review"), "review must be exempt through STRATEGY_OWNERSHIP_GATE");
+  assert.ok(exempt.has("review"), "review must be exempt through DEV_LOOP_STRATEGY_TRAITS");
 }
 
 test("standalone review route stays structurally decoupled from the single-contributor ownership gate (issue #1850)", async () => {

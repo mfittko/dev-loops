@@ -21,7 +21,6 @@ import {
   parseResolveDevLoopStartupCliArgs,
   summarizeCanonicalState,
   resolveIssuelessLightweightEligibility,
-  STRATEGY_OWNERSHIP_GATE,
   ownershipGateAppliesToStrategy,
   runCli,
   shouldRunStartupReconcile,
@@ -32,6 +31,7 @@ import { inspectNewerMergeSinceCheckpoint } from "../../scripts/loop/_retrospect
 import { runGhStub } from "../_github-fake-preload.mjs";
 import { buildDevLoopHandoffEnvelope, validateHandoffEnvelope } from "@dev-loops/core/loop/handoff-envelope";
 import { resolveWorktreePath } from "@dev-loops/core/loop/worktree-path";
+import { DEV_LOOP_STRATEGY_TRAITS } from "@dev-loops/core/loop/public-dev-loop-routing-contract";
 
 // The client reads of an in-process resolution answer from the `gh` stub of its env.
 function answerReadsFromStub(env) {
@@ -3187,7 +3187,7 @@ test("--pr --review routes to the read-only review strategy without lifecycle ev
       "skills/docs/public-dev-loop-contract.md",
       "skills/review/SKILL.md",
     ]);
-    assert.equal(STRATEGY_OWNERSHIP_GATE.review, false);
+    assert.equal(DEV_LOOP_STRATEGY_TRAITS.review.ownershipGate, false);
     // `gateReviewEvidence` is a routing INPUT (`--input`) that no route ever
     // echoes onto the emitted bundle, so asserting its absence here could
     // never fail. Assert the gate that actually varies instead: the read-only
@@ -3239,7 +3239,7 @@ test("--pr --ui-review succeeds on foreign PR ownership (ui_review is exempt fro
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
     // No "api user" entry: ui_review is exempt from the ownership gate
-    // (STRATEGY_OWNERSHIP_GATE.ui_review === false), so the viewer login is
+    // (the ui_review row sets `ownershipGate: false`), so the viewer login is
     // never resolved — a reviewer can run a UI review against a foreign PR.
     // If the exemption regressed, the unstubbed claims-mode call would fail
     // closed and this test would catch it.
@@ -3543,10 +3543,10 @@ test("--pr continuation proceeds when the linked issue is merely unassigned (onl
 // strategy stays gated, and an unknown/unlisted strategy fails closed.
 // ---------------------------------------------------------------------------
 
-test("STRATEGY_OWNERSHIP_GATE exempts review, ui_review, and wait_watch; every write-capable listed strategy is gated", () => {
-  assert.equal(STRATEGY_OWNERSHIP_GATE.review, false);
-  assert.equal(STRATEGY_OWNERSHIP_GATE.ui_review, false);
-  assert.equal(STRATEGY_OWNERSHIP_GATE.wait_watch, false);
+test("the ownershipGate column exempts review, ui_review, and wait_watch; every write-capable listed strategy is gated", () => {
+  assert.equal(ownershipGateAppliesToStrategy("review"), false);
+  assert.equal(ownershipGateAppliesToStrategy("ui_review"), false);
+  assert.equal(ownershipGateAppliesToStrategy("wait_watch"), false);
   for (const gatedStrategy of [
     "local_implementation",
     "issue_intake",
@@ -3555,7 +3555,7 @@ test("STRATEGY_OWNERSHIP_GATE exempts review, ui_review, and wait_watch; every w
     "reviewer_fixer",
     "final_approval",
   ]) {
-    assert.equal(STRATEGY_OWNERSHIP_GATE[gatedStrategy], true, `expected ${gatedStrategy} to be gated`);
+    assert.equal(DEV_LOOP_STRATEGY_TRAITS[gatedStrategy].ownershipGate, true, `expected ${gatedStrategy} to be gated`);
   }
 });
 

@@ -11,6 +11,7 @@ import path from "node:path";
 import { workOrderDigest } from "./work-order-digest.mjs";
 import { validateHandoffEnvelope } from "./handoff-envelope.mts";
 import { sha256Hex } from "./sha256.mts";
+import { STARTUP_REFUSED_NEXT_ACTION_CODE } from "./public-dev-loop-routing-contract.mts";
 
 const INPUT_KEYS = new Set(["envelope", "pinnedReads"]);
 
@@ -90,6 +91,12 @@ export function buildFreshCoordinatorWorkOrder({ repo, issue, pr, startup = {} }
   return { workOrder, workOrderDigest: workOrderDigest(workOrder) };
 }
 
+// A startup stop names the step that clears it in `nextAction`; a new startup alone stops at the same cause.
+const refusedCodeRecovery = (envelope: any): string =>
+  envelope.nextActionCode === STARTUP_REFUSED_NEXT_ACTION_CODE && typeof envelope.nextAction === "string" && envelope.nextAction !== ""
+    ? envelope.nextAction
+    : "run `loop startup` again, then build a new envelope from its output";
+
 /**
  * Build the coordinator work order and its digest. Throws CoordinatorWorkOrderRefusal
  * for an unknown input, an invalid envelope or an envelope carrying overrides.
@@ -101,7 +108,7 @@ export function buildCoordinatorWorkOrder(input: { envelope?: any; pinnedReads?:
   const valid = validateHandoffEnvelope(envelope);
   if (!valid.ok) {
     throw new CoordinatorWorkOrderRefusal(`handoff envelope is invalid: ${valid.errors.map((e) => e.field).join(", ")}`,
-      valid.errors.some((e) => e.field === "nextActionCode") ? "run `loop startup` again, then build a new envelope from its output" : undefined);
+      valid.errors.some((e) => e.field === "nextActionCode") ? refusedCodeRecovery(envelope) : undefined);
   }
   if (envelope.overrides !== undefined) throw new CoordinatorWorkOrderRefusal("handoff envelope overrides are not a coordinator source; re-resolve without overrides");
   // A unit needs an issue number; the PR number serves a lightweight (specSource pr_body) unit or a stateless route

@@ -508,6 +508,9 @@ test("validate: the nextAction code decides, not the wording; an unknown code is
   assert.match(unknown.errors[0].reason, /run `loop startup` again/);
   assert.throws(() => buildCoordinatorWorkOrder({ envelope: { ...envelope, nextActionCode: "resume" } }),
     (error) => /run `loop startup` again/.test(error.recovery));
+  // A known startup stop names its own clearing step.
+  assert.throws(() => buildCoordinatorWorkOrder({ envelope: { ...envelope, nextActionCode: "startup_refused", nextAction: "Remove the symlink." } }),
+    (error) => error.recovery === "Remove the symlink.");
 
   // An envelope of an earlier build has no code: its wording is checked as before.
   const earlier = { ...envelope };
