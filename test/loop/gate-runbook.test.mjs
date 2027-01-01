@@ -444,12 +444,12 @@ test("issue 3723: the round-result block returns questions from judge-pass", () 
   assert.match(runbook, /\noverridden, questions: from judge-pass, if present\n/);
 });
 
-test("the second-model wrapper runs once per round, only in the draft_gate section, after the angle units and before the judge work order", () => {
+test("the second-model wrapper runs once per round, only in the second-model section, after the angle units and before the judge work order", () => {
   const source = readFileSync(TEMPLATE_SOURCE, "utf8");
   // One step serves grouped and per-angle dispatch: it follows the fan-in, so the unit count does not change the call count.
   assert.equal(source.split("run-second-model-review.mjs").length - 1, 1);
-  assert.equal(filterTemplateSections(source, ["gate:draft_gate"]).split("run-second-model-review.mjs").length - 1, 1);
-  for (const gate of ["gate:pre_approval_gate", "gate:review"]) assert.doesNotMatch(filterTemplateSections(source, [gate]), /run-second-model-review/, gate);
+  assert.equal(filterTemplateSections(source, ["gate:draft_gate", "second-model"]).split("run-second-model-review.mjs").length - 1, 1);
+  for (const gate of ["gate:draft_gate", "gate:pre_approval_gate", "gate:review"]) assert.doesNotMatch(filterTemplateSections(source, [gate]), /run-second-model-review/, gate);
   const at = (text) => runbook.indexOf(text);
   // After the fan-in, so a step 7 stop loses no paid review; a count of 0 jumps to step 10 and still reaches it.
   assert.ok(at("\n7. Emit") < at("\n10. Fan-in") && at("\n10. Fan-in") < at("\n10b. Second model") && at("\n10b. Second model") < at("\n11. Judge work order"));
@@ -478,7 +478,12 @@ const HOOK = path.join(ROOT, ".claude/hooks/pre-tool-use-bash-gate.mjs");
 const emitRound = (root, extra = []) => {
   initGitFixture(root, { branch: "issue-1" });
   ensureTrustConfigCheckout(root, EMIT);
-  const emitted = spawnSync(process.execPath, [EMIT, "--repo", "o/r-x", "--pr", "7", "--gate", "draft_gate", "--head-sha", HEAD, "--harness", "claude", ...extra], { cwd: root, encoding: "utf8" });
+  // The draft_gate emitter reads the PR labels through the `gh` on its PATH.
+  const bin = path.join(root, "gh-bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(path.join(bin, "gh"), "#!/bin/sh\necho '{\"labels\":[]}'\n", { mode: 0o755 });
+  const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+  const emitted = spawnSync(process.execPath, [EMIT, "--repo", "o/r-x", "--pr", "7", "--gate", "draft_gate", "--head-sha", HEAD, "--harness", "claude", ...extra], { cwd: root, encoding: "utf8", env });
   assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
   const plan = JSON.parse(readFileSync(path.join(root, "tmp/gate-coordinator-work-orders/o-r-x/pr-7", `draft_gate-${HEAD}`, "current.json"), "utf8"));
   return plan.workOrder;

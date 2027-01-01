@@ -13,6 +13,7 @@ import { resolveRoleDispatch, resolveRoleModel } from "@dev-loops/core/config/ro
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parsePrNumber } from "../_cli-primitives.mts";
+import { readFullLabel } from "../github/_gate-angles.mts";
 import { repoSlugFor } from "../github/_gate-artifact-paths.mts";
 import { GATE_NAMES } from "../github/_gate-names.mts";
 import { ROLE, RECOVERY, refuse, render, unitDir } from "../github/_gate-coordinator-work-order.mts";
@@ -111,7 +112,13 @@ async function emitOrder(options: Options, { cwd = process.cwd(), env, stderr }:
     assertContextReads(ROLE, { requiredReads }, checkout);
     const configResult = await loadDevLoopConfigStrict({ repoRoot: checkout });
     // The template keys its gate-specific steps by `gate:<gate>`: the round pulls only its own gate's steps.
-    const roleTemplate = await pinRoleTemplate({ role: ROLE, tmpRoot, config: configResult.config, keys: [`gate:${gate}`] });
+    const keys = [`gate:${gate}`];
+    if (gate === "draft_gate") {
+      // A failed read keeps the second-model step: the review wrapper reads the labels again before it starts a model.
+      const { secondModelLabel, error } = await readFullLabel({ repo, pr });
+      if (secondModelLabel || error) keys.push("second-model");
+    }
+    const roleTemplate = await pinRoleTemplate({ role: ROLE, tmpRoot, config: configResult.config, keys });
     // The round's literal directories and agent types: the Bash gate resolves a redirect target only from a literal path.
     const slug = repoSlugFor(repo);
     const round = {

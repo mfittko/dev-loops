@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import { test } from "bun:test";
 import { runCli } from "../../scripts/loop/emit-gate-coordinator-work-order.mts";
 import { buildSourceTemplate, registerRoleTemplate } from "../../scripts/github/_role-template.mts";
+import { filterTemplateSections } from "../../scripts/github/_work-order-protocol.mts";
 import { CONTRACT_FILE, CONTRACT_PINS } from "../../scripts/loop/gate-runbook.mts";
 import { checkBaseFreshness } from "../../scripts/loop/pre-write-remote-freshness-guard.mts";
 import { addLocalOrigin, ensureTrustConfigCheckout, initGitFixture, runForCode, runGitFixture, useGhBridge } from "../_helpers.mjs";
@@ -39,9 +40,16 @@ const withPackage = async (change, fn) => {
     rmSync(base, { recursive: true, force: true });
   }
 };
-const emitIn = async (root, args = ARGS, { run, ...runtime } = {}) => {
-  // The PR read answers from the case's `gh` stub.
-  if (run) useGhBridge(run);
+// A spawned emitter reads the PR labels through the `gh` on its PATH.
+const ghPathEnv = (root) => {
+  const bin = path.join(root, "gh-bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(path.join(bin, "gh"), "#!/bin/sh\necho '{\"labels\":[]}'\n", { mode: 0o755 });
+  return { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+};
+const emitIn = async (root, args = ARGS, { run = prFake(), ...runtime } = {}) => {
+  // The PR reads answer from the case's `gh` stub.
+  useGhBridge(run);
   let stdout = "";
   const code = await runForCode(runCli, args, { cwd: root, stdout: { write: (text) => { stdout += text; } }, stderr: { write: () => {} }, ...runtime });
   return { code, body: JSON.parse(stdout.split("\n")[0]) };
@@ -62,7 +70,7 @@ test("an --operator-focus-file becomes one pinned operator-focus read of the emi
   await withRoot((root) => {
     const focus = path.join(root, "focus.json");
     writeFileSync(focus, JSON.stringify({ round: "check the migration first" }));
-    const result = spawnSync(process.execPath, [EMIT, ...ARGS, "--operator-focus-file", focus], { cwd: root, encoding: "utf8" });
+    const result = spawnSync(process.execPath, [EMIT, ...ARGS, "--operator-focus-file", focus], { cwd: root, encoding: "utf8", env: ghPathEnv(root) });
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const { requiredReads } = JSON.parse(readFileSync(path.join(root, "tmp/gate-coordinator-work-orders/o-r-x/pr-7", `draft_gate-${HEAD}`, "current.json"), "utf8")).workOrder;
     assert.equal(requiredReads.length, 1);
@@ -97,7 +105,7 @@ test("an invalid gate or head makes the emitter refuse invalid_gate_round", asyn
 test("the inline step of both lifecycle gates checks and records each unresolved gate thread", async () => {
   await withRoot(async (root) => {
     for (const gate of ["draft_gate", "pre_approval_gate"]) {
-      await emitIn(root, ARGS.map((arg, i) => (ARGS[i - 1] === "--gate" ? gate : arg)), { run: prBase("issue-1") });
+      await emitIn(root, ARGS.map((arg, i) => (ARGS[i - 1] === "--gate" ? gate : arg)), { run: prFake("issue-1") });
       const { workOrder } = JSON.parse(readFileSync(path.join(root, "tmp/gate-coordinator-work-orders/o-r-x/pr-7", `${gate}-${HEAD}`, "current.json"), "utf8"));
       const text = readFileSync(workOrder.roleTemplate.path, "utf8");
       const step = text.slice(text.indexOf("2b. Dispatch mode"), text.indexOf("3. Context (Phase 1"));
@@ -112,12 +120,38 @@ test("the inline step of both lifecycle gates checks and records each unresolved
 test("the emitted context pins the template keys of its own gate and none of another gate's", async () => {
   await withRoot(async (root) => {
     for (const gate of ["draft_gate", "pre_approval_gate", "review"]) {
-      const { code, body } = await emitIn(root, ARGS.map((arg, i) => (ARGS[i - 1] === "--gate" ? gate : arg)), { run: prBase("issue-1") });
+      const reads = [];
+      const { code, body } = await emitIn(root, ARGS.map((arg, i) => (ARGS[i - 1] === "--gate" ? gate : arg)), { run: prFake("issue-1", { reads }) });
       assert.equal(code, 0);
-      const { workOrder } = JSON.parse(readFileSync(path.join(root, "tmp/gate-coordinator-work-orders/o-r-x/pr-7", `${gate}-${HEAD}`, "current.json"), "utf8"));
+      const { workOrder } = planOf(root, gate);
       assert.equal(body.ok, true);
       assert.deepEqual(workOrder.roleTemplate.keys, [`gate:${gate}`]);
+      assert.equal(reads.includes("labels"), gate === "draft_gate", `${gate}: label read`);
     }
+  });
+});
+
+// The step as the pull prints it: the pinned template filtered with the keys of the order.
+const secondModelSteps = (root) => {
+  const { roleTemplate } = planOf(root).workOrder;
+  return filterTemplateSections(readFileSync(roleTemplate.path, "utf8"), roleTemplate.keys).split("\n10b. Second model").length - 1;
+};
+
+test("a draft_gate order holds step 10b only when the PR has the gate:adversarial label", async () => {
+  await withRoot(async (root) => {
+    for (const [labels, steps] of [[[{ name: "gate:adversarial" }], 1], [[{ name: "gate:full" }], 0], [[], 0]]) {
+      const { code, body } = await emitIn(root, ARGS, { run: prFake("issue-1", { labels }) });
+      assert.equal(code, 0, JSON.stringify(body));
+      assert.equal(secondModelSteps(root), steps, JSON.stringify(labels));
+    }
+  });
+});
+
+test("a failed label read keeps step 10b and the draft_gate emission succeeds", async () => {
+  await withRoot(async (root) => {
+    const { code, body } = await emitIn(root, ARGS, { run: async () => ({ code: 1, stdout: "", stderr: "boom" }) });
+    assert.equal(code, 0, JSON.stringify(body));
+    assert.equal(secondModelSteps(root), 1);
   });
 });
 
@@ -158,10 +192,16 @@ test("a gate doc that loses a pinned phrase the template also holds makes the em
   await assertPinDrift("each later repeat waits 120s");
 });
 
-const prBase = (baseRefName) => async (command, args) => {
-  assert.deepEqual([command, ...args], ["gh", "pr", "view", "7", "--repo", "o/r-x", "--json", "baseRefName"]);
-  return { code: 0, stdout: JSON.stringify({ baseRefName }), stderr: "" };
-};
+// Answers the two PR reads of the emitter and records the field of each one.
+function prFake(baseRefName, { labels = [], reads = [] } = {}) {
+  return async (command, args) => {
+    const field = args.at(-1);
+    assert.deepEqual([command, ...args.slice(0, -1)], ["gh", "pr", "view", "7", "--repo", "o/r-x", "--json"]);
+    assert.ok(["baseRefName", "labels"].includes(field), field);
+    reads.push(field);
+    return { code: 0, stdout: JSON.stringify(field === "labels" ? { labels } : { baseRefName }), stderr: "" };
+  };
+}
 const roundArgs = (gate, head) => ["--repo", "o/r-x", "--pr", "7", "--gate", gate, "--head-sha", head, "--harness", "claude"];
 const headOf = (root) => runGitFixture(root, ["rev-parse", "HEAD"]).trim();
 // origin/release/1.0 (not the default branch) gets commits that the checked-out head lacks.
@@ -178,7 +218,7 @@ const staleHead = (root) => {
 test("a pre_approval_gate round at a head behind the PR base is refused with the freshness recovery and writes nothing", async () => {
   await withRoot(async (root) => {
     const head = staleHead(root);
-    const { code, body } = await emitIn(root, roundArgs("pre_approval_gate", head), { run: prBase("release/1.0") });
+    const { code, body } = await emitIn(root, roundArgs("pre_approval_gate", head), { run: prFake("release/1.0") });
     assert.equal(code, 1);
     assert.equal(body.refusal, "base_stale_integrate_first");
     assert.match(body.error, /origin\/release\/1\.0/u);
@@ -193,7 +233,7 @@ test("a pre_approval_gate round at a head that contains the PR base emits", asyn
     addLocalOrigin(root);
     const head = headOf(root);
     runGitFixture(root, ["push", "-q", "origin", "HEAD:refs/heads/release/1.0"]);
-    const { code, body } = await emitIn(root, roundArgs("pre_approval_gate", head), { run: prBase("release/1.0") });
+    const { code, body } = await emitIn(root, roundArgs("pre_approval_gate", head), { run: prFake("release/1.0") });
     assert.equal(code, 0, JSON.stringify(body));
   });
 });
@@ -202,8 +242,10 @@ test("a draft_gate or review round at a stale head emits and reads no PR base", 
   await withRoot(async (root) => {
     const head = staleHead(root);
     for (const gate of ["draft_gate", "review"]) {
-      const { code, body } = await emitIn(root, roundArgs(gate, head), { run: async () => assert.fail("no PR read expected") });
+      const reads = [];
+      const { code, body } = await emitIn(root, roundArgs(gate, head), { run: prFake("release/1.0", { reads }) });
       assert.equal(code, 0, JSON.stringify(body));
+      assert.equal(reads.includes("baseRefName"), false, gate);
     }
   });
 });
@@ -213,7 +255,7 @@ test("a failed base fetch or a head unknown locally does not refuse a pre_approv
     addLocalOrigin(root);
     runGitFixture(root, ["push", "-q", "origin", "HEAD:refs/heads/release/1.0"]);
     for (const [head, base] of [[headOf(root), "no-such-branch"], [HEAD, "release/1.0"]]) {
-      const { code, body } = await emitIn(root, roundArgs("pre_approval_gate", head), { run: prBase(base) });
+      const { code, body } = await emitIn(root, roundArgs("pre_approval_gate", head), { run: prFake(base) });
       assert.equal(code, 0, JSON.stringify(body));
     }
   });
@@ -226,7 +268,7 @@ test("a failed or empty read of the PR base refuses a pre_approval_gate round wi
     assert.equal(failed.code, 1);
     assert.match(failed.body.error, /boom/u);
     assert.match(failed.body.recovery, /rerun the emitter/u);
-    const empty = await emitIn(root, args, { run: prBase("") });
+    const empty = await emitIn(root, args, { run: prFake("") });
     assert.equal(empty.code, 1);
     assert.equal(empty.body.refusal, "base_unresolved");
     assert.match(empty.body.recovery, /rerun the emitter/u);
@@ -296,7 +338,7 @@ test("the context pull passes for an unchanged operator focus file and refuses o
     const pull = (id) => { ensureTrustConfigCheckout(root, PULL); return spawnSync(process.execPath, [PULL, id], { cwd: root, encoding: "utf8" }); };
     const focus = path.join(root, "focus.json");
     writeFileSync(focus, JSON.stringify({ round: "check the migration first" }));
-    const emitted = spawnSync(process.execPath, [EMIT, ...ARGS, "--operator-focus-file", focus], { cwd: root, encoding: "utf8" });
+    const emitted = spawnSync(process.execPath, [EMIT, ...ARGS, "--operator-focus-file", focus], { cwd: root, encoding: "utf8", env: ghPathEnv(root) });
     assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
     const { executionIdentity } = JSON.parse(emitted.stdout);
     assert.equal(pull(executionIdentity).status, 0);
