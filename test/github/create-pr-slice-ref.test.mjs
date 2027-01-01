@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { resolveLinkedPrGuard } from "../../scripts/github/create-pr.mts";
-import { runNodeWithPrePrRecord, writeGhStub } from "../_helpers.mjs";
+import { runNodeWithPrePrRecord, useGhBridge, writeGhStub } from "../_helpers.mjs";
 
 const payload = JSON.stringify({
   data: { repository: { issue: { timelineItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [{
@@ -14,23 +14,22 @@ const payload = JSON.stringify({
     subject: { __typename: "PullRequest", number: 90, state: "OPEN", url: "https://github.com/owner/repo/pull/90", repository: { nameWithOwner: "owner/repo" } },
   }] } } } },
 });
-const runtime = { runChild: async () => ({ code: 0, stdout: payload, stderr: "" }) };
-const args = { repo: "owner/repo", issue: 7, allowReplacementPr: null, runtime };
+const linkedRead = async () => ({ code: 0, stdout: payload, stderr: "" });
+const args = { repo: "owner/repo", issue: 7, allowReplacementPr: null };
 
 test("a slice line naming the issue skips the sibling-PR check", async () => {
   assert.deepEqual(await resolveLinkedPrGuard({ ...args, body: "Closes #7 [slice: x]\n" }), { refusal: null });
 });
 
 test("a requested replacement still probes with a Closes slice line", async () => {
-  const { refusal } = await resolveLinkedPrGuard({ ...args, allowReplacementPr: 90, body: "Closes #7 [slice: x]\n" });
-  assert.equal(refusal, null);
   let probed = false;
-  const probe = { runChild: async () => { probed = true; return { code: 0, stdout: payload, stderr: "" }; } };
-  await resolveLinkedPrGuard({ ...args, allowReplacementPr: 90, body: "Closes #7 [slice: x]\n", runtime: probe });
+  useGhBridge(async () => { probed = true; return linkedRead(); });
+  assert.deepEqual(await resolveLinkedPrGuard({ ...args, allowReplacementPr: 90, body: "Closes #7 [slice: x]\n" }), { refusal: null, replaced: 90 });
   assert.equal(probed, true);
 });
 
 test("a plain closing body still refuses on an open sibling PR", async () => {
+  useGhBridge(linkedRead);
   const { refusal } = await resolveLinkedPrGuard({ ...args, body: "Closes #7\n" });
   assert.match(refusal, /FACADE-LINKED-PR-SINGLE-ARTIFACT/);
   assert.match(refusal, /--allow-replacement-pr 90/);
