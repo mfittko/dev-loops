@@ -18,7 +18,7 @@ recomputable from the issue/PR number alone. Work with no issue or PR uses
 `tmp/worktrees/dev-loops/<slug>`, where the slug matches
 `^[A-Za-z0-9][A-Za-z0-9._-]*$`. `resolveWorktreePath({ repoRoot, kind,
 number })` or `resolveWorktreePath({ repoRoot, slug })` in
-`packages/core/src/loop/handoff-envelope.mts` is the sole resolver for
+`packages/core/src/loop/worktree-path.mts` is the sole resolver for
 create, provision, and cleanup.
 
 This acquisition naming rule does not rename an existing PR checkout. Handoff

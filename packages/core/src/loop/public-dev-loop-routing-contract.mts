@@ -100,6 +100,8 @@ export const INTERNAL_DEV_LOOP_STRATEGY = Object.freeze({
 
 /** The code of the fail-closed `nextAction` of a reconcile bundle and envelope; consumers compare it, never the wording. */
 export const RECONCILE_NEXT_ACTION_CODE = "reconcile";
+/** The code of a startup stop that no envelope carries: the envelope check refuses it, and a new `loop startup` is the recovery. */
+export const STARTUP_REFUSED_NEXT_ACTION_CODE = "startup_refused";
 
 export interface DevLoopStrategyRow {
   /** The startup requires the sole-owner assignee before it starts this strategy. */

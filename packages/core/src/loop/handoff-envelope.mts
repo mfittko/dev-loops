@@ -1050,7 +1050,7 @@ export function validateHandoffEnvelope(envelope: Json | null | undefined) {
   if (hasNextActionCode && envelope.nextActionCode !== RECONCILE_NEXT_ACTION_CODE) {
     errors.push({
       field: "nextActionCode",
-      reason: "unknown code; run `loop startup` again and build a new envelope from its output",
+      reason: "only the reconcile code is accepted; run `loop startup` again and build a new envelope from its output",
       got: envelope.nextActionCode,
     });
   }

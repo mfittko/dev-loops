@@ -8,7 +8,7 @@ import { GH_CALL_TIMEOUT_MS, GH_READ_TIMEOUT_MS, inspectNewerMergeSinceCheckpoin
 import { WORKTREE_LIST_FAILED, WORKTREE_REFUSALS } from "./_worktree-refusals.mts";
 import { ensureLaneRunContext, refreshRunContextHeartbeat, resolveNativeCodexContext, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { resolveWorktreePath } from "@dev-loops/core/loop/worktree-path";
-import { DEV_LOOP_STRATEGY_TRAITS, RECONCILE_NEXT_ACTION_CODE } from "@dev-loops/core/loop/public-dev-loop-routing-contract";
+import { DEV_LOOP_STRATEGY_TRAITS, RECONCILE_NEXT_ACTION_CODE, STARTUP_REFUSED_NEXT_ACTION_CODE } from "@dev-loops/core/loop/public-dev-loop-routing-contract";
 import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mts";
 import { shellWord } from "../lib/timeout-flag.mts";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
@@ -467,7 +467,7 @@ function mapGhState(ghState: unknown) {
   if (s === "MERGED") return "merged";
   throw new Error(`Unknown GitHub state: "${ghState}"`);
 }
-function buildNeedsReconcileStartupResult(bundle: BundleLike, nextAction: string, pendingRetrospectives?: unknown) {
+function buildNeedsReconcileStartupResult(bundle: BundleLike, nextAction: string, pendingRetrospectives?: unknown, nextActionCode = RECONCILE_NEXT_ACTION_CODE) {
   const reconciliationBundle = {
     ...bundle,
     bundleKind: "needs_reconcile",
@@ -475,7 +475,7 @@ function buildNeedsReconcileStartupResult(bundle: BundleLike, nextAction: string
     selectedGate: "fail_closed_reconcile",
     selectedStrategy: null,
     nextAction,
-    nextActionCode: RECONCILE_NEXT_ACTION_CODE,
+    nextActionCode,
     pendingRetrospectives,
   };
   return {
@@ -1357,7 +1357,7 @@ export async function buildResolveDevLoopStartupResult(input: StartupInput | nul
     const issue = input.currentState?.target?.issue;
     // Report the worktree refusal the clean-grill route would hit, so the lane fixes both in one round.
     const readyStrategy = resolveAuthoritativeStartupResumeBundle({ ...input, issueReadiness: "ready" }).selectedStrategy;
-    const worktreeRefusal = DEV_LOOP_STRATEGY_TRAITS[readyStrategy ?? ""]?.worktree === "startup_isolated" &&!planFileExempt && !worktreeBypassed(effectiveEnv)
+    const worktreeRefusal = DEV_LOOP_STRATEGY_TRAITS[readyStrategy ?? ""]?.worktree === "startup_isolated" && !planFileExempt && !worktreeBypassed(effectiveEnv)
       ? worktreeIsolationRefusal({ cwd: effectiveCwd, env: effectiveEnv, issue, baseFlag: worktreeHintBaseFlag })
       : null;
     return withGrillState({
@@ -1433,7 +1433,7 @@ export function withClaimRunContext(result: StartupResult, { claim, env, cwd, re
   } catch (error) {
     const failure = error as Failure;
     if (failure?.code !== "RUN_CONTEXT_SYMLINK") throw error;
-    return buildNeedsReconcileStartupResult(result.bundle ?? {}, `\`loop startup --claim\` refused: ${failure.message}. Remove the symlink at ${failure.path} (\`rm ${shellWord(failure.path!)}\`), then re-run \`loop startup --claim\`.`, result.bundle?.pendingRetrospectives);
+    return buildNeedsReconcileStartupResult(result.bundle ?? {}, `\`loop startup --claim\` refused: ${failure.message}. Remove the symlink at ${failure.path} (\`rm ${shellWord(failure.path!)}\`), then re-run \`loop startup --claim\`.`, result.bundle?.pendingRetrospectives, STARTUP_REFUSED_NEXT_ACTION_CODE);
   }
   if (runContext !== null) return { ...result, runContext };
   if (resolveRuntimeHarness(env) === "codex") return result;
@@ -1441,7 +1441,7 @@ export function withClaimRunContext(result: StartupResult, { claim, env, cwd, re
   const worktree = resolveWorktreePath({ repoRoot, kind: kind as string, number: n as number });
   const root = shellWord(repoRoot);
   const nextAction = `\`loop startup --claim\` must run from the lane's linked worktree: ${cwd} is not one, so no run-context file can be written and later gate writers would return skipped_no_async_run_id. If \`git worktree list\` already shows the lane's branch (for a PR, its head branch) in a worktree under tmp/worktrees/dev-loops/, re-run \`loop startup ${flag} ${n} --claim\` from that worktree. Otherwise run \`dev-loops-run --repo-root ${root} cli/index.mjs loop ensure-worktree --repo-root ${root} ${flag} ${n}${baseBranch ? ` --base origin/${baseBranch}` : ""}\` to create or reuse the worktree at ${worktree}, then re-run \`loop startup ${flag} ${n} --claim\` from there.`;
-  return buildNeedsReconcileStartupResult(result.bundle ?? {}, nextAction, result.bundle?.pendingRetrospectives);
+  return buildNeedsReconcileStartupResult(result.bundle ?? {}, nextAction, result.bundle?.pendingRetrospectives, STARTUP_REFUSED_NEXT_ACTION_CODE);
 }
 /**
  * `--pr --claim` also takes the PR runner claim for the lane run id (a handoff may have released
@@ -1456,7 +1456,7 @@ async function withPrRunnerClaim(result: StartupResult, { pr, repo, cwd }: { pr?
   if (claim.ok) return { ...result, runnerClaim: { status: claim.status, runId } };
   if (claim.error !== RUNNER_OWNERSHIP_ERROR.ACTIVE_RUN_EXISTS) throw new Error(claim.message);
   // cast: each refusal of the claim sets a message.
-  return { ...buildNeedsReconcileStartupResult(result.bundle ?? {}, claim.message as string, result.bundle?.pendingRetrospectives), reason: claim.error };
+  return { ...buildNeedsReconcileStartupResult(result.bundle ?? {}, claim.message as string, result.bundle?.pendingRetrospectives, STARTUP_REFUSED_NEXT_ACTION_CODE), reason: claim.error };
 }
 // The assignee write follows every refusal and the PR runner claim; only best-effort board writes come after it.
 // A failed write releases that claim, so the refused start leaves neither.
@@ -1582,7 +1582,7 @@ async function operate(options: Args, context: CommandContext & Seams): Promise<
   if (configError) {
     const unknown = configError.unknownKeys.length ? ` Unknown key(s): ${configError.unknownKeys.join(", ")}.` : "";
     const nextAction = `Stop. dev-loops ${configError.runningVersion ?? "(unknown version)"} could not load .devloops (config_load_failed).${unknown} ${configError.errors.join("; ")} Fix the named settings file or run a dev-loops that supports it, then rerun startup.`;
-    return buildNeedsReconcileStartupResult({ configError, loopState: "unknown", executionMode: "bounded_handoff" }, nextAction);
+    return buildNeedsReconcileStartupResult({ configError, loopState: "unknown", executionMode: "bounded_handoff" }, nextAction, undefined, STARTUP_REFUSED_NEXT_ACTION_CODE);
   }
   const asyncStartMode = resolveWorkflowConfig(devLoopConfig, "asyncStartMode");
   const targetPreference = devLoopConfig?.strategy === "local-first"
