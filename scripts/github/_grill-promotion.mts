@@ -41,7 +41,7 @@ export async function promoteGrillClean({ cwd: callerCwd, run: rawRun, budgetMs,
   };
   let timer;
   const expired = new Promise<string>((resolve) => { timer = setTimeout(() => resolve(`no answer within ${budgetMs} ms`), budgetMs); });
-  // The same deadline for the board requests, which run without a child.
+  // The same deadline for the board requests and the issue reads, which run without a child.
   const signal = AbortSignal.timeout(budgetMs);
   try {
     return await Promise.race([promoteGrillCleanSteps({ ...promotion, cwd, run }, signal), expired]);

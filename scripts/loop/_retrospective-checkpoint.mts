@@ -5,6 +5,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { resolveWorkflowConfig } from "@dev-loops/core/config";
 import { resolveBaseBranch } from "../lib/git-delta.mts";
+import "@dev-loops/core/config/gh-settings"; // request pacing for the association read
+import { isConfigRefusal } from "@dev-loops/core/github/gh";
 import { createGitHubClient, listCommitPullRequests } from "@dev-loops/core/github/rest-reads";
 import { detectRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { normalizeCheckpointCycleIdentity, resolveCheckpointStateFromArtifact } from "@dev-loops/core/loop/public-dev-loop-routing";
@@ -219,7 +221,8 @@ export async function inspectNewerMergeSinceCheckpoint({
     try {
       associations = await resolveCommitPullRequests({ repo, commitSha, cwd, env });
       if (!Array.isArray(associations)) return UNVERIFIABLE_NEWER_MERGE;
-    } catch {
+    } catch (error) {
+      if (isConfigRefusal(error)) throw error;
       return UNVERIFIABLE_NEWER_MERGE;
     }
 

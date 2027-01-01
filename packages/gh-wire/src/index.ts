@@ -35,6 +35,7 @@ export {
   ghCommandFailed,
   ghGraphql,
   ghJson,
+  isConfigRefusal,
   isGhTransportError,
   isRateLimitError,
   isSecondaryRateLimitError,

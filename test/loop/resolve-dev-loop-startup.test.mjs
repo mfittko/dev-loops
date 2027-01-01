@@ -127,8 +127,8 @@ function graphCommitAssociations(nodes = [], pageInfo = { hasNextPage: false, en
 }
 
 // Linkage detection now runs the real bundled detect-linked-issue-pr.mjs
-// (module-relative), which issues one `gh api graphql` timeline query. Answer
-// it through the same gh stub the rest of the resolver's gh calls use.
+// (module-relative), which sends one GraphQL timeline query. Answer it through
+// the same gh stub that answers the resolver's other reads.
 const NO_LINKED_PR_GRAPHQL = JSON.stringify({
   data: { repository: { issue: { timelineItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } },
 });
@@ -1445,6 +1445,22 @@ test("buildAutoResolvedInput for a PR fails closed (PR unreadable) when the PR r
       () => buildAutoResolvedInput({ pr: 999999, cwd: tmp, env: ghStub.env }),
       /PR #999999 could not be read.*fail closed/,
     );
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("buildAutoResolvedInput warns that the assignee read failed and uses no assignee", async () => {
+  const tmp = stampRepoWithOrigin();
+  try {
+    const ghStub = await writeGhStubHelper(tmp, [
+      noLinkedPrGraphqlEntry(),
+      { assertArgs: ["api", "graphql", "number=999999", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
+      { assertArgs: ["issue", "view", "999999", "assignees"], exitCode: 1, stderr: "gh: not found\n" },
+      parentEntry(999999),
+    ], { matchMode: "claims" });
+    const result = await buildAutoResolvedInput({ issue: 999999, cwd: tmp, env: { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: "1" }) } });
+    assert.ok(result.warnings?.includes("assignees: using default [] — the assignee read failed"), JSON.stringify(result.warnings));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

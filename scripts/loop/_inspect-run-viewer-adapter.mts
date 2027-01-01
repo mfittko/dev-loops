@@ -18,15 +18,15 @@ const ASSIGNED_PR_LIST_CACHE_TTL_MS = 15_000;
 // Inbox dot signals (review state, check state) move far more slowly than the
 // list, so they outlive the list cache and keep a list refresh at one call.
 const SIGNAL_KEY_CACHE_TTL_MS = 5 * 60 * 1000;
-// One snapshot costs ~20 `gh` subprocesses (copilot evidence + reviewer evidence
+// One snapshot costs ~20 GitHub requests (copilot evidence + reviewer evidence
 // + the loop-iteration fan-out), and every page render, inbox click and
 // snapshot.json fetch asks for it again. Cache per target for the same window as
 // the inbox list; the shortest auto-reload period is 60s, so auto-reload never
 // serves a cached snapshot. `loadSnapshot(target, { refresh: true })` bypasses
 // it for the selected PR only.
 const SNAPSHOT_CACHE_TTL_MS = 15_000;
-// `gh` child processes register no timeout, so a hung handshake yields a promise
-// that never settles. Without a ceiling that entry owns its cache key for the
+// A snapshot has no deadline of its own, so a hung read or a long rate-limit wait yields a
+// promise that does not settle in time. Without a ceiling that entry owns its cache key for the
 // process lifetime and every later render for that PR joins the hung promise.
 // Far above the TTL so a merely slow fan-out is still shared, not re-run.
 const SNAPSHOT_INFLIGHT_CEILING_MS = 120_000;
@@ -242,12 +242,12 @@ export function createInspectionViewerAdapter({
   const signalKeyCache = new Map<string, { cachedAt: number; promise: Promise<SignalSets> }>();
   const snapshotCache = new Map<string, { cachedAt: number; promise: Promise<any>; settled: boolean }>();
   // The cached value is the PROMISE, so concurrent callers (page render plus its
-  // snapshot.json fetch) share one `gh` fan-out instead of racing. `cachedAt` is
+  // snapshot.json fetch) share one fan-out of reads instead of racing. `cachedAt` is
   // stamped when the fetch SETTLES, not when it starts: stamping it up front
   // sweeps a load slower than the TTL while it is still in flight, and a second
   // full fan-out then starts on exactly the loads the cache exists for. An
   // unsettled entry is still swept at the much higher in-flight ceiling, so a
-  // `gh` fan-out that never settles cannot own its key forever.
+  // fan-out that never settles cannot own its key forever.
   function memoizeFetch<T>(key: string, refresh: boolean, factory: () => Promise<T>): Promise<T> {
     const nowMs = nowImpl();
     for (const [cachedKey, entry] of snapshotCache.entries()) {

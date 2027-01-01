@@ -183,7 +183,7 @@ test("createInspectRunViewerServer adds no retry hint to an unrelated inbox fail
       return makeSnapshot({});
     },
     async listAssignedPullRequests() {
-      // A PR title echoed back by `gh search` is not a rate limit.
+      // A PR title echoed back by the search is not a rate limit.
       throw new Error("gh command failed: no results for \"raise the rate limit doc\"");
     },
   };

@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import { parseJsonText } from "../_core-helpers.mts";
 import { readParsedReviewThreads } from "../github/_review-threads-read.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import "@dev-loops/core/config/gh-settings"; // request pacing for these reads
+import { isConfigRefusal } from "@dev-loops/core/github/gh";
 // The round metrics read the authors and times of these rows, never their text.
 import { createGitHubClient, getPullRequestHeadSha, listPullRequestCommits, listPullRequestReviewsPage, listReviewCommentsPage, listTimelinePage } from "@dev-loops/core/github/rest-reads";
 import { readExistingCheckpoint } from "./_checkpoint-io.mts";
@@ -39,7 +41,7 @@ interface GhOptions {
 type CopilotEvidence = Awaited<ReturnType<typeof loadCopilotEvidence>>;
 type ReviewerEvidence = Awaited<ReturnType<typeof loadReviewerEvidence>>;
 
-// The `gh` payloads are parsed JSON.
+// The payloads are the parsed answers of GitHub.
 function normalizeTimelineReviewRequestEvents(payload: unknown) {
   const events: any[] = Array.isArray(payload) ? payload : [];
   return events
@@ -138,6 +140,7 @@ export async function inspectRunLoopIterations(options: InspectRunOptions, { env
   } catch (error: any) {
     // Name a config error; never fall back to a default (matches inspectRun).
     if (error?.code === "config_load_failed") return CONFIG_LOAD_FAILED_LOOP_ITERATIONS;
+    if (isConfigRefusal(error)) throw error;
   }
   return resolveLoopIterationMetrics({ repo, pr, copilotInputPath, copilotEvidence }, { env, ghCommand });
 }
@@ -172,6 +175,8 @@ export async function inspectRun(options: InspectRunOptions, { env = process.env
     copilotEvidence = await loadCopilotEvidence({ repo, pr, copilotInputPath }, { env, ghCommand });
     copilotLiveStatus = "ok";
   } catch (error: any) {
+    // No request can be sent, so there is no inspection to report.
+    if (isConfigRefusal(error)) throw error;
     // A config error is not a GitHub fetch failure: name it and keep the evidence dropped (no default refinement).
     // Report read: the inspection writes nothing and still answers; the strict commands name the file and the repair.
     if (error?.code === "config_load_failed") copilotFailureReason = "config_load_failed";
@@ -181,7 +186,8 @@ export async function inspectRun(options: InspectRunOptions, { env = process.env
   try {
     reviewerEvidence = await loadReviewerEvidence({ repo, pr, reviewerLogin: undefined, reviewerInputPath }, { env, ghCommand });
     reviewerLiveStatus = "ok";
-  } catch {
+  } catch (error) {
+    if (isConfigRefusal(error)) throw error;
   }
   const loopIterations = copilotFailureReason === "config_load_failed" && includeLoopIterations !== false
     ? CONFIG_LOAD_FAILED_LOOP_ITERATIONS

@@ -62,8 +62,8 @@ export async function listIssuePullLinks(client: GitHubClient, { owner, repo, is
 }
 
 /**
- * The first page of the same events for several issues, as `i<number>` keys. An issue that GitHub cannot
- * answer is null or missing; the other issues are still returned.
+ * The first page of the same events for several issues, as `i<number>` keys. An issue that GitHub answers
+ * with an error is missing; the other issues are still returned.
  */
 export async function listIssuePullLinksBatch(client: GitHubClient, { owner, repo, issues }: RepoTarget & { issues: number[] }): Promise<Record<string, any> | undefined> {
   const aliases = issues.map((n) => `i${Number(n)}: issue(number:${Number(n)}) { timelineItems(first:100, ${LINKED_ITEMS}) { pageInfo { hasNextPage } ${LINKED_NODES} } }`);
@@ -73,7 +73,10 @@ export async function listIssuePullLinksBatch(client: GitHubClient, { owner, rep
     return data?.repository;
   } catch (error: any) {
     // GraphQL answers the good aliases beside the errors.
-    if (error?.data?.repository) return error.data.repository;
-    throw error;
+    const repository = error?.data?.repository;
+    if (!repository || !error.errors?.every((entry: any) => entry.path?.[1])) throw error;
+    // An error can null any field under an alias, so an errored issue is unanswered, never one without links.
+    const unanswered = new Set(error.errors.map((entry: any) => entry.path[1]));
+    return Object.fromEntries(Object.entries(repository).filter(([alias]) => !unanswered.has(alias)));
   }
 }

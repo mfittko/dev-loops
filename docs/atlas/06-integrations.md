@@ -45,7 +45,6 @@ flowchart LR
   SC --> RC
   SC --> OC
   TR --> IO
-  IO --> RC
   SC --> PR
   PR --> GH
   PR --> RC

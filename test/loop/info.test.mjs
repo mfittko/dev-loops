@@ -117,7 +117,7 @@ test("info.mjs --issue produces human-readable output with gh stubs", async () =
     await import("fs").then(fs => fs.promises.chmod(ghPath, 0o755));
 
     // Linkage detection runs the real module-relative detect-linked-issue-pr.mjs,
-    // which issues one `gh api graphql` timeline query answered by the stub above
+    // which sends one GraphQL timeline query answered by the stub above
     // (no linked PR), so the strategy/route fields this test asserts resolve.
     const { code, stdout, stderr } = await runNode(["--issue", String(issueNumber), "--repo", repoSlug], {
       env: { ...githubPreloadEnv(ghPath), PATH: `${tmpDir}:${process.env.PATH}`, DEVLOOPS_RUN_ID: "info-test" },

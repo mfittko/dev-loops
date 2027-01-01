@@ -643,3 +643,7 @@ test("detectLinkedIssuePrs: a failed hasNextPage fallback leaves only that issue
   const map = await detectLinkedIssuePrs({ repo: "owner/repo", issues: [1, 2, 3] }, { env: {}, runChild });
   assert.deepEqual([...map], [[1, null], [3, null]]);
 });
+
+test("detectLinkedIssuePrs: a configuration refusal is thrown, not an empty map", async () => {
+  await assert.rejects(detectLinkedIssuePrs({ repo: "owner/repo", issues: [1] }, { env: { GH_HOST: "bad host" } }), /GH_HOST is not a host name/);
+});

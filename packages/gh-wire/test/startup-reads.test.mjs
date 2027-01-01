@@ -36,8 +36,23 @@ test("a search row without a title and a refused search are errors", async () =>
 test("the linked pull requests of several issues keep the answered issues beside an errored one", async () => {
   const { client } = await open({ "POST /graphql": { data: { repository: { i1: { timelineItems: { pageInfo: { hasNextPage: false }, nodes: [] } }, i2: null } }, errors: [{ message: "Could not resolve", path: ["repository", "i2"] }] } });
   const repository = await wire.listIssuePullLinksBatch(client, { owner: "o", repo: "r", issues: [1, 2] });
-  assert.equal(repository.i2, null);
+  assert.equal("i2" in repository, false);
   assert.deepEqual(repository.i1.timelineItems.nodes, []);
+});
+
+test("the linked pull request batch leaves out an issue with a nulled field", async () => {
+  const items = (nodes) => ({ timelineItems: { pageInfo: { hasNextPage: false }, nodes } });
+  const { client } = await open({ "POST /graphql": { data: { repository: { i1: items([null]), i2: items([]) } }, errors: [{ message: "Resource not accessible", path: ["repository", "i1", "timelineItems", "nodes", 0] }] } });
+  assert.deepEqual(Object.keys(await wire.listIssuePullLinksBatch(client, { owner: "o", repo: "r", issues: [1, 2] })), ["i2"]);
+});
+
+test("a malformed GH_HOST and an unusable token are configuration refusals, a missing login is none", async () => {
+  const refusalOf = (env) => wire.createGitHubClient({ env }).then(() => assert.fail("no refusal"), (error) => error);
+  assert.equal(wire.isConfigRefusal(await refusalOf({ GH_HOST: "bad host" })), true);
+  assert.equal(wire.isConfigRefusal(await refusalOf({ GH_TOKEN: "a b" })), true);
+  const noLogin = await refusalOf({ PATH: "/nonexistent" });
+  assert.match(noLogin.message, /gh program was not found/);
+  assert.equal(wire.isConfigRefusal(noLogin), false);
 });
 
 test("a refused spec-change read and an answer without the node are errors", async () => {

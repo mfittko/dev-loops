@@ -163,7 +163,7 @@ test("createInspectionViewerAdapter keeps an in-flight snapshot cached past the 
 });
 
 test("createInspectionViewerAdapter sweeps an in-flight snapshot that never settles", async () => {
-  // `gh` children carry no timeout, so a hung handshake produces a promise that
+  // A snapshot has no deadline of its own, so a hung read produces a promise that
   // neither resolves nor rejects. Without the in-flight ceiling that entry owns
   // its key for the process lifetime and every later render for that PR joins
   // the hung promise — a wedge the pre-cache behavior never had.

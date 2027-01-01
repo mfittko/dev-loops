@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
+import { isConfigRefusal } from "@dev-loops/core/github/gh";
 import { apiRoot, assertProxyUsable, createGitHubClient, githubHost, listPullRequests } from "@dev-loops/core/github/rest-reads";
 import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { rmSync } from "node:fs";
@@ -350,8 +351,8 @@ async function abortMerge({ cwd, env }: { cwd: string; env: Env }) {
 }
 
 // The base of the one open pull request of the current branch in the repository of `origin`, else null. Thrown
-// are an unused proxy or a malformed GH_HOST (no request can be sent) and a repeated secondary rate limit
-// (it has no `recovery`, which a used-up limit has).
+// are a configuration refusal (no request can be sent) and a repeated secondary rate limit (it has no
+// `recovery`, which a used-up limit has).
 async function openPrBase({ cwd, env }: { cwd: string; env: Env }): Promise<string | null> {
   const branch = (await run("git", ["symbolic-ref", "--short", "-q", "HEAD"], { cwd, env })).stdout.trim();
   const repo = detectRepoSlug(cwd, originHostTest(env));
@@ -366,7 +367,7 @@ async function openPrBase({ cwd, env }: { cwd: string; env: Env }): Promise<stri
     const base = own.length === 1 ? own[0].baseRefName : null;
     return typeof base === "string" && base.trim() ? base.trim() : null;
   } catch (error: any) {
-    if (error?.code === "RATE_LIMITED" && !error.recovery) throw error;
+    if (isConfigRefusal(error) || (error?.code === "RATE_LIMITED" && !error.recovery)) throw error;
     return null;
   }
 }

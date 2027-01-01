@@ -490,7 +490,7 @@ export function createInspectRunViewerServer(options: ViewerServerOptions, deps:
       // startup `--pr` target (the same default `/` renders), never to an inbox
       // lookup; with no startup target a missing or unparseable target is a 400
       // rather than a 200 carrying a different PR's data. Answering here, before
-      // the inbox query, also keeps a fragment fetch off `gh search` entirely.
+      // the inbox query, also keeps a fragment fetch off the inbox search entirely.
       if (requestPath === "/round-metrics.html" || requestPath === "/handoff-envelope.html") {
         await respondWithFragment(requestPath, requestedView.target, response);
         return;
@@ -616,7 +616,7 @@ export function createInspectRunViewerServer(options: ViewerServerOptions, deps:
       let error: Error | null = null;
       if (requestTarget !== null) {
         try {
-          // Page render skips the loop-iteration fan-out (6 of ~20 gh calls);
+          // Page render skips the loop-iteration fan-out (6 of ~20 GitHub requests);
           // the client pulls it from /round-metrics.html after first paint.
           snapshot = await loader.loadSnapshot(requestTarget, { ...selectedTargetOptions, includeLoopIterations: false });
         } catch (caught) {

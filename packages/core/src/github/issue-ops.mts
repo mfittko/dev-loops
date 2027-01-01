@@ -1,4 +1,6 @@
+import "../config/gh-settings.mts"; // request pacing for the reads
 import { runChild as defaultRunChild } from "../cli/primitives.mts";
+import { isConfigRefusal } from "./gh.mts";
 import { assertWritableBody, NO_OVERRIDE_BODY_REMEDY, postIssueComment, resolveBodyOrFile, type WriteRuntime } from "./issue-writes.mts";
 import { readViewer } from "./ci-reads.mts";
 import { getPullRequest, listIssuePullLinks, listIssuePullLinksBatch } from "./ci-issue-transport.mts";
@@ -37,7 +39,7 @@ export { open as openRepo, viewIssue, readSubIssues, VIEW_ISSUE_DEFAULT_FIELDS, 
 export { createIssue, editIssue, assertWritableBody, NO_OVERRIDE_BODY_REMEDY, postIssueComment, updateIssueComment, addSubIssue, reorderSubIssue } from "./issue-writes.mts";
 
 /**
- * Core `gh issue` operations, extracted from the thin CLI wrappers under
+ * Core issue operations, extracted from the thin CLI wrappers under
  * `scripts/github/*.mjs` (view/create/edit/comment/list-issue,
  * detect-linked-issue-pr) so the CLI scripts and core callers share one
  * implementation of the reads and of gh-command construction. The CLI scripts keep their own
@@ -302,7 +304,8 @@ export async function detectLinkedIssuePrs({ repo, issues }: { repo: string; iss
     try {
       const { client, target } = await openRead(repo, { env, signal });
       repository = await listIssuePullLinksBatch(client, { ...target, issues: chunk });
-    } catch {
+    } catch (error) {
+      if (isConfigRefusal(error)) throw error;
       continue;
     }
     if (!repository || typeof repository !== "object") continue;

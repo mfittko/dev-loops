@@ -263,6 +263,14 @@ export function isGhTransportError(stderr: unknown): boolean {
   return /dial tcp [^\n]*i\/o timeout|TLS handshake timeout/i.test(String(stderr ?? ""));
 }
 
+/**
+ * A proxy that Node does not use, a malformed GH_HOST or an unusable token: no request can be sent, so a
+ * caller throws it and reads no default. A missing login is not one.
+ */
+export function isConfigRefusal(error: unknown): boolean {
+  return (error as { configRefusal?: unknown } | null | undefined)?.configRefusal === true;
+}
+
 /** Map a RATE_LIMITED error onto the tools' `ok: false` result shape. */
 export function rateLimitedResult(error: Error & { resetAt?: string | null }): { ok: boolean; code: string; error: string; resetAt: string | null } {
   return { ok: false, code: "RATE_LIMITED", error: error.message, resetAt: error.resetAt ?? null };

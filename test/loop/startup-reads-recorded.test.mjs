@@ -7,7 +7,9 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { SECONDARY_RATE_LIMIT_BACKOFF_MS } from "@dev-loops/gh-wire";
-import { GH_READ_TIMEOUT_MS } from "../../scripts/loop/_retrospective-checkpoint.mts";
+import { GH_READ_TIMEOUT_MS, inspectNewerMergeSinceCheckpoint } from "../../scripts/loop/_retrospective-checkpoint.mts";
+import { buildAutoResolvedInput } from "../../scripts/loop/resolve-dev-loop-startup.mts";
+import { resolvePrConflicts } from "../../scripts/loop/resolve-pr-conflicts.mts";
 import { githubPreloadEnv } from "../_github-fake-preload.mjs";
 import { runIdFreeEnv, runNode, withTempDir } from "../_helpers.mjs";
 
@@ -136,6 +138,29 @@ process.stdout.write(JSON.stringify(await inspectNewerMergeSinceCheckpoint({ mer
       const result = await run(dir, [["associatedPullRequests", answer ?? association([mergedNode(second)])]], driver, []);
       assert.equal(result.code, 0, result.stderr);
       assert.deepEqual(JSON.parse(result.stdout), expected(second));
+    });
+  });
+}
+
+// A malformed GH_HOST or an unusable token ends the read: no default stands in for it.
+const badHost = { ...process.env, GH_HOST: "bad host" };
+const configCases = [
+  ["startup --pr read", (dir) => buildAutoResolvedInput({ pr: 7, cwd: dir, env: badHost }), /GH_HOST is not a host name/],
+  ["startup phase-docs spike read", (dir) => buildAutoResolvedInput({ issue: 7, cwd: dir, env: badHost, targetPreference: "prefer_local", inputSource: "phase-docs" }), /GH_HOST is not a host name/],
+  ["newer merge association read", (dir, first) => inspectNewerMergeSinceCheckpoint({ mergeCommit: first, baseBranch: "main", cwd: dir, repo: "o/r", fetch: false, env: badHost }), /GH_HOST is not a host name/],
+  ["conflict base read", (dir) => resolvePrConflicts({ repoRoot: dir, verify: false }, { env: { ...process.env, GH_HOST: "", GH_TOKEN: "a b" } }), /token from GH_TOKEN/],
+];
+for (const [name, read, refusal] of configCases) {
+  test(`configuration refusal ends the ${name}`, async () => {
+    await withTempDir(async (dir) => {
+      const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 }).trim();
+      execFileSync("git", ["init", "-q", "-b", "feature", dir], { timeout: 30_000 });
+      git("commit", "-q", "--allow-empty", "-m", "one");
+      const first = git("rev-parse", "HEAD");
+      git("commit", "-q", "--allow-empty", "-m", "two");
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
+      git("remote", "add", "origin", "https://github.com/o/r.git");
+      await assert.rejects(async () => read(dir, first), refusal);
     });
   });
 }

@@ -36,6 +36,8 @@ import {
 } from "@dev-loops/core/github/ownership-helpers";
 import { editIssue, keepSameRepoClosingRefs, parseIssueParent, readIssueParent, selectPrClosingIssue, viewIssue } from "@dev-loops/core/github/issue-ops";
 import { readViewer } from "@dev-loops/core/github/ci-reads";
+import "@dev-loops/core/config/gh-settings"; // request pacing for the startup reads
+import { isConfigRefusal } from "@dev-loops/core/github/gh";
 import { claimRunnerOwnership, releaseRunnerOwnership, RUNNER_OWNERSHIP_ERROR } from "./_pr-runner-coordination.mts";
 import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.mts";
 import { closingRefs } from "./_slice-linkage.mts";
@@ -260,7 +262,7 @@ Exit codes:
   1  Argument error, runtime failure, or async-start contract rejection
   2  Invalid --jq filter`.trim();
 // Upper bound on each awaited best-effort startup step (the board claim before the bundle and
-// the reconcile after it) so a slow or hung gh can never delay startup completion. The claim
+// the reconcile after it) so a slow or hung GitHub call can never delay startup completion. The claim
 // also uses it as its one deadline and kills its gh children at the time left; the reconcile does not.
 const STARTUP_RECONCILE_BUDGET_MS = 20000;
 const STARTUP_BUDGET_EXPIRED = Object.freeze({ startupBudget: "expired" });
@@ -394,7 +396,7 @@ const OPTIONS: Record<string, OptionSpec> = {
   claim: flag,
   repo: { type: "string" },
   // Read-only callers (the inspect viewer's envelope preview) must not trigger
-  // the board self-heal: it is a WRITE path, and its in-flight `gh` fan-out
+  // the board self-heal: it is a WRITE path, and its in-flight GitHub calls
   // keeps the process alive long after the bundle is on stdout.
   "no-reconcile": flag,
 };
@@ -696,7 +698,7 @@ interface AutoInput {
 export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targetPreference, inputSource, uiReview = false, uxRefine = false, review = false, claim = false, expectedIssue, env = process.env, startFacts = {} }: AutoInput): Promise<StartupInput> {
   // `!`: the PR path runs only without an issue, and then the call selects a PR.
   const pr = selectedPr!;
-  // The viewer-login memo dedupes gh calls WITHIN one resolution (PR +
+  // The viewer-login memo dedupes viewer reads WITHIN one resolution (PR +
   // linked-issue checks); it is local so overlapping resolutions never share a login.
   const viewerLoginMemo: ViewerLoginMemo = { login: null };
   let repoRoot = cwd;
@@ -723,6 +725,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
       try {
         body = await readIssueBody({ repo, issue, repoRoot, env });
       } catch (error) {
+        if (isConfigRefusal(error)) throw error;
         spikeWarnings.push(`designSpike: issue #${issue} could not be read, so no open design spike was checked: ${(error as Failure | null)?.message ?? error}`);
       }
       refuseOpenDesignSpike(body, { repo, issue, repoRoot, env });
@@ -753,7 +756,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
       ], { cwd: repoRoot, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
       linkagePayload = JSON.parse(linkageJson);
     } catch (err) {
-      // Fail closed: a transient gh failure must NOT fabricate
+      // Fail closed: a transient GitHub failure must NOT fabricate
       // `resolved_no_open_pr` — that self-consistent default would route an
       // issue that HAS an open linked PR to `issue_intake`, which the router
       // cannot catch. Refuse rather than guess.
@@ -825,7 +828,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
       assignees = assigneesJson.assignees || [];
       assigneesRead = true;
     } catch {
-      warnings.push("assignees: using default [] — gh issue view failed");
+      warnings.push("assignees: using default [] — the assignee read failed");
     }
     const routingOwnership = classifyOwnership(assignees, null);
     const loopState = uxRefine ? "issue_ux_refine_start" : "issue_intake_start";
@@ -858,7 +861,7 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
     // mechanism, shared with the --pr path below. Bypassed
     // (read-only inspection, e.g. info.mjs) skips enforcement entirely,
     // regardless of strategy — resolveAuthoritativeStartupResumeBundle itself
-    // never shells out, so this peek costs no extra gh calls.
+    // never shells out, so this peek costs no extra GitHub read.
     // The parent read runs before any claim write, so a failed read leaves no assignment. A grill stop starts no unit and reads no parent.
     if (!issueReadinessReason) await attachParentIssue(result.currentState.target, repo, env);
     if (!ownershipGateBypassed(env)) {
@@ -914,7 +917,8 @@ export async function buildAutoResolvedInput({ issue, pr: selectedPr, cwd, targe
     prAssignees = prJson.assignees || [];
     prDraft = prJson.isDraft === true;
     prRead = true;
-  } catch {
+  } catch (error) {
+    if (isConfigRefusal(error)) throw error;
     // A plain review is ownership-exempt, so unlike the gated strategies the
     // ownership gate cannot backstop an unreadable PR: fail closed rather than
     // fabricate artifactState for a PR we could not read
@@ -1757,8 +1761,8 @@ async function operate(options: Args, context: CommandContext & Seams): Promise<
 }
 // Best-effort startup self-heal — converge the board from live GitHub
 // state: it moves merged or closed items to Done and moves nothing to In
-// Progress or Next Up. Gated on a configured board so it never shells out to
-// gh in the no-.devloops unit tests; never writes stdout, never changes exit
+// Progress or Next Up. Gated on a configured board so it never reads GitHub
+// in the no-.devloops unit tests; never writes stdout, never changes exit
 // code, never throws. Skips --input/--plan-file/--spike modes.
 async function selfHealBoard({ selfHeal }: CommandContext & Seams) {
   if (!selfHeal) return;
@@ -1776,7 +1780,7 @@ const SHELL: CommandShell<Args, StartupResult, Seams> = {
   operate,
   outputToStderr: (result) => result.ok === false,
   // The runner emits the bundle after the bounded board claim and before this self-heal,
-  // so a slow or hung gh reconcile can never delay the startup result.
+  // so a slow or hung reconcile can never delay the startup result.
   afterOutput: selfHealBoard,
   // A typed startup refusal also carries its reason and detail.
   formatError(error) {
@@ -1786,7 +1790,7 @@ const SHELL: CommandShell<Args, StartupResult, Seams> = {
   },
 };
 // The process ends on its own: the board claim kills its gh children at the claim deadline,
-// so none outlives the claim. The reconcile after the bundle leaves its gh children unbounded.
+// so none outlives the claim. The reconcile after the bundle has no deadline for its GitHub reads.
 export async function runCli(argv: string[], io?: CommandIo & Seams) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
