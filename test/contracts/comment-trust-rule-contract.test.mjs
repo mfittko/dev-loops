@@ -89,7 +89,9 @@ test("every entry script that reads trust-filtered text loads the trust config",
 // The loop snapshots, the withdrawal and the watch read reviews and use authors, states and heads only; the reviewer
 // snapshot also matches the gate header. The watch prints only trusted Copilot reviews and comments.
 // _gate-angles reads the labels of the PR only.
-const PR_READS_IMPORTERS = ["github/_gate-angles","loop/_copilot-loop-snapshot", "loop/_reviewer-loop-snapshot", "github/withdraw-copilot-review-request", "github/probe-copilot-review","github/view-pr", "github/merge-pr", "github/_merge-post-steps", "github/capture-review-threads", "github/post-gate-findings", "github/detect-checkpoint-evidence", "loop/emit-fixer-work-order","github/_review-threads-read", "github/_round-ledger", "github/_review-writes",
+// ui-review-submit reads one pending review with its comments and shows its body only after the review author
+// is the authenticated --author.
+const PR_READS_IMPORTERS = ["github/_gate-angles", "loop/ui-review-submit","loop/_copilot-loop-snapshot", "loop/_reviewer-loop-snapshot", "github/withdraw-copilot-review-request", "github/probe-copilot-review","github/view-pr", "github/merge-pr", "github/_merge-post-steps", "github/capture-review-threads", "github/post-gate-findings", "github/detect-checkpoint-evidence", "loop/emit-fixer-work-order","github/_review-threads-read", "github/_round-ledger", "github/_review-writes",
   "github/_copilot-body-disposition", "github/verify-fixer-disposition", "github/wait-issue-comment", "loop/detect-pr-gate-coordination-state", "loop/outer-loop", "loop/copilot-pr-handoff", "github/request-copilot-review"]
   .map((name) => `scripts/${name}.mjs`);
 const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUERY", "LIST_REVIEW_THREADS_QUERY", "readReviewThreads"];
