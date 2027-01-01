@@ -1,5 +1,5 @@
 {
   "lib/dev-loops-core.mts": 62,
   "scripts/loop/audit-pi-session.mts": 5,
-  "scripts/loop/standing-authorization.mts": 6
+  "scripts/loop/standing-authorization.mts": 12
 }
