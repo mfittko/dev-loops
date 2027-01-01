@@ -1,6 +1,6 @@
 import { DEV_LOOP_CHECK_IDS } from '../lib/dev-loops-core.mts';
 import { createInspectRunViewerLifecycleManager } from '../scripts/loop/inspect-run-viewer/managed-instance.mts';
-import type { ExtensionHarnessAdapter } from './harness-types.ts';
+import type { ExtensionHarnessAdapter } from '@dev-loops/core/harness/extension-adapter';
 
 export type DevLoopCheckId = (typeof DEV_LOOP_CHECK_IDS)[number];
 

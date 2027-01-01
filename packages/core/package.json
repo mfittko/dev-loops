@@ -130,6 +130,7 @@
     "./projects/projects-access": "./src/projects/queue-board-access.mts",
     "./projects/resolve-project": "./src/projects/resolve-project.mts",
     "./harness": "./src/harness/index.mts",
+    "./harness/extension-adapter": "./src/harness/extension-adapter.mts",
     "./tracker": "./src/tracker/index.mts",
     "./loop/worktree-guard": "./src/loop/worktree-guard.mjs",
     "./loop/main-checkout-ff": "./src/loop/main-checkout-ff.mts",
