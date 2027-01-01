@@ -1,13 +1,12 @@
-// The type of a gate finding and the words for its severity, remedy, disposition and angle. No effects: this module
-// imports nothing, so gate-fanin, finding-cluster and fixer-disposition can all read it.
+// The type of a gate finding, its field table and the words for its severity, remedy, disposition and angle. No
+// effects: this module imports nothing, so gate-fanin, finding-cluster and fixer-disposition can all read it.
 
 /** What an act item changes when it is not code: no file at all, or only the PR body. */
-export type RemedyKind = "evidence_only" | "pr_body";
+export const REMEDY_KINDS = Object.freeze(["evidence_only", "pr_body"] as const);
+export type RemedyKind = (typeof REMEDY_KINDS)[number];
+export const isRemedyKind = (value: unknown): value is RemedyKind => (REMEDY_KINDS as readonly unknown[]).includes(value);
 
-/**
- * One finding, from fan-in to the ledger. A judge adds the `judge*` fields. The field list is not complete until
- * the field table exists.
- */
+/** One finding, from fan-in to the ledger. A judge adds the `judge*` fields. Each field has a row in FINDING_FIELDS. */
 export type Finding = {
   severity: string;
   angle: string;
@@ -33,7 +32,70 @@ export type Finding = {
   pendingHumanDecision?: boolean;
   clusterId?: number;
   fingerprint?: string;
+  operatorVisible?: boolean;
+  resolvedIn?: string;
+  followUpIssueNumber?: number;
+  /** The head that accepted a listed open act item of an earlier round. */
+  openSince?: string;
+  /** The criteria that the poster excludes from the checkbox tick. */
+  checkedCriteria?: string[];
 };
+
+// A reviewer's optional `defectKey`: the rule ID or AC row label the finding
+// violates. Fan-in drops a non-matching value; the ledger writer rejects one.
+export const DEFECT_KEY_RE = /^[A-Za-z0-9._:-]{1,64}$/;
+export function isValidDefectKey(value: unknown): value is string {
+  return typeof value === "string" && DEFECT_KEY_RE.test(value);
+}
+
+type FindingFieldRow = {
+  /** The value that a copy keeps when it does not refuse the field; `undefined` drops it. */
+  keep: (value: unknown) => unknown;
+  /** `reviewer`: fan-in takes the field from an artifact. `judge`: a cluster shares the field of its representative. */
+  by?: "reviewer" | "judge";
+  /** `false`: toFindingsLogShape does not copy the field through this row. */
+  log?: false;
+};
+
+const raw = (value: unknown) => value;
+const text = (value: unknown) => (typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined);
+const texts = (value: unknown) => (Array.isArray(value) ? value.map(text).filter((entry) => entry !== undefined) : undefined);
+const flag = (value: unknown) => (value === true ? true : undefined);
+const positive = (value: unknown) => (Number.isInteger(value) && (value as number) > 0 ? value : undefined);
+
+// The row order is the order in which the findings log checks the fields, so it decides which refusal wins.
+export const FINDING_FIELDS: Readonly<Record<keyof Finding, FindingFieldRow>> = Object.freeze({
+  severity: { keep: raw, log: false },
+  angle: { keep: raw, log: false },
+  summary: { keep: raw, log: false },
+  recommendation: { keep: text, by: "reviewer" },
+  failingCase: { keep: text, by: "reviewer" },
+  defectKey: { keep: (value) => (isValidDefectKey(value) ? value : undefined), by: "reviewer" },
+  file: { keep: text, by: "reviewer", log: false },
+  files: { keep: texts, by: "reviewer" },
+  line: { keep: positive, by: "reviewer" },
+  disposition: { keep: text },
+  operatorVisible: { keep: (value) => (typeof value === "boolean" ? value : undefined), log: false },
+  resolvedIn: { keep: text, log: false },
+  judgeDisposition: { keep: text, by: "judge" },
+  remedyKind: { keep: (value) => (isRemedyKind(value) ? value : undefined), log: false },
+  failOpen: { keep: flag, by: "judge" },
+  pendingHumanDecision: { keep: flag, log: false },
+  resurfaces: { keep: (value) => (/^[0-9a-f]{16}$/.test(text(value) ?? "") ? text(value) : undefined), by: "judge", log: false },
+  judgeRationale: { keep: text, by: "judge" },
+  judgeCriterion: { keep: text, by: "judge" },
+  judgeTitle: { keep: text, by: "judge" },
+  judgeDetail: { keep: text, by: "judge" },
+  judgeFix: { keep: text, by: "judge" },
+  judgeReason: { keep: text, by: "judge" },
+  fingerprint: { keep: text, log: false },
+  followUpIssueNumber: { keep: positive, log: false },
+  followUpDraft: { keep: (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : undefined), by: "judge" },
+  clusterId: { keep: (value) => (Number.isInteger(value) && (value as number) >= 0 ? value : undefined), log: false },
+  openSince: { keep: text, log: false },
+  checkedCriteria: { keep: (value) => (Array.isArray(value) ? value : undefined), log: false },
+});
+export const FINDING_FIELD_NAMES = Object.freeze(Object.keys(FINDING_FIELDS) as (keyof Finding)[]);
 
 // Exported as the single ordered copy of the severity vocabulary so consumers
 // (consolidate-fanin.mjs, upsert-checkpoint-verdict.mjs) rank against it rather

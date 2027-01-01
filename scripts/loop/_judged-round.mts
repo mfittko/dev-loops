@@ -4,6 +4,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { applyJudgeDispositions, assertNoProjectedForbiddenDefer, isOpenActItem, validateJudgeVerdict } from "@dev-loops/core/loop/gate-fanin";
+import { isRemedyKind } from "@dev-loops/core/loop/finding";
 import { clusterFindings, clustersFromStampedIds, projectClusterDisposition } from "@dev-loops/core/loop/finding-cluster";
 import {
   PR_SCOPE_SPEC_KIND,
@@ -102,7 +103,7 @@ function applySpecOutcomes(findings: Json[], outcomes: SpecOutcomes, siteScope: 
     for (const { index, ...scope } of outcomes.remediationScopes) Object.assign(findings[index], scope);
   } else {
     for (const { index, remedyKind } of outcomes.remediationScopes) {
-      if (remedyKind === "evidence_only" || remedyKind === "pr_body") findings[index].remedyKind = remedyKind;
+      if (isRemedyKind(remedyKind)) findings[index].remedyKind = remedyKind;
     }
   }
   markPendingHumanDecisions(findings, outcomes.humanDecisionIndices);

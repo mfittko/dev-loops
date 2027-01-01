@@ -23,6 +23,7 @@
  *     surface are unchanged — unknown impact fails closed.
  */
 
+import { REMEDY_KINDS, isRemedyKind } from "./finding.mts";
 import { sha256Hex } from "./sha256.mts";
 import { extractChecklistItems, detectAcDodMatrix, readSpecSectionBodies } from "./issue-refinement-artifact.mts";
 import { matchesGlob } from "../analysis/diff-analyzer.mts";
@@ -424,13 +425,12 @@ function inputFormList(value: unknown) {
  * guard defect also lists its accepted and rejected input forms. Doc, comment
  * or fragment lag lists every stated surface of the changed rule.
  */
-const REMEDY_KINDS_NO_SITE = ["evidence_only", "pr_body"];
 function validateRemediationScope(d: any) {
-  // A remedy that changes no file has no defect class or site; it never reaches the fixer.
-  if (d.remedyKind !== undefined && !REMEDY_KINDS_NO_SITE.includes(d.remedyKind)) {
-    throw Object.assign(new Error(`spec-authority decision ${d.index} remedyKind must be one of: ${REMEDY_KINDS_NO_SITE.join(", ")}`), { code: "spec_authority_decision_invalid", decisionIndex: d.index, field: "remedyKind" });
+  // A remedy kind names a remedy without a code site, so it has no defect class or site; it never reaches the fixer.
+  if (d.remedyKind !== undefined && !isRemedyKind(d.remedyKind)) {
+    throw Object.assign(new Error(`spec-authority decision ${d.index} remedyKind must be one of: ${REMEDY_KINDS.join(", ")}`), { code: "spec_authority_decision_invalid", decisionIndex: d.index, field: "remedyKind" });
   }
-  if (REMEDY_KINDS_NO_SITE.includes(d.remedyKind)) return { remedyKind: d.remedyKind };
+  if (isRemedyKind(d.remedyKind)) return { remedyKind: d.remedyKind };
   const missing = (field: string, what: string) => Object.assign(
     new Error(`spec-authority valid_compliant decision ${d.index} requires a non-empty ${field} (${what})`),
     { code: "spec_authority_decision_invalid", decisionIndex: d.index, field },
