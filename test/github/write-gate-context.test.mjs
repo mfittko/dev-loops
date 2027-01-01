@@ -9660,7 +9660,7 @@ test("a full-diff capture failure on an unchanged-body rebuild keeps the prior b
     await writeFile(artifact, JSON.stringify({ angle: "scope", verdict: "clean", headSha: BODY_RERUN_SHA, findings: [] }), "utf8");
     await rm(path.join(repoRoot, "capture"), { recursive: true });
     await writeFile(path.join(repoRoot, "capture"), "x", "utf8");
-    // The full-diff write fails, so the rebuild runs again with the context file removed; the unchanged body retires nothing and refuses nothing.
+    // The full-diff write fails, so the round is built without that read; the unchanged body retires nothing and refuses nothing.
     const rebuilt = await writeGateContext(withDiff, { repoRoot });
     assert.ok(!rebuilt.bodyOnlyRerun, "no body-only retirement");
     assert.ok(existsSync(artifact), "the body-reading unit's artifact stays");
@@ -9669,35 +9669,29 @@ test("a full-diff capture failure on an unchanged-body rebuild keeps the prior b
   }
 });
 
-for (const [label, carry] of [
-  ["the fallback branch reads the bound of the current fanout", {}],
-  ["the full-diff-failure recursion carries the prior bound", { carriedPriorGroups: [{ name: "design", angles: ["scope", "srp", "ocp", "lsp", "isp", "dip"] }], carriedPriorUnitBound: 10, carriedPriorCarriedAngles: [], carriedPriorBodySha256: null }],
-]) {
-  test(`a body-only rebuild refuses a prior bound-10 6-angle unit while it is in flight: ${label}`, async () => {
-    const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-prior-bound-"));
-    try {
-      const angles = ["scope", "srp", "ocp", "lsp", "isp", "dip"];
-      const config = draftConfig({ dynamicAngles: false, angles, mandatoryAngles: [] });
-      config.gates.draft.angles = config.gates.draft.angles.map((entry) => ({ ...(typeof entry === "string" ? { name: entry } : entry), prompt: (entry.name ?? entry) === "scope" ? "The PR description is the contract." : "Review the diff." }));
-      config.gates.fanout = { groups: [{ name: "design", angles }] };
-      const groups = [{ name: "design", angles }];
-      const options = {
-        ...parseWriteGateContextCliArgs(["--repo", "owner/repo", "--pr", "90", "--gate", "draft_gate", "--head-sha", BODY_RERUN_SHA, "--angles", JSON.stringify(angles)]),
-        config, prBody: "Edited",
-        fanoutDispatch: { groups, pendingGroups: groups, unitBound: 10, preflight: { carriedAngles: [] } },
-        ...carry,
-      };
-      // The unit is a whole 6-angle unit at bound 10; at bound 5 it would re-split into -part1/-part2 and miss this live sentinel.
-      const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-draft-gate-group-design-${BODY_RERUN_SHA}.json`);
-      await mkdir(path.dirname(sentinel), { recursive: true });
-      await writeFile(sentinel, "{}\n", "utf8");
-      await assert.rejects(writeGateContext(options, { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*unit draft-gate-group-design is in flight/s);
-      assert.ok(existsSync(sentinel), "the live sentinel stays");
-    } finally {
-      await rm(repoRoot, { recursive: true, force: true });
-    }
-  });
-}
+test("a body-only rebuild refuses a prior bound-10 6-angle unit while it is in flight: the fallback branch reads the bound of the current fanout", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-prior-bound-"));
+  try {
+    const angles = ["scope", "srp", "ocp", "lsp", "isp", "dip"];
+    const config = draftConfig({ dynamicAngles: false, angles, mandatoryAngles: [] });
+    config.gates.draft.angles = config.gates.draft.angles.map((entry) => ({ ...(typeof entry === "string" ? { name: entry } : entry), prompt: (entry.name ?? entry) === "scope" ? "The PR description is the contract." : "Review the diff." }));
+    config.gates.fanout = { groups: [{ name: "design", angles }] };
+    const groups = [{ name: "design", angles }];
+    const options = {
+      ...parseWriteGateContextCliArgs(["--repo", "owner/repo", "--pr", "90", "--gate", "draft_gate", "--head-sha", BODY_RERUN_SHA, "--angles", JSON.stringify(angles)]),
+      config, prBody: "Edited",
+      fanoutDispatch: { groups, pendingGroups: groups, unitBound: 10, preflight: { carriedAngles: [] } },
+    };
+    // The unit is a whole 6-angle unit at bound 10; at bound 5 it would re-split into -part1/-part2 and miss this live sentinel.
+    const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-draft-gate-group-design-${BODY_RERUN_SHA}.json`);
+    await mkdir(path.dirname(sentinel), { recursive: true });
+    await writeFile(sentinel, "{}\n", "utf8");
+    await assert.rejects(writeGateContext(options, { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*unit draft-gate-group-design is in flight/s);
+    assert.ok(existsSync(sentinel), "the live sentinel stays");
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
 
 test("the sticky pr-body baseline survives a failed context write (issue 3080 AC14)", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-sticky-"));
@@ -11835,9 +11829,12 @@ test("full diff: a file that cannot be put in place leaves no marker, and a rebu
     await assert.rejects(writeLiteralContext(input, { repoRoot }), (error) => {
       assert.equal(error.code, "EISDIR");
       assert.equal(error.path, prefix);
+      assert.match(error.recovery, /rerun this write-gate-context command at head abc1234567890/);
+      assert.ok(error.message.includes(error.recovery));
       return true;
     });
     assert.equal(await readGateContext(input, { repoRoot }), null);
+    assert.deepEqual((await readdir(path.dirname(prefix))).filter((name) => name.endsWith(".tmp")), []);
     await rm(prefix, { recursive: true });
     await assertReadsMatchDisk(repoRoot, await writeLiteralContext(input, { repoRoot }));
   } finally {
