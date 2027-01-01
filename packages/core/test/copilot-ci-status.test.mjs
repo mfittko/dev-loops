@@ -41,6 +41,8 @@ const ROWS = [
   ["a loop-derived check does not stand in for its run", [job(10, "verify", "success"), job(20, "gate-evidence-reporter", null, "in_progress")], [wfRun({ conclusion: "success" }), laterRun({ status: "in_progress", conclusion: null })], "pending"],
   ["later run concluded failure", [OLD_FAIL, NEW_OK], [wfRun(), laterRun({ conclusion: "failure" })], "failure"],
   ["later run concluded cancelled", [OLD_FAIL, NEW_OK], [wfRun(), laterRun({ conclusion: "cancelled" })], "failure"],
+  ["green later run then newest startup_failure without checks", [OLD_FAIL, NEW_OK], [wfRun(), laterRun(), laterRun({ id: 30, run_number: 3, conclusion: "startup_failure" })], "failure"],
+  ["green later run then unfinished newest run", [OLD_FAIL, NEW_OK], [wfRun(), laterRun(), laterRun({ id: 30, run_number: 3, status: "in_progress", conclusion: null })], "pending"],
   ["check without an Actions job URL", [{ ...OLD_FAIL, url: "https://ci.example.com/1" }, NEW_OK], [wfRun(), laterRun()], "failure"],
   ["run list unreadable", [OLD_FAIL, NEW_OK], null, "failure"],
   ["cancelled check, later green run skipped that job", [OLD_CANCEL, job(20, "verify", "skipped")], [wfRun(), laterRun()], "none", "verify"],

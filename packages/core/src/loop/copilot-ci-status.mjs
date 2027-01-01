@@ -84,23 +84,23 @@ export function selectCountedCheckEntries(entries, runs, canShowPending = () => 
   const list = Array.isArray(entries) ? entries : [];
   if (!Array.isArray(runs)) return { entries: list, unfinishedRunIds: [] };
   const runIdOf = (entry) => actionsJobRunId(entry?.details_url ?? entry?.detailsUrl);
-  const laterRuns = (run) => (run?.status === "completed" && run.conclusion === "cancelled" && Number.isInteger(run.workflow_id)
+  // The newest later run of the same workflow and event, which alone decides; only a cancelled run has one.
+  const newestLaterRun = (run) => (run?.status === "completed" && run.conclusion === "cancelled" && Number.isInteger(run.workflow_id)
     && Number.isInteger(run.run_number) && typeof run.event === "string"
     ? runs.filter((later) => later?.workflow_id === run.workflow_id && later.event === run.event && later.run_number > run.run_number
-      && later.name !== GATE_EVIDENCE_WORKFLOW_NAME && (later.status !== "completed" || later.conclusion === "success"))
-    : []);
+      && later.name !== GATE_EVIDENCE_WORKFLOW_NAME).sort((a, b) => b.run_number - a.run_number)[0]
+    : undefined);
   const byId = new Map(runs.map((run) => [run?.id, run]));
   const counted = list.filter((entry) => {
     const runId = runIdOf(entry);
-    const later = runId === null ? [] : laterRuns(byId.get(runId));
-    if (later.length === 0) return true;
-    if (later.some((run) => run.status !== "completed")) return false;
+    const newest = runId === null ? undefined : newestLaterRun(byId.get(runId));
+    if (!newest) return true;
+    if (newest.status !== "completed") return false;
+    if (newest.conclusion !== "success") return true;
     if (SUCCESS_CONCLUSIONS.has(lower(entry.conclusion).toUpperCase())) return false;
     const name = checkEntryName(entry);
-    return !(name && later.some((run) => {
-      const twins = list.filter((other) => runIdOf(other) === run.id && checkEntryName(other) === name);
-      return twins.length > 0 && !twins.some((other) => ["skipped", "cancelled"].includes(lower(other.conclusion)));
-    }));
+    const twins = list.filter((other) => runIdOf(other) === newest.id && checkEntryName(other) === name);
+    return !name || twins.length === 0 || twins.some((other) => ["skipped", "cancelled"].includes(lower(other.conclusion)));
   });
   const showsPending = new Set(counted.filter((entry) => lower(entry?.status) && lower(entry.status) !== "completed"
     && !LOOP_DERIVED_CI_CHECK_NAMES.includes(checkEntryName(entry)) && canShowPending(entry)).map(runIdOf));
