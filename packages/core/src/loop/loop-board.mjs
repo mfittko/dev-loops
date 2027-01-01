@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { extractLoneRefsIssue } from "../github/closing-ref-guard.mjs";
 import { keepSameRepoClosingRefs, selectPrClosingIssue } from "../github/issue-ops.mjs";
-import { normalizeStatusCheckRollupStatus } from "./copilot-ci-status.mjs";
+import { deriveLoopCiStatusFromRollup } from "./copilot-ci-status.mjs";
 
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 const SILENT_AFTER_MINUTES = 20;
@@ -46,7 +46,7 @@ const time = (value) => {
 };
 const newest = (values) => values.reduce((max, ms) => (ms != null && (max === null || ms > max) ? ms : max), null);
 /** The emission time of a work order execution identity `c<ms>-<hex>`, or null. */
-const emittedAt = (identity) => {
+export const emittedAt = (identity) => {
   const match = /^c(\d+)-/.exec(identity ?? "");
   return match ? Number(match[1]) : null;
 };
@@ -105,16 +105,17 @@ export async function buildLoopBoard({ now = Date.now(), repo, humanMergeOnly, r
   const open = new Set(prs.map((pr) => pr.number));
 
   const recent = (ms) => ms != null && now - ms < WINDOW_MS;
-  /** Latest work order and hand-backs of one change, over the numbers of its PR and issue. */
-  const changeRecords = (pr, issue) => {
+  /** Latest work order and hand-backs of one change, over the numbers of its PR and issues. */
+  const changeRecords = (pr, issues) => {
     const named = Object.keys(handbacks).map(Number).filter((n) => pr !== null && handbacks[n].pr === pr);
-    const numbers = [...new Set([pr, issue, ...named].filter((n) => n !== null))];
+    const numbers = [...new Set([pr, ...issues, ...named].filter((n) => n !== null))];
     const orders = numbers.flatMap((n) => workOrders[n] ?? []);
     const workAt = newest(orders.map((o) => emittedAt(o.executionIdentity) ?? o.fileAt));
-    const all = numbers.flatMap((n) => handbacks[n] ?? []);
-    // A hand-back counts only while no newer work order exists, and one that names a PR only for that PR.
+    // A hand-back that names a PR belongs only to that PR.
+    const all = numbers.flatMap((n) => handbacks[n] ?? []).filter((h) => pr === null || h.pr === null || h.pr === pr);
+    // A hand-back counts only while no newer work order exists.
     const counting = all
-      .filter((h) => (pr === null || h.pr === null || h.pr === pr) && emittedAt(h.executionIdentity) >= (workAt ?? 0))
+      .filter((h) => emittedAt(h.executionIdentity) >= (workAt ?? 0))
       .sort((a, b) => emittedAt(b.executionIdentity) - emittedAt(a.executionIdentity))[0] ?? null;
     return {
       workAt,
@@ -132,7 +133,8 @@ export async function buildLoopBoard({ now = Date.now(), repo, humanMergeOnly, r
     const { refs, all } = namedIssues(pr, repo);
     for (const n of all) linked.add(n);
     const textIssue = selectIssue(refs);
-    const records = changeRecords(pr.number, textIssue);
+    // Two closing issues name no one issue, and the records of each still belong to the PR.
+    const records = changeRecords(pr.number, textIssue === null ? all : [textIssue]);
     const issue = textIssue ?? ((refs.closingIssuesReferences?.length ?? 0) > 1 ? null : records.handbackIssue);
     if (issue !== null) linked.add(issue);
     return { pr, number: pr.number, issue, records };
@@ -140,7 +142,7 @@ export async function buildLoopBoard({ now = Date.now(), repo, humanMergeOnly, r
   const issueChanges = Object.keys(workOrders).map(Number)
     // A number with a claim file is a PR number.
     .filter((n) => !open.has(n) && !claims.has(n) && !linked.has(n))
-    .map((n) => ({ pr: null, number: n, issue: n, records: changeRecords(null, n) }))
+    .map((n) => ({ pr: null, number: n, issue: n, records: changeRecords(null, [n]) }))
     .filter(({ number, records }) => {
       // A counting hand-back that names a PR which is not open ends the change.
       const ended = records.counting?.pr != null;
@@ -163,9 +165,10 @@ export async function buildLoopBoard({ now = Date.now(), repo, humanMergeOnly, r
   const readUnit = async ({ pr, number, issue, records, node }) => {
     const prNumber = pr?.number ?? null;
     const entry = prNumber === null ? undefined : claims.get(prNumber);
-    const claimed = Boolean(entry?.state?.activeRun) || (entry?.state?.history ?? []).some((e) => recent(time(e?.at)));
+    const run = entry?.state?.activeRun ?? null;
+    const claimed = recent(time(run?.updatedAt ?? run?.claimedAt)) || (entry?.state?.history ?? []).some((e) => recent(time(e?.at)));
     const here = prNumber === null || Boolean(entry?.error) || claimed || recent(records.workAt) || records.questions.length > 0;
-    const active = here ? entry?.state?.activeRun ?? null : null;
+    const active = here ? run : null;
     let error = entry?.error;
     let lane = null;
     if (here && prNumber !== null && !error) {
@@ -192,11 +195,11 @@ export async function buildLoopBoard({ now = Date.now(), repo, humanMergeOnly, r
       decision = { id: `${change}:merge:${headSha}`, text: "Approve the merge", since: decides.readAt };
     }
 
-    const claimAt = newest([lane?.lastActivityAt, active?.updatedAt, active?.claimedAt, ...(entry?.state?.history ?? []).map((e) => e?.at)].map(time));
-    const lastEventAt = here ? newest([records.eventAt, records.handbackAt, time(gate?.readAt), claimAt]) : null;
+    const claimAt = newest([lane?.lastActivityAt, run?.updatedAt, run?.claimedAt, ...(entry?.state?.history ?? []).map((e) => e?.at)].map(time));
+    const lastEventAt = newest([records.eventAt, records.handbackAt, time(gate?.readAt), claimAt]);
     const freshClaim = Boolean(active) && !lane?.stale;
     const base = pr?.baseRefName ?? "the base branch";
-    const ciPending = normalizeStatusCheckRollupStatus(pr?.statusCheckRollup) === "pending";
+    const ciPending = deriveLoopCiStatusFromRollup(pr?.statusCheckRollup).status === "pending";
     const behind = ["BEHIND", "DIRTY"].includes(pr?.mergeStateStatus);
     const ready = present?.nextAction === MERGE_ACTION;
     const wait = ciPending ? "waits for CI" : behind ? `waits for an update from ${base}` : ready ? "ready to merge" : null;
@@ -208,7 +211,7 @@ export async function buildLoopBoard({ now = Date.now(), repo, humanMergeOnly, r
       : behind ? ["waits_base", `Waits for an update from ${base}`]
       : ready ? ["ready_to_merge", "Ready to merge"]
       : freshClaim ? ["running", actionText ?? "Work runs"]
-      : records.eventAt !== null || records.counting ? ["hands_over", "Changes hands: a new coordinator starts"]
+      : here && (records.eventAt !== null || records.counting) ?["hands_over", "Changes hands: a new coordinator starts"]
       : ["unknown", actionText ?? "No review state yet"];
 
     let rounds = null;

@@ -25,7 +25,7 @@ async function runGit(command, args, env, cwd) {
  * commits on it that HEAD lacks. `foreignFiles` are files whose content differs from origin/<base>
  * (two-dot) but that the branch never touched (three-dot), the stale-base signature.
  */
-export async function checkBaseFreshness({ base: rawBase, head: rawHead = "HEAD", cwd = process.cwd(), env = process.env, gitCommand = "git", fetchTimeoutMs = 60_000, trusted = false, fetch = true }) {
+export async function checkBaseFreshness({ base: rawBase, head: rawHead = "HEAD", cwd = process.cwd(), env = process.env, gitCommand = "git", fetchTimeoutMs = 60_000, trusted = false }) {
   // Scrub the git-dir overrides so every spawn targets cwd, never an inherited repository.
   const gitEnv = { ...gitEnvNoDirOverrides(env), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", LANGUAGE: "C" };
   const git = async (args) => lines(await runGit(gitCommand, args, gitEnv, cwd));
@@ -43,8 +43,7 @@ export async function checkBaseFreshness({ base: rawBase, head: rawHead = "HEAD"
   }
   try {
     // Sibling worktrees share one ref store: retry a bounded number of times on a ref-lock collision.
-    // `fetch: false` (a read-only caller) judges against the existing origin ref.
-    for (let attempt = 1; fetch; attempt += 1) {
+    for (let attempt = 1; ; attempt += 1) {
       try {
         await execFileAsync(gitCommand, ["fetch", "origin", `+refs/heads/${base}:refs/remotes/origin/${base}`], { cwd, env: gitEnv, timeout: fetchTimeoutMs });
         break;

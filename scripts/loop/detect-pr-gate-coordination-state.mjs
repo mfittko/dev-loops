@@ -1331,7 +1331,7 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
       && snapshot.copilotReviewPresent) {
     snapshot.agentFixStatus = "applied";
   }
-  // A readOnly reader (the loop board) reads many PRs from one checkout, so its unmerged files belong to none of them.
+  // A readOnly reader may read many PRs from one checkout, so its unmerged files belong to none of them.
   const conflictFiles = runtime.readOnly ? [] : await fetchLocalConflictFiles(runtime);
   if (gateEvidence.currentHeadSha !== currentHeadSha) {
     throw new Error(`PR head changed while loading gate coordination facts for ${options.repo}#${options.pr}; refuse to evaluate mixed-head gate state.`);

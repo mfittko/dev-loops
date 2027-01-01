@@ -124,7 +124,7 @@ async function readWorkRecords(tmpRoot, repo) {
       // A damaged record, or one without an execution identity, keeps only its file time.
       const identity = (await readJson(currentFile))?.executionIdentity;
       workOrders[n] = { executionIdentity: /^c\d+-/.test(identity ?? "") ? identity : null, fileAt };
-      const record = await readJson(path.join(root, name, n, "handback.json"));
+      const record = await readJson(path.join(root, name, n, "board-handback.json"));
       if (/^c\d+-/.test(record?.executionIdentity ?? "") && isTime(record.at)) {
         const questions = Array.isArray(record.openQuestions) ? record.openQuestions.filter((q) => typeof q?.question === "string") : [];
         handbacks[n] = { ...record, pr: Number.isInteger(record.pr) ? record.pr : null, openQuestions: questions };

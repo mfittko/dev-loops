@@ -73,7 +73,7 @@ async function withWorkOrder(fn) {
       const code = await runCli({ argv: ["--packet", file, "--execution", executionIdentity], cwd: dir, env: {}, stdout, stderr: sink(), verifyReceipts: async () => ({ ok: true }), ...options });
       return { code, stdout: stdout.text };
     };
-    const record = () => readFile(path.join(unit, "handback.json"), "utf8").then(JSON.parse, () => null);
+    const record = () => readFile(path.join(unit, "board-handback.json"), "utf8").then(JSON.parse, () => null);
     await fn({ executionIdentity, unit, handBack, record });
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -93,7 +93,22 @@ test("an accepted hand-back is recorded beside current.json, which names the lat
   assert.deepEqual({ ...repeated, at: written.at }, written);
 }));
 
-test("a refused hand-back is not recorded", () => withWorkOrder(async ({ handBack, record }) => {
+test("the record leaves a coordinator packet named handback.json in the unit directory unchanged", () => withWorkOrder(async ({ unit, handBack, record }) => {
+  const packet = path.join(unit, "handback.json");
+  await writeFile(packet, "coordinator packet");
+  assert.equal((await handBack(good)).code, 0);
+  assert.equal((await record()).nextAction, good.nextAction);
+  assert.equal(await readFile(packet, "utf8"), "coordinator packet");
+}));
+
+test("a hand-back of an earlier emission does not replace a later one", () => withWorkOrder(async ({ unit, handBack, record }) => {
+  const later = { executionIdentity: "c9999999999999-aaaaaaaa", nextAction: "report_done" };
+  await writeFile(path.join(unit, "board-handback.json"), JSON.stringify(later));
+  assert.equal((await handBack(good)).code, 0);
+  assert.deepEqual(await record(), later);
+}));
+
+test("a refused hand-back is not recorded",() => withWorkOrder(async ({ handBack, record }) => {
   assert.equal((await handBack({ ...good, workerRunning: true })).code, 1);
   assert.equal(await record(), null);
 }));

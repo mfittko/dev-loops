@@ -167,6 +167,18 @@ const decisionCases = {
     { prs: [openPr(1, { statusCheckRollup: [{ state: "PENDING" }] })], claims: { 1: claim() } },
     { state: "waits_ci", stateText: "Waits for CI" },
   ],
+  "a pending gate-evidence check alone is no CI wait": [
+    { prs: [openPr(1, { statusCheckRollup: [{ name: "gate-evidence", status: "IN_PROGRESS" }] })], claims: { 1: claim() } },
+    { state: "running" },
+  ],
+  "a claim older than 24 h alone": [
+    { prs: [openPr(1)], claims: { 1: claim(25 * 60) } },
+    { where: "elsewhere", state: "unknown", lastEventAt: ago(25 * 60) },
+  ],
+  "an elsewhere PR with an old work order": [
+    { prs: [openPr(1)], workOrders: { 1: order(25 * 60) }, handbacks: { 1: handback(9, { pr: 99 }) } },
+    { where: "elsewhere", state: "unknown", lastEventAt: ago(25 * 60) },
+  ],
   "a base wait": [
     { prs: [openPr(1, { mergeStateStatus: "DIRTY" })], claims: { 1: claim() } },
     { state: "waits_base", stateText: "Waits for an update from main" },
@@ -247,7 +259,16 @@ test("a hand-back that names one of two PRs of an issue counts only for that PR"
   assert.deepEqual(result.units.map((u) => [u.pr, u.issue, u.state]), [[2, 20, "decision"], [1, 20, "hands_over"]]);
 });
 
-test("an issue ends when its hand-back names a PR that is not open, and stays with a newer work order", async () => {
+test("a PR that closes two issues reads the records of each and names no issue", async () => {
+  const unit = await unitOf({
+    prs: [openPr(1, { closingIssuesReferences: [ref(20), ref(21)] })],
+    workOrders: { 21: order(9) },
+    handbacks: { 21: handback(9, { openQuestions: ask("Which?") }) },
+  });
+  assert.deepEqual([unit.issue, unit.where, unit.state, unit.decision?.text], [null, "here", "decision", "Which?"]);
+});
+
+test("an issue ends when its hand-back names a PR that is not open,and stays with a newer work order", async () => {
   const handbacks = { 3: handback(9, { pr: 99, openQuestions: ask("Which?") }) };
   assert.deepEqual((await board({ workOrders: { 3: order(9) }, handbacks })).units, []);
   assert.deepEqual((await board({ workOrders: { 3: order(5) }, handbacks })).units.map((u) => u.issue), [3]);

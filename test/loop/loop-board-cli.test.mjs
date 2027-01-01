@@ -52,11 +52,11 @@ test("reads work orders, hand-backs and gate records, and queries each issue wit
   await withTempDir(async (dir) => {
     const now = Date.now();
     await put(path.join(orderDir(dir, 3), "current.json"), { workOrderRef: "r", executionIdentity: `c${now}-aaaaaaaa` });
-    await put(path.join(orderDir(dir, 3), "handback.json"), { executionIdentity: `c${now}-aaaaaaaa`, at: new Date(now).toISOString(), pr: null, openQuestions: [{ question: "Which?", scope: "denial" }] });
+    await put(path.join(orderDir(dir, 3), "board-handback.json"),{ executionIdentity: `c${now}-aaaaaaaa`, at: new Date(now).toISOString(), pr: null, openQuestions: [{ question: "Which?", scope: "denial" }] });
     // Without an execution identity (written before this change) and damaged: the file time lists the change.
     await put(path.join(orderDir(dir, 4), "current.json"), { workOrderRef: "r" });
     await put(path.join(orderDir(dir, 5), "current.json"), "not json");
-    await put(path.join(orderDir(dir, 5), "handback.json"), "not json");
+    await put(path.join(orderDir(dir, 5), "board-handback.json"), "not json");
     await put(path.join(orderDir(dir, "light-0123456789abcdef"), "current.json"), { workOrderRef: "r" });
     const calls = [];
     const issue = { __typename: "Issue", state: "OPEN", title: "Three", url: "u3", author: { login: "me" } };

@@ -15,7 +15,7 @@ import { buildCoordinatorWorkOrder, buildFreshCoordinatorWorkOrder } from "@dev-
 import { assertConfigLoaded, loadDevLoopConfig, resolveConductorDispatch, resolveRoleModel } from "@dev-loops/core/config";
 import { workOrderDigest as digestWorkOrder } from "@dev-loops/core/loop/work-order-digest";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
-import { writeRecord } from "@dev-loops/core/loop/loop-board";
+import { emittedAt, writeRecord } from "@dev-loops/core/loop/loop-board";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { WorkOrderRefusal, assertDispatchAdapter, buildDispatchPayload, executionIndexPath, materializationHash, publishExecution, registerWorkOrderRole, renderTemplatePullRead } from "../github/_work-order-protocol.mjs";
@@ -149,7 +149,10 @@ export async function recordCoordinatorHandback({ execution, tmpRoots, packet, r
     const match = COORDINATOR_REF_RE.exec(indexed?.workOrderRef ?? "");
     if (!match) continue;
     const { pr = null, status, nextAction, openQuestions = [] } = packet;
-    const file = path.join(path.dirname(currentPath(tmpRoot, match[1], match[2])), "handback.json");
+    // A coordinator may keep its own packet as handback.json in this directory.
+    const file = path.join(path.dirname(currentPath(tmpRoot, match[1], match[2])), "board-handback.json");
+    const recorded = await readFile(file, "utf8").then(JSON.parse).catch(() => null);
+    if (emittedAt(recorded?.executionIdentity) > emittedAt(execution)) return;
     await writeRecord(file, { executionIdentity: execution, at: new Date().toISOString(), pr, status, nextAction, openQuestions }, recordIo);
     return;
   }

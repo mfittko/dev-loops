@@ -11,7 +11,7 @@ Accepted, 2027-01-01 ([issue 4880](https://github.com/mfittko/dev-loops/issues/4
 ## Decision
 
 1. `loop gate-coordination`, without `--read-only`, records its result in `tmp/gate-coordination/<repo slug>/pr-<n>/result.json` of the main checkout.
-2. The hand-back check records each accepted packet as `handback.json` beside the `current.json` of its coordinator work order. `current.json` also names the execution identity of its latest emission.
+2. The hand-back check records each accepted packet as `board-handback.json` beside the `current.json` of its coordinator work order. The name differs from `handback.json`, which a coordinator may use for its own packet. A hand-back of an earlier emission does not replace a later one. `current.json` also names the execution identity of its latest emission.
 3. The records are for display. No gate, merge or claim reads them.
 4. Each write uses a temporary file and a rename. A failed write removes the old record and changes neither the result nor the exit code of its writer.
 5. `loop board` evaluates no gate. It makes two `gh` calls for each refresh and reads all other values from local files.
