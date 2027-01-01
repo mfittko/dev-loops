@@ -32,6 +32,8 @@ type Direct = { resumes?: string };
 const keyOf = ({ repo, issue, pr }: Managed): string => (issue === null ? `${repo}#pr${pr}` : `${repo}#issue${issue}`);
 const waitOf = ({ repo, issue, pr }: Managed, name: string, detail: string, recovery?: string): Wait =>
   ({ repo, issue, pr, name, detail, ...(recovery && { recovery }) });
+/** A stored wait text holds no head, and the reasons of the state read in `packages/core` name one. */
+const withoutHead = (text: string): string => text.replace(/\bhead [0-9a-f]{40,64}\b/g, "the current head").replace(/\b[0-9a-f]{40,64}\b/g, "an earlier head");
 const matches = (claim: Managed, target: Target): boolean => claim.repo === target.repo && (target.pr === undefined ? claim.issue === target.issue : claim.pr === target.pr);
 const refused = (target: Target, name: string, detail: string, recovery?: string): Wait =>
   waitOf({ repo: target.repo, issue: target.issue ?? null, pr: target.pr ?? null, active: false }, name, detail, recovery);
@@ -108,7 +110,7 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
             return waitOf(claim, "stale_base", "The pull request needs its base integrated, and its verdict is clean. The controller refreshes the base once the pull request has a merge permission.");
           }
           if (nextAction === PR_CHECKPOINT_ACTION.WAIT_FOR_CI || !(ROUTINE_NEXT_ACTIONS as readonly string[]).includes(nextAction)) {
-            return waitOf(claim, nextAction, reason || "The state read gave no reason, and the controller starts no run for this step.", recovery ?? undefined);
+            return waitOf(claim, nextAction, withoutHead(reason || "The state read gave no reason, and the controller starts no run for this step."), recovery ? withoutHead(recovery) : undefined);
           }
           next = nextAction;
         }
@@ -189,6 +191,11 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
       return current;
     },
     settled,
+    /** The held waits, with the present numbers of their claims. */
+    heldWaits: (): Wait[] => store.controllerTargets().flatMap((claim) => {
+      const kept = held.get(keyOf(claim));
+      return kept ? [{ ...kept, issue: claim.issue, pr: claim.pr }] : [];
+    }),
     /** Takes the target into the controller. The next pass acts on it. */
     manage: (target: Target): Wait | null => {
       if (claimOf(target)) return null;

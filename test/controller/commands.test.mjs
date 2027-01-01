@@ -398,6 +398,19 @@ test("the first signal waits for the coordinator, the second one stops it", asyn
   signals.emit("SIGINT");
   assert.deepEqual(await done, { ok: true, stopped: "stop" });
   assert.equal(made.store.runs()[0].result, "stopped");
+
+  // A question that comes back after the first signal is still in `status`.
+  const next = controllerOn(made, { mode: "late_question" });
+  await until(async () => (await call(made.root, ["status"])).json.controller === "running");
+  await call(made.root, ["resume", "--pr", "7"]);
+  await until(() => made.store.runs().length === 2);
+  await until(async () => (await row(made)).waits.length === 0);
+  next.signals.emit("SIGINT");
+  writeFileSync(path.join(made.root, "release"), "");
+  assert.deepEqual(await next.done, { ok: true, stopped: "wait" });
+  const asked = await row(made);
+  assert.deepEqual([asked.mustAct, asked.waits.map((wait) => wait.name)], ["operator", ["open_questions"]]);
+  assert.match(asked.waits[0].message, /Which store/);
 }, 60_000);
 
 test("a new claim database starts nothing until `resume` without a target confirms it", async () => {

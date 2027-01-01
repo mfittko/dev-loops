@@ -274,6 +274,7 @@ async function runController(root: string, { env, stderr, signals = process, dep
         if (requests.length > 0) break;
       }
     }
+    let failed: { ok: false; error: string; message: string; recovery?: string } | undefined;
     try {
       let ended = false;
       const end = live.shutdown(mode).finally(() => { ended = true; wake(); });
@@ -295,9 +296,16 @@ async function runController(root: string, { env, stderr, signals = process, dep
       }
       await end;
     } catch (error) {
-      return { ok: false, error: "run_end_not_recorded", message: (error as Error).message, recovery: (error as Error & { recovery?: string }).recovery };
+      failed = { ok: false, error: "run_end_not_recorded", message: (error as Error).message, recovery: (error as Error & { recovery?: string }).recovery };
     }
-    return { ok: true, stopped: mode };
+    // No pass follows, so a wait from a run that ended during the shutdown is saved here.
+    try {
+      passed = [...passed, ...live.heldWaits()];
+      save();
+    } catch (error) {
+      say(`The waits cannot be saved: ${(error as Error).message}`);
+    }
+    return failed ?? { ok: true, stopped: mode };
   } finally {
     signals.off("SIGINT", onSignal);
     signals.off("SIGTERM", onSignal);

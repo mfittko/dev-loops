@@ -32,7 +32,7 @@ function loopOn(site, { mode = "ok", github = {}, options = {}, store = site.sto
     commands,
     claudeBin: site.claudeBin,
     env,
-    readState: async (target) => { reads.push(target.pr); return { nextAction: facts.nextAction, preApprovalGate: facts.preApprovalGate }; },
+    readState: async (target) => { reads.push(target.pr); return { nextAction: facts.nextAction, reason: facts.reason, recovery: facts.recovery, preApprovalGate: facts.preApprovalGate }; },
     readPr: async () => facts.pr,
     worktreeOf: () => site.root,
     ...options,
@@ -67,13 +67,17 @@ test("a valid packet leads to the next routine action, and waits and report_done
     assert.equal(await loop.resume(PR), null, action);
   }
   assert.equal(lastRun(site), last);
-  facts.preApprovalGate = { currentHeadClean: true };
   facts.nextAction = "resolve_merge_conflicts";
+  const sha = "b".repeat(40);
+  [facts.reason, facts.recovery] = [`head ${sha} is behind, and the round at ${sha} is old.`, `ask at head ${sha}`];
+  const [unclean] = await loop.pass();
+  assert.deepEqual([unclean.detail, unclean.recovery], ["the current head is behind, and the round at an earlier head is old.", "ask at the current head"]);
+  facts.preApprovalGate = { currentHeadClean: true };
   const [behind] = await loop.pass();
   assert.deepEqual([behind.name, behind.recovery], ["stale_base", undefined], "the controller refreshes a clean stale base, so no manual step is named");
   assert.match(behind.detail, /controller refreshes the base/);
   assert.equal(await loop.resume(PR), null, "stale_base");
-  assert.equal(reads.length, waiting.length + 3, "a named wait of the next action is read again");
+  assert.equal(reads.length, waiting.length + 4,"a named wait of the next action is read again");
   facts.nextAction = "report_done";
   assert.deepEqual(await loop.pass(), []);
   assert.equal(site.store.read(PR), null, "report_done drops the claim");
