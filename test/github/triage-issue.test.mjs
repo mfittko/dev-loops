@@ -5,8 +5,8 @@ import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
 import { findTriageVerdict } from "@dev-loops/core/loop/issue-triage";
-import { recordTriageVerdict } from "../../scripts/github/triage-issue.mjs";
-import { emitTriageJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
+import { main, recordTriageVerdict } from "../../scripts/github/triage-issue.mjs";
+import { emitTriageJudgeWorkOrder, main as emitMain } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { pullWorkOrder } from "../../scripts/github/_work-order-protocol.mjs";
 import { writeVerdictAfterPull } from "../loop/_judge-delivery-fixture.mjs";
 import { initGitFixture, withTempDir } from "../_helpers.mjs";
@@ -96,6 +96,46 @@ test("a failed label write keeps the verdict and names the label command", async
     assert.match(result.label.recovery, /create-label\.mjs --repo o\/r --name '?prio:2'?/);
     assert.equal(findTriageVerdict(github.comments, 7).level, "P2");
   }, { github: fakeGitHub({ failLabel: true }) });
+});
+
+test("an unmapped level is recorded and adds no label", async () => {
+  await withOrder(async ({ root, record, github }) => {
+    await writeFile(path.join(root, ".devloops"), "priorities: {}\n");
+    const result = await record();
+    assert.deepEqual([result.level, result.label.skipped], ["P2", "unmapped_level"]);
+    assert.deepEqual(github.writes, ["comment"]);
+  });
+});
+
+for (const [name, argv, code] of [
+  ["record without a plan", ["--record"], 2],
+  ["a plan without record", ["--plan", "p.json"], 2],
+  ["an unreadable plan", ["--record", "--plan", "p.json", "--silent"], 1],
+]) {
+  test(`the CLI answers ${name} with exit ${code}`, async () => {
+    await withTempDir(async (dir) => {
+      await initGitFixture(dir);
+      const write = process.stderr.write;
+      process.stderr.write = () => true;
+      try {
+        assert.equal(await main(argv, { cwd: dir }), code);
+      } finally {
+        process.stderr.write = write;
+      }
+    }, { prefix: "dev-loops-triage-cli-" });
+  });
+}
+
+test("the emitter refuses --triage-issue with a gate input or a bad number", async () => {
+  const write = process.stderr.write;
+  process.stderr.write = () => true;
+  try {
+    assert.equal(await emitMain(["--repo", REPO, "--triage-issue", "7", "--pr", "1"]), 2);
+    assert.equal(await emitMain(["--repo", REPO, "--triage-issue", "0"]), 2);
+    assert.equal(await emitMain(["--triage-issue", "7"]), 2);
+  } finally {
+    process.stderr.write = write;
+  }
 });
 
 test("refuses without a pull receipt", async () => {

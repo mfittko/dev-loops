@@ -125,6 +125,8 @@ test("info.mjs --issue produces human-readable output with gh stubs", async () =
       `      labels: [],`,
       `      assignees: [],`,
       `      milestone: null,`,
+      // The start check of the resolver reads an accepted triage verdict.
+      `      comments: [{ body: "<!-- dev-loops:triage-verdict issue=${issueNumber} decision=accept level=P2 execution=j1-aa -->", authorAssociation: "OWNER", author: { login: "o" } }],`,
       `      url: "https://github.com/${repoSlug}/issues/${issueNumber}"`,
       `    }) + "\\n");`,
       `    process.exit(0);`,

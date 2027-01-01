@@ -218,7 +218,7 @@ Both P0 and P1 outrank feature work. A level does not decide milestone membershi
 
 A failed read refuses with `triage_read_failed`, and a retry is the recovery. The offline `phase-docs` start warns instead. The conductor moves a refused `Next Up` card to `Backlog`.
 
-**The verdict.** `emit-judge-work-order.mjs --triage-issue <n>` emits the judge order. It pins the title, the body and the level definitions, and leaves out the labels and the milestone. `dev-loops issue triage --record --plan <planPath>` posts the verdict as one comment whose first line is its marker, and adds the label of the level to an issue without a priority label. An issue gets one verdict, and the oldest verdict of a trusted author (`GATE-REVIEW-COMMENT-TRUST`) counts. A later body edit does not void it. The checks prevent mistakes. They are no authentication.
+**The verdict.** `emit-judge-work-order.mjs --triage-issue <n>` emits the judge order. It pins the title, the body and the level definitions, and leaves out the labels and the milestone. `issue triage --record --plan <planPath>` posts the verdict as one comment whose first line is its marker, and adds the label of the level to an issue without a priority label. An issue gets one verdict, and the oldest verdict of a trusted author (`GATE-REVIEW-COMMENT-TRUST`) counts. A later body edit does not void it. The checks prevent mistakes. They are no authentication.
 
 The filing steps 1 to 3 and the P0 merge stop of step 5 are agent duties: no command checks them yet. Steps 5 to 7 order the eligible issues, and no command checks that order.
 
