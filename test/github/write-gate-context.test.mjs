@@ -11978,3 +11978,119 @@ test("4819: a stamped log without an earlier log of its head counts as a round",
     assert.equal(await count({}, true), 3);
   });
 });
+
+// ctx-body-only record: what the body-only rebuild retires, names and refuses, one row per case.
+const retiredTree = async (root) => (await readdir(root, { recursive: true, withFileTypes: true }).catch(() => []))
+  .filter((entry) => entry.isFile()).map((entry) => path.relative(root, path.join(entry.parentPath, entry.name))).sort();
+
+async function bodyRow({ input = bodyRerunInput, scopes, arrange = async () => {}, edit = "Edited" }) {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-row-"));
+  try {
+    await runMain(input("Original"), { repoRoot });
+    const reviews = await seedCompleteBodyRound(repoRoot, scopes);
+    await arrange({ repoRoot, reviews });
+    const real = await realpath(repoRoot);
+    const text = (value) => value?.split(real).join("<root>").split(repoRoot).join("<root>") ?? null;
+    let row;
+    try {
+      const { bodyOnlyRerun: rerun } = await runMain(input(edit), { repoRoot });
+      row = rerun
+        ? { retired: rerun.retired, scopes: rerun.scopes, reason: JSON.parse(await readFile(path.join(rerun.retirementDir, "retirement.json"), "utf8")).reason }
+        : { retired: null };
+    } catch (error) {
+      row = { error: text(error.message), recovery: text(error.recovery) };
+    }
+    await chmod(path.join(repoRoot, "tmp"), 0o755);
+    return { ...row, moved: await retiredTree(path.join(repoRoot, "tmp", "retired-gate-rounds")) };
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+}
+
+const BODY_ROWS = {
+  "unchanged body": { edit: "Original" },
+  "finished round": {},
+  "no live sentinel": { scopes: [] },
+  "nothing to retire": { scopes: [], arrange: async ({ reviews }) => rm(reviews, { recursive: true }) },
+  "blocked pending non-body unit": { arrange: async ({ reviews }) => writeFile(path.join(reviews, "holistic.json"), JSON.stringify({ angle: "holistic", verdict: "blocked", headSha: BODY_RERUN_SHA, findings: [], unreviewedAngles: ["holistic"], reason: "budget" })) },
+  "unit in flight": { arrange: async ({ reviews }) => rm(path.join(reviews, "pr-description.json")) },
+  "PR body is the spec under live sentinels": { input: (body) => ({ ...bodyRerunInput(body), acceptanceCriteriaSource: "none" }) },
+  "abbreviated head without a sentinel": {
+    input: (body) => ({ ...bodyRerunInput(body), headSha: BODY_RERUN_SHA.slice(0, 12) }),
+    scopes: [],
+    arrange: async ({ repoRoot }) => {
+      const dir = path.resolve(repoRoot, buildGateReviewsDir({ repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA.slice(0, 12) }));
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, "pr-description.json"), "{}");
+    },
+  },
+};
+
+for (const [name, setup] of Object.entries(BODY_ROWS)) {
+  test(`body-only record, rebuild: ${name}`, async () => {
+    assert.deepEqual(await bodyRow(setup), BODY_ROW_EXPECTED[name]);
+  });
+}
+
+// A search-only tmp/ breaks the sentinel scan.
+const bodyScanFailureRow = async () => {
+  const row = await bodyRow({ arrange: async ({ repoRoot }) => chmod(path.join(repoRoot, "tmp"), 0o111) });
+  return { error: row.error, recovery: row.recovery };
+};
+
+test("body-only record, rebuild: a scan failure names the tmp/ recovery", { skip: SKIP_UNDER_ROOT }, async () => {
+  assert.deepEqual(await bodyScanFailureRow(), BODY_ROW_EXPECTED["scan failure"]);
+});
+
+// tmp/ without write permission stops the move after the findings files: the first sentinel rename fails.
+test.failing("body-only record, rebuild: a retirement stopped between two files is completed by the next call", { skip: SKIP_UNDER_ROOT }, async () => {
+  const stopped = async ({ repoRoot }) => {
+    const tmpDir = path.join(repoRoot, "tmp");
+    await mkdir(path.join(tmpDir, "retired-gate-rounds", BODY_RERUN_SHA), { recursive: true });
+    await chmod(tmpDir, 0o555);
+    try {
+      await assert.rejects(runMain(bodyRerunInput("Edited"), { repoRoot }), /partial retirement: 0\/2 sentinel\(s\).* 4\/4 findings file\(s\)/s);
+    } finally {
+      await chmod(tmpDir, 0o755);
+    }
+  };
+  const moves = (row) => ({ ...row, moved: row.moved.filter((file) => !file.endsWith("retirement.json")) });
+  assert.deepEqual(moves(await bodyRow({ arrange: stopped })), moves(BODY_ROW_EXPECTED["finished round"]));
+});
+
+const bodyRetired = (units, artifacts) => [
+  ...units.map((unit) => `${BODY_RERUN_SHA}/round-1/checkpoint-context-sentinel-${unit}-${BODY_RERUN_SHA}.json`),
+  ...units.map((unit) => `${BODY_RERUN_SHA}/round-1/checkpoint-dispatch-prompt-${unit}-${BODY_RERUN_SHA}.json`),
+  ...artifacts.map((angle) => `${BODY_RERUN_SHA}/round-1/findings-artifacts/${angle}.json`),
+  `${BODY_RERUN_SHA}/round-1/retirement.json`,
+];
+const BODY_REASON = "GATE-EXEC-BODY-ONLY-RERUN: pr-body da6ebb36f271 to 43b8e6cf751f";
+const BODY_REFUSAL = `GATE-EXEC-BODY-ONLY-RERUN: refusing a body-only rebuild at head ${BODY_RERUN_SHA} (draft_gate)`;
+const BODY_SPEC_RECOVERY = `wait for the running reviewers to write their findings, then run emit-fanout-dispatch.mjs --pending (it drops the units whose artifacts are newer than the context and whose pull receipt verifies); for a crashed unit, run emit-fanout-dispatch.mjs --pending with --retry-crashed and the unit name; for a rebuilt briefing, operator: run \`dev-loops-run scripts/github/retire-gate-round.mjs --gate draft_gate --head-sha ${BODY_RERUN_SHA} --reason 'operator confirmed the reviewers of ${BODY_RERUN_SHA} are no longer running' --tmp-root <root>/tmp --findings-dir <root>/tmp/gate-reviews/owner-repo/pr-90/draft_gate-${BODY_RERUN_SHA}\``;
+const BODY_SCAN_RECOVERY = "make tmp/ listable again (restore its read permission), then rerun this write-gate-context command";
+const BODY_ROW_EXPECTED = {
+  "unchanged body": { retired: null, moved: [] },
+  "finished round": {
+    retired: 2, scopes: [bodyRerunUnits.process, bodyRerunUnits.rendererSecurity], reason: BODY_REASON,
+    moved: bodyRetired([bodyRerunUnits.process, bodyRerunUnits.rendererSecurity], ["gate-evidence", "pr-description", "renderer-security", "scope"]),
+  },
+  "no live sentinel": { retired: 0, scopes: [], reason: BODY_REASON, moved: bodyRetired([], ["gate-evidence", "pr-description", "renderer-security", "scope"]) },
+  "nothing to retire": { retired: null, moved: [] },
+  "blocked pending non-body unit": {
+    retired: 3, scopes: [bodyRerunUnits.process, bodyRerunUnits.holistic, bodyRerunUnits.rendererSecurity], reason: BODY_REASON,
+    moved: bodyRetired([bodyRerunUnits.process, bodyRerunUnits.holistic, bodyRerunUnits.rendererSecurity], ["gate-evidence", "holistic", "pr-description", "renderer-security", "scope"]),
+  },
+  "unit in flight": {
+    error: `${BODY_REFUSAL} while unit ${bodyRerunUnits.process} is in flight; wait for it to write its findings, or retire the round: dev-loops-run --repo-root <checkout> scripts/github/retire-gate-round.mjs --gate draft_gate --head-sha <full sha> --reason "<why>" [--findings-dir <round artifacts dir>] [--repo <owner/name> --pr <N> | --no-findings-artifacts]`,
+    recovery: null, moved: [],
+  },
+  "PR body is the spec under live sentinels": {
+    error: `${BODY_REFUSAL}: the PR body is the spec of record (the PR closes no issue, or on the all-flags path the body has no closing keyword with a bare #N outside code and no Refs #N [slice: <id>] line, so the rebuild fails closed) and its digest changed from da6ebb36f271 to 43b8e6cf751f while 3 reviewer sentinel(s) are live, so every angle was reviewed against the old spec. Retire the round explicitly before rebuilding: ${BODY_SPEC_RECOVERY}`,
+    recovery: BODY_SPEC_RECOVERY, moved: [],
+  },
+  "abbreviated head without a sentinel": {
+    error: `GATE-EXEC-BODY-ONLY-RERUN: refusing a body-only rebuild at head ${BODY_RERUN_SHA.slice(0, 12)} (draft_gate): no unit holds a live sentinel to name the full head, and retirement needs the FULL 40- or 64-char head SHA; rerun with --head-sha <full sha>`,
+    recovery: null, moved: [],
+  },
+  "scan failure": { error: `${BODY_REFUSAL}: the live-sentinel scan failed (EACCES), so an in-flight fan-out cannot be ruled out; ${BODY_SCAN_RECOVERY}`, recovery: BODY_SCAN_RECOVERY },
+};
