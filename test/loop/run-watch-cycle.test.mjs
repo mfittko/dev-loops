@@ -76,6 +76,7 @@ function makeWatchCycleGhRunner({ requested = false, reviews = [], workflowRuns 
       return success({ users: reviewRequested ? [{ login: "Copilot" }] : [], teams: [] });
     }
     if (contains("/issues/17/comments") || contains("/pulls/17/reviews")) return success([]);
+    if (contains("/actions/runs?head_sha=newsha")) return success({ workflow_runs: [] });
     if (contains("/commits/newsha/check-runs")) {
       return success({ check_runs: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] });
     }

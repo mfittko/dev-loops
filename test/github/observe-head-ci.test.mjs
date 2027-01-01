@@ -4,9 +4,12 @@ import { observeHeadCiSignals } from "../../scripts/github/observe-head-ci.mjs";
 
 // Dispatch the two parallel `gh api` reads by endpoint. Each entry is a
 // { code, stdout } result; omit an entry to default to a clean exit-0 empty read.
-function stubRunChild({ checkRuns, statuses }) {
+function stubRunChild({ checkRuns, statuses, runs, suites, urls }) {
   return async (_ghCommand, args) => {
     const url = args.at(-1) ?? "";
+    urls?.push(url);
+    if (url.includes("/actions/runs?")) return runs ?? { code: 0, stdout: JSON.stringify({ workflow_runs: [] }) };
+    if (url.includes("/check-suites")) return suites ?? { code: 0, stdout: JSON.stringify({ check_suites: [] }) };
     if (url.includes("/check-runs")) return checkRuns ?? { code: 0, stdout: JSON.stringify({ check_runs: [] }) };
     if (url.includes("/status")) return statuses ?? { code: 0, stdout: JSON.stringify({ statuses: [] }) };
     throw new Error(`unexpected gh api url: ${url}`);
@@ -147,6 +150,54 @@ test("loop-derived gate-evidence is excluded from counts and surfaced separately
   assert.equal(statuses.nonLoopDerivedCount, 0);
   assert.deepEqual(statuses.excludedFailureDetails, ["gate-evidence"]);
   assert.equal(statuses.commitStatus, "none");
+});
+
+const json = (payload) => ({ code: 0, stdout: JSON.stringify(payload) });
+
+test("a green old run beside an unfinished run without checks reads pending", async () => {
+  const { checkRuns } = await observe(stubRunChild({
+    checkRuns: json({ check_runs: [{ name: "verify", status: "completed", conclusion: "success" }] }),
+    runs: json({ workflow_runs: [{ id: 2, workflow_id: 1, name: "CI", status: "in_progress" }] }),
+  }));
+  assert.equal(checkRuns.visibleSignal.status, "pending");
+});
+
+test("an unfinished check outside the PR-visible set does not replace its run's pending entry", async () => {
+  const check = (runId, name, status, conclusion) => ({ name, status, conclusion, details_url: `https://github.com/o/r/actions/runs/${runId}/job/1` });
+  const run = (over) => ({ id: 1, workflow_id: 1, name: "CI", event: "pull_request", run_number: 1, status: "completed", conclusion: "cancelled", ...over });
+  const { checkRuns } = await observe(stubRunChild({
+    checkRuns: json({ check_runs: [
+      check(1, "verify", "completed", "failure"), check(2, "hidden", "in_progress", null), check(3, "lint", "completed", "success"),
+    ] }),
+    runs: json({ workflow_runs: [run(), run({ id: 2, run_number: 2, status: "in_progress", conclusion: null })] }),
+  }), { prVisibleCheckNames: ["verify", "lint"] });
+  assert.equal(checkRuns.visibleSignal.status, "pending");
+});
+
+test("an unreadable run list counts every check and follows the Actions check suites", async () => {
+  const suite = (status) => json({ check_suites: [{ app: { slug: "github-actions" }, status }] });
+  const cases = [
+    ["failed check", "failure", suite("completed"), "failure"],
+    ["unfinished suite", "success", suite("in_progress"), "pending"],
+    ["unreadable suites", "success", { code: 1, stdout: "" }, "pending"],
+    ["completed suites", "success", suite("completed"), "success"],
+    ["no Actions suite", "success", json({ check_suites: [{ app: { slug: "other" }, status: "queued" }] }), "success"],
+  ];
+  for (const runs of [{ code: 1, stdout: "" }, json({ unexpected: true })]) {
+    for (const [label, conclusion, suites, expected] of cases) {
+      const { checkRuns } = await observe(stubRunChild({
+        runs, suites, checkRuns: json({ check_runs: [{ name: "verify", status: "completed", conclusion }] }),
+      }));
+      assert.equal(checkRuns.visibleSignal.status, expected, label);
+    }
+  }
+});
+
+test("the run list, and the check suites when needed, are read before the checks", async () => {
+  const urls = [];
+  await observe(stubRunChild({ urls, runs: { code: 1, stdout: "" } }));
+  assert.deepEqual(urls.slice(0, 2).map((url) => url.replace(/\?.*/, "")), ["repos/owner/repo/actions/runs", "repos/owner/repo/commits/abc/check-suites"]);
+  assert.ok(urls.slice(2).some((url) => url.includes("/check-runs")));
 });
 
 test("hidden (not PR-visible) runs split into excludedSignal, out of visibleSignal", async () => {

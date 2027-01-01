@@ -62,6 +62,14 @@ Not-yet-registered-check race guard:
   Exception: with ci.headsNeverCheckless: true in .devloops, a check-less head
   never settles and the wait ends in timeout (exit 2).
   ci.headsNeverCheckless covers a head whose run never registers.
+Replaced workflow runs (skills/docs/copilot-ci-status-contract.md):
+  A check of a replaced workflow run does not count. Only the newest later run
+  of the same workflow and event replaces a cancelled run: unfinished, or green.
+  A failed check still counts if that green run did not run its job, and so does
+  a cancelled one, unless a same-name check is not cancelled: then it is dropped.
+  An unfinished run at the head, except a Gate evidence run, keeps it pending
+  unless a failed check counts; recovery for a run that never starts: cancel it,
+  then re-run it.
 Output (stdout, JSON, the final per-check summary):
   { "ok": true, "status": "success"|"failure"|"pending"|"timeout"|"changed"|"stuck",
     "settled": bool, "ciStatus": "success"|"failure"|"pending"|"none",

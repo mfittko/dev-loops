@@ -15,6 +15,7 @@ import { countUnresolvedHumanChangesRequested } from "@dev-loops/core/loop/size-
 import { readFile } from "node:fs/promises";
 import { resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { buildGateArtifactPath } from "./_gate-artifact-paths.mjs";
+import { readCountedRollup } from "./observe-head-ci.mjs";
 import { deriveLoopCiStatusFromRollup, resolveNamedContextState, LOOP_DERIVED_CI_CHECK_NAME } from "@dev-loops/core/loop/copilot-ci-status";
 import { cleanupWorktree } from "../loop/cleanup-worktree.mjs";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
@@ -669,14 +670,20 @@ async function hasPassingValidationArtifact({ repo, pr, headSha, cwd }) {
 }
 
 // Only absent, pending or cancelled checks are waived; a failed check and an unreadable rollup keep their refusal.
-async function resolveCiFact({ rollup, config, repo, pr, headSha, baseRefName, cwd }) {
-  const ciGreen = resolveCiGreenFromRollup(rollup);
+// A failed check of either read is not waived either, also when the replaced-run rule drops it.
+async function resolveCiFact({ firstRollup, config, repo, pr, headSha, baseRefName, cwd, env, ghCommand, runChild }) {
+  const { rollup, rawRollup, unfinishedRunIds } = await readCountedRollup({ repo, pr, headSha }, { env, ghCommand, runChild });
+  let ciGreen = resolveCiGreenFromRollup(rollup);
+  if (unfinishedRunIds.length > 0 && !ciGreen.green && deriveLoopCiStatusFromRollup(rollup).status === "pending") {
+    ciGreen = { ...ciGreen, reason: `${ciGreen.reason}; workflow run ${unfinishedRunIds.join(", ")} at head ${headSha} is unfinished; recovery: wait for the run, or cancel it when it never starts` };
+  }
   if (!ciGreen.green && config?.merge?.requireCi !== false && Array.isArray(rollup) && deriveLoopCiStatusFromRollup(rollup).status === "none") {
     const reason = `${ciGreen.reason}; for a repository without a CI workflow, set merge.requireCi: false and validation.mode: local in .devloops; merge.requireCi: false counts when the PR base branch holds it, and validation.mode: local counts when the default branch holds it`;
     return { ciGreen: { ...ciGreen, reason }, waived: false };
   }
   if (ciGreen.green || config?.merge?.requireCi !== false || !Array.isArray(rollup)
-    || !["pending", "none"].includes(deriveLoopCiStatusFromRollup(rollup).status)) return { ciGreen, waived: false };
+    || !["pending", "none"].includes(deriveLoopCiStatusFromRollup(rollup).status)
+    || [firstRollup, rawRollup].some((read) => deriveLoopCiStatusFromRollup(read).status === "failure")) return { ciGreen, waived: false };
   if (await hasPassingValidationArtifact({ repo, pr, headSha, cwd })) return { ciGreen: { green: true, reason: null }, waived: true };
   const command = `dev-loops-run --repo-root <checkout> cli/index.mjs gate resolve-validation --profile auto --repo ${repo} --pr ${pr} --gate pre_approval_gate --head-sha ${headSha} --base ${shellQuote(baseRefName)}`;
   const reason = `${ciGreen.reason}; merge.requireCi is false and no passing local validation artifact exists for head ${headSha}; recovery: in a clean worktree at the head, run \`${command}\`, with validation.mode: local on the default branch, then call merge-pr again`;
@@ -1306,7 +1313,7 @@ export async function mergePr(options, runtime = {}) {
   const askApproval = filterAskApprovalComments({ comments, repo: options.repo, pr: Number(options.pr), currentHeadSha, currentPatchId, env });
   const approverAssumed = options.check === true && options.humanApprovedBy === undefined;
   const unresolvedChangesRequestedCount = countUnresolvedHumanChangesRequested(rawReviews);
-  const ci = await resolveCiFact({ rollup: prView?.statusCheckRollup, config: configLoad?.config, repo: options.repo, pr: options.pr, headSha: currentHeadSha, baseRefName, cwd });
+  const ci = await resolveCiFact({ firstRollup: prView?.statusCheckRollup, config: configLoad?.config, repo: options.repo, pr: options.pr, headSha: currentHeadSha, baseRefName, cwd, env, ghCommand, runChild });
   const ciRequirementFields = ci.waived ? { ciRequirement: "waived_by_config" } : {};
   const verdict = evaluateMergePreconditions({
     // --check without an approver passes a sentinel isValidGithubLogin rejects, so no account can match it and the report names the approval still needed.
