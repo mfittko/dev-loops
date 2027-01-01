@@ -95,7 +95,7 @@ function run(row, step, argv, state) {
     },
     linked: () => {
       calls.push(["linked PR read"]);
-      if (gh.linkedFail) return { error: "gh command failed: api down" };
+      if (gh.linkedFail) return { error: "api down" };
       const number = gh.prs?.[0].number ?? (state.linked ? 1 : null);
       return { hasOpenLinkedPr: number !== null, prNumber: number, prUrl: number === null ? null : url(number) };
     },
