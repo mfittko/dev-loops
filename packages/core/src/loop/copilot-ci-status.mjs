@@ -57,6 +57,51 @@ function checkEntryName(entry) {
   return "";
 }
 
+// The run id in an Actions job URL, else null (a check Actions does not own).
+export function actionsJobRunId(url) {
+  const match = /\/actions\/runs\/([1-9]\d*)\/job\/\d+$/.exec(typeof url === "string" ? url : "");
+  return match ? Number(match[1]) : null;
+}
+
+const lower = (value) => (typeof value === "string" ? value.toLowerCase() : "");
+
+/**
+ * Apply the replaced-run rule to the checks of one head ("Replaced workflow runs"
+ * in skills/docs/copilot-ci-status-contract.md). Accepts check runs
+ * (`details_url`) and `statusCheckRollup` entries (`detailsUrl`).
+ *
+ * @param {Array<object>} entries
+ * @param {Array<object>|null} runs The head's workflow runs; null (unreadable) counts every check.
+ * @returns {{ entries: Array<object>, pendingRunIds: Array<number> }} The counted
+ *   entries, plus one nameless pending entry for each id in `pendingRunIds`.
+ */
+export function selectCountedCheckEntries(entries, runs) {
+  const list = Array.isArray(entries) ? entries : [];
+  if (!Array.isArray(runs)) return { entries: list, pendingRunIds: [] };
+  const runIdOf = (entry) => actionsJobRunId(entry?.details_url ?? entry?.detailsUrl);
+  const laterRuns = (run) => (run?.status === "completed" && run.conclusion === "cancelled" && Number.isInteger(run.workflow_id)
+    ? runs.filter((later) => later?.workflow_id === run.workflow_id && later.event === run.event && later.run_number > run.run_number
+      && (later.status !== "completed" || later.conclusion === "success"))
+    : []);
+  const byId = new Map(runs.map((run) => [run?.id, run]));
+  const counted = list.filter((entry) => {
+    const later = laterRuns(byId.get(runIdOf(entry)));
+    if (later.length === 0) return true;
+    if (later.some((run) => run.status !== "completed")) return false;
+    if (["success", "neutral", "skipped"].includes(lower(entry.conclusion))) return false;
+    const name = checkEntryName(entry);
+    const ids = new Set(later.map((run) => run.id));
+    return !(name && list.some((other) => ids.has(runIdOf(other)) && checkEntryName(other) === name && lower(other.conclusion) !== "skipped"));
+  });
+  const showsPending = new Set(counted.filter((entry) => lower(entry?.status) && lower(entry.status) !== "completed").map(runIdOf));
+  // The loop never waits for its own signal, so an unfinished Gate evidence run adds nothing.
+  const pending = runs.filter((run) => run && run.status !== "completed" && run.name !== "Gate evidence" && !showsPending.has(run.id));
+  return {
+    entries: [...counted, ...pending.map((run) => ({ status: run.status ?? "in_progress" }))],
+    pendingRunIds: pending.map((run) => run.id),
+  };
+}
+
 /**
  * Split rollup/check-run entries into those matching `targetName` and the rest.
  * Shared by both statusCheckRollup-shaped and check-runs-shaped payloads —

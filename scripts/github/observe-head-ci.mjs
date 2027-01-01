@@ -5,6 +5,8 @@ import {
   partitionEntriesByCheckName,
   LOOP_DERIVED_CI_CHECK_NAME,
   LOOP_DERIVED_CI_CHECK_NAMES,
+  actionsJobRunId,
+  selectCountedCheckEntries,
 } from "@dev-loops/core/loop/copilot-ci-status";
 
 // Failing commit-status contexts (state "failure"/"error"), e.g. CircleCI which
@@ -55,21 +57,20 @@ function invalidStatuses() {
   };
 }
 
-// `{ runId }` from an Actions job URL (/actions/runs/<run>/job/<job>), else `{}` (a check Actions does not own).
 function actionsRunId(detailsUrl) {
-  const match = /\/actions\/runs\/([1-9]\d*)\/job\/\d+$/.exec(typeof detailsUrl === "string" ? detailsUrl : "");
-  return match ? { runId: Number(match[1]) } : {};
+  const runId = actionsJobRunId(detailsUrl);
+  return runId === null ? {} : { runId };
 }
 
 // Parse one `commits/{sha}/check-runs` payload into raw signals.
-// A cancelled run with a same-name non-cancelled run is dropped before every
-// signal is computed; `rawCount` stays the unfiltered length.
+// The replaced-run rule (`select`) runs first. Then a cancelled run with a same-name
+// non-cancelled run is dropped before every signal is computed; `rawCount` keeps it.
 // Loop-derived (gate-evidence) entries are partitioned out so the caller's
 // wait never blocks on the loop's own derived signal; PR-visible filtering,
 // full-set, and hidden ("excluded") signals are computed so each caller can
 // retain its own projection. Non-zero exit, unparseable JSON, or a missing
 // `check_runs` array all read as `ok: false` (never fabricated empty).
-function parseHeadCheckRuns(result, prVisibleCheckNames) {
+function parseHeadCheckRuns(result, prVisibleCheckNames, select) {
   if (result.code !== 0) return invalidCheckRuns();
   let payload;
   try {
@@ -77,8 +78,9 @@ function parseHeadCheckRuns(result, prVisibleCheckNames) {
   } catch {
     return invalidCheckRuns();
   }
-  const checkRuns = mergePagedArray(payload, "check_runs");
-  if (!checkRuns) return invalidCheckRuns();
+  const allRuns = mergePagedArray(payload, "check_runs");
+  if (!allRuns) return invalidCheckRuns();
+  const checkRuns = select(allRuns).entries;
 
   // A cancelled run with a same-name run that is not cancelled (a duplicate
   // from the other event's workflow run) is superseded; a lone cancelled run stays.
@@ -169,13 +171,53 @@ export async function hasUnfinishedActionsSuite({ repo, headSha }, { env, ghComm
   return suites === null || suites.some((suite) => suite?.app?.slug === "github-actions" && suite.status !== "completed");
 }
 
+// The head's workflow runs, or null when the list is unreadable.
+async function readHeadRuns({ repo, headSha }, { env, ghCommand, runChild = defaultRunChild }) {
+  const result = await runChild(ghCommand, ["api", "--paginate", "--slurp", `repos/${repo}/actions/runs?head_sha=${headSha}&per_page=100`], env);
+  if (result.code !== 0) return null;
+  try {
+    return mergePagedArray(JSON.parse(result.stdout), "workflow_runs");
+  } catch {
+    return null;
+  }
+}
+
+// Reads the run list (and, when it is unreadable, the check suites) BEFORE the caller reads the checks:
+// in the other order a run without checks can fail between the reads and the head reads green.
+async function readRunRule(target, deps) {
+  const runs = await readHeadRuns(target, deps);
+  const unreadable = runs === null && await hasUnfinishedActionsSuite(target, deps) ? [{ status: "in_progress" }] : [];
+  return (entries) => {
+    const selected = selectCountedCheckEntries(entries, runs);
+    return { entries: [...selected.entries, ...unreadable], pendingRunIds: selected.pendingRunIds };
+  };
+}
+
+/**
+ * The counted `statusCheckRollup` of a PR at `headSha`: the run rule is read first,
+ * then the rollup. `rollup` is null when that read fails or the head moved.
+ *
+ * @returns {Promise<{ rollup: Array<object>|null, pendingRunIds: Array<number> }>}
+ */
+export async function readCountedRollup({ repo, pr, headSha }, { env, ghCommand, runChild = defaultRunChild }) {
+  const select = await readRunRule({ repo, headSha }, { env, ghCommand, runChild });
+  const result = await runChild(ghCommand, ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,statusCheckRollup"], env);
+  let view = null;
+  try {
+    if (result.code === 0) view = JSON.parse(result.stdout);
+  } catch { /* unreadable */ }
+  if (view?.headRefOid !== headSha || !Array.isArray(view.statusCheckRollup)) return { rollup: null, pendingRunIds: [] };
+  const { entries, pendingRunIds } = select(view.statusCheckRollup);
+  return { rollup: entries, pendingRunIds };
+}
+
 /**
  * Read + parse the combined check-runs + commit-status state for one head SHA
  * in a single matching observation (one parallel fetch pair). Provider-agnostic:
  * covers GitHub Actions, CircleCI, and any external commit-status / check-run.
  *
- * Returns only raw signals (a cancelled run with a same-name non-cancelled run
- * is dropped before they are computed; `rawCount` stays unfiltered) — validity, counts (raw and
+ * Returns only raw signals (the replaced-run rule applies first; then a cancelled
+ * run with a same-name non-cancelled run is dropped; `rawCount` keeps it) — validity, counts (raw and
  * loop-derived-excluded), visible/full/hidden signals, commit status,
  * exclusions, and visible check-state mismatches. It does NOT decide
  * pending/success/failure; each caller projects its own terminal classification (fetch-error policy, no-check grace,
@@ -195,12 +237,13 @@ export async function observeHeadCiSignals(
   { repo, headSha, prVisibleCheckNames },
   { env, ghCommand, runChild = defaultRunChild },
 ) {
+  const select = await readRunRule({ repo, headSha }, { env, ghCommand, runChild });
   const [checkRunsResult, statusesResult] = await Promise.all([
     runChild(ghCommand, ["api", "--paginate", "--slurp", `repos/${repo}/commits/${headSha}/check-runs?per_page=100`], env),
     runChild(ghCommand, ["api", "--paginate", "--slurp", `repos/${repo}/commits/${headSha}/status?per_page=100`], env),
   ]);
   return {
-    checkRuns: parseHeadCheckRuns(checkRunsResult, prVisibleCheckNames),
+    checkRuns: parseHeadCheckRuns(checkRunsResult, prVisibleCheckNames, select),
     statuses: parseHeadCommitStatuses(statusesResult),
   };
 }

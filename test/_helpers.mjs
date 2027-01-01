@@ -173,6 +173,10 @@ export function makeGhMock(entries = [], {
   let counter = 0;
   const claimed = new Set();
   const runChild = async (cmd, args = [], _env, stdinText = "") => {
+    // A head has no workflow runs unless a fixture scripts the read; the default consumes and records nothing.
+    if (cmd === command && String(args.at(-1)).includes("/actions/runs?head_sha=") && !entries.some((entry) => [...(entry.assertArgs ?? []), ...(entry.assertArgContains ?? [])].some((arg) => arg.includes("/actions/runs")))) {
+      return { code: 0, stdout: "[{\"workflow_runs\":[]}]", stderr: "" };
+    }
     calls.push({ command: cmd, args: [...args], stdinText: stdinText ?? "" });
     if (cmd !== command) {
       // Safety guard: the mock answers the stubbed command (gh) from `entries`
@@ -625,6 +629,8 @@ function buildGhStubScript() {
     'const entries = JSON.parse(readFileSync(sequencePath, "utf8"));',
     'const actual = process.argv.slice(2);',
     'const fail = (code, message) => { process.stderr.write(`${message}\\n`); process.exit(code); };',
+    // The same default as makeGhMock: no workflow runs, unless a fixture scripts the read.
+    'if (String(actual.at(-1)).includes("/actions/runs?head_sha=") && !entries.some((e) => (e.assertArgs ?? []).some((a) => a.includes("/actions/runs")))) { process.stdout.write("[{\\"workflow_runs\\":[]}]"); process.exit(0); }',
     'let entry = null;',
     'if (mode === "claims") {',
     '  for (let index = 0; index < entries.length; index += 1) {',
