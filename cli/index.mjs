@@ -18,7 +18,7 @@ import {
   findRecorderSettingsProblems,
 } from "../lib/dev-loops-core.mts";
 import { resolveScriptPath, SUBCOMMAND_DESCRIPTIONS, SUBCOMMAND_ROUTES } from "../scripts/lib/command-routes.mts";
-import { compareSemver, fetchLatestPublishedVersion } from "../scripts/lib/semver.mts";
+import { checkClaudeCodeVersion, compareSemver, fetchLatestPublishedVersion } from "../scripts/lib/semver.mts";
 
 // Zero-dep preflight: a Claude Code plugin marketplace checkout ships
 // `.claude/` (and this `cli/`) with no `node_modules` — no install hook runs.
@@ -275,7 +275,7 @@ function writeLines(stream, lines) { stream.write(`${lines.join("\n")}\n`); }
 
 export function createCliRuntime({
   cwd, searchPath,
-  platform, pathExt,
+  platform, pathExt, env = process.env,
 } = {}) {
   const effectiveCwd = cwd ?? process.cwd();
   const effectiveSearchPath = searchPath ?? process.env.PATH ?? "";
@@ -306,6 +306,7 @@ export function createCliRuntime({
       }
       return repoRoot;
     },
+    async checkClaudeCodeVersion() { return checkClaudeCodeVersion(env); },
     // Parsed Claude settings of the repo toplevel (the cwd outside a git repo) and the user.
     // An absent file reports nothing; a file that exists but does not parse is reported.
     async getRecorderSettingsProblems() {
@@ -576,7 +577,7 @@ export async function runCli({
       if ((fromTop.action === "gates" || fromTop.action === "inspect") && !isCoreResolvable()) {
         return writeCoreUnresolvableError(stderr);
       }
-      const activeRuntime = runtime ?? createCliRuntime({ cwd });
+      const activeRuntime = runtime ?? createCliRuntime({ cwd, env });
       if (fromTop.action === "inspect" && !activeRuntime.uiLifecycle) {
         const { createInspectRunViewerLifecycleManager } = await import("../scripts/loop/inspect-run-viewer/managed-instance.mts");
         activeRuntime.uiLifecycle = createInspectRunViewerLifecycleManager();
