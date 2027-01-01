@@ -4,6 +4,7 @@ export const DEV_LOOP_CHECK_IDS = [
   'subagent-command',
   'git-repo',
   'recorder-ask-rule',
+  'claude-code-version',
 ];
 
 // Shared check-id -> setup-step guidance. Base wording is the CLI's (the CLI is the
@@ -14,6 +15,7 @@ export const SETUP_GUIDANCE = {
   'subagent-command': 'Install or enable subagent support so the `subagent` command is available.',
   'git-repo': 'Run the command from a git repository checkout before using repo-scoped workflows.',
   'recorder-ask-rule': 'Keep the decision recorder under permissions.ask in your Claude settings: remove any permissions.allow rule that names it and restore the shipped ask rules.',
+  'claude-code-version': 'Update Claude Code and start a new session.',
 };
 
 // Permission policy of the operator decision recorder (OPERATOR-DECISION-RECORDER): both spellings sit
@@ -362,7 +364,11 @@ export async function collectDevLoopChecks(runtime) {
   // Claude-only: a runtime without a settings reader (Pi) reports no recorder check.
   const recorderProblems = typeof runtime.getRecorderSettingsProblems === 'function' ? await runtime.getRecorderSettingsProblems() : null;
 
+  // Null (an unknown version or another harness) and a runtime without the reader report no check.
+  const claudeVersion = typeof runtime.checkClaudeCodeVersion === 'function' ? await runtime.checkClaudeCodeVersion() : null;
+
   return [
+    ...(claudeVersion === null ? [] : [{ id: 'claude-code-version', label: 'Claude Code version', ...claudeVersion }]),
     ...(recorderProblems === null ? [] : [{
       id: 'recorder-ask-rule',
       label: 'Decision recorder under permissions.ask',
