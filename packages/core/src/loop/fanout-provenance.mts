@@ -145,47 +145,34 @@ export function countFreshDispatchUnits(perAngle: unknown) {
 }
 
 /**
- * Validate the one-scoped-reviewer-per-fresh-angle contract: no two
- * FRESH angles (see {@link freshEntries}) may share one reviewer identity
- * (matching {@link countDistinctReviewers}'s rule), UNLESS every entry sharing
- * that identity declares the SAME `group` name (grouped fan-out dispatch). Two
- * fresh angles sharing a reviewer with differing or missing `group` still
- * violate; carried angles keep their prior reviewer and are exempt. Pure; shared
- * by the write path and the merge-evidence read path so both agree.
+ * Validate the one-scoped-reviewer-per-fresh-angle contract: no two FRESH angles
+ * (see {@link freshEntries}) may share one reviewer identity (the rule of
+ * {@link countDistinctReviewers}), UNLESS every entry sharing it declares the
+ * SAME `group` name (grouped fan-out dispatch). Carried angles keep their prior
+ * reviewer and are exempt. Pure; the write path and the merge-evidence read path
+ * share it so both agree.
  *
- * Returns an actionable error string naming the offending angle(s) — an
- * ungrouped reviewer covering >1 fresh angle, inconsistent `group` values, or a
- * fresh angle recording no reviewer identity — or `null` when the contract holds
- * (including when there are no fresh angles).
+ * Returns an actionable error naming the offending angle(s) (an ungrouped
+ * reviewer on >1 fresh angle, inconsistent `group` values, or a fresh angle with
+ * no reviewer identity), or `null` when the contract holds, also with no fresh
+ * angles.
  *
- * The recorded `group` is self-attested, so the grouped exception is only as
- * strong as the caller allows. An optional `resolvedGroups` (the round's
- * `resolveFanoutGroups` output) closes that: a shared identity is honored only
- * when every fresh angle it covers is a member of the SAME configured unit, so a
- * fabricated `group` label spanning angles the table splits apart no longer
- * passes. `resolveFanoutGroups` emits one-angle singletons for
- * `gates.fanout.mode: per-angle`, so passing its output rejects any shared
- * identity in that mode. Per ADR 0048, `gate:full` dispatches GROUPED, so a
- * shared identity within an auto-chunked unit is honored as for a configured
- * group. Omitting `resolvedGroups` keeps the permissive behavior (any one shared
- * non-null `group` accepted) for callers that don't load config.
+ * The recorded `group` is self-attested. With `resolvedGroups` (the round's
+ * `resolveFanoutGroups` output), a shared identity is honored only when every
+ * fresh angle it covers is in the SAME unit. That output is one-angle singletons
+ * for `gates.fanout.mode: per-angle`, so sharing is then rejected. `gate:full`
+ * dispatches grouped, so an auto-chunked unit counts like a configured group
+ * (ADR 0048). Without `resolvedGroups` any one shared non-null `group` passes,
+ * for callers that do not load config.
  *
- * Membership is checked against BASE units: `resolvedGroups` cap-split in
- * order into chunks of at most the round's recorded unit bound (the emitter's own
- * cap-split). Base units do not depend on the harness concurrency clamp. An
- * optional `dispatchUnits` (the findings ledger's recorded dispatch membership,
- * copied from the context artifact's packed `fanout.groups`) replaces the base
- * units as the membership source. A malformed or empty recording, or an angle
- * recorded twice, is an error. A shared reviewer is honored only inside ONE recorded
- * unit, and that unit must be a union of whole base units with at most
- * the recorded unit bound of angles. A ledger without recorded membership falls
- * back to the base units re-derived at the CURRENT 5-angle bound: a round whose
- * units were emitted under that bound still passes, and a reviewer shared
- * across two base units fails closed. That fallback does NOT reproduce the
- * pre-change 3-angle chunking, so a pre-change ledger (no recorded membership)
- * whose shared reviewer covered a 3-angle chunk of a >5-angle group now maps to
- * two base units and is refused — such an in-flight round needs a one-time
- * re-gate under the 5-angle bound (recorded in ADR 0095 and the changelog).
+ * Membership is checked against BASE units: `resolvedGroups` cap-split in order
+ * into chunks of at most the unit bound, independent of the harness concurrency
+ * clamp. `dispatchUnits` (the ledger's copy of the context artifact's packed
+ * `fanout.groups`) replaces them as the membership source: a malformed or empty
+ * recording, or an angle recorded twice, is an error; a shared reviewer must stay
+ * inside ONE recorded unit, which is a union of whole base units with at most the
+ * unit bound of angles. Without a recording, the base units at the current bound
+ * apply and a reviewer shared across two of them fails closed (ADR 0095).
  *
  * @param {unknown} perAngle
  * @param {{name: string, angles: string[]}[]|null} [resolvedGroups]
