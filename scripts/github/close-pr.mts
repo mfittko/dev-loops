@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
-import { assertGhSuccess, booleanFlagValue, parseCommandArgs, parsePrNumber, runChild } from "../_cli-primitives.mts";
+import { booleanFlagValue, parseCommandArgs, parsePrNumber, runChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { commentIssue } from "@dev-loops/core/github/issue-ops";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
-import { closePullRequest, reopenPullRequest } from "@dev-loops/core/github/pr-writes";
+import { closePullRequest, deleteBranch, reopenPullRequest } from "@dev-loops/core/github/pr-writes";
+import { readBranchPullRequestCount, readPrCloseFacts } from "@dev-loops/core/github/pr-reads";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 
@@ -55,12 +56,7 @@ type CloseRequest = CloseOptions & Required<Pick<CloseOptions, "repo" | "pr">>;
 interface Seams {
   run?: typeof runChild;
 }
-interface GhContext {
-  env: NodeJS.ProcessEnv;
-  ghCommand: string;
-  run: typeof runChild;
-}
-/** The fields that PR_QUERY selects. */
+/** The fields that `readPrCloseFacts` selects. */
 interface LivePr {
   state: string;
   isCrossRepository: boolean;
@@ -92,8 +88,6 @@ const OPTIONS: Record<string, OptionSpec> = {
   reopen: { type: "boolean", read: booleanFlagValue },
 };
 
-const PR_QUERY = "query($owner:String!,$name:String!,$number:Int!){viewer{login} repository(owner:$owner,name:$name){defaultBranchRef{name} pullRequest(number:$number){state isCrossRepository headRef{name} timelineItems(last:1,itemTypes:[CLOSED_EVENT]){nodes{... on ClosedEvent{actor{login}}}}}}}";
-const OTHER_PRS_QUERY = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){asHead:pullRequests(states:OPEN,headRefName:$branch,first:1){totalCount} asBase:pullRequests(states:OPEN,baseRefName:$branch,first:1){totalCount} parent{upstream:pullRequests(states:OPEN,headRefName:$branch,first:1){totalCount}}}}";
 const DEFAULT_RECOVERY = "Read the PR with scripts/github/view-pr.mjs before retrying; an earlier write step may already have landed.";
 
 const refusal = (reason: string, message: string, recovery: string) => Object.assign(new Error(message), { reason, recovery });
@@ -125,27 +119,15 @@ export function parseClosePrCliArgs(argv: readonly string[]): CloseRequest {
   return options;
 }
 
-async function graphql(query: string, vars: Record<string, string | number>, { env, ghCommand, run }: GhContext) {
-  const args = ["api", "graphql", "-f", `query=${query}`];
-  for (const [key, value] of Object.entries(vars)) args.push(typeof value === "number" ? "-F" : "-f", `${key}=${value}`);
-  const result = await run(ghCommand, args, env);
-  assertGhSuccess(result, "gh api graphql");
-  return JSON.parse(result.stdout).data;
-}
-
 // Why the head branch must stay, or null when it is safe to delete.
-async function branchKeepReason(pr: LivePr & { headRef: { name: string } }, defaultBranch: string | undefined, { owner, name }: { owner: string; name: string }, ctx: GhContext) {
+async function branchKeepReason(pr: LivePr & { headRef: { name: string } }, defaultBranch: string | undefined, repo: string, env: NodeJS.ProcessEnv) {
   if (pr.isCrossRepository) return "fork_head";
   if (pr.headRef.name === defaultBranch) return "default_branch";
-  const data = await graphql(OTHER_PRS_QUERY, { owner, name, branch: pr.headRef.name }, ctx);
-  const { asHead, asBase, parent } = data.repository;
   // A fork's parent can hold an open PR from this head ref; the name match is conservative (keeps on any same-named head).
-  return asHead.totalCount + asBase.totalCount + (parent?.upstream?.totalCount ?? 0) > 0 ? "other_open_pr" : null;
+  return (await readBranchPullRequestCount({ repo, branch: pr.headRef.name }, { env })) > 0 ? "other_open_pr" : null;
 }
 
 export async function closePr(options: CloseRequest, { env = process.env, ghCommand = "gh", run = runChild }: Seams & { env?: NodeJS.ProcessEnv; ghCommand?: string } = {}): Promise<Closed> {
-  const ctx = { env, ghCommand, run };
-  const slug = parseRepoSlug(options.repo);
   let commentText;
   if (options.commentFile !== undefined) {
     try {
@@ -157,7 +139,7 @@ export async function closePr(options: CloseRequest, { env = process.env, ghComm
       throw refusal("comment_file_empty", `--comment-file ${options.commentFile} is empty`, "Put the closing note in --comment-file or drop the flag, then rerun.");
     }
   }
-  const data = await graphql(PR_QUERY, { owner: slug.owner, name: slug.name, number: options.pr }, ctx);
+  const data = await readPrCloseFacts({ repo: options.repo, pr: options.pr }, { env });
   const pr: LivePr | null | undefined = data?.repository?.pullRequest;
   const base: Closed = { ok: true, repo: options.repo, pr: options.pr, reason: options.reason ?? null, commentUrl: null, branchDeleted: false, branchKeptReason: null };
   const target = { repo: options.repo, pr: options.pr };
@@ -189,15 +171,14 @@ export async function closePr(options: CloseRequest, { env = process.env, ghComm
   } catch (error) {
     throw refusal("comment_refused", error instanceof Error ? error.message : String(error), "Remove the operator-owned line or bare hash reference from --comment-file, then rerun; the PR is still open.");
   }
-  const comment = await commentIssue({ repo: options.repo, issue: options.pr, body }, ctx);
+  const comment = await commentIssue({ repo: options.repo, issue: options.pr, body }, { env, ghCommand, run });
   await closePullRequest(target, writeCtx);
   const result: Closed = { ...base, action: "closed", commentUrl: comment.commentUrl };
   if (options.deleteBranch && pr.headRef) {
     try {
-      result.branchKeptReason = await branchKeepReason({ ...pr, headRef: pr.headRef }, data.repository.defaultBranchRef?.name, slug, ctx);
+      result.branchKeptReason = await branchKeepReason({ ...pr, headRef: pr.headRef }, data.repository.defaultBranchRef?.name, options.repo, env);
       if (result.branchKeptReason === null) {
-        const ref = pr.headRef.name.split("/").map(encodeURIComponent).join("/");
-        assertGhSuccess(await run(ghCommand, ["api", "-X", "DELETE", `repos/${options.repo}/git/refs/heads/${ref}`], env), "gh api DELETE git ref");
+        await deleteBranch({ repo: options.repo, branch: pr.headRef.name }, writeCtx);
         result.branchDeleted = true;
       }
     } catch (error) {

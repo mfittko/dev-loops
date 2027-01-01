@@ -92,7 +92,9 @@ test("every entry script that reads trust-filtered text loads the trust config",
 // ui-review-submit reads one pending review with its comments and shows its body only after the review author
 // is the authenticated --author.
 const PR_READS_IMPORTERS = ["github/_gate-angles", "loop/ui-review-submit","loop/_copilot-loop-snapshot", "loop/_reviewer-loop-snapshot", "github/withdraw-copilot-review-request", "github/probe-copilot-review","github/view-pr", "github/merge-pr", "github/_merge-post-steps", "github/capture-review-threads", "github/post-gate-findings", "github/detect-checkpoint-evidence", "loop/emit-fixer-work-order","github/_review-threads-read", "github/_round-ledger", "github/_review-writes",
-  "github/_copilot-body-disposition", "github/verify-fixer-disposition", "github/wait-issue-comment", "loop/detect-pr-gate-coordination-state", "loop/outer-loop", "loop/copilot-pr-handoff", "github/request-copilot-review"]
+  // close-pr, record-operator-decision and resolve-handoff-candidates read states, logins and paths only.
+  "github/close-pr", "github/record-operator-decision", "github/resolve-handoff-candidates",
+  "github/_copilot-body-disposition","github/verify-fixer-disposition", "github/wait-issue-comment", "loop/detect-pr-gate-coordination-state", "loop/outer-loop", "loop/copilot-pr-handoff", "github/request-copilot-review"]
   .map((name) => `scripts/${name}.mjs`);
 const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUERY", "LIST_REVIEW_THREADS_QUERY", "readReviewThreads"];
 const THREAD_FILTERS = ["parseReviewThreads", "parseUnresolvedThreadBodies", "isTrustedGraphqlComment"];
@@ -137,7 +139,8 @@ function rawReadViolations(file, source) {
   visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true));
   return [
     ...(importsPrReads && !PR_READS_IMPORTERS.includes(commandName(file)) ? [`${file}: imports github/pr-reads`] : []),
-    ...(importsRestReads && commandName(file) !== commandName("scripts/github/gh-read.mjs") ? [`${file}: imports github/rest-reads`] : []),
+    // edit-comment reads the marker line of the comment that it edits and shows no text of it.
+    ...(importsRestReads && !["scripts/github/gh-read.mjs", "scripts/github/edit-comment.mjs"].map(commandName).includes(commandName(file)) ? [`${file}: imports github/rest-reads`] : []),
     ...(RAW_THREAD_NAMES.some((name) => used.has(name)) && !THREAD_FILTERS.some((name) => used.has(name)) ? [`${file}: takes raw threads without a trust filter`] : []),
   ];
 }

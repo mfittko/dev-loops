@@ -9,7 +9,7 @@ import {
   editComment,
   runCli as commandCli,
 } from "../../scripts/github/edit-comment.mts";
-import { captureStream, exitCodeOf, makeGhStub } from "../_helpers.mjs";
+import { captureStream, exitCodeOf, makeGhStub, useGhBridge } from "../_helpers.mjs";
 
 const runCli = exitCodeOf(commandCli);
 
@@ -21,7 +21,7 @@ const stubGh = (responses, currentBody = "plain comment") => {
   const run = async (cmd, args, env) => (args.includes("PATCH")
     ? patch.run(cmd, args, env)
     : { code: 0, stdout: JSON.stringify({ body: currentBody }), stderr: "" });
-  return { run, calls: patch.calls };
+  return { run: useGhBridge(run), calls: patch.calls };
 };
 
 test("editComment: a comment that opens with the loop marker keeps it when the new body has no dev-loops marker", async () => {
@@ -50,12 +50,12 @@ test("editComment: a new body that opens with the grill results heading is writt
 });
 
 test("editComment: throws when the read of the current comment fails", async () => {
-  const run = async () => ({ code: 1, stdout: "", stderr: "gone" });
+  const run = useGhBridge(async () => ({ code: 1, stdout: "", stderr: "gone" }));
   await assert.rejects(() => editComment({ repo: "o/n", commentId: 5, body: "x" }, { run }), /gh api GET issues\/comments failed: gone/);
 });
 
 test("editComment: throws when the current comment read holds no string body", async () => {
-  const run = async () => ({ code: 0, stdout: "{}", stderr: "" });
+  const run = useGhBridge(async () => ({ code: 0, stdout: "{}", stderr: "" }));
   await assert.rejects(() => editComment({ repo: "o/n", commentId: 5, body: "x" }, { run }), /did not return a comment body/);
 });
 

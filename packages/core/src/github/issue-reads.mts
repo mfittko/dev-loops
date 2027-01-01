@@ -2,7 +2,7 @@
  * Raw issue reads. This module imports only the GitHub transport; callers apply dev-loops policy to the result.
  */
 import { parseRepoSlug } from "./repo-slug.mts";
-import { createGitHubClient, getIssue, getIssueParent, getSpecChangeFacts, listIssues, listSubIssues } from "./ci-issue-transport.mts";
+import { createGitHubClient, getIssue, getIssueParent, getRestIssue, getSpecChangeFacts, listIssues, listSubIssues } from "./ci-issue-transport.mts";
 
 export const VIEW_ISSUE_DEFAULT_FIELDS = "number,title,body,state,author,labels,url,createdAt,updatedAt";
 
@@ -40,6 +40,13 @@ export async function readIssueParent(options: { repo: string; number: number | 
 export async function readSpecChangeNode(options: { repo: string; number: number | string }, runtime: Runtime = {}) {
   const { client, target } = await open(options.repo, runtime);
   return getSpecChangeFacts(client, { ...target, number: Number(options.number) });
+}
+
+/** The database id that the sub-issue writes take, or `undefined` when the answer has none. */
+export async function readIssueDatabaseId(options: { repo: string; issue: number }, runtime: Runtime = {}): Promise<number | undefined> {
+  const { client, target } = await open(options.repo, runtime);
+  const { id } = await getRestIssue(client, { ...target, issue: options.issue });
+  return Number.isInteger(id) && id > 0 ? id : undefined;
 }
 
 export async function readSubIssues(options: { repo: string; issue: number }, runtime: Runtime = {}) {

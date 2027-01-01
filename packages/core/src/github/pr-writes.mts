@@ -17,8 +17,15 @@ import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mts"
 import {
   convertPullRequestToDraft as sendDraft, createPendingReview, editPullRequest as sendEdit, markPullRequestReady as sendReady, mergePullRequest as sendMerge, replyToReviewComment,
   rerunWorkflowRun as sendRerun, removeReviewers as sendRemoval, requestReviewers as sendRequest, resolveReviewThread, setPullRequestState, unresolveReviewThread, unwrapWrite,
-  createGist as sendGist, deleteGist as sendGistRemoval,
+  createGist as sendGist, deleteGist as sendGistRemoval, deleteBranch as sendBranchRemoval,
 } from "./write-transport.mts";
+
+export async function deleteBranch({ repo, branch }: { repo: string; branch: string }, { env = process.env, runChild = defaultRunChild, client, signal }: WriteRuntime = {}) {
+  assertGithubWriteStubbedInTestMode(runChild, "branch delete", { env });
+  const github = await open(repo, { env, client, signal });
+  unwrapWrite(await sendBranchRemoval(github.client, { ...github.target, branch }),
+    "Branch delete failed", `Read branch ${branch} of ${repo} before a retry: the delete may have landed.`);
+}
 
 /** A secret gist with one file. */
 export async function createGist(gist: { description: string; filename: string; content: string }, { env = process.env, runChild = defaultRunChild, client, signal }: WriteRuntime = {}) {

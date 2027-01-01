@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { useGhBridge } from "../_helpers.mjs";
 
 import {
   parseCodeowners,
@@ -11,10 +12,10 @@ import {
 
 // A fake injected run() that dispatches on command + args.
 function fakeRun(handlers) {
-  return async (cmd, args) => {
+  return useGhBridge(async (cmd, args) => {
     const handler = handlers(cmd, args);
     return handler ?? { code: 0, stdout: "", stderr: "" };
-  };
+  });
 }
 
 // ---------------------------------------------------------------------------

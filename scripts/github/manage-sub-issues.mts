@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
-import { parseCommandArgs, parsePositiveInteger, runChild } from "../_cli-primitives.mts";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { parseCommandArgs, parsePositiveInteger } from "../_cli-primitives.mts";
+import { readIssueDatabaseId } from "@dev-loops/core/github/issue-reads";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { addSubIssue, readSubIssues, reorderSubIssue } from "@dev-loops/core/github/issue-ops";
@@ -201,16 +202,12 @@ async function listSubIssues(repo: string, issue: number, { env }: GhIo) {
   }
   return payload.map(normalizeSubIssue).filter((entry) => entry !== null);
 }
-// The database id that the sub-issue writes take. gh-wire has no read that gives it, so this stays on `gh`.
-async function getIssueId(repo: string, issueNumber: number, { env, ghCommand }: Required<GhIo>) {
-  const path = `repos/${repo}/issues/${issueNumber}`;
-  const result = await runChild(ghCommand, ["api", path], env, undefined, { timeoutMs: 30_000 });
-  if (result.code !== 0) {
-    throw new Error(`gh api command failed for ${path}: ${result.stderr.trim() || `exit code ${result.code}`}`);
-  }
-  // cast: the shape of the answer is checked on the next line.
-  const id = (parseJsonText(result.stdout) as { id?: unknown } | null)?.id;
-  if (typeof id !== "number" || !Number.isInteger(id) || id <= 0) {
+// The database id that the sub-issue writes take.
+async function getIssueId(repo: string, issueNumber: number, { env }: GhIo) {
+  const id = await readIssueDatabaseId({ repo, issue: issueNumber }, { env, signal: AbortSignal.timeout(30_000) }).catch((error: Error) => {
+    throw new Error(`gh api command failed for repos/${repo}/issues/${issueNumber}: ${error.message}`);
+  });
+  if (id === undefined) {
     throw new Error(`Could not resolve id for issue #${issueNumber}`);
   }
   return id;
@@ -225,8 +222,8 @@ export async function runList({ repo, issue }: { repo: string; issue: number }, 
     subIssues: subIssues.map(({ number, title, state, id }) => ({ number, title, state, id })),
   };
 }
-export async function runAdd({ repo, issue, child }: { repo: string; issue: number; child: number }, { env = process.env, ghCommand = "gh" }: GhIo = {}) {
-  const childId = await getIssueId(repo, child, { env, ghCommand });
+export async function runAdd({ repo, issue, child }: { repo: string; issue: number; child: number }, { env = process.env }: GhIo = {}) {
+  const childId = await getIssueId(repo, child, { env });
   await addSubIssue({ repo, issue, subIssueId: childId }, { env });
   return {
     ok: true,

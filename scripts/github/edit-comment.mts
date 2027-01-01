@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-import { buildParseError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
+import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { updateIssueComment } from "@dev-loops/core/github/issue-ops";
+// The read takes only the marker line of the comment and shows no text of it.
+import { createGitHubClient, getIssueComment } from "@dev-loops/core/github/rest-reads";
 import { parsePositiveInteger, parseAllowedRefsCsv, resolveBodyOrFile, runChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseCommandArgs } from "@dev-loops/core/cli/primitives";
@@ -10,9 +12,9 @@ import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandC
 
 const USAGE = `Usage: edit-comment.mjs --repo <owner/name> --comment-id <number> (--body <text> | --body-file <path>)
 Update an existing issue or PR comment's body by comment id. Thin wrapper over
-\`gh api -X PATCH .../issues/comments/{id}\` — issue comments and PR issue-comments
+PATCH \`.../issues/comments/{id}\` — issue comments and PR issue-comments
 share this one REST endpoint, so this single wrapper covers both. Use this instead
-of an agent-level raw \`gh api\` PATCH so the loop's internal-tooling record stays
+of an agent-level raw API PATCH so the loop's internal-tooling record stays
 clean (sibling: comment-issue.mjs creates a comment; this edits one in place).
 The tool reads the comment first. A comment that opens with the loop comment marker keeps
 it on the first line when the new body opens with no dev-loops marker.
@@ -120,7 +122,7 @@ async function resolveBody(options: EditTarget) {
   return (await resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, allowEmptyBody: options.allowEmptyBody }))!;
 }
 
-// Update the comment via `gh api -X PATCH .../issues/comments/{id}`. Issue
+// Update the comment via PATCH `.../issues/comments/{id}`. Issue
 // comments and PR issue-comments both live under /issues/comments/{id}, so this
 // single call covers editing either kind without needing to know which one it is.
 export async function editComment(options: EditTarget, { env = process.env, ghCommand = "gh", run = runChild }: Seams & { env?: NodeJS.ProcessEnv; ghCommand?: string } = {}) {
@@ -131,15 +133,15 @@ export async function editComment(options: EditTarget, { env = process.env, ghCo
   // for a deliberate cross-reference, threaded from the --allowed-refs option.
   // The same guard refuses operator-owned lines (OPERATOR-OWNED-LINE).
   guardCommentBodyNoIssuePrIds(body, { ref: "edited comment body", allowedRefs: options.allowedRefs, standingAuthorization: options.standingAuthorization === true });
-  const endpoint = `repos/${options.repo}/issues/comments/${options.commentId}`;
   // A loop-owned comment keeps its marker: without it the grill detector reads the edit as a spec change.
-  const current = await run(ghCommand, ["api", endpoint], env);
-  if (current.code !== 0) {
-    throw new Error(`gh api GET issues/comments failed: ${current.stderr.trim() || `exit code ${current.code}`}`);
-  }
-  const currentBody = parseJsonText(current.stdout)?.body;
+  const { owner, name } = parseRepoSlug(options.repo);
+  const client = await createGitHubClient({ env });
+  const current = await getIssueComment(client, { owner, repo: name, commentId: options.commentId }).catch((error: Error) => {
+    throw new Error(`gh api GET issues/comments failed: ${error.message}`);
+  });
+  const currentBody = current?.body;
   if (typeof currentBody !== "string") {
-    throw new Error(`gh api GET issues/comments did not return a comment body (got: ${current.stdout.trim() || "<empty>"})`);
+    throw new Error(`gh api GET issues/comments did not return a comment body (got: ${JSON.stringify(current)})`);
   }
   const keepMarker = firstLine(currentBody) === LOOP_COMMENT_MARKER && !isAlreadyMarked(body);
   return updateIssueComment(

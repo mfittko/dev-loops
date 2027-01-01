@@ -8,7 +8,7 @@
 import { counted } from "./issue-reads.mts";
 import type { Runtime as ReadRuntime } from "./issue-reads.mts";
 import { getPullRequest, getPullRequestGateFacts, getReview, getReviewComment, listAllIssueComments, listIssueCommentRows, listPullRequestReviews, listReviewComments, listReviewThreads, listOpenMilestoneIssues } from "./rest-reads.mts";
-import { getPullRequestHeadSha, queryPullRequest } from "./ci-issue-transport.mts";
+import { countBranchPullRequests, getPullRequestCloseFacts, getPullRequestHeadSha, queryPullRequest } from "./ci-issue-transport.mts";
 import { runChild as defaultRunChild } from "./run-child.mts";
 
 interface PrTarget {
@@ -211,6 +211,18 @@ export const prReviewsApiArgs = (repo: string, pr: number | string) => ["api", "
 export async function listRestPrReviews({ repo, pr }: PrTarget, runtime: Runtime = {}) {
   const { client, target } = await counted(repo, runtime);
   return listPullRequestReviews(client, { ...target, pr: Number(pr) });
+}
+
+/** The facts that a close or reopen needs. The answer holds logins and states, no text. */
+export async function readPrCloseFacts({ repo, pr }: PrTarget, runtime: ReadRuntime = {}): Promise<any> {
+  const { client, target } = await counted(repo, runtime);
+  return getPullRequestCloseFacts(client, { ...target, number: Number(pr) });
+}
+
+/** The open pull requests that use this branch. */
+export async function readBranchPullRequestCount({ repo, branch }: { repo: string; branch: string }, runtime: ReadRuntime = {}): Promise<number> {
+  const { client, target } = await counted(repo, runtime);
+  return countBranchPullRequests(client, { ...target, branch });
 }
 
 /** Every open issue and pull request of one milestone. */

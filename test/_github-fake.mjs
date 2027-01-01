@@ -341,7 +341,10 @@ function ghCommandOf(url, { query = "", variables = {} }) {
   if (/^repos\/.+\/actions\/jobs\/\d+\/logs$/u.test(path)) {
     return { args: ["api", path], answer: (stdout) => new Response("", { status: 302, headers: { location: `${SIGNED_LOG}?text=${encodeURIComponent(stdout)}` } }) };
   }
+  // One comment, and one issue for its database id.
+  if (/^repos\/.+\/issues\/(?:comments\/)?\d+$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
   if (path !== "graphql") return undefined;
+  if (/^query (?:CloseFacts|BranchPulls)\(/u.test(query)) return { args: ["api", "graphql", "-f", `query=${query}`], answer: (stdout) => parsed(stdout) ?? {} };
   const repo = `${variables.owner}/${variables.name}`;
   if (query.startsWith("query PullRequestChecks(")) {
     // `gh pr checks` prints its rows also when it exits 1 or 8 for a failed or pending check.
@@ -548,6 +551,7 @@ function ghWriteOf(method, url, body = {}, accept = "") {
   if (/^pulls\/\d+\/requested_reviewers$/u.test(rest)) {
     return run(["api", path, "-X", method, ...(body.reviewers ?? []).flatMap((login) => ["-f", `reviewers[]=${login}`])], (stdout) => parsed(stdout) ?? {});
   }
+  if (rest.startsWith("git/refs/") && method === "DELETE") return run(["api", "-X", "DELETE", path]);
   if (/^milestones(?:\/\d+)?$/u.test(rest)) return { ...run(["api", "-X", method, path, ...fieldsOf(body)], (stdout) => parsed(stdout) ?? {}), errorAnswer };
   if ((match = rest.match(/^labels(?:\/(.+))?$/u))) {
     const name = match[1] ? decodeURIComponent(match[1]) : body.name;

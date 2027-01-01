@@ -2,6 +2,7 @@
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parsePrNumber, runChild } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { editPullRequest, requestReviewers } from "@dev-loops/core/github/pr-writes";
 import { parseCommandArgs } from "@dev-loops/core/cli/primitives";
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
@@ -12,7 +13,8 @@ const USAGE = `Usage: offer-human-handoff.mjs --repo <owner/name> --pr <number> 
 Human-handoff offer at the pre-approval / merge-handoff boundary (#920, Request B
 of #910). OFFER-only: without --assign/--request-review it resolves and prints
 the candidate list (the "offer"); the operator confirms who takes it. With
---assign / --request-review it performs the confirmed action via \`gh pr edit\`.
+--assign / --request-review it performs the confirmed action on the pull request,
+the assignees first. A refused review request leaves the assignees in place.
 
 This pairs with autonomy.humanMergeOnly: when human-merge is enforced, the offer
 names who should take the merge. No-op when approval is disabled
@@ -22,10 +24,9 @@ Required:
   --repo <owner/name>
   --pr <number>
 Optional:
-  --assign <login>          Add a confirmed assignee (repeatable). Performs
-                            \`gh pr edit --add-assignee\`.
+  --assign <login>          Add a confirmed assignee (repeatable).
   --request-review <login>  Request review from a confirmed reviewer (repeatable).
-                            Performs \`gh pr edit --add-reviewer\`.
+                            \`org/team\` requests a team of the repository owner.
   --changed-files <csv>     Forwarded to the candidate resolver.
   --pr-author <login>       Forwarded to the candidate resolver.
 Output (stdout, JSON):
@@ -40,8 +41,7 @@ Exit codes:
 const parseError = (message: string) => buildParseError(USAGE)(message);
 
 // A login flag value with the leading `@` stripped and trimmed. Reject an empty
-// result (e.g. `--assign @`) so a blank login can never reach `gh pr edit
-// --add-assignee ""`.
+// result (e.g. `--assign @`) so a blank login can never reach the write.
 function loginValue(value: string, flag: string) {
   const login = value.trim().replace(/^@/, "").trim();
   if (login === "") throw parseError(`${flag} requires a non-empty login`);
@@ -89,38 +89,40 @@ export function parseOfferCliArgs(argv: string[]): OfferOptions {
 }
 
 /**
- * Perform the confirmed assign / request-review actions via `gh pr edit`.
+ * Perform the confirmed assign / request-review actions, in that order.
  * OFFER-only contract: this is reached only when the operator passed
  * --assign / --request-review (the confirmation). It never auto-assigns.
+ * `run` only attests a stub to the test-mode write guard.
  */
-export async function applyHandoff({ repo, pr, assign, requestReview }: Handoff, { run = (cmd, args) => runChild(cmd, args), ghCommand = "gh" }: { run?: Run; ghCommand?: string } = {}) { // spawn-timeout:allow the start of the write is unchanged; a cut write would leave its outcome open
-  const ghArgs = ["pr", "edit", String(pr), "--repo", repo];
-  for (const login of assign) ghArgs.push("--add-assignee", login);
-  for (const login of requestReview) ghArgs.push("--add-reviewer", login);
-  const result = await run(ghCommand, ghArgs);
-  if (result.code !== 0) {
-    throw new Error(result.stderr.trim() || `gh pr edit exited ${result.code}`);
+export async function applyHandoff({ repo, pr, assign, requestReview }: Handoff, { env = process.env, run }: { env?: NodeJS.ProcessEnv; run?: Run } = {}) {
+  const runtime = { env, ...(run && { runChild: run }) };
+  if (assign.length > 0) await editPullRequest({ repo, pr, addAssignees: assign }, runtime);
+  if (requestReview.length > 0) {
+    await requestReviewers({ repo, pr, reviewers: requestReview }, runtime).catch((error: Error) => {
+      if (assign.length > 0) error.message = `${error.message} (already assigned: ${assign.join(", ")})`;
+      throw error;
+    });
   }
   return { ok: true, mode: "apply", assigned: assign, requestedReview: requestReview };
 }
 
 type Seams = Pick<HandoffDeps, "config" | "repoRoot" | "run" | "readFile">;
 
-async function operate(options: OfferOptions, { env, ghCommand, cwd, repoRoot = cwd ?? process.cwd(), run = (cmd, args, childEnv = env) => runChild(cmd, args, childEnv), config, readFile }: CommandContext & Seams) { // spawn-timeout:allow the starts of this command are unchanged
+async function operate(options: OfferOptions, { env, cwd, repoRoot = cwd ?? process.cwd(), run = (cmd, args, childEnv = env) => runChild(cmd, args, childEnv), config, readFile }: CommandContext & Seams) { // spawn-timeout:allow the starts of this command are unchanged
   // Loaded before the apply branch, so a broken file refuses the write too.
   const settings = config !== undefined ? config : (await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) })).config;
   // Apply mode: operator confirmed an assignee/reviewer.
   if (options.assign.length > 0 || options.requestReview.length > 0) {
     return applyHandoff(
       { repo: options.repo, pr: options.pr, assign: options.assign, requestReview: options.requestReview },
-      { run, ghCommand },
+      { env, run },
     );
   }
 
   // Offer mode: resolve + print candidates, assign nobody.
   const offer = await resolveHandoffCandidates(
     { repo: options.repo, pr: options.pr, changedFiles: options.changedFiles, prAuthor: options.prAuthor ?? null },
-    { config: settings, repoRoot, run, ghCommand, readFile },
+    { config: settings, repoRoot, env, run, readFile },
   );
   return { ...offer, mode: "offer" };
 }

@@ -425,15 +425,31 @@ const REVIEWERS_ROUTE = "/repos/{owner}/{repo}/pulls/{pull_number}/requested_rev
 // GitHub names no error code for a reviewer who cannot be requested, only these texts.
 const NOT_REQUESTABLE = /not a collaborator|not requestable|copilot review|reviews may only be requested/iu;
 
-/** The refusal of a reviewer who cannot be requested has the reason `not requestable`. */
+/**
+ * The refusal of a reviewer who cannot be requested has the reason `not requestable`.
+ * An `org/team` entry requests a team of the repository owner.
+ */
 export async function requestReviewers(client: GitHubClient, { owner, repo, number, reviewers }: Reviewers): Promise<WriteOutcome<object>> {
-  const outcome = await post(client, `POST ${REVIEWERS_ROUTE}`, { owner, repo, pull_number: number, reviewers }, () => done);
+  const teams = reviewers.filter((name) => name.includes("/")).map((name) => name.split("/"));
+  // The route takes a bare slug, so a team of another organization would name one of the owner.
+  const foreign = teams.find(([org]) => org.toLowerCase() !== owner.toLowerCase());
+  if (foreign) return rejected("not requestable", `'${foreign.join("/")}' is not a team of ${owner}`);
+  const outcome = await post(client, `POST ${REVIEWERS_ROUTE}`, {
+    owner, repo, pull_number: number, reviewers: reviewers.filter((name) => !name.includes("/")),
+    ...(teams.length > 0 && { team_reviewers: teams.map(([, slug]) => slug) }),
+  }, () => done);
   return outcome.result === "rejected" && NOT_REQUESTABLE.test(outcome.error.message) ? { ...outcome, reason: "not requestable" } : outcome;
 }
 
 /** A lost answer stays `unknown`: the caller reads the request back. */
 export const removeReviewers = (client: GitHubClient, { owner, repo, number, reviewers }: Reviewers) =>
   post(client, `DELETE ${REVIEWERS_ROUTE}`, { owner, repo, pull_number: number, reviewers }, () => done);
+
+// ── branches ───────────────────────────────────────────────────────────
+
+/** A `#` or `?` is legal in a branch name, so each segment is encoded here. */
+export const deleteBranch = (client: GitHubClient, { owner, repo, branch }: RepoTarget & { branch: string }) =>
+  post(client, "DELETE /repos/{owner}/{repo}/git/refs/{+ref}", { owner, repo, ref: `heads/${branch.split("/").map(encodeURIComponent).join("/")}` }, () => done);
 
 // ── labels ─────────────────────────────────────────────────────────────
 
