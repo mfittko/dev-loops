@@ -194,15 +194,15 @@ function record() {
 
 const RECORDED = {
   inputs: 145920,
-  digest: "117a1503ad562fcde4ef04b610b3bc4de86b2eaecbe60893a461e78998b14baf",
+  digest: "fe5034a43b7e9bcadc789afabd9b5d869056896adaca08f5d8489eed09907005",
   actions: 17,
   forbiddenLists: 36,
   remedyKinds: 16,
   printedByKind: {
     actListFixer: "d48a4193bd7f3f1f",
     closeConvergedThreads: "f8dc22589e0ba63f",
-    closeDraftThreads: "9a49130a8438137e",
-    closePreApprovalThreads: "54ce9865012939f4",
+    closeDraftThreads: "b96061a6d8f5c77f",
+    closePreApprovalThreads: "9049748b96159a2d",
     convertToDraft: "527f54e092df5401",
     fetchRefs: "1d7443dc23ab4246",
     fixCi: "b860ef712fcded8b",

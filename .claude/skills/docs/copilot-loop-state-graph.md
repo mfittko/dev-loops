@@ -238,6 +238,8 @@ Consume fresh machine output in this order:
 
 Gate coordination's fresh `nextAction`, `allowedNextActions` and `forbiddenActions` remain authoritative: missing draft evidence requires reconciliation; CI/thread work remains with its owning strategy; gates run only when permitted; blocked/refusal outcomes stop. Consultation does not infer pre-approval or merge readiness. Canonical draft/ready/request boundaries, current-head CI/pre-approval evidence, title markers, ADR/size, review requirements and human approval controls remain unchanged; no implicit merge is authorized. [PR Lifecycle Contract](./pr-lifecycle-contract.md) and [Stop Conditions](./stop-conditions.md) retain ownership of lifecycle gates and genuine stops.
 
+One exception applies: a rerun at the current head that a `dispositionFailures` entry names as its recovery is permitted despite `forbiddenActions`, as the gate coordination `reason` text states ([ADR 4802](https://github.com/mfittko/dev-loops/blob/main/docs/decisions/4802-inline-round-records-checked-act-threads.md)). An act thread of an inline round stays open with no `dispositionFailures` entry only in these cases: the inline ledger verdict is not `clean`; `--operator-focus-file` defers or rejects every one of its findings; the earlier local ledgers of this gate do not record every finding of the thread as a judge `act` with no `remedyKind` at one head other than this head (an entry is missing or ambiguous, or has another disposition or a `remedyKind`); or the thread is recorded as `addressed` and either the newest trusted verdict comment of this gate at this head is not a clean inline one (a converged comment does not count) or no commit of the pull request follows the act head.
+
 ## Related Scripts
 
 | Script | Purpose |
