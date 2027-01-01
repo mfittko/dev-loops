@@ -12,7 +12,8 @@ import { touchesRiskPath } from "../../packages/core/src/loop/gate-dispatch-poli
 import { filterDiffForInline } from "../../packages/core/src/loop/review-dispatch-plan.mts";
 import { buildAdjacentBundle, classifyStripReason } from "../../scripts/github/build-adjacent-bundle.mts";
 import { captureDiffFromBase } from "../../scripts/lib/git-delta.mts";
-import { parseDiffFileBlocks, resolveDiffScope } from "../../scripts/github/write-gate-context.mts";
+import { resolveDiffScope } from "../../scripts/github/write-gate-context.mts";
+import { parseDiffFileBlocks } from "../../packages/core/src/analysis/diff-analyzer.mts";
 import { captureChangedFilesBetween, captureMainRelativeChangedFilesSince, parseChangedFiles } from "../../scripts/lib/git-delta.mts";
 import { computeSizeBudget, countCommentChangedLinesByFile, parseNumstatZ } from "../../packages/core/src/loop/size-budget.mts";
 import { isCommentLine } from "../../scripts/lib/comment-line.mts";

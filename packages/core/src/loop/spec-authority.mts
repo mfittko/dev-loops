@@ -23,7 +23,7 @@
  *     surface are unchanged — unknown impact fails closed.
  */
 
-import { sha256Hex } from "./review-dispatch-plan.mts";
+import { sha256Hex } from "./sha256.mts";
 import { extractChecklistItems, detectAcDodMatrix, readSpecSectionBodies } from "./issue-refinement-artifact.mts";
 import { matchesGlob } from "../analysis/diff-analyzer.mts";
 

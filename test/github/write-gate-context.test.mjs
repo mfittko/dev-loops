@@ -28,7 +28,6 @@ import {
   BRIEFING_PREFIX_INLINE_DIFF_CAP_BYTES,
   buildGateContextArtifact,
   closureDeltaFrom,
-  parseDiffFileBlocks,
   prematureGateOrderingRefusal,
   ISSUE_BODY_ABSENT_SENTINEL,
   main as mainImpl,
@@ -36,7 +35,6 @@ import {
   rationaleFromResolver,
   resolveDiffScope,
   resolveFanoutDispatch,
-  resolveHeadAngles,
   resolvePrSpecContext,
   resolvePriorDispositions,
   renderBriefingEvidence,
@@ -48,6 +46,8 @@ import {
   resolveReviewGateAngles,
   writeGateContext,
 } from "../../scripts/github/write-gate-context.mts";
+import { resolveHeadAngles } from "../../scripts/github/_gate-angles.mts";
+import { parseDiffFileBlocks } from "@dev-loops/core/analysis/diff-analyzer";
 import { closureFromHeadOf, refusesPastScopedRound, resolveCapRound, resolveClosureRound, resolveDraftRoundCap, resolveScopedFinalRound } from "../../scripts/github/_gate-round-cap.mts";
 import { actFingerprintSet, capRoundActList, countCapRounds, countCompletedRounds, effectiveRounds, isInRoundRewrite, listPriorActItems, readClosedPriorRoundLogs } from "../../scripts/github/_gate-rounds.mts";
 import { buildSourceTemplate } from "../../scripts/github/_role-template.mts";
@@ -7734,7 +7734,7 @@ test("issue 2885: write-gate-context records baseFreshness on a current base and
 });
 
 test("seamFirstRoundFor: pre_approval is a seam-first round only when no draft_gate round ran threat-model at the head", async () => {
-  const { seamFirstRoundFor } = await import("../../scripts/github/write-gate-context.mts");
+  const { seamFirstRoundFor } = await import("../../scripts/github/_gate-angles.mts");
   const root = await mkdtemp(path.join(os.tmpdir(), "seam-first-"));
   try {
     const id = { repo: "o/r", pr: 7, headSha: "a".repeat(40), tmpRoot: "tmp" };

@@ -18,9 +18,8 @@ import { REVIEWER_WORK_ORDER_MAX_BYTES, WorkOrderRefusal, materializationHash, p
 import { assertContextReads, assertPinnedKeys, pinRoleTemplate } from "./_role-template.mts";
 import { buildCarryForwardPlanPath, buildGateContextPath, buildGateEmitPlanPath, buildGateReviewsDir, mapGateToConfigKey } from "./_gate-artifact-paths.mts";
 import { readCompletedAnglesForHead, readsPrBody, renderRequiredReadLine } from "./_gate-context-reader.mts";
-import { parseDiffFileBlocks } from "./write-gate-context.mts";
 import { isBodyOnlyRerun, listPriorFindingsLogHeads, readClosedPriorRoundLogs } from "./_gate-rounds.mts";
-import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
+import { classifyFile, parseDiffFileBlocks } from "@dev-loops/core/analysis/diff-analyzer";
 import { isQuarantinedHead, latestQuarantineMs } from "./_gate-quarantine-cutoff.mts";
 import { retireStaleRound } from "./_stale-round-retirement.mts";
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";

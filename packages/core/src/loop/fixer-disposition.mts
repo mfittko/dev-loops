@@ -11,7 +11,7 @@ import { PR_CHECKPOINT_ACTION } from "./gate-actions.mts";
 import { isNonEmptyString } from "./normalize.mts";
 import { isSecurityAngle, normalizeSeverity } from "./finding.mts";
 import { pastCapBlockers } from "./gate-fanin.mts";
-import { sha256Hex } from "./review-dispatch-plan.mts";
+import { sha256Hex } from "./sha256.mts";
 
 /** Disposition values a handoff entry may carry. "tackled" and "partially_fixed"
  * entries are auto-disposed by evaluateFixerDisposition, as is a "deferred" or
