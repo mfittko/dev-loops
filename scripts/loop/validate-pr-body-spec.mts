@@ -5,14 +5,14 @@
  * non-goals, testable Acceptance criteria, Definition of done, and Open
  * questions/risks.
  *
- * Thin CLI wrapper (parallel to detect-issue-refinement-artifact.mjs): fetches
- * the PR body via `gh pr view <n> --json body` and runs the shared pure
- * validator `validatePrBodySpec` (reuses the markdown-sections
- * parser — no parallel validator). Fails closed (non-zero + per-section reason)
- * when any invariant is missing.
+ * Thin CLI wrapper (parallel to detect-issue-refinement-artifact.mjs): reads
+ * the PR body and runs the shared pure validator `validatePrBodySpec` (reuses
+ * the markdown-sections parser — no parallel validator). Fails closed
+ * (non-zero + per-section reason) when any invariant is missing.
  */
-import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mts";
-import { parseCommandArgs, parsePositiveInteger, parsePrNumber, runChild } from "../_cli-primitives.mts";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
+import { parseCommandArgs, parsePositiveInteger, parsePrNumber } from "../_cli-primitives.mts";
+import { viewPr } from "@dev-loops/core/github/pr-reads";
 import { loadInputPayload } from "./detect-issue-refinement-artifact.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { validatePrBodySpec } from "@dev-loops/core/loop/pr-body-spec";
@@ -28,7 +28,7 @@ Definition of done, Open questions/risks, and — unless --no-issue is given —
 a GitHub closing-keyword issue reference such as \`Closes #123\`, or a
 \`Refs #123 [slice: <id>]\` slice line, which counts as the issue reference).
 Required (exactly one):
-  --repo <owner/name> --pr <number>   Fetch the PR body via gh and validate it
+  --repo <owner/name> --pr <number>   Read the PR body from GitHub and validate it
   --input <path>                      Path to a JSON file with { "body": "..." }
                                       (optional "repo" and "pr" fields are echoed
                                       back in the result when present)
@@ -102,24 +102,7 @@ export function parseValidatePrBodySpecCliArgs(argv: readonly string[]): Options
   return options;
 }
 
-async function fetchPrBody({ repo, pr }: { repo: string; pr: number }, { env = process.env, ghCommand = "gh" } = {}) {
-  const result = await runChild(
-    ghCommand,
-    ["pr", "view", String(pr), "--repo", repo, "--json", "body"],
-    env,
-  );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh command failed: ${detail}`);
-  }
-  const payload = parseJsonText(result.stdout, { label: "gh pr view" });
-  if (!payload || typeof payload !== "object") {
-    throw new Error("Invalid gh pr view payload: missing body");
-  }
-  return typeof payload.body === "string" ? payload.body : "";
-}
-
-export async function validatePrBodySpecFromOptions(options: Options, { env = process.env, ghCommand = "gh" } = {}) {
+export async function validatePrBodySpecFromOptions(options: Options, { env = process.env } = {}) {
   if (typeof options.input === "string" && options.input.length > 0) {
     const payload = await loadInputPayload(options.input);
     const body = typeof payload.body === "string" ? payload.body : "";
@@ -129,7 +112,7 @@ export async function validatePrBodySpecFromOptions(options: Options, { env = pr
   }
   parseRepoSlug(options.repo);
   // casts: the parser requires both without --input.
-  const body = await fetchPrBody({ repo: options.repo as string, pr: options.pr as number }, { env, ghCommand });
+  const { body } = (await viewPr({ repo: options.repo as string, pr: options.pr as number, fields: "body" }, { env })).pr;
   return {
     ...validatePrBodySpec({ body, expectedIssue: options.expectedIssue ?? null, issueLess: options.noIssue }),
     repo: options.repo,
@@ -141,7 +124,7 @@ export async function validatePrBodySpecFromOptions(options: Options, { env = pr
 const SHELL: CommandShell<Options, Awaited<ReturnType<typeof validatePrBodySpecFromOptions>>> = {
   usage: `${USAGE}\n`,
   parse: parseValidatePrBodySpecCliArgs,
-  operate: (options, { env, ghCommand }) => validatePrBodySpecFromOptions(options, { env, ghCommand }),
+  operate: (options, { env }) => validatePrBodySpecFromOptions(options, { env }),
   formatError: (error) => formatCliError(error),
   strictPaths: false,
 };

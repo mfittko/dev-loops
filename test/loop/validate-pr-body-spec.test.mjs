@@ -9,7 +9,7 @@ import {
   validatePrBodySpecFromOptions,
   runCli,
 } from "../../scripts/loop/validate-pr-body-spec.mts";
-import { captureStream, exitCodeOf, withTempDir } from "../_helpers.mjs";
+import { captureStream, exitCodeOf, useGhBridge, withTempDir } from "../_helpers.mjs";
 
 const COMPLETE_BODY = `Closes #123
 
@@ -163,9 +163,16 @@ test("runCli --input exits 0 for a complete body", async () => {
 });
 
 test("a failed PR body read is an error, never an empty body", async () => {
-  await withTempDir(async (dir) => {
-    const ghCommand = path.join(dir, "gh");
-    await writeFile(ghCommand, "#!/bin/sh\necho 'gh: no such PR' >&2\nexit 1\n", { mode: 0o755 });
-    await assert.rejects(() => validatePrBodySpecFromOptions({ repo: "o/n", pr: 7 }, { ghCommand }), /gh command failed: gh: no such PR/);
-  });
+  useGhBridge(async () => ({ code: 1, stdout: "", stderr: "no such PR" }));
+  await assert.rejects(() => validatePrBodySpecFromOptions({ repo: "o/n", pr: 7 }), /no such PR/);
+});
+
+test("a PR read returns the body of the PR", async () => {
+  useGhBridge(async () => ({ code: 0, stdout: JSON.stringify({ body: COMPLETE_BODY }), stderr: "" }));
+  assert.equal((await validatePrBodySpecFromOptions({ repo: "o/n", pr: 7 })).ok, true);
+});
+
+test("a PR answer without a body is refused", async () => {
+  useGhBridge(async () => ({ code: 0, stdout: "{}", stderr: "" }));
+  await assert.rejects(() => validatePrBodySpecFromOptions({ repo: "o/n", pr: 7 }), /body/);
 });
