@@ -32,7 +32,7 @@ function isExitSignalForClaim(entry: CoordinationState["exitSignals"][number], a
   return active?.runId && normalizeRunIdForSignal(entry?.runId) === active.runId
     && Date.parse(entry.at!) >= Date.parse(active.claimedAt!); // cast: `Date.parse` gives NaN for null, and the comparison is false.
 }
-function findStaleRunnerMatch(state: ClaimState | null | undefined, { now, maxAgeMs }: { now: number; maxAgeMs: number }) {
+export function findStaleRunnerMatch(state: ClaimState | null | undefined, { now, maxAgeMs }: { now: number; maxAgeMs: number }) {
   if (!state || !state.activeRun) return null;
   const active = state.activeRun;
   if (!active.runId) return null;

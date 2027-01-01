@@ -2465,10 +2465,10 @@ test("issue 3251: a smoke-only red head whose failed jobs carry GitHub timeout a
     // Issue 3992: every newest run green keeps the stale-green refusal.
     const allGreen = makeGhMock([{ assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, workflowDatabaseId: 1, workflowName: "ci", status: "completed", conclusion: "success", attempt: 1 }, { databaseId: 8, workflowDatabaseId: 2, workflowName: "other-ci", status: "completed", conclusion: "success", attempt: 1 }]) }]);
     await assert.rejects(emitCi(fx, { runChild: allGreen.runChild }, smokeOnly), /completed green.*stale/);
-    // Issue 3992: the CI run is green and a Gate evidence run is the newest failed run of another workflow: the smoke-only ci file is stale, no fixer order.
+    // Issue 3992: the CI run is green and another workflow holds the newest failed run: the smoke-only ci file is stale, no fixer order.
     const otherWorkflowRed = makeGhMock([
-      { assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, workflowDatabaseId: 1, workflowName: "ci", status: "completed", conclusion: "success", attempt: 2 }, { databaseId: 8, workflowDatabaseId: 2, workflowName: "Gate evidence", status: "completed", conclusion: "failure", attempt: 1 }]) },
-      { assertArgs: ["view", "8"], stdout: JSON.stringify({ jobs: [{ databaseId: 21, name: "gate-evidence", conclusion: "failure" }] }) },
+      { assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, workflowDatabaseId: 1, workflowName: "ci", status: "completed", conclusion: "success", attempt: 2 }, { databaseId: 8, workflowDatabaseId: 2, workflowName: "other-ci", status: "completed", conclusion: "failure", attempt: 1 }]) },
+      { assertArgs: ["view", "8"], stdout: JSON.stringify({ jobs: [{ databaseId: 21, name: "lint", conclusion: "failure" }] }) },
     ]);
     await assert.rejects(emitCi(fx, { runChild: otherWorkflowRed.runChild }, smokeOnly), (error) => /no failed job named in ci file.*stale/.test(error.message) && error.recovery === `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${REPO} --pr ${PR}`);
     // The re-run keeps the run id, so the attempt must make the attempt 2 refusal differ from attempt 1 (RECOVERY-COMMAND-REQUIRED).
@@ -2510,18 +2510,17 @@ test("issue 3251: a smoke-only red head whose failed jobs carry GitHub timeout a
     await assert.rejects(emitCi(fx, { runChild: inProgress.runChild }, smokeOnly), (error) => /attempt 2 is in_progress, not completed.*rerun-failed-ci\.mjs/.test(error.message) && !/--run-id/.test(error.message) && error.recovery === plainRecovery);
     assert.equal(ghCalls(inProgress), 1);
     // A run of another workflow is in progress while the CI run is red: the same plain recovery, so the script waits across workflows.
-    const otherInProgress = makeGhMock([{ assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 9, status: "in_progress", attempt: 1, workflowDatabaseId: 2, workflowName: "Gate evidence" }, { databaseId: 7, status: "completed", conclusion: "failure", attempt: 1, workflowDatabaseId: 1, workflowName: "CI" }]) }]);
+    const otherInProgress = makeGhMock([{ assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 9, status: "in_progress", attempt: 1, workflowDatabaseId: 2, workflowName: "other-ci" }, { databaseId: 7, status: "completed", conclusion: "failure", attempt: 1, workflowDatabaseId: 1, workflowName: "CI" }]) }]);
     await assert.rejects(emitCi(fx, { runChild: otherInProgress.runChild }, smokeOnly), (error) => /CI run 9 attempt 1 is in_progress/.test(error.message) && !/--run-id/.test(error.message) && error.recovery === plainRecovery);
     // The re-run completed green: the red ci file is stale, so no fixer order.
     const green = makeGhMock([{ assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, status: "completed", conclusion: "success", attempt: 2 }]) }]);
     await assert.rejects(emitCi(fx, { runChild: green.runChild }, smokeOnly), (error) => /completed green.*stale/.test(error.message) && error.recovery === `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${REPO} --pr ${PR}`);
     assert.equal(ghCalls(green), 1);
-    // Issue 3992: a Gate evidence run at the attempt cap beside a green CI run still refuses the stale smoke-only ci file.
-    const otherAtCap = makeGhMock([
-      { assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, workflowDatabaseId: 1, workflowName: "ci", status: "completed", conclusion: "success", attempt: 1 }, { databaseId: 8, workflowDatabaseId: 2, workflowName: "Gate evidence", status: "completed", conclusion: "failure", attempt: DEFAULT_MAX_ATTEMPTS }]) },
-      { assertArgs: ["view", "8"], stdout: JSON.stringify({ jobs: [{ databaseId: 21, name: "gate-evidence", conclusion: "failure" }] }) },
+    // A failed Gate evidence run is left out of the lookup, so the green CI run makes the smoke-only ci file stale.
+    const gateEvidenceRed = makeGhMock([
+      { assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, workflowDatabaseId: 1, workflowName: "ci", status: "completed", conclusion: "success", attempt: 1 }, { databaseId: 8, workflowDatabaseId: 2, workflowName: "Gate evidence", status: "completed", conclusion: "failure", attempt: 1 }]) },
     ]);
-    await assert.rejects(emitCi(fx, { runChild: otherAtCap.runChild }, smokeOnly), /no failed job named in ci file.*stale/);
+    await assert.rejects(emitCi(fx, { runChild: gateEvidenceRed.runChild }, smokeOnly), /CI run 7 completed green.*stale/);
     // A run with no numeric attempt reads the jobs, skips the timeout test and keeps the fixer route.
     const noAttempt = makeGhMock([
       { assertArgs: ["list"], stdout: JSON.stringify([{ databaseId: 7, status: "completed" }]) },
