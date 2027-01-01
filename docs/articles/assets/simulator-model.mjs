@@ -94,7 +94,7 @@ export function createModel() {
       ["E6","worktree guard","E6 isolation class",0,5,{k:"gate",a:"code",src:"packages/core/src/loop/worktree-guard.mjs classifyWorktreeIsolation",L:["failclosed","Local implementation must run in an isolated worktree. The main checkout is refused."]}],
       ["E7","emit result","E7 bundleKind",0,6,{a:"code",src:"buildResolveDevLoopStartupResult, buildAsyncStartRejection",L:["facts2","Startup prints one JSON result: bundleKind, selectedStrategy, requiredReads and the next action."]}],
       ["E8","board self-heal","E8 best effort, 20 s",1,6,{a:"code",src:"resolve-dev-loop-startup.mjs runCli, shouldRunStartupReconcile (STARTUP_RECONCILE_BUDGET_MS = 20000)",L:["facts","The board is repaired on a best-effort basis within 20 s. A failure here does not block the run."]}],
-      ["E9","required reads","E9 load the strategy",2,6,{a:"agent",src:"DEV_LOOP_STRATEGY_TRAITS",L:["next","The agent loads only the files the strategy names. Every strategy includes public-dev-loop-contract.md."]}],
+      ["E9","required reads","E9 load the strategy",2,6,{a:"agent",src:"DEV_LOOP_STRATEGY_TRAITS",L:["next","The agent loads only the files the strategy names. Every strategy except ux_refine includes public-dev-loop-contract.md."]}],
       ["E10","handoff envelope","E10 job card",2,5,{a:"code",src:"packages/core/src/loop/handoff-envelope.mts buildDevLoopHandoffEnvelope",L:["jobcard","The envelope is the job card: target, current gate, stop rules, cwd, acceptance and budgets."]}],
       ["ret_ok","resolved","back to the lifecycle",2,4,{k:"ret"}],
       ["ret_rec","needs_reconcile","back, then stop",1,5,{k:"ret exit"}],
