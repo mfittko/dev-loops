@@ -6257,6 +6257,17 @@ for (const [flag, number, entries] of [
 
       // Both flags share one version check, so the no-warning rows run for one of them.
       if (flag !== "--issue") return;
+      // `--input` passes `warnings` through unvalidated, so a non-array value must not fail the start.
+      const inputPath = await writeTempJson(tempDir, "startup.json", {
+        currentState: { target: { kind: "pr", issue: 89, pr: 92 }, ownership: "copilot", nextActor: "user", status: "approval_ready", authorization: "needs_confirmation" },
+        artifactState: "open",
+        issueLinkageResolution: "not_applicable",
+        loopState: "waiting_for_human_pr_approval",
+        warnings: 5,
+      });
+      const fromInput = await runNode(["--input", inputPath], { cwd: tempDir, env: { ...process.env, ...resolverTestEnv(), CODEX_THREAD_ID: undefined, ...claude("claude-code_2-1-281_agent") } });
+      assert.equal(fromInput.code, 0, fromInput.stderr);
+      assert.deepEqual(JSON.parse(fromInput.stdout).warnings, [5, ...old.version]);
       for (const session of [
         claude(undefined),
         claude("claude-code_2.1.281"),

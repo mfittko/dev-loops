@@ -1779,7 +1779,7 @@ async function operateWithVersionWarning(options: Args, context: CommandContext 
   const result = await operate(options, context);
   const check = checkClaudeCodeVersion(context.adapter?.getEnv() ?? process.env);
   if (result.ok === false || check?.ok !== false) return result;
-  return { ...result, warnings: [...((result.warnings as string[] | undefined) ?? []), check.detail] };
+  return { ...result, warnings: [result.warnings ?? [], check.detail].flat() };
 }
 const SHELL: CommandShell<Args, StartupResult, Seams> = {
   usage: `${USAGE}\n`,
