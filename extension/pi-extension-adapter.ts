@@ -12,7 +12,7 @@ import type {
   HarnessCommandConfig,
   HarnessExecOptions,
   HarnessLifecycleEvent,
-} from './harness-types.ts';
+} from '@dev-loops/core/harness/extension-adapter';
 
 type PiHarnessContext = HarnessContext & {
   hasAvailableModel(reference: string): boolean;
