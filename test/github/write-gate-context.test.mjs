@@ -6857,6 +6857,21 @@ test("verification context binds the current plan and excludes suppression reads
     assert.deepEqual(scoped.scope.changedFiles, ["feature.md", "src/changed.mjs"]);
     assert.equal(scoped.preApprovalVerificationId, "verification-id");
     assert.ok(scoped.requiredReads.every(({ kind }) => !["known-findings", "prior-dispositions"].includes(kind)));
+    // A verification round needs the full diff: one that cannot be written refuses.
+    const diffFile = path.resolve(repoRoot, scoped.scope.diffPath);
+    await rm(diffFile);
+    await mkdir(diffFile);
+    const stderrWrite = process.stderr.write;
+    let stderr = "";
+    process.stderr.write = (chunk) => { stderr += String(chunk); return true; };
+    try {
+      await main([...argv, "--base", "main"], { repoRoot, run: stubGhRun });
+    } finally {
+      process.stderr.write = stderrWrite;
+    }
+    assert.equal(process.exitCode, 1);
+    assert.match(stderr, /--verify-pre-approval requires the full PR diff/);
+    assert.deepEqual(await readGateContext(target, { repoRoot }), scoped);
   } finally {
     process.exitCode = priorExitCode;
     await rm(repoRoot, { recursive: true, force: true });
@@ -9670,7 +9685,7 @@ test("a full-diff capture failure on an unchanged-body rebuild keeps the prior b
     await writeFile(artifact, JSON.stringify({ angle: "scope", verdict: "clean", headSha: BODY_RERUN_SHA, findings: [] }), "utf8");
     await rm(path.join(repoRoot, "capture"), { recursive: true });
     await writeFile(path.join(repoRoot, "capture"), "x", "utf8");
-    // The full-diff write fails, so the rebuild runs again with the context file removed; the unchanged body retires nothing and refuses nothing.
+    // The full-diff write fails, so the round is built without that read; the unchanged body retires nothing and refuses nothing.
     const rebuilt = await writeGateContext(withDiff, { repoRoot });
     assert.ok(!rebuilt.bodyOnlyRerun, "no body-only retirement");
     assert.ok(existsSync(artifact), "the body-reading unit's artifact stays");
@@ -9679,35 +9694,29 @@ test("a full-diff capture failure on an unchanged-body rebuild keeps the prior b
   }
 });
 
-for (const [label, carry] of [
-  ["the fallback branch reads the bound of the current fanout", {}],
-  ["the full-diff-failure recursion carries the prior bound", { carriedPriorGroups: [{ name: "design", angles: ["scope", "srp", "ocp", "lsp", "isp", "dip"] }], carriedPriorUnitBound: 10, carriedPriorCarriedAngles: [], carriedPriorBodySha256: null }],
-]) {
-  test(`a body-only rebuild refuses a prior bound-10 6-angle unit while it is in flight: ${label}`, async () => {
-    const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-prior-bound-"));
-    try {
-      const angles = ["scope", "srp", "ocp", "lsp", "isp", "dip"];
-      const config = draftConfig({ dynamicAngles: false, angles, mandatoryAngles: [] });
-      config.gates.draft.angles = config.gates.draft.angles.map((entry) => ({ ...(typeof entry === "string" ? { name: entry } : entry), prompt: (entry.name ?? entry) === "scope" ? "The PR description is the contract." : "Review the diff." }));
-      config.gates.fanout = { groups: [{ name: "design", angles }] };
-      const groups = [{ name: "design", angles }];
-      const options = {
-        ...parseWriteGateContextCliArgs(["--repo", "owner/repo", "--pr", "90", "--gate", "draft_gate", "--head-sha", BODY_RERUN_SHA, "--angles", JSON.stringify(angles)]),
-        config, prBody: "Edited",
-        fanoutDispatch: { groups, pendingGroups: groups, unitBound: 10, preflight: { carriedAngles: [] } },
-        ...carry,
-      };
-      // The unit is a whole 6-angle unit at bound 10; at bound 5 it would re-split into -part1/-part2 and miss this live sentinel.
-      const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-draft-gate-group-design-${BODY_RERUN_SHA}.json`);
-      await mkdir(path.dirname(sentinel), { recursive: true });
-      await writeFile(sentinel, "{}\n", "utf8");
-      await assert.rejects(writeGateContext(options, { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*unit draft-gate-group-design is in flight/s);
-      assert.ok(existsSync(sentinel), "the live sentinel stays");
-    } finally {
-      await rm(repoRoot, { recursive: true, force: true });
-    }
-  });
-}
+test("a body-only rebuild refuses a prior bound-10 6-angle unit while it is in flight: the fallback branch reads the bound of the current fanout", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-prior-bound-"));
+  try {
+    const angles = ["scope", "srp", "ocp", "lsp", "isp", "dip"];
+    const config = draftConfig({ dynamicAngles: false, angles, mandatoryAngles: [] });
+    config.gates.draft.angles = config.gates.draft.angles.map((entry) => ({ ...(typeof entry === "string" ? { name: entry } : entry), prompt: (entry.name ?? entry) === "scope" ? "The PR description is the contract." : "Review the diff." }));
+    config.gates.fanout = { groups: [{ name: "design", angles }] };
+    const groups = [{ name: "design", angles }];
+    const options = {
+      ...parseWriteGateContextCliArgs(["--repo", "owner/repo", "--pr", "90", "--gate", "draft_gate", "--head-sha", BODY_RERUN_SHA, "--angles", JSON.stringify(angles)]),
+      config, prBody: "Edited",
+      fanoutDispatch: { groups, pendingGroups: groups, unitBound: 10, preflight: { carriedAngles: [] } },
+    };
+    // The unit is a whole 6-angle unit at bound 10; at bound 5 it would re-split into -part1/-part2 and miss this live sentinel.
+    const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-draft-gate-group-design-${BODY_RERUN_SHA}.json`);
+    await mkdir(path.dirname(sentinel), { recursive: true });
+    await writeFile(sentinel, "{}\n", "utf8");
+    await assert.rejects(writeGateContext(options, { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*unit draft-gate-group-design is in flight/s);
+    assert.ok(existsSync(sentinel), "the live sentinel stays");
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
 
 test("the sticky pr-body baseline survives a failed context write (issue 3080 AC14)", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-sticky-"));
@@ -11790,6 +11799,103 @@ test("a cap+3 operator clear whose closure head cannot be recovered refuses with
     // A grant of the round is checked before the clear, so the same fixture does not refuse with it.
     grant(facts);
     assert.equal(await refusesPastScopedRound(options, { repoRoot, cap: 2, round: 5, includeLiveCurrentHead: true, env }), false);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+// One round with a literal diff, as the full-diff rows below build it.
+const fullDiffRound = (pr, added = "original") => ({
+  repo: "owner/repo", pr, gate: "draft_gate", headSha: "abc1234567890", angles: ["scope"], prBody: "body",
+  diff: { nameStatusOutput: "M\tdocs/example.md\n", diffOutput: `diff --git a/docs/example.md b/docs/example.md\n+${added}` },
+});
+
+// Every hashed read of the marker names the bytes that are on disk.
+async function assertReadsMatchDisk(repoRoot, result) {
+  assert.deepEqual(JSON.parse(await readFile(path.resolve(repoRoot, result.path), "utf8")), result.artifact);
+  for (const read of result.artifact.requiredReads.filter((entry) => entry.sha256)) {
+    assert.equal(createHash("sha256").update(await readFile(path.resolve(repoRoot, read.path))).digest("hex"), read.sha256, read.kind);
+  }
+}
+
+const readKinds = (result) => result.artifact.requiredReads.map((read) => read.kind);
+const diffRelOf = (input) => buildGateDiffPath({ repo: input.repo, pr: input.pr, gate: input.gate, headSha: input.headSha });
+
+test("full diff: a normal round lists the raw diff, and a second build at the same head keeps the marker", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-full-diff-"));
+  try {
+    const input = fullDiffRound(301);
+    const first = await writeLiteralContext(input, { repoRoot });
+    assert.deepEqual(readKinds(first), ["evidence", "diff", "raw-diff", "context", "pr-body"]);
+    assert.equal(first.artifact.scope.diffPath, diffRelOf(input));
+    assert.equal(await readFile(path.resolve(repoRoot, first.artifact.scope.diffPath), "utf8"), `${input.diff.diffOutput}\n`);
+    await assertReadsMatchDisk(repoRoot, first);
+    const markerInode = (await stat(path.resolve(repoRoot, first.path))).ino;
+    const second = await writeLiteralContext(input, { repoRoot });
+    assert.equal(second.prefixHash, first.prefixHash);
+    assert.equal((await stat(path.resolve(repoRoot, second.path))).ino, markerInode);
+    await assertReadsMatchDisk(repoRoot, second);
+    assert.deepEqual((await readdir(path.dirname(path.resolve(repoRoot, first.path)))).filter((name) => name.endsWith(".tmp")), []);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("full diff: when it cannot be written, every build at the head is complete without that read", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-full-diff-unwritable-"));
+  try {
+    const input = fullDiffRound(302);
+    await mkdir(path.resolve(repoRoot, diffRelOf(input)), { recursive: true });
+    const first = await writeLiteralContext(input, { repoRoot });
+    const second = await writeLiteralContext(input, { repoRoot });
+    for (const result of [first, second]) {
+      assert.deepEqual(readKinds(result), ["evidence", "diff", "context", "pr-body"]);
+      assert.equal(result.artifact.scope.diffPath, null);
+    }
+    assert.equal(second.prefixHash, first.prefixHash);
+    await assertReadsMatchDisk(repoRoot, second);
+    assert.ok((await stat(path.resolve(repoRoot, diffRelOf(input)))).isDirectory());
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("full diff: a file that cannot be put in place leaves no marker, and a rebuild at the same head succeeds", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-full-diff-rename-"));
+  try {
+    const input = fullDiffRound(303);
+    // Build once first, so a marker exists that the failed rebuild has to remove.
+    const volatile = path.resolve(repoRoot, (await writeLiteralContext(input, { repoRoot })).volatilePath);
+    await rm(volatile);
+    await mkdir(volatile);
+    await assert.rejects(writeLiteralContext(input, { repoRoot }), (error) => {
+      assert.equal(error.code, "EISDIR");
+      assert.equal(error.path, volatile);
+      assert.match(error.recovery, /rerun this write-gate-context command at head abc1234567890/);
+      assert.ok(error.message.includes(error.recovery));
+      return true;
+    });
+    assert.equal(await readGateContext(input, { repoRoot }), null);
+    assert.deepEqual((await readdir(path.dirname(volatile))).filter((name) => name.endsWith(".tmp")), []);
+    await rm(volatile, { recursive: true });
+    await assertReadsMatchDisk(repoRoot, await writeLiteralContext(input, { repoRoot }));
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("full diff: a rebuild at the same head completes a round that a crash left half replaced", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-full-diff-crash-"));
+  try {
+    const first = await writeLiteralContext(fullDiffRound(304), { repoRoot });
+    // The crash state: the marker is gone, the full diff already holds the new bytes, the other files hold the old ones, and a temporary file remains.
+    const next = fullDiffRound(304, "replacement");
+    await rm(path.resolve(repoRoot, first.path));
+    await writeFile(path.resolve(repoRoot, first.artifact.scope.diffPath), `${next.diff.diffOutput}\n`);
+    await writeFile(path.resolve(repoRoot, `${first.evidencePath}.1.leftover.tmp`), "partial");
+    const rebuilt = await writeLiteralContext(next, { repoRoot });
+    assert.notEqual(rebuilt.prefixHash, first.prefixHash);
+    await assertReadsMatchDisk(repoRoot, rebuilt);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
