@@ -271,6 +271,6 @@ test("each function and command that maps a gate to settings gives the recorded 
   });
   assert.deepEqual(await printedGates(), [
     "draft gate:", "requireCi: true", "draft-only",
-    "pre-approval gate:", "requireCi: true (always enforced)", "pre-only",
+    "pre-approval gate:", "requireCi: true", "pre-only",
   ]);
 });
