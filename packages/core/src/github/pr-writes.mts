@@ -104,7 +104,7 @@ export async function createPullRequest(
     ...(milestone ? [{ kind: "milestone", value: milestone } as CreatePart] : []),
   ];
   if (edits.length) steps.push({ what: "labels, assignees and milestone", parts: edits, write: async () => unwrapWrite(await sendEdit(github.client, { ...github.target, number, ...fields }), "edit failed", "Read it before a retry.") });
-  if (reviewers.length) steps.push({ what: "reviewers", parts: reviewers.map((value): CreatePart =>({ kind: "reviewer", value })), write: async () => unwrapWrite(await sendRequest(github.client, { ...github.target, number, reviewers: names.reviewers }), "review request failed", "Read it before a retry.") });
+  if (reviewers.length) steps.push({ what: "reviewers", parts: reviewers.map((value): CreatePart => ({ kind: "reviewer", value })), write: async () => unwrapWrite(await sendRequest(github.client, { ...github.target, number, reviewers: names.reviewers }), "review request failed", "Read it before a retry.") });
   for (const [index, projectId] of names.projectIds.entries()) steps.push({ what: "project", parts: [{ kind: "project", value: projects[index]!, id: projectId }], write: async () => unwrapWrite(await sendBoardMutation(github.client, addItemMutation(projectId, created.nodeId!)), "project add failed", "Read it before a retry.") });
   const landed: CreatePart[] = [];
   for (const [index, { what, parts, write }] of steps.entries()) {

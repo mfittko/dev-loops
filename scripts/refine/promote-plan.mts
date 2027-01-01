@@ -374,7 +374,7 @@ function textLines(result: Result) {
   }
   const lines = [`promote-plan: FAIL (${reason})${detail ? `: ${detail}` : ""}`];
   if (result.createRecovery) lines.push(`  branch: ${branch} (committed and pushed)`, `  recovery: ${result.recovery}`);
-  else if (reason === "pr_create_failed")lines.push(`  branch: ${branch} (committed and pushed; no PR opened — re-run promote-plan to recover, it is idempotent and will retry opening the PR)`);
+  else if (reason === "pr_create_failed") lines.push(`  branch: ${branch} (committed and pushed; no PR opened — re-run promote-plan to recover, it is idempotent and will retry opening the PR)`);
   if (prNumber) lines.push(`  pr: #${prNumber} (open; plan->PR link not recorded — recover manually)`);
   return lines;
 }

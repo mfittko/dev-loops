@@ -549,8 +549,7 @@ dev-loops-run cli/index.mjs gate offer-human-handoff --repo <owner/name> --pr <n
   --assign <login> --request-review <login>
 ```
 
-which runs `gh pr edit --add-assignee` / `--add-reviewer` for the confirmed
-human(s).
+which adds the confirmed human(s) as assignees and then requests the reviewers.
 
 The `--request-review` apply form runs whether or not `approval.enabled` is set. The orchestrator runs it after operator confirmation, and a subagent hands back the login.
 

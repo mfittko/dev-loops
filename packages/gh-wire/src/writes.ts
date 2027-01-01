@@ -360,7 +360,7 @@ export async function resolvePullRequestNames(client: GitHubClient, target: Repo
       if (/^@?copilot$/iu.test(name)) { names.push("copilot-pull-request-reviewer[bot]"); continue; }
       const [org, slug, ...rest] = name.split("/");
       const unsafe = rest.length > 0 || [org!, slug].some((part) => part !== undefined && changesPath(part));
-      const found = !unsafe &&(slug === undefined
+      const found = !unsafe && (slug === undefined
         ? await exists(client, "GET /repos/{owner}/{repo}/collaborators/{username}", { owner, repo, username: name })
         : org!.toLowerCase() === owner.toLowerCase() && await exists(client, "GET /orgs/{org}/teams/{team_slug}", { org, team_slug: slug }));
       if (!found) return rejected("not requestable", `reviewer '${name}' cannot be requested`);
