@@ -36,7 +36,7 @@ else if (["login", "login_text", "quota", "quota_no_reset", "throttle"].includes
   // A later event of another status follows the rejection.
   if (ended === "quota") emit({ type: "rate_limit_event", rate_limit_info: { status: "allowed" } });
   if (ended !== "login_text")emit({ type: "assistant", parent_tool_use_id: null, error: login ? "authentication_failed" : "rate_limit" });
-  emit({ type: "result", is_error: true, result: login ? "Not logged in · Please run /login" : "You've hit your session limit · resets 3:45pm" });
+  emit({ type: "result", is_error: true, result: login ? "Not logged in · Please run /login" : "You've hit your 5-hour limit · resets 12:20pm (Europe/Berlin)" });
 } else {
   const packet = { pr: 7, head: "a".repeat(40), nextAction: process.env.FAKE_NEXT ?? "wait_for_ci", status: "blocked", workerRunning: mode === "worker" };
   if (mode === "no_pr") { delete packet.pr; delete packet.head; }
