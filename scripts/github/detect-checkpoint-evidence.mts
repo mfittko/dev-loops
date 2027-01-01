@@ -31,7 +31,8 @@ import type { ConfigLoadError } from "@dev-loops/core/config";
 import { ConfigLoadFailedError, FANOUT_PROVENANCE_MIN_REVIEWERS, assertConfigLoaded, configLoadFailure, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveGateConfig, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance, findAngleEntry, resolveGateAngleScope } from "@dev-loops/core/config";
 import { resolveReviewerRole } from "@dev-loops/core/config/role-routing";
 import { GATE_FULL_LABEL, resolveFanoutGroups, resolveGateAngleContract, resolveGateDispatchMode, resolveLightMode } from "@dev-loops/core/loop/gate-dispatch-policy";
-import { FANOUT_UNAVAILABLE_MESSAGE, JUDGE_DISPOSITIONS, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, countFreshDispatchUnits, fanoutReviewerPairingError, freshAngleNames, ledgerAngleNames, listOpenActItems, normalizeSeverity, provenanceConsistencyError, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
+import { FANOUT_UNAVAILABLE_MESSAGE, JUDGE_DISPOSITIONS, VALID_SEVERITIES, angleCoverageFailures, baseAngleName, ledgerAngleNames, listOpenActItems, normalizeSeverity, openActItems, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
+import { countFreshDispatchUnits, fanoutReviewerPairingError, freshAngleNames, provenanceConsistencyError } from "@dev-loops/core/loop/fanout-provenance";
 import { detectMergeBaseChangedFiles, detectVersionOnlyManifests } from "../loop/detect-change-scope.mts";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mts";
 import { buildLogPath } from "./write-gate-findings-log.mts";
@@ -694,9 +695,10 @@ export function buildPreMergeGateCheck(evidence: Evidence, unresolvedThreadCount
             `${gate.name}: mandatory angle coverage is configured (${mandatoryAngles.join(", ")}) but the findings-log ledger records no valid fan-out provenance to verify it against; in the worktree of the round, rerun its consolidate-fanin command with --emit-plan and --ledger-out, then its gate write-findings-log command; if the emit plan is gone, run the gate round again; ${FANOUT_UNAVAILABLE_MESSAGE}`,
           );
         } else if (provValid) {
-          const { missingMandatory, foreignAngles } = checkFanoutAngleCoverage(gate.provenance.perAngle, {
+          const { missingMandatory, foreignAngles, foreignRefused } = angleCoverageFailures(gate.provenance.perAngle, {
             mandatoryAngles,
             pool: gate.anglePool ?? null,
+            rejectForeignAngles: fanoutEnforcement.rejectForeignAngles ?? true,
           });
           if (missingMandatory.length > 0) {
             failures.push(
@@ -705,7 +707,7 @@ export function buildPreMergeGateCheck(evidence: Evidence, unresolvedThreadCount
           }
           if (foreignAngles.length > 0) {
             const message = `${gate.name}: fan-out provenance names angle(s) outside the configured pool: ${foreignAngles.join(", ")}`;
-            if (fanoutEnforcement.rejectForeignAngles ?? true) {
+            if (foreignRefused) {
               failures.push(`${message}; ${FANOUT_UNAVAILABLE_MESSAGE}`);
             } else {
               // rejectForeignAngles: false is WARNING mode, not silence.
@@ -907,9 +909,8 @@ async function readLedgerProvenanceInAny(checkouts: string[], ledgerPath: string
     const resolvedGroups = resolveFanoutGroups(config, resolveGateAngleCatalogKey(gateKey), ledgerAngleNames(prov.perAngle, anglePool ?? []), { fullLabel: hasFullLabel });
     if (requireProvenance && prov.distinctReviewers < requiredFanoutReviewers(prov, contextUnitBound)) return false;
     if (requireProvenance && fanoutReviewerPairingError(prov.perAngle, resolvedGroups, prov.dispatchUnits, corroboratedUnitBound(prov, contextUnitBound)) !== null) return false;
-    const { missingMandatory, foreignAngles } = checkFanoutAngleCoverage(prov.perAngle, { mandatoryAngles, pool: anglePool });
-    if (missingMandatory.length > 0) return false;
-    if (foreignAngles.length > 0 && rejectForeignAngles) return false;
+    const { missingMandatory, foreignRefused } = angleCoverageFailures(prov.perAngle, { mandatoryAngles, pool: anglePool, rejectForeignAngles });
+    if (missingMandatory.length > 0 || foreignRefused) return false;
     return true;
   };
   let firstNonNull = null;
@@ -970,12 +971,8 @@ async function readActListInAny(checkouts: string[], ledgerPath: string, readLed
       continue;
     }
     // Filtered per copy, so a copy that holds only rejected items never shadows one with a still-open item.
-    const items = listOpenActItems(parsed.findings).filter((f) => {
-      const fingerprint = fingerprintFinding(f);
-      if (!rejectedActFps.has(fingerprint)) return true;
-      dropped.add(fingerprint);
-      return false;
-    });
+    const items = openActItems(parsed.findings, rejectedActFps, fingerprintFinding);
+    for (const fp of listOpenActItems(parsed.findings).map(fingerprintFinding)) if (rejectedActFps.has(fp)) dropped.add(fp);
     if (!open && items.length > 0) open = { path: full, items };
     // An inline (light-mode) round carries no judge pass, so only a non-inline marker is checked.
     const unjudgedCount = parsed.findings.filter((f: Json) => !f?.judgeDisposition).length;

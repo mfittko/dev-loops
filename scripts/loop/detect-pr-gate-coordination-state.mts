@@ -44,7 +44,7 @@ import { capRoundActList, countCapRounds, isBaseMergeRound, isBodyOnlyRerun, lat
 import { operatorClearsCapStop, readOperatorRoundGrant, refusesPastScopedRound } from "../github/_gate-round-cap.mts";
 import { prBodySha256 } from "../github/_gate-context-reader.mts";
 import { closedFingerprints, readOperatorFocusFile } from "./_operator-focus.mts";
-import { isFixerActItem, isPastRoundCap, listOpenActItems, normalizeSeverity, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
+import { isFixerActItem, isPastRoundCap, listOpenActItems, normalizeSeverity, openActItems, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
 import { decideCapRound, isFocusFileSpent } from "@dev-loops/core/loop/review-round-cap";
 import { HUMAN_DECISION_RECOVERY, specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { buildContainmentMap, isCommitContainedByHead } from "../github/_commit-containment.mts";
@@ -1648,7 +1648,7 @@ export async function resolveDraftOpenActList(context: Json, { repoRoot, cap, op
   // Past the cap the fixer runs only on an operator clear, so an operator clear keeps the focus file on the clean post as well.
   const operatorClosed = operatorCleared || allOpen.some((f) => deferred.size > 0 && deferred.has(fingerprintFinding(f)));
   // A pending human decision never reaches the fixer, and it keeps an emptied list off the clean post.
-  const notDeferred = (items: Json[]) => items.filter((f: Json) => isFixerActItem(f) && (closedFps.size === 0 || !closedFps.has(fingerprintFinding(f))));
+  const notDeferred = (items: Json[]): Json[] => openActItems(items, closedFps, fingerprintFinding).filter(isFixerActItem);
   const allDeferred = allOpen.length > 0 && allOpen.every(isFixerActItem);
   let open = notDeferred(allOpen);
   // Focus decisions cover open acts only. Evidence disagreements still block the fixer.
@@ -1687,7 +1687,7 @@ export async function resolveDraftOpenActList(context: Json, { repoRoot, cap, op
     const latestPerHead = new Map(logs.map((entry) => [String(entry.headSha).trim().toLowerCase(), entry]));
     // Newest head first (logs sort oldest first): a later ledger supersedes an older one, so only the newest accepted head decides and a mixed list there carries nothing.
     for (const [from, prior] of [...latestPerHead].reverse()) {
-      const priorOpen = notDeferred(listOpenActItems(prior.findings));
+      const priorOpen = notDeferred(prior.findings ?? []);
       if (from === head || priorOpen.length === 0) continue;
       const merge = { fromHead: from, head, mainRef: `origin/${baseRefName}`, repoRoot };
       const baseOnly = await baseOnlyMerge(merge, { onUnread });
@@ -1735,7 +1735,7 @@ export async function resolveLowOnlyDraftExit(context: Json, { repoRoot, deferre
   const open = listOpenActItems(last.findings);
   // Accepted: not deferred or rejected by the operator and not declined by the coordinator.
   const closed = new Set([...deferred, ...declineClosedActFps({ ...context, currentHeadSha: reviewed }, [last], open)]);
-  const actItems = closed.size === 0 ? open : open.filter((f) => !closed.has(fingerprintFinding(f)));
+  const actItems = openActItems(open, closed, fingerprintFinding);
   let unread = false;
   const exit = await checkLowOnlyDraftExit({ repo: context.repo, pr: context.pr, reviewedHeadSha: reviewed, fixedHeadSha: head, findings: last.findings, actItems, /* RoundLog does not declare specAuthority; a ledger can hold it. */ specDigest: (last as { specAuthority?: { specDigest?: string } }).specAuthority?.specDigest }, { repoRoot, runtime: { ...runtime, onUnread: () => { unread = true; } } });
   return exit.ok ? { headSha: reviewed, fixedHeadSha: head, ...(deferred.size > 0 ? { operatorFocus: true } : {}) } : unread ? NOT_READ : null;

@@ -8,7 +8,7 @@ import { expandDispatchUnits, isPackedUnitName } from "../../scripts/github/_dis
 import { resolveFanoutDispatch } from "../../scripts/github/write-gate-context.mts";
 import { DevLoopConfigSchema, loadDevLoopConfig } from "@dev-loops/core/config";
 import { resolveFanoutGroups, resolveFanoutSizeTier, resolveGateAngleContract } from "@dev-loops/core/loop/gate-dispatch-policy";
-import { fanoutReviewerPairingError } from "@dev-loops/core/loop/gate-fanin";
+import { fanoutReviewerPairingError } from "@dev-loops/core/loop/fanout-provenance";
 import { NEUTRAL_RUN_ID_VAR, RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));

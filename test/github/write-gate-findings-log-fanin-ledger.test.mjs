@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { provenanceConsistencyError } from "@dev-loops/core/loop/gate-fanin";
+import { provenanceConsistencyError } from "@dev-loops/core/loop/fanout-provenance";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { runNode } from "../_helpers.mjs";
