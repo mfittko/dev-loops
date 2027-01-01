@@ -1048,7 +1048,7 @@ function detectOpenLinkedPr({ repo, issue, repoRoot, env }) {
     return JSON.parse(execFileSync(process.execPath, [
       DETECT_LINKED_ISSUE_PR_SCRIPT,
       "--repo", repo, "--issue", String(issue),
-    ], { cwd: repoRoot, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+    ], { cwd: repoRoot, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 }));
   } catch (err) {
     throw new Error(
       `issueLinkageResolution: linked-PR detection failed for issue #${issue} (${err instanceof Error ? err.message : String(err)}) — refusing to fabricate "resolved_no_open_pr" because a transient failure would misroute an issue that has an open linked PR. Re-run once GitHub/detect-linked-issue-pr is reachable.`,
