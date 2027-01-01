@@ -953,16 +953,30 @@ async function runPrCli(extraArgs, readback, {
   pr = "2586",
   repo = "o/r",
   gh = () => JSON.stringify({ number: 2586, title: "t", state: "CLOSED" }),
+  stderr,
 } = {}) {
   const { runCli } = await import("../../scripts/loop/info.mts");
   let out = "";
   await runCli(["--pr", pr, "--repo", repo, ...extraArgs], {
     stdout: { write: (chunk) => { out += chunk; } },
+    stderr,
     gh,
     readback,
   });
   return out;
 }
+
+test("info.mjs --pr fails on a failed PR read and reports a failed rules read as unresolved", async () => {
+  let err = "";
+  const priorExit = process.exitCode;
+  const out = await runPrCli([], () => ({}), { gh: () => { throw new Error("boom"); }, stderr: { write: (chunk) => { err += chunk; } } });
+  assert.equal(process.exitCode, 1);
+  process.exitCode = priorExit ?? 0;
+  assert.equal(out, "");
+  assert.match(err, /boom/);
+  const { stdout } = await runPrInfoWithRollup("CLEAN", [], null, ["--json"]);
+  assert.equal(JSON.parse(stdout).branchRules.resolved, false);
+});
 
 test("info.mjs --pr takes gate and Next from the detector stdout and keeps handoff.nextAction in JSON only", async () => {
   const handoff = { nextAction: "continue to pre_approval_gate" };
