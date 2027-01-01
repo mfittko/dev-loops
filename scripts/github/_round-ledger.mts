@@ -8,6 +8,7 @@ import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { matchGateReviewCommentHeader, summarizeGateReviewCommentMarkers, summarizeGateReviewComments } from "@dev-loops/core/github/gate-verdict-comment";
 import { JUDGE_DISPOSITIONS, VALID_SEVERITIES, normalizeSeverity } from "@dev-loops/core/loop/gate-fanin";
+import { isRemedyKind } from "@dev-loops/core/loop/finding";
 import { EXECUTION_MODES } from "@dev-loops/core/loop/gates";
 import { flattenPaginatedSlurp, ghJson } from "@dev-loops/core/github/gh";
 import { listIssueComments, listRestPrReviews, prReviewsApiArgs } from "@dev-loops/core/github/pr-reads";
@@ -677,7 +678,7 @@ async function collectLocalJudgeDispositionMatches({ dir, filenames, repo, pr, g
         continue; // A malformed finding (no summary) can never fingerprint-match.
       }
       if (!fpMatches) continue;
-      if (angle !== undefined && finding.remedyKind !== undefined && !["evidence_only", "pr_body"].includes(finding.remedyKind)) {
+      if (angle !== undefined && finding.remedyKind !== undefined && !isRemedyKind(finding.remedyKind)) {
         throw new Error(`Invalid remedyKind in ${filename}`);
       }
       const reason = typeof finding.judgeReason === "string" && finding.judgeReason.trim().length > 0 ? finding.judgeReason.trim() : null;
@@ -689,7 +690,7 @@ async function collectLocalJudgeDispositionMatches({ dir, filenames, repo, pr, g
         disposition: finding.judgeDisposition.trim(),
         rationale,
         reason,
-        ...(finding.remedyKind === "evidence_only" || finding.remedyKind === "pr_body" ? { remedyKind: finding.remedyKind } : {}),
+        ...(isRemedyKind(finding.remedyKind) ? { remedyKind: finding.remedyKind } : {}),
         verdictHeadSha: typeof parsed.headSha === "string" ? parsed.headSha : null,
         bodySha256: BODY_DIGEST_RE.test(parsed.prBodySha256) ? parsed.prBodySha256 : null,
         loggedAtMs: Number.isFinite(loggedAtMs) ? loggedAtMs : null,

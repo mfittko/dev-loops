@@ -664,7 +664,12 @@ function project(value, tree) {
 
 export function answerGh(state, args, stdin) {
   const [group, verb] = args;
-  // Only `--repo <repo> --json <fields>` and the one `--jq` filter below: a repeated flag or another filter stays unknown.
+  // The deferral comment reads the closing references with a repeated `--json`, which gh adds up.
+  if (args.join(" ") === `pr view ${state.pr.number} --repo ${state.repo} --json closingIssuesReferences --json body`) {
+    const { closingIssuesReferences, body } = state.pr;
+    return { closingIssuesReferences, body };
+  }
+  // Only `--repo <repo> --json <fields>` and the one `--jq` filter below: another repeated flag or filter stays unknown.
   if (group === "pr" && verb === "view" && args.join(" ") === `pr view ${state.pr.number} --repo ${state.repo} --json files --jq .files[].path`) {
     return state.pr.files.map((file) => `${file.path}\n`).join("");
   }

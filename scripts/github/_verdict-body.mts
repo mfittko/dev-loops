@@ -4,6 +4,7 @@
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { sanitizeCopilotSummonTokens } from "@dev-loops/core/github/copilot-helpers";
 import { wrapOperatorOwnedPhrases } from "@dev-loops/core/github/operator-owned-lines";
+import { FINDING_FIELDS, REMEDY_KINDS, isRemedyKind } from "@dev-loops/core/loop/finding";
 import { QUESTION_DEFER_REASON, SEVERITY_ORDER, normalizeSeverity, resolveFindingFile, severityRank } from "@dev-loops/core/loop/gate-fanin";
 import { normalizeFullHeadSha } from "../lib/head-sha.mts";
 import {
@@ -332,7 +333,7 @@ function normalizeStructuredFinding(f: any): Loose | null {
     return null;
   }
   // Validated before the empty-summary return so an unparseable entry cannot carry an unchecked remedyKind.
-  if (f.remedyKind !== undefined && f.remedyKind !== "evidence_only" && f.remedyKind !== "pr_body") throw new Error(`finding remedyKind must be "evidence_only" or "pr_body"`);
+  if (f.remedyKind !== undefined && !isRemedyKind(f.remedyKind)) throw new Error(`finding remedyKind must be ${REMEDY_KINDS.map((kind) => `"${kind}"`).join(" or ")}`);
   const summary = typeof f.summary === "string" ? f.summary.trim() : "";
   if (summary.length === 0) {
     return null;
@@ -356,20 +357,10 @@ function normalizeStructuredFinding(f: any): Loose | null {
   if (typeof f.line === "number" && Number.isFinite(f.line)) {
     entry.line = f.line;
   }
-  if (typeof f.disposition === "string" && f.disposition.trim().length > 0) {
-    entry.disposition = f.disposition.trim();
-  }
-  // Preserve the judge's relevance-based dispositions so the
-  // structured findings render shows what was consciously not acted on.
-  if (typeof f.judgeDisposition === "string" && f.judgeDisposition.trim().length > 0) {
-    entry.judgeDisposition = f.judgeDisposition.trim();
-  }
-  if (typeof f.judgeReason === "string" && f.judgeReason.trim().length > 0) {
-    entry.judgeReason = f.judgeReason.trim();
-  }
-  if (f.remedyKind !== undefined) entry.remedyKind = f.remedyKind;
-  if (Number.isInteger(f.followUpIssueNumber) && f.followUpIssueNumber > 0) {
-    entry.followUpIssueNumber = f.followUpIssueNumber;
+  // The judge fields show what was consciously not acted on.
+  for (const field of ["disposition", "judgeDisposition", "judgeReason", "remedyKind", "followUpIssueNumber"] as const) {
+    const kept = FINDING_FIELDS[field].keep(f[field]);
+    if (kept !== undefined) entry[field] = kept;
   }
   return entry;
 }
