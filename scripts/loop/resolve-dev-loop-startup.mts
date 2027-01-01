@@ -64,6 +64,7 @@ import { main as addQueueItemMain } from "../projects/add-queue-item.mts";
 import { main as reconcileQueue } from "./_reconcile-queue.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { checkClaudeCodeVersion } from "../lib/semver.mts";
 
 // detect-linked-issue-pr.mjs is a BUNDLED helper (package.json `files` ships
 // scripts/), so it must resolve from this module's own installed location, not
@@ -1773,11 +1774,18 @@ async function selfHealBoard({ selfHeal }: CommandContext & Seams) {
     await raceStartupBudget(reconcileQueue({ repo: detectRepoSlug(root) }, { env: adapter.getEnv(), cwd: root, skipTerminalColumn: true, runChild }));
   } catch { /* best-effort */ }
 }
+// Every successful result of operate() gets the warning, whichever path built it.
+async function operateWithVersionWarning(options: Args, context: CommandContext & Seams): Promise<StartupResult> {
+  const result = await operate(options, context);
+  const check = checkClaudeCodeVersion(context.adapter?.getEnv() ?? process.env);
+  if (result.ok === false || check?.ok !== false) return result;
+  return { ...result, warnings: [...((result.warnings as string[] | undefined) ?? []), check.detail] };
+}
 const SHELL: CommandShell<Args, StartupResult, Seams> = {
   usage: `${USAGE}\n`,
   parse: parseResolveDevLoopStartupCliArgs,
   strictPaths: false,
-  operate,
+  operate: operateWithVersionWarning,
   outputToStderr: (result) => result.ok === false,
   // The runner emits the bundle after the bounded board claim and before this self-heal,
   // so a slow or hung reconcile can never delay the startup result.

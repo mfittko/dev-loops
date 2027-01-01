@@ -974,3 +974,42 @@ test("CLI wrapper reports a non-ENOBUFS spawn failure as subcommand_spawn_failed
   assert.match(err, /subcommand_spawn_failed: ENOENT/);
   assert.doesNotMatch(err, /child_output_too_large/);
 });
+
+test("doctor and status check the running Claude Code version", async () => {
+  const run = async (command, env) => {
+    const stdout = createBufferStream();
+    const exitCode = await runCli({
+      argv: [command],
+      runtime: { ...createCliRuntime({ cwd: repoRoot, env }), ghAuthOk: async () => true },
+      stdout: stdout.stream,
+      stderr: createBufferStream().stream,
+      fetchLatestVersion: async () => null,
+    });
+    assert.equal(exitCode, 0);
+    const output = stdout.read();
+    return { output, total: Number(output.match(/\/(\d+) checks passed/)[1]) };
+  };
+  const claude = (AI_AGENT) => ({ CLAUDECODE: "1", AI_AGENT });
+  const old = claude("claude-code_2-1-281_agent");
+  const current = claude("claude-code_2-1-356_agent");
+  const unknown = await run("status", claude(undefined));
+
+  assert.match((await run("doctor", old)).output, /Claude Code version\n.*2\.1\.281.*not verified below 2\.1\.356/);
+  assert.match((await run("doctor", current)).output, /Claude Code version\n.*2\.1\.356 reaches the minimum/);
+  const oldStatus = await run("status", old);
+  const currentStatus = await run("status", current);
+  assert.equal(oldStatus.total, unknown.total + 1);
+  assert.equal(currentStatus.total, unknown.total + 1);
+  assert.ok(oldStatus.output.includes(SETUP_GUIDANCE["claude-code-version"]));
+  assert.ok(!currentStatus.output.includes(SETUP_GUIDANCE["claude-code-version"]));
+
+  for (const env of [
+    claude(undefined),
+    claude("claude-code_2.1.281"),
+    { AI_AGENT: "claude-code_2-1-281_agent" },
+    { CODEX_THREAD_ID: "worker", AI_AGENT: "claude-code_2-1-281_agent" },
+  ]) {
+    assert.doesNotMatch((await run("doctor", env)).output, /Claude Code version/, JSON.stringify(env));
+    assert.equal((await run("status", env)).total, unknown.total, JSON.stringify(env));
+  }
+});

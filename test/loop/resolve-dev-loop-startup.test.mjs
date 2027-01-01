@@ -6225,3 +6225,50 @@ test("--pr --claim refuses a second Claude Code session of the same linked workt
     assert.deepEqual(repeat.runnerClaim, { status: "refreshed", runId: first.runnerClaim.runId });
   }, { prefix: "resolve-dev-loop-two-sessions-" });
 }, 30000);
+
+for (const [flag, number, entries] of [
+  ["--issue", "735", ownedIssueEntries],
+  ["--pr", "740", () => ownedPrEntries()],
+]) {
+  test(`${flag} warns about a Claude Code session below the minimum version and changes nothing else`, async () => {
+    await withTempDir(async (tempDir) => {
+      await initRepoWithOrigin(tempDir);
+      const start = async (session) => {
+        const stubDir = await mkdtemp(path.join(tempDir, "stub-"));
+        const stub = await writeGhStubHelper(stubDir, entries(), { matchMode: "claims" });
+        // A newer `claude` on the PATH is another installation than the running session.
+        await writeFile(path.join(stubDir, "claude"), "#!/bin/sh\necho '2.1.999 (Claude Code)'\n", { mode: 0o755 });
+        const env = { ...stub.env, ...resolverTestEnv(), CODEX_THREAD_ID: undefined, ...session };
+        const result = await runNode([flag, number], { cwd: tempDir, env });
+        assert.equal(result.code, 0, result.stderr);
+        const { warnings = [], ...rest } = JSON.parse(result.stdout);
+        return { code: result.code, rest, warnings, version: warnings.filter((w) => w.includes("Claude Code")) };
+      };
+      const claude = (AI_AGENT) => ({ CLAUDECODE: "1", AI_AGENT });
+
+      const old = await start(claude("claude-code_2-1-281_agent"));
+      const current = await start(claude("claude-code_2-1-356_agent"));
+      assert.deepEqual(old.version, ["Tell the operator: this session runs Claude Code 2.1.281, and dev-loops is not verified below 2.1.356. Update Claude Code and start a new session."]);
+      assert.deepEqual(current.version, []);
+      assert.equal(old.code, current.code);
+      assert.deepEqual(old.rest, current.rest);
+      assert.deepEqual(old.warnings, [...current.warnings, ...old.version]);
+
+      // A PR start reads the native Codex session metadata of its thread id.
+      const codexThread = "01a15519-285b-74b3-8f36-01e51619bba3";
+      const rollouts = path.join(tempDir, "codex-home", "sessions/2026/10/19");
+      await mkdir(rollouts, { recursive: true });
+      await writeFile(path.join(rollouts, `rollout-child-${codexThread}.jsonl`), `${JSON.stringify({ type: "session_meta", payload: { id: codexThread, parent_thread_id: "parent", source: {
+        subagent: { thread_spawn: { parent_thread_id: "parent", depth: 2, agent_path: null, agent_role: null } },
+      } } })}\n`);
+      for (const session of [
+        claude(undefined),
+        claude("claude-code_2.1.281"),
+        { CLAUDECODE: undefined, AI_AGENT: "claude-code_2-1-281_agent" },
+        { CLAUDECODE: undefined, CODEX_HOME: path.join(tempDir, "codex-home"), CODEX_THREAD_ID: codexThread, AI_AGENT: "claude-code_2-1-281_agent" },
+      ]) {
+        assert.deepEqual((await start(session)).version, [], JSON.stringify(session));
+      }
+    }, { prefix: "resolve-dev-loop-claude-version-" });
+  }, 60000);
+}

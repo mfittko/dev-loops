@@ -105,6 +105,8 @@ The hooks provide the `gh pr ready` draft-gate guard, an opt-in read-only bounda
 
 The `dev-loop` coordinator agent sets `experimental.cacheTtl: 1h` in its frontmatter. The coordinator often waits more than 5 minutes for its child agents, and the 1-hour prompt cache keeps its context warm across those waits. No other agent sets the key, so short-lived roles keep the cheaper 5-minute default. The key needs Claude Code v2.1.248 or later. Claude Code ignores the key for subagents while a subscription draws on usage credits.
 
+Use Claude Code 2.1.356 or later for dev loop runs. On 2.1.281, reports of child agents did not reach the coordinator and the run stopped at each review ([issue 4840](https://github.com/mfittko/dev-loops/issues/4840)). dev-loops is not verified below 2.1.356: `loop startup` warns there and still starts, and `doctor` and `status` show the check.
+
 **Auto-mode permission rules.** The gate verdict post is the sanctioned gate path. The Claude Code auto-mode classifier can still deny it (observed reason "[CI Bypass]"), and it can deny the ready flip `ready-for-review.mjs` (observed reason "[Auto-Mode Bypass]"). Three documented facts apply (docs re-checked 2026-12-03):
 
 - On entering auto mode, Claude Code drops broad allow rules, such as a wrapper followed only by a wildcard like `Bash(timeout *)`, and keeps narrow rules like `Bash(npm test)` (https://code.claude.com/docs/en/permission-modes.md, section "How auto mode evaluates actions", accordion "How the classifier evaluates actions"). The rule `Bash(dev-loops-run:*)` has that dropped shape: a wrapper followed only by a wildcard. The docs do not name it. It still applies in default mode.
