@@ -7011,3 +7011,53 @@ test("a later commit after a converged post returns to the draft round, and past
   assert.equal(past.result.blockedOn, "operator_decision");
   assert.match(past.result.recovery, new RegExp(`Open act items: ${fingerprintFinding(LOW_ACT)}`));
 });
+
+// GATE-EXEC-THREAD-DISPOSITION: a ready PR with a Copilot review on an earlier head and a stale judge-act gate thread after a fix commit.
+describe("stale gate threads with a Copilot review on an earlier head", () => {
+  const GATE_LOGIN = "dev-loops-gate[bot]";
+  const FINDING = { severity: "medium", angle: "perf", summary: "stale cache not invalidated" };
+  const node = (id, login, body) => ({ id, isResolved: false, comments: { nodes: [{ id: `${id}-c`, databaseId: id.length, body, authorAssociation: "OWNER", viewerDidAuthor: login === GATE_LOGIN, author: { login, __typename: login === "someone-else" ? "User" : "Bot" } }] } });
+  const GATE_THREAD = node("gate-thread", GATE_LOGIN, `${buildFindingMarker({ fp: fingerprintFinding(FINDING), severity: "medium", angle: "perf", round: 1 })}\n**medium** (\`perf\`): ${FINDING.summary}`);
+
+  async function detect(otherThreads = []) {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-stale-thread-"));
+    try {
+      initGitFixture(tempDir, { branch: "main" });
+      const actHead = runGitFixture(tempDir, ["rev-parse", "HEAD"]);
+      runGitFixture(tempDir, ["commit", "-q", "--allow-empty", "-m", "fix"]);
+      const head = runGitFixture(tempDir, ["rev-parse", "HEAD"]);
+      const file = buildLogPath({ repo: "owner/repo", pr: 10, gate: "pre_approval_gate", headSha: actHead, tmpRoot: path.join(tempDir, "tmp") });
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify({ repo: "owner/repo", pr: 10, gate: "pre_approval_gate", headSha: actHead, verdict: "findings_present", loggedAt: "2026-09-10T00:00:00.000Z", findings: [{ ...FINDING, judgeDisposition: "act", judgeRationale: "fix it" }] }));
+      const env = await capFixedDetectorEnv(tempDir, {
+        isDraft: false,
+        headSha: head,
+        draftGateBody: renderGateReviewCommentBody({ gate: "draft_gate", headSha: head, verdict: "clean", findingsSummary: "clean", nextAction: "mark ready for review" }),
+        resolvedThreads: [GATE_THREAD, ...otherThreads],
+        reviews: [{ author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED", commit: { oid: actHead }, submittedAt: "2026-06-01T12:00:00Z" }],
+      });
+      const runtime = buildMockRuntime(env, { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness: async () => ({ ok: true }) });
+      const inner = runtime.runChild;
+      // The login lookup is order-independent here.
+      runtime.runChild = async (cmd, args, ...rest) => (cmd === "gh" && args.join(" ") === "api user"
+        ? { code: 0, stdout: JSON.stringify({ login: GATE_LOGIN }), stderr: "" }
+        : inner(cmd, args, ...rest));
+      return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, runtime);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  }
+
+  it("requests the due Copilot round when only stale gate threads are open", async () => {
+    const result = await detect();
+    assert.equal(result.lifecycleState, "already_fixed_needs_reply_resolve", result.reason);
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW, result.reason);
+  });
+
+  for (const [label, login] of [["Copilot", "copilot-pull-request-reviewer"], ["a person", "someone-else"]]) {
+    it(`keeps reply/resolve with one more open thread from ${label}`, async () => {
+      const result = await detect([node("other", login, "This needs a fix")]);
+      assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS, result.reason);
+    });
+  }
+});

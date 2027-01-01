@@ -1886,7 +1886,11 @@ function evaluatePrGateCoordinationCore(input = {}) {
   // A mixed list's body-only rerun comes before the clean post that resolves the operator-closed threads, so they do not block it.
   const operatorClosedOnly = input.operatorClosedGateThreadsOnly === true
     || ((input.bodyOnlyRetire === true || (invalidated.includes("pre_approval_gate") && actList?.deferredAll === true && actListHeadBound)) && gateThreadsOnly && input.unresolvedUndeferredGateThreadCount === 0);
-  if (effectiveLifecycleState === STATE.UNRESOLVED_FEEDBACK_PRESENT && (input.staleGateRoundThreadsOnly === true || operatorClosedOnly)) {
+  const gateThreadsAdmitRound = input.staleGateRoundThreadsOnly === true || operatorClosedOnly;
+  const gateThreadsAdmitReason = input.staleGateRoundThreadsOnly === true
+    ? "Every open thread is a gate-authored judge-act thread from a gate round at an earlier head, and a fix pass moved the head past that round, so the gate round itself is next: a round that no longer raises the finding closes its thread, and one that raises it again routes to the fixer."
+    : "Every open thread is a gate-authored thread of a finding that the operator focus file defers or rejects, so the gate round itself is next: the clean post replies to and resolves each of those threads.";
+  if (effectiveLifecycleState === STATE.UNRESOLVED_FEEDBACK_PRESENT && gateThreadsAdmitRound) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
     pushUnique(forbiddenActions, [
       PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
@@ -1899,9 +1903,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
       loopDisposition: loopDisposition ?? DISPOSITION.UNRESOLVED_FEEDBACK,
       gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
       nextAction: PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-      reason: input.staleGateRoundThreadsOnly === true
-        ? "Every open thread is a gate-authored judge-act thread from a gate round at an earlier head, and a fix pass moved the head past that round, so the gate round itself is next: a round that no longer raises the finding closes its thread, and one that raises it again routes to the fixer."
-        : "Every open thread is a gate-authored thread of a finding that the operator focus file defers or rejects, so the gate round itself is next: the clean post replies to and resolves each of those threads.",
+      reason: gateThreadsAdmitReason,
     });
   }
 
@@ -1917,10 +1919,10 @@ function evaluatePrGateCoordinationCore(input = {}) {
     });
   }
 
-  // Operator-closed threads in this state take the READY_TO_REREQUEST_REVIEW checks (CI hold, Copilot re-request) below before the round is admitted. This is the stated exception to COPILOT-STATE-REPLY-BEFORE-REREQUEST: the clean post resolves these threads (GATE-EXEC-OPERATOR-FOCUS).
-  const operatorClosedReplyResolve = effectiveLifecycleState === STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE && operatorClosedOnly;
+  // Stale or operator-closed gate threads in this state take the READY_TO_REREQUEST_REVIEW checks (CI hold, Copilot re-request) below before the round is admitted. This is the stated exception to COPILOT-STATE-REPLY-BEFORE-REREQUEST: the next gate round closes stale threads (GATE-EXEC-THREAD-DISPOSITION) and the clean post resolves operator-closed ones (GATE-EXEC-OPERATOR-FOCUS).
+  const gateThreadsReplyResolve = effectiveLifecycleState === STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE && gateThreadsAdmitRound;
 
-  if (effectiveLifecycleState === STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE && !operatorClosedReplyResolve) {
+  if (effectiveLifecycleState === STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE && !gateThreadsReplyResolve) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS]);
     pushUnique(forbiddenActions, postDraftForbidden);
     return result({
@@ -1932,7 +1934,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
     });
   }
 
-  if (effectiveLifecycleState === STATE.READY_TO_REREQUEST_REVIEW || operatorClosedReplyResolve) {
+  if (effectiveLifecycleState === STATE.READY_TO_REREQUEST_REVIEW || gateThreadsReplyResolve) {
     const windowCiHold = ciHold({
       blockedReason: ciStatus === "crediblyGreen"
         ? "The current head has unconfirmed CI (credibly green), so gate progression remains blocked until CI is confirmed green."
@@ -1969,7 +1971,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
       });
     }
 
-    if (operatorClosedReplyResolve) {
+    if (gateThreadsReplyResolve) {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
       pushUnique(forbiddenActions, [
         PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
@@ -1982,7 +1984,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
         loopDisposition: loopDisposition ?? DISPOSITION.UNRESOLVED_FEEDBACK,
         gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
         nextAction: PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-        reason: "Every open thread is a gate-authored thread of a finding that the operator focus file defers or rejects, so the gate round itself is next: the clean post replies to and resolves each of those threads.",
+        reason: gateThreadsAdmitReason,
       });
     }
 
