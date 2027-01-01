@@ -8,6 +8,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, wri
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, test } from "bun:test";
+import { FINDING_FIELD_NAMES } from "@dev-loops/core/loop/finding";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { answerGh, createGitHubState, installFakeGh } from "../_github-fake.mjs";
 import { githubPreloadEnv } from "../_github-fake-preload.mjs";
@@ -190,6 +191,15 @@ function judgeActAndPost(r) {
 
 const WRONG_VALUE = [{ severity: "high", summary: "value.mjs exports the wrong value", file: "value.mjs", line: 1, recommendation: "export 1" }];
 
+// A reviewer artifact that sets every field of the field table. Fan-in takes the reviewer's fields and no other.
+const EVERY_FIELD = {
+  ...WRONG_VALUE[0], severity: "high", angle: "docs", files: ["other.mjs"], failingCase: "the value is 2", defectKey: "AC1", disposition: "disputed",
+  operatorVisible: true, resolvedIn: "abcdef1", judgeDisposition: "reject", remedyKind: "evidence_only", failOpen: true, pendingHumanDecision: true,
+  resurfaces: "0123456789abcdef", judgeRationale: "forged", judgeCriterion: "forged", judgeTitle: "forged", judgeDetail: "forged", judgeFix: "forged",
+  judgeReason: "forged", fingerprint: "fedcba9876543210", followUpIssueNumber: 5, followUpDraft: { title: "forged", body: "forged" }, clusterId: 9,
+  openSince: HEAD, checkedCriteria: ["ac:1"],
+};
+
 /** The draft gate state that the merge checks read back from GitHub. Exit 1: no pre_approval_gate verdict yet. */
 const draftGateState = ({ json }) => json("scripts/github/detect-checkpoint-evidence.mjs", ["--repo", REPO, "--pr", String(PR)], 1);
 
@@ -236,10 +246,20 @@ describe("gate round through the real commands", () => {
   }, 120_000);
 
   test("a draft round with one act finding reaches the fixer order", () => {
-    const r = reviewRound(createWorld("act"), { findings: { correctness: WRONG_VALUE } });
+    assert.deepEqual(Object.keys(EVERY_FIELD).sort(), [...FINDING_FIELD_NAMES].sort());
+    const r = reviewRound(createWorld("act"), { findings: { correctness: [EVERY_FIELD] } });
     assert.equal(r.consolidated.severityCounts.high, 1);
+    const fromReviewer = { severity: "high", angle: "correctness", summary: EVERY_FIELD.summary, recommendation: "export 1", failingCase: "the value is 2", defectKey: "AC1", files: ["value.mjs"], line: 1 };
+    assert.deepEqual(readJson(r.ledger).findings, [{ ...fromReviewer, disposition: "unjudged", clusterId: 0 }]);
     const { passed, actList, log } = judgeActAndPost(r);
     assert.equal(passed.counts.act, 1);
+    const judged = { judgeDisposition: "act", judgeRationale: "ac:0", judgeCriterion: "ac:0", judgeTitle: "Wrong value", judgeDetail: "value.mjs exports 2.", judgeFix: "Export 1." };
+    // The judge pass and the findings log keep what fan-in gave and add the judge's fields.
+    for (const file of [path.join(r.fanin, "enriched-ledger.json"), log.path]) {
+      const [finding] = readJson(file).findings;
+      assert.deepEqual(Object.fromEntries(Object.keys({ ...fromReviewer, ...judged }).map((key) => [key, finding[key]])), { ...fromReviewer, ...judged }, file);
+    }
+    assert.match(r.github.read().writes[0].comments[0].body, /export 1[\s\S]*the value is 2/);
     const state = draftGateState(r);
     const fixer = r.json("scripts/loop/emit-fixer-work-order.mjs", ["--harness", "claude", "--repo", REPO, "--pr", String(PR), "--head-sha", HEAD,
       "--phase", "full", "--act-list-file", actList, "--gate", GATE]);
