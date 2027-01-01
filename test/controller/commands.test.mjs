@@ -6,6 +6,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "bun:test";
 import { INSIDE_PI_ENV } from "@dev-loops/core/harness";
+import { GATE_ACTION_TRAITS } from "@dev-loops/core/loop/gate-actions";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { runCli as cli } from "../../cli/index.mjs";
 import { liveDeps, runCli } from "../../scripts/controller/commands.mts";
@@ -185,7 +186,15 @@ test("status names for each wait who must act and the next command", async () =>
     ["declare_merge_ready", "operator", "permit --pr 7 --base <branch> --approved-by <login>"],
     ["stale_base", "operator", "permit --pr 7 --base <branch> --approved-by <login>"],
     ["resolve_merge_conflicts", "operator", "status"],
+    ["nothing_to_confirm", "operator", "resume --pr 7"],
+    ["controller_stopping", "operator", "status"],
+    ["request_failed", "operator", "status"],
+    ["not_started", "operator", "status"],
   ];
+  // Each other next action that the loop can wait on, so a new one gets a row here.
+  for (const action of Object.keys(GATE_ACTION_TRAITS)) {
+    if (action !== "report_done" && !GATE_ACTION_TRAITS[action].routine && !rows.some(([name]) => name === action)) rows.push([action, "operator", "status"]);
+  }
   for (const [name, mustAct, next] of rows) {
     made.store.saveWaits([{ repo: "o/r", issue: null, pr: 7, name, message: `why ${name}` }]);
     const target = await row(made);
@@ -205,6 +214,13 @@ test("status names for each wait who must act and the next command", async () =>
   made.store.saveWaits([{ repo: "o/r", issue: null, pr: 7, name: "run_failed", message: "no end" }]);
   const failed = await row(made);
   assert.deepEqual([failed.running, failed.mustAct, failed.next], ["open", "operator", "dev-loops controller run"]);
+  // After a shutdown the texts stay, and each wait needs the controller first.
+  made.controller.release();
+  for (const [name] of rows) {
+    made.store.saveWaits([{ repo: "o/r", issue: null, pr: 7, name, message: "left" }]);
+    const target = await row(made);
+    assert.deepEqual([target.mustAct, target.next], ["operator", "dev-loops controller run"], name);
+  }
 });
 
 test("a pull request that the run of its linked issue blocks names `resume` for that issue", async () => {
@@ -369,11 +385,17 @@ test("the first signal waits for the coordinator, the second one stops it", asyn
 test("a new claim database starts nothing until `resume` without a target confirms it", async () => {
   const made = site();
   execFileSync("rm", [path.join(made.root, ".pi/controller/controller.db")]);
-  const { log } = controllerOn(made);
+  // A long pass interval, so the wait of the request is still there when the case reads it.
+  const { log } = controllerOn(made, { io: { passMs: 10_000 } });
   await until(() => log().includes("no pull request starts yet"));
   assert.match((await call(made.root, ["status"])).json.notice, /controller resume/);
+  await call(made.root, ["start", "--pr", "7"]);
+  const refused = await until(() => row(made));
+  assert.deepEqual([refused.waits[0].name, refused.next], ["unconfirmed_runs", "dev-loops controller resume"]);
   assert.equal((await call(made.root, ["resume"])).json.ok, true);
   assert.equal((await call(made.root, ["status"])).json.notice, undefined);
+  await call(made.root, ["start", "--pr", "7"]);
+  await until(() => made.store.runs().length === 1);
 }, 60_000);
 
 test("the CLI routes `controller status` in this process", async () => {
