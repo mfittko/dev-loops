@@ -1,2 +1,4 @@
 - `fetch-ci-logs`, `rerun-failed-ci`, `unresolve-review-thread` and the UI review commands use the GitHub client instead of `gh` for their API calls (#4628)
 - A failed gist create or delete now reports `Gist create failed` or `Gist delete failed`, and a lost answer names the read to run before a retry (#4628)
+- `edit-comment`, `close-pr`, `record-operator-decision`, `offer-human-handoff`, `resolve-handoff-candidates` and `manage-sub-issues` use the GitHub client for these calls, so a failed call reports the answer of GitHub without the `gh` text (#4628)
+- `offer-human-handoff` adds the assignees and then requests the reviewers; a failed review request keeps the assignees and names them (#4628)

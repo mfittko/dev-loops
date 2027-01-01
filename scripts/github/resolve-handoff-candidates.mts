@@ -300,7 +300,7 @@ async function resolveRecentCommittersSource(changedFiles: string[], { repoRoot,
 
 async function fetchPrFacts(repo: string, pr: number, env: NodeJS.ProcessEnv) {
   const { pr: payload } = await viewPr({ repo, pr, fields: "files,author" }, { env });
-  const files = Array.isArray(payload?.files)
+  const files: string[] = Array.isArray(payload?.files)
     ? payload.files.map((f: any) => (typeof f?.path === "string" ? f.path : "")).filter((p: string) => p.length > 0)
     : [];
   const author = typeof payload?.author?.login === "string" ? payload.author.login : null;
@@ -319,7 +319,7 @@ export async function resolveHandoffCandidates(input: HandoffTarget, deps: Hando
     config,
     repoRoot = process.cwd(),
     env = process.env,
-    run =(cmd, args, env) => runChild(cmd, args, env),
+    run = (cmd, args, env) => runChild(cmd, args, env), // spawn-timeout:allow the git start is unchanged
     readFile = fsReadFile,
   } = deps;
 
