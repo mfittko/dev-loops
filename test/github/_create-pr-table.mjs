@@ -55,6 +55,9 @@ const printed = (calls, { exit = 0, stderr = [SKIP], stdout = [URL] } = {}) => (
 /** A live run and its dry run, which `gh pr create --dry-run` answers with one line and no write. */
 const bothRuns = (calls, stderr = [SKIP]) => ({ live: printed(calls, { stderr }), dry: printed(calls.filter((call) => call !== LIST).map((call) => (call[0] === "create" ? ["create", "--dry-run", ...call.slice(1)] : call)), { stderr, stdout: ["dry run"] }) });
 
+/** The two expectations of a run with one create call. */
+const both = (call) => [bothRuns([call]).live, { dry: bothRuns([call]).dry }];
+const spread = ([expect, rest]) => ({ expect, ...rest });
 const tracked = bothRuns([ISSUE_BODY, LINKED_READ, created("Closes #5", "--body", RENDERED)], [SKIP, SPEC_WARNING]);
 const lostError = (cause, read) => ({
   error: `gh pr create failed with "Something went wrong"; ${cause} for feature`,
@@ -217,4 +220,7 @@ export const ROWS = [
       dry: bothRuns([created("x")]).dry,
     },
   }),
+  row("present answer, every metadata flag", text("x", ["--assignee", "u", "--label", "a,b", "--milestone", "m", "--reviewer", "u", "--project", "Queue", "--no-maintainer-edit"]),
+    ...both(create("--body", "x", "--assignee", "u", "--label", "a,b", "--milestone", "m", "--reviewer", "u", "--project", "Queue", "--no-maintainer-edit", "--draft"))),
+  { name: "present answer, no title", argv: [...BASE.slice(0, -2), ...text("x")], ...spread(both(["create", ...BASE.slice(0, -2), "--body", "x", "--assignee", "@me", "--draft"])) },
 ];
