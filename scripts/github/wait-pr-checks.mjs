@@ -64,8 +64,9 @@ Not-yet-registered-check race guard:
   ci.headsNeverCheckless covers a head whose run never registers.
 Replaced workflow runs (skills/docs/copilot-ci-status-contract.md):
   A check of a replaced workflow run does not count. A failed or cancelled one
-  still counts when no later run ran that job. An unfinished run at the head
-  keeps it pending; recovery for a run that never starts: cancel it.
+  still counts when no later run ran that job. An unfinished run at the head,
+  except a Gate evidence run, keeps it pending; recovery for a run that never
+  starts: cancel it.
 Output (stdout, JSON, the final per-check summary):
   { "ok": true, "status": "success"|"failure"|"pending"|"timeout"|"changed"|"stuck",
     "settled": bool, "ciStatus": "success"|"failure"|"pending"|"none",

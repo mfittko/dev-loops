@@ -75,29 +75,35 @@ const GATE_EVIDENCE_WORKFLOW_NAME = "Gate evidence";
  *
  * @param {Array<object>} entries
  * @param {Array<object>|null} runs The head's workflow runs; null (unreadable) counts every check.
+ * @param {(entry: object) => boolean} [canShowPending] False for a check that the caller's later filters drop.
  * @returns {{ entries: Array<object>, pendingRunIds: Array<number> }} The counted
  *   entries, plus one nameless pending entry for each id in `pendingRunIds`.
  */
-export function selectCountedCheckEntries(entries, runs) {
+export function selectCountedCheckEntries(entries, runs, canShowPending = () => true) {
   const list = Array.isArray(entries) ? entries : [];
   if (!Array.isArray(runs)) return { entries: list, pendingRunIds: [] };
   const runIdOf = (entry) => actionsJobRunId(entry?.details_url ?? entry?.detailsUrl);
   const laterRuns = (run) => (run?.status === "completed" && run.conclusion === "cancelled" && Number.isInteger(run.workflow_id)
+    && Number.isInteger(run.run_number) && typeof run.event === "string"
     ? runs.filter((later) => later?.workflow_id === run.workflow_id && later.event === run.event && later.run_number > run.run_number
-      && later.name !== GATE_EVIDENCE_WORKFLOW_NAME &&(later.status !== "completed" || later.conclusion === "success"))
+      && later.name !== GATE_EVIDENCE_WORKFLOW_NAME && (later.status !== "completed" || later.conclusion === "success"))
     : []);
   const byId = new Map(runs.map((run) => [run?.id, run]));
   const counted = list.filter((entry) => {
-    const later = laterRuns(byId.get(runIdOf(entry)));
+    const runId = runIdOf(entry);
+    const later = runId === null ? [] : laterRuns(byId.get(runId));
     if (later.length === 0) return true;
     if (later.some((run) => run.status !== "completed")) return false;
     if (["success", "neutral", "skipped"].includes(lower(entry.conclusion))) return false;
     const name = checkEntryName(entry);
-    const ids = new Set(later.map((run) => run.id));
-    return !(name && list.some((other) => ids.has(runIdOf(other)) && checkEntryName(other) === name && lower(other.conclusion) !== "skipped"));
+    return !(name && later.some((run) => {
+      const twins = list.filter((other) => runIdOf(other) === run.id && checkEntryName(other) === name);
+      return twins.length > 0 && !twins.some((other) => ["skipped", "cancelled"].includes(lower(other.conclusion)));
+    }));
   });
-  const showsPending = new Set(counted.filter((entry) => lower(entry?.status) && lower(entry.status) !== "completed").map(runIdOf));
-  const pending = runs.filter((run) => run && run.status !== "completed" && run.name !== GATE_EVIDENCE_WORKFLOW_NAME&& !showsPending.has(run.id));
+  const showsPending = new Set(counted.filter((entry) => lower(entry?.status) && lower(entry.status) !== "completed"
+    && !LOOP_DERIVED_CI_CHECK_NAMES.includes(checkEntryName(entry)) && canShowPending(entry)).map(runIdOf));
+  const pending = runs.filter((run) => run && run.status !== "completed" && run.name !== GATE_EVIDENCE_WORKFLOW_NAME && !showsPending.has(run.id));
   return {
     entries: [...counted, ...pending.map((run) => ({ status: run.status ?? "in_progress" }))],
     pendingRunIds: pending.map((run) => run.id),

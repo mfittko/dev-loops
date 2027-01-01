@@ -3249,6 +3249,23 @@ test("merge.requireCi:false: a failed check that only an unfinished run replaces
   });
 });
 
+test("merge.requireCi:false: a failed check of the second rollup read that the run rule drops is not waived", async () => {
+  await withCiWaiver({}, async (make) => {
+    const { runtime } = make();
+    const base = runtime.runChild;
+    const failed = toRollup(REPLACED_CHECK_RUNS.filter((run) => run.conclusion === "failure"));
+    const runs = [workflowRun(), workflowRun({ id: 2, run_number: 2, status: "queued", conclusion: null })];
+    runtime.runChild = async (cmd, args, env) => {
+      if (String(args.at(-1)).includes("/actions/runs?")) return { code: 0, stdout: JSON.stringify({ workflow_runs: runs }) };
+      if (args.at(-1) === "headRefOid,statusCheckRollup") return { code: 0, stdout: JSON.stringify({ headRefOid: HEAD, statusCheckRollup: failed }) };
+      return base(cmd, args, env);
+    };
+    const result = await mergePr(baseOptions({ check: true }), runtime);
+    assert.match(ciFailure(result).reason, /status=pending\); workflow run 2 /);
+    assert.equal("ciRequirement" in result, false);
+  });
+});
+
 test("merge.requireCi comes from the PR base, not from the checkout", async () => {
   for (const [base, checkout] of [[false, true], [true, false]]) {
     await withCiWaiver({}, async (make) => {

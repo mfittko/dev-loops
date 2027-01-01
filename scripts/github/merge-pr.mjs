@@ -670,9 +670,9 @@ async function hasPassingValidationArtifact({ repo, pr, headSha, cwd }) {
 }
 
 // Only absent, pending or cancelled checks are waived; a failed check and an unreadable rollup keep their refusal.
-// A failed check that only an unfinished later run replaces is not waived either (`firstRollup`).
+// A failed check of either read is not waived either, also when the replaced-run rule drops it.
 async function resolveCiFact({ firstRollup, config, repo, pr, headSha, baseRefName, cwd, env, ghCommand, runChild }) {
-  const { rollup, pendingRunIds } = await readCountedRollup({ repo, pr, headSha }, { env, ghCommand, runChild });
+  const { rollup, rawRollup, pendingRunIds } = await readCountedRollup({ repo, pr, headSha }, { env, ghCommand, runChild });
   let ciGreen = resolveCiGreenFromRollup(rollup);
   if (pendingRunIds.length > 0 && !ciGreen.green && deriveLoopCiStatusFromRollup(rollup).status === "pending") {
     ciGreen = { ...ciGreen, reason: `${ciGreen.reason}; workflow run ${pendingRunIds.join(", ")} at head ${headSha} is unfinished; recovery: wait for the run, or cancel it when it never starts` };
@@ -683,7 +683,7 @@ async function resolveCiFact({ firstRollup, config, repo, pr, headSha, baseRefNa
   }
   if (ciGreen.green || config?.merge?.requireCi !== false || !Array.isArray(rollup)
     || !["pending", "none"].includes(deriveLoopCiStatusFromRollup(rollup).status)
-    || deriveLoopCiStatusFromRollup(firstRollup).status === "failure") return { ciGreen, waived: false };
+    || [firstRollup, rawRollup].some((read) => deriveLoopCiStatusFromRollup(read).status === "failure")) return { ciGreen, waived: false };
   if (await hasPassingValidationArtifact({ repo, pr, headSha, cwd })) return { ciGreen: { green: true, reason: null }, waived: true };
   const command = `dev-loops-run --repo-root <checkout> cli/index.mjs gate resolve-validation --profile auto --repo ${repo} --pr ${pr} --gate pre_approval_gate --head-sha ${headSha} --base ${shellQuote(baseRefName)}`;
   const reason = `${ciGreen.reason}; merge.requireCi is false and no passing local validation artifact exists for head ${headSha}; recovery: in a clean worktree at the head, run \`${command}\`, with validation.mode: local on the default branch, then call merge-pr again`;

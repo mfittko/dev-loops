@@ -80,7 +80,9 @@ function parseHeadCheckRuns(result, prVisibleCheckNames, select) {
   }
   const allRuns = mergePagedArray(payload, "check_runs");
   if (!allRuns) return invalidCheckRuns();
-  const checkRuns = select(allRuns).entries;
+  const visibleSet = prVisibleCheckNames?.length > 0 ? new Set(prVisibleCheckNames) : null;
+  // A hidden check is dropped below, so it must not stand in for its run's pending entry.
+  const checkRuns = select(allRuns, (run) => !visibleSet || visibleSet.has(run.name)).entries;
 
   // A cancelled run with a same-name run that is not cancelled (a duplicate
   // from the other event's workflow run) is superseded; a lone cancelled run stays.
@@ -95,7 +97,6 @@ function parseHeadCheckRuns(result, prVisibleCheckNames, select) {
     summarizeHeadScopedCheckRunsSignal({ check_runs: loopDerivedRuns }).status === "failure"
       ? [LOOP_DERIVED_CI_CHECK_NAME]
       : [];
-  const visibleSet = prVisibleCheckNames?.length > 0 ? new Set(prVisibleCheckNames) : null;
   const visibleRuns = visibleSet
     ? nonLoopDerivedRuns.filter((run) => !run.name || visibleSet.has(run.name))
     : nonLoopDerivedRuns;
@@ -187,8 +188,8 @@ async function readHeadRuns({ repo, headSha }, { env, ghCommand, runChild = defa
 async function readRunRule(target, deps) {
   const runs = await readHeadRuns(target, deps);
   const unreadable = runs === null && await hasUnfinishedActionsSuite(target, deps) ? [{ status: "in_progress" }] : [];
-  return (entries) => {
-    const selected = selectCountedCheckEntries(entries, runs);
+  return (entries, canShowPending) => {
+    const selected = selectCountedCheckEntries(entries, runs, canShowPending);
     return { entries: [...selected.entries, ...unreadable], pendingRunIds: selected.pendingRunIds };
   };
 }
@@ -196,8 +197,9 @@ async function readRunRule(target, deps) {
 /**
  * The counted `statusCheckRollup` of a PR at `headSha`: the run rule is read first,
  * then the rollup. `rollup` is null when that read fails or the head moved.
+ * `rawRollup` is the same read without the rule.
  *
- * @returns {Promise<{ rollup: Array<object>|null, pendingRunIds: Array<number> }>}
+ * @returns {Promise<{ rollup: Array<object>|null, rawRollup: Array<object>|null, pendingRunIds: Array<number> }>}
  */
 export async function readCountedRollup({ repo, pr, headSha }, { env, ghCommand, runChild = defaultRunChild }) {
   const select = await readRunRule({ repo, headSha }, { env, ghCommand, runChild });
@@ -206,9 +208,9 @@ export async function readCountedRollup({ repo, pr, headSha }, { env, ghCommand,
   try {
     if (result.code === 0) view = JSON.parse(result.stdout);
   } catch { /* unreadable */ }
-  if (view?.headRefOid !== headSha || !Array.isArray(view.statusCheckRollup)) return { rollup: null, pendingRunIds: [] };
+  if (view?.headRefOid !== headSha || !Array.isArray(view.statusCheckRollup)) return { rollup: null, rawRollup: null, pendingRunIds: [] };
   const { entries, pendingRunIds } = select(view.statusCheckRollup);
-  return { rollup: entries, pendingRunIds };
+  return { rollup: entries, rawRollup: view.statusCheckRollup, pendingRunIds };
 }
 
 /**

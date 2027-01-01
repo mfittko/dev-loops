@@ -30,11 +30,11 @@ With independent checks green, exclusion yields ordinary `"success"`, never `"cr
 A check of a replaced workflow run does not count. `selectCountedCheckEntries` applies this rule for `merge-pr.mjs` and the PR-scoped watchers (`probe-ci-status.mjs --pr`, `wait-pr-checks.mjs`). `probe-ci-status.mjs --commit` does not apply it.
 
 1. A run is replaced when it ended `cancelled` and a later run (higher `run_number`) has the same `workflow_id` and `event`, and that later run is unfinished or ended `success`. A run of the `Gate evidence` workflow replaces no run.
-2. A failed or cancelled check of a replaced run still counts when no such later run is unfinished and none ran a check with the same name. A skipped check did not run. A check without an Actions job URL always counts.
-3. Each unfinished run of the head adds one pending entry, unless one of its own checks is already unfinished. Runs of the `Gate evidence` workflow add none. A failed check that counts wins over pending.
+2. A failed or cancelled check of a replaced run still counts when no such later run is unfinished and no single one of them ran every check it has with the same name. A skipped or cancelled check did not run. A check without an Actions job URL always counts.
+3. Each unfinished run of the head adds one pending entry, unless one of its own checks that the caller counts is already unfinished. Loop-derived gate-evidence checks and checks outside the PR-visible set do not count for this. Runs of the `Gate evidence` workflow add none. A failed check that counts wins over pending.
 4. When the run list is unreadable, every check counts, and one pending entry is added while an Actions check suite is unfinished or the suites are unreadable.
 
-The run list, and the check suites when needed, are read before the checks. `merge-pr.mjs` then reads the head and the rollup again and refuses when the head moved. Under `merge.requireCi: false`, a failed check in the first rollup read is not waived while its replacing run is unfinished. A run that never starts keeps the head pending: cancel it.
+The run list, and the check suites when needed, are read before the checks. `merge-pr.mjs` then reads the head and the rollup again and refuses when the head moved. Under `merge.requireCi: false`, a failed check in either rollup read blocks the waiver, also when this rule drops the check. A run that never starts keeps the head pending: cancel it.
 
 ### PR wait check-state mismatch diagnostic
 

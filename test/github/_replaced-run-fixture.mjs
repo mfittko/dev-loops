@@ -35,5 +35,5 @@ export function ciReadStub(args, view, runs = []) {
   return null;
 }
 
-export const toRollup =(checks) => checks.map(({ details_url: detailsUrl, status, conclusion, name }) =>
+export const toRollup = (checks) => checks.map(({ details_url: detailsUrl, status, conclusion, name }) =>
   ({ name, status: status.toUpperCase(), conclusion: (conclusion ?? "").toUpperCase(), detailsUrl }));

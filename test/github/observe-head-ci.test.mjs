@@ -162,6 +162,18 @@ test("a green old run beside an unfinished run without checks reads pending", as
   assert.equal(checkRuns.visibleSignal.status, "pending");
 });
 
+test("an unfinished check outside the PR-visible set does not replace its run's pending entry", async () => {
+  const check = (runId, name, status, conclusion) => ({ name, status, conclusion, details_url: `https://github.com/o/r/actions/runs/${runId}/job/1` });
+  const run = (over) => ({ id: 1, workflow_id: 1, name: "CI", event: "pull_request", run_number: 1, status: "completed", conclusion: "cancelled", ...over });
+  const { checkRuns } = await observe(stubRunChild({
+    checkRuns: json({ check_runs: [
+      check(1, "verify", "completed", "failure"), check(2, "hidden", "in_progress", null), check(3, "lint", "completed", "success"),
+    ] }),
+    runs: json({ workflow_runs: [run(), run({ id: 2, run_number: 2, status: "in_progress", conclusion: null })] }),
+  }), { prVisibleCheckNames: ["verify", "lint"] });
+  assert.equal(checkRuns.visibleSignal.status, "pending");
+});
+
 test("an unreadable run list counts every check and follows the Actions check suites", async () => {
   const suite = (status) => json({ check_suites: [{ app: { slug: "github-actions" }, status }] });
   const cases = [

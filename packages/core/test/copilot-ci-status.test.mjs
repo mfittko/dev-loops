@@ -35,6 +35,10 @@ const ROWS = [
   ["later run of another event", [OLD_FAIL, NEW_OK], [wfRun(), laterRun({ event: "workflow_dispatch" })], "failure"],
   ["later run skipped the check", [OLD_FAIL, job(20, "verify", "skipped")], [wfRun(), laterRun()], "failure"],
   ["later run has no check with that name", [OLD_FAIL, OTHER_OK], [wfRun(), laterRun()], "failure"],
+  ["later run also skipped a check of that name", [OLD_FAIL, NEW_OK, job(20, "verify", "skipped")], [wfRun(), laterRun()], "failure"],
+  ["later run also cancelled a check of that name", [OLD_FAIL, NEW_OK, job(20, "verify", "cancelled")], [wfRun(), laterRun()], "failure"],
+  ["a run with id null links no check", [{ ...OLD_FAIL, url: "https://ci.example.com/1" }, NEW_OK], [wfRun({ id: null }), laterRun()], "failure"],
+  ["a loop-derived check does not stand in for its run", [job(10, "verify", "success"), job(20, "gate-evidence-reporter", null, "in_progress")], [wfRun({ conclusion: "success" }), laterRun({ status: "in_progress", conclusion: null })], "pending"],
   ["later run concluded failure", [OLD_FAIL, NEW_OK], [wfRun(), laterRun({ conclusion: "failure" })], "failure"],
   ["later run concluded cancelled", [OLD_FAIL, NEW_OK], [wfRun(), laterRun({ conclusion: "cancelled" })], "failure"],
   ["check without an Actions job URL", [{ ...OLD_FAIL, url: "https://ci.example.com/1" }, NEW_OK], [wfRun(), laterRun()], "failure"],
@@ -44,7 +48,7 @@ const ROWS = [
   ["only failed check belongs to a run that the unfinished run replaces", [OLD_FAIL], [wfRun(), RUNNING], "pending"],
   ["a failed check that still counts wins over pending", [job(30, "x", "failure"), OLD_FAIL], [wfRun(), RUNNING], "failure"],
   ["a later Gate evidence run replaces nothing", [OLD_FAIL], [wfRun({ name: "Gate evidence" }), laterRun({ name: "Gate evidence", status: "queued", conclusion: null })], "failure"],
-  ["an unfinished Gate evidence run alone",[job(10, "verify", "success")], [laterRun({ name: "Gate evidence", status: "queued", conclusion: null, workflow_id: 9 })], "success"],
+  ["an unfinished Gate evidence run alone", [job(10, "verify", "success")], [laterRun({ name: "Gate evidence", status: "queued", conclusion: null, workflow_id: 9 })], "success"],
 ];
 
 const SHAPES = {
@@ -56,7 +60,7 @@ for (const [shape, build] of Object.entries(SHAPES)) {
   test(`selectCountedCheckEntries: replaced-run case table (${shape} entries)`, () => {
     for (const [label, entries, runs, expected, keptName] of ROWS) {
       const counted = selectCountedCheckEntries(entries.map(build), runs).entries;
-      assert.equal(normalizeStatusCheckRollupStatus(counted), expected, label);
+      assert.equal(deriveLoopCiStatusFromRollup(counted).status, expected, label);
       if (keptName) assert.ok(counted.some((entry) => entry.name === keptName && entry.conclusion.toLowerCase() === "cancelled"), label);
     }
   });
