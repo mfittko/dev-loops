@@ -31,7 +31,7 @@ function loopOn(site, { mode = "ok", github = {}, options = {}, store = site.sto
     commands,
     claudeBin: site.claudeBin,
     env,
-    readState: async (target) => { reads.push(target.pr); return { nextAction: facts.nextAction }; },
+    readState: async (target) => { reads.push(target.pr); return { nextAction: facts.nextAction, preApprovalGate: facts.preApprovalGate }; },
     readPr: async () => facts.pr,
     worktreeOf: () => site.root,
     ...options,
@@ -60,7 +60,11 @@ test("a valid packet leads to the next routine action, and waits and report_done
     facts.nextAction = action;
     assert.deepEqual(names(await loop.pass()), [action]);
   }
-  assert.equal(reads.length, 5, "a named wait of the next action is read again");
+  facts.preApprovalGate = { currentHeadClean: true };
+  const [behind] = await loop.pass();
+  assert.deepEqual([behind.name, behind.recovery], ["stale_base", undefined], "the controller refreshes a clean stale base, so no manual step is named");
+  assert.match(behind.detail, /controller refreshes the base/);
+  assert.equal(reads.length, 6, "a named wait of the next action is read again");
   facts.nextAction = "report_done";
   assert.deepEqual(await loop.pass(), []);
   assert.equal(site.store.read(PR), null, "report_done drops the claim");
@@ -565,13 +569,15 @@ test("a shutdown names each run whose end could not be recorded, and `resume` do
   manage(site.store, PR);
   manage(site.store, other);
   const lanes = { 7: site.root, 8: checkout().root };
-  const { loop } = loopOn(site, { mode: "sleep", store: { ...site.store, endRun: down }, options: { worktreeOf: ({ pr }) => lanes[pr] } });
+  const { loop, facts } = loopOn(site, { store: { ...site.store, endRun: down }, options: { worktreeOf: ({ pr }) => lanes[pr] } });
   await loop.pass();
   const runs = site.store.runs().map((run) => run.runId);
   assert.equal(runs.length, 2);
-  await loop.stopRuns();
   await loop.settled();
   assert.equal(await loop.resume(PR), null);
+  // The pull request ends after its run handed back: the wait stays until the shutdown names it.
+  facts.nextAction = "report_done";
+  await loop.pass();
   const waits = await loop.pass();
   assert.deepEqual(names(waits), ["run_failed", "run_failed"]);
   assert.match(waits[0].recovery, /Ctrl-C.*controller run.*`resume`/);

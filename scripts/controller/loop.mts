@@ -18,7 +18,7 @@ type PrTarget = { repo: string; pr: number };
 export type Wait = { repo: string; issue: number | null; pr: number | null; name: string; detail: string; recovery?: string };
 export type LoopOptions = Pick<Options, "commands" | "claudeBin" | "env"> & {
   /** The next-action read. It must run in this process: the gate command releases the claim at a terminal action. The caller sets the time limit of this read. */
-  readState: (target: PrTarget, worktree: string) => Promise<{ nextAction?: string; reason?: string; recovery?: string | null }>;
+  readState: (target: PrTarget, worktree: string) => Promise<{ nextAction?: string; reason?: string; recovery?: string | null; preApprovalGate?: { currentHeadClean?: boolean } }>;
   /** The GitHub read of a pull request, with `closingIssuesReferences`, `body` and `headRefOid`. */
   readPr: (target: PrTarget) => Promise<unknown>;
   /** `read` asks for a state read only. A run starts only in the answer without it, which is never the main checkout. */
@@ -72,7 +72,8 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
   /** A held target starts nothing. Its pull request can still end, and then the claim is dropped. */
   async function recheck(claim: Managed, kept: Wait): Promise<Wait | null> {
     const wait = { ...kept, issue: claim.issue, pr: claim.pr };
-    if (claim.pr === null || claim.active) return wait;
+    // An unrecorded run end keeps its claim until the shutdown names it.
+    if (claim.pr === null || claim.active || kept.name === "run_failed") return wait;
     const target = { repo: claim.repo, pr: claim.pr };
     try {
       const { nextAction } = await options.readState(target, await options.worktreeOf(target, true));
@@ -99,9 +100,13 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
         const prTarget = { repo: claim.repo, pr: claim.pr };
         let next: string | undefined;
         if (!direct) {
-          const { nextAction, reason, recovery } = await options.readState(prTarget, await options.worktreeOf(target, true));
+          const { nextAction, reason, recovery, preApprovalGate } = await options.readState(prTarget, await options.worktreeOf(target, true));
           if (!nextAction) return waitOf(claim, "read_failed", "The state read named no next action.");
           if (nextAction === PR_CHECKPOINT_ACTION.REPORT_DONE) return drop(claim, prTarget);
+          // The merge order refreshes this base itself, so the text names no manual integration.
+          if (nextAction === PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS && preApprovalGate?.currentHeadClean === true) {
+            return waitOf(claim, "stale_base", "The pull request needs its base integrated, and its verdict is clean. The controller refreshes the base once the pull request has a merge permission.");
+          }
           if (nextAction === PR_CHECKPOINT_ACTION.WAIT_FOR_CI || !(ROUTINE_NEXT_ACTIONS as readonly string[]).includes(nextAction)) {
             return waitOf(claim, nextAction, reason || `The next action is ${nextAction}.`, recovery ?? undefined);
           }

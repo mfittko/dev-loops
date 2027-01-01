@@ -73,7 +73,7 @@ const OPTIONS = { ...COMMAND_OPTIONS, issue: { type: "string" }, pr: { type: "st
 const TERMINAL_ONLY = new Set(["run", "resume", "permit"]);
 /** The controller waits these out itself. */
 const AUTOMATIC: string[] = [PR_CHECKPOINT_ACTION.WAIT_FOR_CI, PR_CHECKPOINT_ACTION.WAIT_FOR_COPILOT_REVIEW, "run_active", "parked"];
-const MERGE_READY: string[] = [PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL, PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY];
+const MERGE_READY: string[] = [PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL, PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY, "stale_base"];
 /** Waits that only `resume` ends: the holds of the loop, the repeat limit, a run to confirm and a write that only a release ends. */
 const RESUMABLE = ["open_questions", "pre_pr_handback", "coordinator_not_started", "start_failed", "nothing_to_confirm", "repeated_run", "unconfirmed_run", "after_merge_unproven"];
 const PASS_MS = 60_000;

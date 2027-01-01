@@ -183,6 +183,8 @@ test("status names for each wait who must act and the next command", async () =>
     ["unconfirmed_runs", "operator", "resume"],
     ["await_final_human_approval", "operator", "permit --pr 7 --base <branch> --approved-by <login>"],
     ["declare_merge_ready", "operator", "permit --pr 7 --base <branch> --approved-by <login>"],
+    ["stale_base", "operator", "permit --pr 7 --base <branch> --approved-by <login>"],
+    ["resolve_merge_conflicts", "operator", "status"],
   ];
   for (const [name, mustAct, next] of rows) {
     made.store.saveWaits([{ repo: "o/r", issue: null, pr: 7, name, message: `why ${name}` }]);
@@ -190,7 +192,7 @@ test("status names for each wait who must act and the next command", async () =>
     assert.deepEqual([target.mustAct, target.next, target.waits], [mustAct, `dev-loops controller ${next}`, [{ name, message: `why ${name}` }]], name);
   }
   made.store.grantMerge(PR, { base: "main", approvedBy: "human" });
-  for (const name of ["await_final_human_approval", "declare_merge_ready"]) {
+  for (const name of ["await_final_human_approval", "declare_merge_ready", "stale_base"]) {
     made.store.saveWaits([{ repo: "o/r", issue: null, pr: 7, name, message: "ready" }]);
     const permitted = await row(made);
     assert.deepEqual([permitted.permission, permitted.mustAct, permitted.next], [{ base: "main", approvedBy: "human" }, "controller", "dev-loops controller withdraw --pr 7"], name);
