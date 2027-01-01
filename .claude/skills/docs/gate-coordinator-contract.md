@@ -258,7 +258,7 @@ Pass `--expected-dispatch-units <n>` using the number of units Phase 2 actually 
 
 The preflight's `pendingGroups` excludes fully completed/carried units only when the context was built with those inputs. `pendingGroups` holds cap-split units with carried angles stripped; a partial carry strips an angle without changing the unit count, and only a fully carried or completed unit lowers it. The emitter result stays the authoritative count. Do not derive a count by subtracting groups by hand. Rebuilding and carry proof remain governed by [Angle carry-forward](gate-review-sub-loop-contract.md#angle-carry-forward-fail-closed).
 
-These checks have different coverage: the request-plan records floor and the supplied dispatch count prove that expected reviewer records exist (a shrunken caller-supplied count cannot itself detect under-dispatch); `checkFanoutAngleCoverage` in the ledger, verdict and merge-evidence consumers covers configured mandatory angles and pool membership (it does not add hardcoded `ALWAYS_INCLUDE` angles or prove every non-mandatory resolved angle ran); `consolidate-fanin --resolved-angles <json>` requires, on a computed `clean` result, that each named resolved angle has an artifact or proven carry (optional, inactive when the flag is omitted).
+These checks have different coverage: the request-plan records floor and the supplied dispatch count prove that expected reviewer records exist (a shrunken caller-supplied count cannot itself detect under-dispatch); `angleCoverageFailures` in the ledger, verdict and merge-evidence consumers covers configured mandatory angles and pool membership (it does not add hardcoded `ALWAYS_INCLUDE` angles or prove every non-mandatory resolved angle ran); `consolidate-fanin --resolved-angles <json>` requires, on a computed `clean` result, that each named resolved angle has an artifact or proven carry (optional, inactive when the flag is omitted).
 
 The conductor remains responsible for dispatching the complete resolved-minus-proven-carried set. Do not describe mandatory-only coverage or self-reported counts as proof of complete review; `checkResolvedAngleEvidence` is the optional backstop, not a default-on guarantee.
 
@@ -337,7 +337,7 @@ The render budget limits the visible-comment shape (`--out`), never the complete
 
 After successful consolidation, the [Gate comment command](../copilot-pr-followup/SKILL.md#mandatory-gate-comment-command-contract) caller MUST check that `--out` exists before passing `--findings-json <path>`; an absent path fails closed with ENOENT. For a withheld round, omit `--findings-json` and pass the durable `--findings-ledger`. Omitting `--findings-json` does not remove the `--findings-severity-counts` requirement: a `clean` verdict under a gate with `blockCleanOnFindingSeverities` configured still requires it, regardless of execution mode, unless a clean `--findings-ledger` is passed: the counts then derive from the ledger, and an explicit `--findings-severity-counts` still wins.
 
-Coverage follows `GATE-EXEC-ANGLE-COVERAGE` through shared `checkFanoutAngleCoverage`:
+Coverage follows `GATE-EXEC-ANGLE-COVERAGE` through shared `angleCoverageFailures`:
 the verdict writer checks `--findings-json`, or, when absent, the matching
 `--findings-ledger`'s `provenance.perAngle`. This applies to every `fanout_fanin` post
 without structured findings, not only budget-withheld rounds. Missing mandatory angles

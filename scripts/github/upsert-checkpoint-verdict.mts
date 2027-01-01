@@ -6,7 +6,8 @@ import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-
 import { wrapOperatorOwnedPhrases } from "@dev-loops/core/github/operator-owned-lines";
 import { ConfigLoadFailedError, configLoadFailure, loadDevLoopConfig, resolveEffectiveCopilotRoundCap, resolveGateConfig, resolveRefinementConfig, resolveRejectForeignAngles, resolveRequireFanoutEvidence } from "@dev-loops/core/config";
 import { GATE_FULL_LABEL, resolveGateAngleContract, resolveLightMode } from "@dev-loops/core/loop/gate-dispatch-policy";
-import { BLOCKED_BY_OPERATOR_STEPS, GATE_CONFIG_KEY, baseAngleName, checkFanoutAngleCoverage, freshAngleNames, composeReviewVerdict, isFullyJudged, isOpenActItem, isPastRoundCap, JUDGE_DISPOSITIONS, listOpenActItems, normalizeSeverity, normalizeSeverityCounts, pastCapBlockers, provenanceConsistencyError, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
+import { BLOCKED_BY_OPERATOR_STEPS, GATE_CONFIG_KEY, angleCoverageFailures, baseAngleName, composeReviewVerdict, isFullyJudged, isOpenActItem, isPastRoundCap, JUDGE_DISPOSITIONS, listOpenActItems, normalizeSeverity, normalizeSeverityCounts, openActItems, pastCapBlockers, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
+import { freshAngleNames, provenanceConsistencyError } from "@dev-loops/core/loop/fanout-provenance";
 import { composeBodyOnlyConvergedDraftGate, composeLowOnlyConvergedMarker, convergedActItemKey } from "@dev-loops/core/loop/fixer-disposition";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
@@ -1591,12 +1592,12 @@ export async function enforcePostTimeFanoutMode({ repo, pr, gate, executionMode,
 // Shared fanout foreign-angle policy for both the --findings-json and the
 // --findings-ledger's-provenance coverage checks: refuse (fail-closed) unless
 // gates.rejectForeignAngles is false, in which case warn instead of failing.
-function enforceForeignAngles(foreignAngles: string[], { sourceLabel, gate, gateKey, config, silent }: Loose) {
+function enforceForeignAngles({ foreignAngles, foreignRefused }: { foreignAngles: string[]; foreignRefused: boolean }, { sourceLabel, gate, gateKey, silent }: Loose) {
   if (foreignAngles.length === 0) {
     return;
   }
   const message = `${sourceLabel} for ${gate} names angle(s) outside the configured pool: ${foreignAngles.join(", ")}`;
-  if (resolveRejectForeignAngles(config)) {
+  if (foreignRefused) {
     throw new Error(
       `${message} (add them to gates.${gateKey}.angles, or set gates.rejectForeignAngles: false to warn instead of fail)`,
     );
@@ -1837,8 +1838,8 @@ function ledgerPassesAngleCoverage(ledger: Loose, config: Loose | null, gate: Ga
 // per-angle entries (ledger provenance or --findings-json).
 function anglesPassCoverage(entries: any[], config: Loose | null, gate: Gate) {
   if (entries.some((e) => !e || typeof e !== "object" || typeof e.angle !== "string" || e.angle.trim().length === 0)) return false;
-  const { missingMandatory, foreignAngles } = checkFanoutAngleCoverage(entries, resolveGateAngleContract(config, GATE_CONFIG_KEY[gate]));
-  return missingMandatory.length === 0 && (foreignAngles.length === 0 || !resolveRejectForeignAngles(config));
+  const { missingMandatory, foreignRefused } = angleCoverageFailures(entries, { ...resolveGateAngleContract(config, GATE_CONFIG_KEY[gate]), rejectForeignAngles: resolveRejectForeignAngles(config) });
+  return missingMandatory.length === 0 && !foreignRefused;
 }
 
 // ACCEPT-CRITERIA-VERIFY-AND-REFLECT automatic tick (pre_approval_gate with a
@@ -2316,19 +2317,20 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
   };
   const guardedActItems = async (findings: Loose[]): Promise<Loose[]> => {
     const declined = await declinedActFps(findings);
-    const notDeferred = (items: Loose[]) => items.filter((f) => !deferred.has(fingerprintFinding(f)) && !declined.has(fingerprintFinding(f)));
+    const closed = new Set<unknown>([...deferred, ...declined]);
+    const notDeferred = (items: Loose[]): Loose[] => openActItems(items, closed, fingerprintFinding);
     // A converged round's act items are the union of A's ledger and the passed (judge-enriched) findings, so a caller cannot list a subset.
     // The ledger is required unconditionally; a missing or unreadable one already refused when it was loaded (naming the path and error).
     if (convergedInput && !preloadedFindingsLedger) {
       throw new Error(`--converged-json for ${options.gate} @ ${canonicalHeadSha} needs --findings-ledger: the ledger at A defines the round's act items.`);
     }
-    const items = notDeferred(listOpenActItems(convergedInput ? [...(preloadedFindingsLedger.findings ?? []), ...findings] : findings));
+    const items = notDeferred(convergedInput ? [...(preloadedFindingsLedger.findings ?? []), ...findings] : findings);
     if (!convergedInput) return items;
     // Multiset per key: the larger of the ledger's and the passed findings' counts (callers may re-pass ledger objects, dropped by identity).
     const ledgerFindings = preloadedFindingsLedger.findings ?? [];
     const group = (list: Loose[]) => list.reduce((m, f) => m.set(convergedActItemKey(f), [...(m.get(convergedActItemKey(f)) ?? []), f]), new Map());
-    const fromLedger = group(notDeferred(listOpenActItems(ledgerFindings)));
-    const fromPassed = group(notDeferred(listOpenActItems(findings.filter((f) => !ledgerFindings.includes(f)))));
+    const fromLedger = group(notDeferred(ledgerFindings));
+    const fromPassed = group(notDeferred(findings.filter((f) => !ledgerFindings.includes(f))));
     const roundActItems = [...new Set([...fromLedger.keys(), ...fromPassed.keys()])]
       .flatMap((k) => ((fromLedger.get(k)?.length ?? 0) >= (fromPassed.get(k)?.length ?? 0) ? fromLedger.get(k) : fromPassed.get(k)));
     if (convergedInput.bodyOnly !== true) {
@@ -2714,7 +2716,7 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
     // Prove coverage from the round's disposition ledger —
     // write-gate-findings-log.mjs's `provenance.perAngle`, written before
     // this comment and unbudgeted (skills/docs/gate-review-sub-loop-contract.md).
-    // Reuses checkFanoutAngleCoverage, the SAME coverage function the
+    // Reuses angleCoverageFailures, the SAME coverage function the
     // structured branch below and detect-checkpoint-evidence.mjs's
     // read-time re-validation both use, so write-time and read-time
     // enforcement can never silently define "covered" differently. The
@@ -2755,13 +2757,13 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
               `--findings-ledger's provenance for ${options.gate}: ${angleless} entr${angleless === 1 ? "y" : "ies"} lack a non-empty .angle — every provenance.perAngle entry must attribute its review to an angle.`,
             );
           }
-          const { missingMandatory, foreignAngles } = checkFanoutAngleCoverage(preloadedFindingsLedger.provenance.perAngle, { mandatoryAngles, pool });
+          const { missingMandatory, ...foreign } = angleCoverageFailures(preloadedFindingsLedger.provenance.perAngle, { mandatoryAngles, pool, rejectForeignAngles: resolveRejectForeignAngles(config) });
           if (missingMandatory.length > 0) {
             throw new Error(
               `Cannot post a fanout_fanin verdict for ${options.gate} without --findings-json: --findings-ledger's provenance is missing mandatory angle(s): ${missingMandatory.join(", ")} (derived from gates.${gateKey}.angles entries with mandatory: true; the ledger's provenance must record a per-angle entry for each; run the gate round again with each missing angle in it).`,
             );
           }
-          enforceForeignAngles(foreignAngles, { sourceLabel: "--findings-ledger's provenance", gate: options.gate, gateKey, config, silent: options.silent });
+          enforceForeignAngles(foreign, { sourceLabel: "--findings-ledger's provenance", gate: options.gate, gateKey, silent: options.silent });
         }
       }
     }
@@ -3168,16 +3170,17 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
           `--findings-json for ${options.gate}: ${angleless} entr${angleless === 1 ? "y" : "ies"} lack a non-empty .angle — a fanout_fanin verdict must attribute every per-angle entry/finding to its review angle (use the nested [{ angle, verdict, findings }] shape, or add .angle to each flat finding)`,
         );
       }
-      const { missingMandatory, foreignAngles } = checkFanoutAngleCoverage(structuredFindings, {
+      const { missingMandatory, ...foreign } = angleCoverageFailures(structuredFindings, {
         mandatoryAngles,
         pool,
+        rejectForeignAngles: resolveRejectForeignAngles(config),
       });
       if (missingMandatory.length > 0) {
         throw new Error(
           `--findings-json for ${options.gate} is missing mandatory angle(s): ${missingMandatory.join(", ")} (derived from gates.${gateKey}.angles entries with mandatory: true; add a per-angle entry for each before posting a fanout_fanin verdict)`,
         );
       }
-      enforceForeignAngles(foreignAngles, { sourceLabel: "--findings-json", gate: options.gate, gateKey, config, silent: options.silent });
+      enforceForeignAngles(foreign, { sourceLabel: "--findings-json", gate: options.gate, gateKey, silent: options.silent });
     }
   }
   // --findings-json takes precedence; when structured findings are present, do not

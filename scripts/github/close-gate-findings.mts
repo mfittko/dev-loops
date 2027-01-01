@@ -30,7 +30,8 @@ import { assertReplyTargetFromSnapshot, replyAndMaybeResolve, validateReplyTarge
 import { resolveThread } from "@dev-loops/core/github/pr-writes";
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { loadDevLoopConfigStrict, resolveGateConfig, resolveTrackerProvider } from "@dev-loops/core/config";
-import { isOpenActItem, provenanceConsistencyError, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
+import { isOpenActItem, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
+import { provenanceConsistencyError } from "@dev-loops/core/loop/fanout-provenance";
 import { gateRow, isLifecycleGate } from "@dev-loops/core/loop/gates";
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { isDeltaBodyItem, isLowOnlyActItem } from "@dev-loops/core/loop/fixer-disposition";
