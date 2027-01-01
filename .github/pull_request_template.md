@@ -10,12 +10,6 @@
 
 Closes #N
 
-## Changes
-
-| File | Change |
-|------|--------|
-| `path/to/file` | Description of the change. |
-
 ## Acceptance criteria
 
 - [ ] Criterion 1

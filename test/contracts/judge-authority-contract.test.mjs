@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
+import { isJudgeSearchLine } from "../../packages/core/src/claude/hook-decisions.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -14,6 +15,15 @@ test("agents/templates/judge.md names the spec kind, the disposition fields and 
   }
   assert.match(text, /a cluster that contains a `high`[^.]*is never deferred/);
   assert.doesNotMatch(text, /one decision per cluster index/);
+});
+
+test("the judge template's example search passes the judge hook, and git grep is named as denied", async () => {
+  const text = await readFile(`${repoRoot}agents/templates/judge.md`, "utf8");
+  const command = text.match(/`(grep [^`]*--include=[^`]*)`/)?.[1];
+  assert.ok(command, "judge template shows a grep command with --include");
+  assert.equal(isJudgeSearchLine(command), true, command);
+  assert.equal(isJudgeSearchLine("git grep 'validatePrePrReview'"), false);
+  assert.match(text, /hook denies `git grep`/);
 });
 
 test("the documented emit-judge-work-order invocations carry --round", async () => {

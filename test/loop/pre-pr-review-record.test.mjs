@@ -49,6 +49,7 @@ test("no record for the branch head is refused with pre_pr_review_missing naming
     assert.equal(result.code, "pre_pr_review_missing");
     assert.match(result.detail, /dev-loops loop pre-pr-review --verdict/);
     assert.match(result.detail, /PRE-PR-BEFORE-FIRST-PUSH/);
+    assert.match(result.detail, /--no-linked-issue is refused when the checked-out branch names an issue \(\[<prefix>\/\]issue-<n>\[-<slug>\]\)/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
