@@ -292,14 +292,15 @@ const OWN = "remote.origin.url git@github.com:mfittko/dev-loops.git\n";
 test.each([
   "env -C ../other gh pr merge 5",
   "env -C ../other gh pr merge 5 --repo mfittko/dev-loops",
-])("a typed merge behind env gives the warning and nothing else: %s", async (command) => {
+  "FOO=1 gh pr merge 5",
+])("a typed merge behind env or an assignment passes through with the warning: %s", async (command) => {
   const { steps, ran } = recordingSteps();
   const session = typedHook({ postMergeSteps: steps, remotes: OWN });
-  await session.hook.onUserBash({ command, cwd: managed }, session.ctx);
+  assert.equal(await session.hook.onUserBash({ command, cwd: managed }, session.ctx), undefined);
   await session.hook.onAgentEnd({}, session.ctx);
   assert.deepEqual(ran, []);
-  // No `pi update`, older fast-forward, older cleanup or `postMerge.actions` command.
-  assert.deepEqual(session.commands, [...RESOLVE, command]);
+  // No merge run, `pi update`, older fast-forward, older cleanup or `postMerge.actions` command.
+  assert.deepEqual(session.commands, RESOLVE);
   assert.match(session.notes.at(-1)[1], /run `gh pr merge <number> --repo mfittko\/dev-loops` again/);
 });
 
@@ -352,6 +353,9 @@ test.each([
   ["two merges of another repository", "gh pr merge 1 --repo x/y && gh pr merge 2 --repo x/y", 0],
   ["a failed command after a merge", "gh pr merge 5; false", 1, () => ({ code: 1 })],
   ["a failed plain call that may have merged", "gh pr merge 5 --squash --delete-branch", 1, () => ({ code: 1 })],
+  ["a ready flip, then a merge", "gh pr ready 5 && gh pr merge 5 --squash", 1],
+  ["a ready flip of another repository, then a merge", "gh pr ready 1 --repo x/y && gh pr merge 5", 1],
+  ["a ready flip, then a merge of another repository", "gh pr ready 5 && gh pr merge 1 --repo x/y", 0],
 ])("a typed command with %s queues no later step", async (_name, command, warnings, result) => {
   const { steps, ran } = recordingSteps();
   const session = typedHook({ postMergeSteps: steps, fail: (c) => c === command && result?.() });
