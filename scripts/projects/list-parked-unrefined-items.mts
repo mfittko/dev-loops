@@ -151,7 +151,7 @@ async function main(args: Args, { env = process.env, runChild = _runChild, cwd =
     if (artifact.finding === null) {
       // The pickup gate also diverts a complete artifact whose spec changed
       // after the latest grill (GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL).
-      const facts = await fetchSpecChangeFacts({ repo, number: item.issueNumber, env, runChild });
+      const facts = await fetchSpecChangeFacts({ repo, number: item.issueNumber, env });
       if (!detectSpecChangedSinceGrill({ comments: facts.comments as never[], bodyLastEditedAt: facts.lastEditedAt, commentsTruncated: facts.commentsTruncated })) return null;
       return {
         ...entry,

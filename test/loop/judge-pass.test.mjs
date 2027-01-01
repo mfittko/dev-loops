@@ -15,7 +15,7 @@ import {
   validateCliArgs,
 } from "../../scripts/loop/judge-pass.mts";
 import { trustCommentFixtures, useGhBridge } from "../_helpers.mjs";
-import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
 import { buildDeferredFindingsComment } from "../../scripts/github/_finding-markers.mts";
 import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
@@ -29,7 +29,7 @@ import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mts
 import { copilotBodyJudgePath, withPinnedCopilotBodyCluster } from "../../scripts/github/_copilot-body-disposition.mts";
 import { createHash } from "node:crypto";
 import { writeJson } from "@dev-loops/core/loop/phase-files";
-import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { sha256Hex } from "@dev-loops/core/loop/sha256";
 import { consolidateGateFanin } from "../../scripts/loop/consolidate-fanin.mts";
 import { buildGateReviewsDir } from "../../scripts/github/_gate-artifact-paths.mts";
 import { dispatchPromptLayoutRecordPath } from "../../scripts/github/record-dispatch-prompt-layout.mts";

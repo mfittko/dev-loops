@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { runInNewContext } from "node:vm";
 import { afterAll, test } from "bun:test";
-import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { sha256Hex } from "@dev-loops/core/loop/sha256";
 import { parseReviewThreads } from "@dev-loops/core/github/review-threads";
 
 import { initGitFixture, makeGhMock, runIdFreeEnv, runNode, useGhBridge } from "../_helpers.mjs";
@@ -19,7 +19,7 @@ import {
   checkLowOnlyDraftExit,
 } from "../../scripts/github/verify-fixer-disposition.mts";
 import { writeFixerDelivery } from "../_fixer-delivery.mjs";
-import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
 import { DELIVERY_WAIT_SECONDS, fixerReportPath, pullReceiptPath, pullWorkOrder, templateReceiptPath, verifyPulledResult, workOrderDigest } from "../../scripts/github/_work-order-protocol.mts";
 import { emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mts";
 import { gitEnvNoDirOverrides as gitEnvNoDirOverridesBase } from "../../scripts/loop/_repo-root-resolver.mts";

@@ -47,21 +47,24 @@ import {
   createGateReview,
   discardPendingReview,
   fetchPrFiles,
-  fetchThreadsWithFullBodies,
   findOwnPendingDraft,
   findOwnSubmittedReview,
-  fingerprintFinding,
   isBelowInlineFloor,
   isVisibleFinding,
   isLocatableFinding,
+  submitPendingReview,
+  updateGateReview,
+} from "./_review-writes.mts";
+import {
+  fetchThreadsWithFullBodies,
   isFindingsLogName,
   listLocalFindingsLogFiles,
   listPrReviews,
   readGateFindingsLedger,
   resolveGateRound,
-  submitPendingReview,
-  updateGateReview,
-} from "./_gate-finding-surface.mts";
+} from "./_round-ledger.mts";
+import { fingerprintFinding } from "./_gate-finding-text.mts";
+import { EXECUTION_MODES, GATES, gatePolicyKey, isLifecycleGate } from "@dev-loops/core/loop/gates";
 import { fetchAllReviewThreadsWithSkips } from "./_review-threads-read.mts";
 import { replyAndMaybeResolve } from "./_review-thread-mutations.mts";
 import { checkLowOnlyDraftExit } from "./verify-fixer-disposition.mts";
@@ -226,7 +229,7 @@ async function prOwnCommitRange(worktree: string, baseline: string, head: string
   }
   return { ownCommits, resolvedMerges, overlapMerges };
 }
-const GATE_EXECUTION_MODES = new Set(["fanout_fanin", "inline_single_agent"]);
+const GATE_EXECUTION_MODES = new Set<string>(EXECUTION_MODES);
 // Mirrors size-budget.mts's computeSizeBudget outcome enum exactly —
 // this file never recomputes the outcome, only validates/renders it.
 const SIZE_BUDGET_OUTCOMES = new Set(["pass", "escalate", "block"]);
@@ -1089,7 +1092,7 @@ export function parseUpsertCheckpointVerdictCliArgs(argv: readonly string[]) {
   // Default execution mode to inline_single_agent when omitted. inlineReason is
   // only meaningful for inline mode; drop it for fanout_fanin to avoid recording
   // a misleading reason.
-  if (options.operatorFocusFile !== undefined && options.gate !== undefined && options.gate !== "draft_gate" && options.gate !== "pre_approval_gate") throw parseError("--operator-focus-file applies only to a draft_gate or pre_approval_gate post");
+  if (options.operatorFocusFile !== undefined && options.gate !== undefined && !isLifecycleGate(options.gate)) throw parseError("--operator-focus-file applies only to a draft_gate or pre_approval_gate post");
   options.executionMode = options.executionMode ?? DEFAULT_EXECUTION_MODE;
   if (options.executionMode !== "inline_single_agent") {
     options.inlineReason = undefined;
@@ -1892,7 +1895,7 @@ async function tickReviewerVerifiedItems({ repo, pr, verifiedItems: allVerified,
         const live = await fetchIssueBody({ repo, issue: liveIssue }, { env, ghCommand, runChild });
         if (preview) {
           // editIssue() refuses a foreign linked issue; check here too, so the refusal precedes the PR body write (ADR 0230 item 4).
-          if (liveIssue !== pr) await assertIssuePromotable({ issueNumber: liveIssue, repo, env, runChild: (_gh, args) => runChild(ghCommand, args, env) });
+          if (liveIssue !== pr) await assertIssuePromotable({ issueNumber: liveIssue, repo, env });
           const liveRows = checkboxRows((await applyTick(live, labels, true, write, inSections(live, options))).body);
           if (liveRows.length !== dryRows.length || liveRows.some((row, i) => row !== dryRows[i])) {
             throw new Error(`The checklist of ${liveIssue === pr ? `PR ${pr}` : `issue ${liveIssue}`} changed after the gate read it; no verdict is posted and nothing was ticked. Re-run the gate against the current body.`);
@@ -2150,7 +2153,7 @@ export async function assertGateValidationArtifact({ repo, pr, gate, headSha, re
 // GATE-EXEC-OPERATOR-FOCUS: once a clean draft_gate or pre_approval_gate verdict stands, the gate thread of each operator-deferred or operator-rejected fingerprint closes with a reply naming the decision, so it does not block the ready flip.
 // A thread closes only when every fingerprint on it is deferred; every other gate thread stays open.
 export async function resolveDeferredGateThreads(result: any, options: Loose, { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: Loose = {}): Promise<any> {
-  if (!result?.ok || (options.gate !== "draft_gate" && options.gate !== "pre_approval_gate") || options.operatorFocusFile === undefined) return result;
+  if (!result?.ok || !isLifecycleGate(options.gate) || options.operatorFocusFile === undefined) return result;
   if ((result.reviewVerdict ?? options.verdict) !== "clean" || result.gateBlockers?.length > 0) return result;
   const deferred = closedFingerprints(await readOperatorFocusFile(options.operatorFocusFile));
   if (deferred.size === 0) return result;
@@ -2170,7 +2173,7 @@ export async function resolveDeferredGateThreads(result: any, options: Loose, { 
 // GATE-EXEC-THREAD-DISPOSITION: a clean draft_gate or pre_approval_gate post that stands closes the gate threads the round shows fixed, rejected or deferred (the close-gate-findings.mjs passes), so the ready flip finds none open.
 // A findings_present post keeps its close after the fixer triage. A failed close keeps the posted verdict and reports closeError; the close is idempotent, so a rerun of close-gate-findings.mjs closes the rest.
 export async function closeGateThreadsOfCleanPost(result: any, options: Loose, { env = process.env, ghCommand = "gh", runChild, repoRoot = process.cwd() }: Loose = {}): Promise<any> {
-  if (!result?.ok || (options.gate !== "draft_gate" && options.gate !== "pre_approval_gate") || !options.findingsLedger) return result;
+  if (!result?.ok || !isLifecycleGate(options.gate) || !options.findingsLedger) return result;
   if ((result.reviewVerdict ?? options.verdict) !== "clean" || result.gateBlockers?.length > 0) return result;
   // The draft-transition path re-enters upsertCheckpointVerdict, so the inner call may already have closed. The already-satisfied noop never read the ledger identity.
   if (result.gateClose !== undefined || result.closeError !== undefined || result.draftGateAlreadySatisfied) return result;
@@ -2260,7 +2263,6 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
   let coordination: any = null;
   let canonicalHeadSha: string = options.headSha;
   let draftGateConfig: any = null;
-  let preApprovalCap = 0;
   let preApprovalGateConfig: any = null;
   // The post-time fan-out enforcement descriptor (buildFanoutEnforcement's
   // result) captured from enforcePostTimeFanoutMode, so the durable-ledger
@@ -2427,7 +2429,6 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
       canonicalHeadSha = options.headSha;
     }
     draftGateConfig = resolveGateConfig(config, "draft");
-    preApprovalCap = resolveGateConfig(config, "preApproval").maxReviewRounds;
     if (!convergedInput) {
       canonicalHeadSha = resolveRequestedHeadSha(options.headSha, evidence.currentHeadSha);
     }
@@ -2464,7 +2465,7 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
         throw new Error(`Cannot auto-resolve gate for ${options.repo}#${options.pr}: no gate action is currently allowed (${renderCliText(coordination.reason, { env })})`);
       }
     }
-    if (options.operatorFocusFile !== undefined && options.gate !== "draft_gate" && options.gate !== "pre_approval_gate") throw new Error("--operator-focus-file applies only to a draft_gate or pre_approval_gate post");
+    if (options.operatorFocusFile !== undefined && !isLifecycleGate(options.gate)) throw new Error("--operator-focus-file applies only to a draft_gate or pre_approval_gate post");
     const requestedGateAction = resolveGateAction(options.gate);
     const prIsDraft = Boolean(coordinationContext.prData?.isDraft);
     if (options.gate === "draft_gate" && coordination.draftGateAlreadySatisfied) {
@@ -2640,7 +2641,7 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
   // apply to it (a "clean" review claim is advisory, never merge-blocking).
   const activeGateConfig = isReviewGate
     ? { blockCleanOnFindingSeverities: [], inlineSeverityFloor: "medium" }
-    : (options.gate === "draft_gate" ? draftGateConfig : preApprovalGateConfig);
+    : resolveGateConfig(config, gatePolicyKey(options.gate));
   // Normalized at the CONSUME site, not only in the CLI parser: a direct
   // programmatic caller may pass legacy-keyed counts, and the guard below
   // must compare canonical keys on both sides.
@@ -2939,7 +2940,7 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
     // GATE-COMMENT-VERDICT-VALUES: the ledger carries the REVIEW verdict; for
     // pre_approval_gate it composes with the deterministic AC/DoD blockers.
     // GATE-EXEC-CAP-BRAKES: both gates share the cap. The two rounds after the cap round are scoped rounds whose act items go to the fixer, except a security high, which blocks (the choke point above refuses a draft_gate round past them).
-    const cap = convergedInput ? 0 : options.gate === "pre_approval_gate" ? preApprovalCap : options.gate === "draft_gate" ? (draftGateConfig?.maxReviewRounds ?? 0) : 0;
+    const cap = convergedInput || !isLifecycleGate(options.gate) ? 0 : resolveGateConfig(config, GATES[options.gate].settingsKey).maxReviewRounds ?? 0;
     const capOptions = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: ledgerTmpRoot(options.findingsLedger) };
     const capBase = coordinationContext?.prData?.baseRefName;
     const capRound = cap > 0 ? await countCapRounds(capOptions, { repoRoot, prBase: capBase }) : 0;

@@ -5,7 +5,7 @@ import { BLOCKED_BY_OPERATOR_STEPS } from "@dev-loops/core/loop/gate-fanin";
 import { decideFixerRoundAuthority } from "../../scripts/loop/_fixer-round-authority.mts";
 import { Refusal } from "../../scripts/loop/_fixer-admission.mts";
 import { WorkOrderRefusal } from "../../scripts/github/_work-order-protocol.mts";
-import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
 
 const HEAD = "a".repeat(40);
 const ORIGIN = "d".repeat(40);

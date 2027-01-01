@@ -10,7 +10,7 @@ import { afterAll, beforeAll, test } from "bun:test";
 import { NO_APPROVAL_KEY_ENV, runForCode, runIdFreeEnv, trustCommentFixtures, useGhBridge } from "../_helpers.mjs";
 import { evidenceDigest, renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mts";
 import { computeBaseMergeCarry } from "../../scripts/github/_base-merge-carry.mts";
-import { buildFindingMarker } from "../../scripts/github/_gate-finding-surface.mts";
+import { buildFindingMarker } from "../../scripts/github/_gate-finding-text.mts";
 import { COMMENT_DISCIPLINE_RECOVERY, PR_BODY_SPEC_RECOVERY } from "../../scripts/github/_ready-recoveries.mts";
 import { runCli as readyCli } from "../../scripts/github/ready-for-review.mts";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";

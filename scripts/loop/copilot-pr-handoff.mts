@@ -12,6 +12,7 @@ import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug"
 import { listIssueComments, readPrGateFacts } from "@dev-loops/core/github/pr-reads";
 import { resolveRunId, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { fanoutUnavailableError } from "@dev-loops/core/loop/gate-fanin";
+import { gatePolicyKey } from "@dev-loops/core/loop/gates";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveRefinement } from "@dev-loops/core/config";
@@ -495,8 +496,8 @@ export async function runBasePickupPreflight(
     return { action: "none", integrated: false, mergeStateStatus: snapshot.mergeStateStatus ?? null };
   }
   // Pass the PR's actual base through; when it is unknown (null) let
-  // resolve-pr-conflicts derive it from `gh pr view` rather than defaulting to
-  // "main" — a repo whose base is not main must never merge the wrong branch.
+  // resolve-pr-conflicts read it from the open pull request of the branch; it
+  // uses "main" only without exactly one such pull request.
   // baseLabel is display-only (messages), where "main" is a readable fallback.
   const base = snapshot.baseRefName ?? null;
   const baseLabel = base ?? "main";
@@ -584,7 +585,7 @@ export async function runHandoff(options: Args, { env = process.env, ghCommand =
       const { pr } = read("../github/view-pr.mts", [...target, "--json", "headRefOid,baseRefName,labels"]);
       // A moved head goes through ordinary handoff and final runbook rechecks, never a stale refusal.
       if (pr.headRefOid === route.currentHeadSha) {
-        const dispatch = read("./resolve-gate-dispatch.mts", ["--gate", gate === "draft_gate" ? "draft" : "preApproval",
+        const dispatch = read("./resolve-gate-dispatch.mts", ["--gate", gatePolicyKey(gate),
           "--base", `origin/${pr.baseRefName}`, "--head", pr.headRefOid, ...target,
           ...(pr.labels.some((label: { name: string }) => label.name.toLowerCase() === "gate:full") ? ["--full-label"] : [])]);
         if (dispatch.ok === true && dispatch.mode === "full_fanout") {

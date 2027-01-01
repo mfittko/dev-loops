@@ -25,6 +25,7 @@ import {
 } from "../src/loop/pr-body-spec.mts";
 import { parseMarkdownSections } from "../src/loop/markdown-sections.mts";
 import { decideEnqueueRefinementGate } from "../src/loop/pickup-refinement-gate.mts";
+import { useGhBridge } from "../../../test/_helpers.mjs";
 
 // #1866: a refined tracker-backed issue body carries an explicit Non-goals
 // section (loop-grill / artifact-authority contract). Fixture suffix shared by
@@ -964,11 +965,11 @@ test("#1866 runPickupRefinementGate anchors linked-doc resolution to the repoRoo
   writeFileSync(pathMod.join(docDir, "anchor-plan.md"), "# plan\n");
   const body =
     "## Plan\n\nSee tmp/refinement/anchor-plan.md for details.\n" + NGOALS;
-  const runChild = async () => ({
+  useGhBridge(async () => ({
     code: 0,
     stdout: JSON.stringify({ body }),
     stderr: "",
-  });
+  }));
 
   const emptyRoot = mkdtempSync(pathMod.join(tmpdir(), "refine-empty-"));
   try {
@@ -976,7 +977,6 @@ test("#1866 runPickupRefinementGate anchors linked-doc resolution to the repoRoo
       issueNumber: 532,
       repo: "o/r",
       env: {},
-      runChild,
       repoRoot,
     });
     assert.equal(decision.action, "enqueue");
@@ -987,7 +987,6 @@ test("#1866 runPickupRefinementGate anchors linked-doc resolution to the repoRoo
           issueNumber: 532,
           repo: "o/r",
           env: {},
-          runChild,
           repoRoot: emptyRoot,
         }),
       (err) => err.code === "MISSING_REFINEMENT_ARTIFACT",
@@ -1009,9 +1008,9 @@ test("startup readiness and the pickup gate agree on a linked-doc-only issue (re
   mkdirSync(pathMod.join(repoRoot, "tmp", "refinement"), { recursive: true });
   writeFileSync(pathMod.join(repoRoot, "tmp", "refinement", "agree-plan.md"), "# plan\n");
   const body = "## Plan\n\nSee tmp/refinement/agree-plan.md for details.\n" + NGOALS;
-  const runChild = async () => ({ code: 0, stdout: JSON.stringify({ body }), stderr: "" });
+  useGhBridge(async () => ({ code: 0, stdout: JSON.stringify({ body }), stderr: "" }));
   try {
-    const decision = await runPickupRefinementGate({ issueNumber: 532, repo: "o/r", env: {}, runChild, repoRoot });
+    const decision = await runPickupRefinementGate({ issueNumber: 532, repo: "o/r", env: {}, repoRoot });
     assert.equal(decision.action, "enqueue");
     const resolveLinkedDoc = (p) => existsSync(pathMod.resolve(repoRoot, p));
     assert.equal(buildGrillFactsSnapshot({ body, resolveLinkedDoc }).openGapCount, 0);
@@ -1034,7 +1033,8 @@ test("AC5 (3127): runPickupRefinementGate blocks, or diverts under --auto, a ref
   };
   const gate = (payload, auto = false) => {
     graphqlCalls = 0;
-    return runPickupRefinementGate({ issueNumber: 3127, repo: "o/r", env: {}, runChild: runChildFor(payload), auto });
+    useGhBridge(runChildFor(payload));
+    return runPickupRefinementGate({ issueNumber: 3127, repo: "o/r", env: {}, auto });
   };
 
   const later = { body: "Decision: also cover the PR surface.", createdAt: "2026-11-06T11:00:00Z" };

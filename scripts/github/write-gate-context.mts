@@ -30,7 +30,7 @@ import { closedFingerprints, readOperatorFocusFile } from "../loop/_operator-foc
 import { GATE_ANGLE_SCOPES, findAngleEntry, loadDevLoopConfigStrict, resolveClassifyRules, resolveGateAngleScope } from "@dev-loops/core/config";
 import type { ConfigInput } from "@dev-loops/core/config";
 import { resolveReviewerRole, resolveRoleModel } from "@dev-loops/core/config/role-routing";
-import { resolveGateAnglesDynamic } from "@dev-loops/core/loop/gate-angle-selection";
+import { readFullLabel, readSizeOutcome, resolveHeadAngles, type Diff, type SizeOutcome } from "./_gate-angles.mts";
 import { GATE_FULL_LABEL, resolveFanoutGroups, resolveFanoutMaxConcurrent, resolveFanoutSequential, resolveFanoutEffectiveConcurrency, resolveFanoutSizeTier, resolveGateAngleContract, resolveMaxAnglesPerGroup } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mts";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
@@ -43,7 +43,7 @@ import { configuredFanoutGroupNames, dispatchUnitScope, expandDispatchUnits, pac
 import { bodyOnlySupersededDigest, buildLiveRoundRecovery, buildRetireCommand, findUnfinishedSentinels, isFinishedArtifact, readBoundRoundId, retireGateRound, retireStaleRound } from "./_stale-round-retirement.mts";
 import { buildAngleRequestGroups, buildReviewDispatchPlan, filterDiffForInline, splitDiffIntoParts, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES } from "@dev-loops/core/loop/review-dispatch-plan";
 import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
-import { classifyFile, diffBlockPaths } from "@dev-loops/core/analysis/diff-analyzer";
+import { classifyFile, parseDiffFileBlocks } from "@dev-loops/core/analysis/diff-analyzer";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { detectIssueRefinementArtifact } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { extractPrBodyChecklistLabels } from "@dev-loops/core/loop/pr-body-spec";
@@ -59,17 +59,19 @@ import { viewIssue } from "./view-issue.mts";
 import { buildAdjacentBundle } from "./build-adjacent-bundle.mts";
 import { GATE_NAMES, gateScopePrefix, normalizeGate, normalizeHeadSha } from "./_gate-names.mts";
 import { COPILOT_BODY_ANGLE } from "./_copilot-body-disposition.mts";
-import { SECOND_MODEL_ANGLE, SECOND_MODEL_LABEL } from "./_second-model-review.mts";
+import { SECOND_MODEL_ANGLE } from "./_second-model-review.mts";
 import { normalizeCarriedAngleElements, parseCarriedAnglesJsonArray } from "./_carried-angles.mts";
 import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
 import { declineClosedActFps, resolveLinkedIssuesFromPr, loadPrGateCoordinationContextReusingSnapshot } from "../loop/detect-pr-gate-coordination-state.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
-import { buildCarryForwardPlanPath, buildGateArtifactPath, buildGateBriefingEvidencePath, buildGateBriefingPrefixPath, buildGateBriefingScopePath, buildGateBriefingVolatilePath, buildGateContextPath, buildGateDiffPath, buildGateEmitPlanPath, buildGateRequestPlanPath, buildGateReviewsDir, buildLogPath, buildPrBodyBaselinePath, buildPreApprovalVerificationPath, buildValidationResultsPath, mapGateToConfigKey, prBodyReadSuffix } from "./_gate-artifact-paths.mts";
+import { buildCarryForwardPlanPath, buildGateArtifactPath, buildGateBriefingEvidencePath, buildGateBriefingPrefixPath, buildGateBriefingScopePath, buildGateBriefingVolatilePath, buildGateContextPath, buildGateDiffPath, buildGateEmitPlanPath, buildGateRequestPlanPath, buildGateReviewsDir, buildLogPath, buildPrBodyBaselinePath, buildPreApprovalVerificationPath, buildValidationResultsPath, prBodyReadSuffix } from "./_gate-artifact-paths.mts";
 import { dropBodyReadingCarriedAngles, prBodySha256, readCompletedAnglesForHead, readGateContext, readPrBodyBaselineSha256, readPriorPrBodySha256, readsPrBody, renderPrBodyRead, renderRequiredReadLine } from "./_gate-context-reader.mts";
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { CAP_STOP_RECOVERY, emptyClosureDeltaRecovery, resolveCapRound, resolveScopedFinalRound } from "./_gate-round-cap.mts";
 import { isCleanCapRound, readClosedPriorRoundLogs, isBaseMergeRound } from "./_gate-rounds.mts";
-import { fingerprintFinding, listPrReviews, normalizePriorItems } from "./_gate-finding-surface.mts";
+import { fingerprintFinding } from "./_gate-finding-text.mts";
+import { listPrReviews, normalizePriorItems } from "./_round-ledger.mts";
+import { LIFECYCLE_GATES, isLifecycleGate } from "@dev-loops/core/loop/gates";
 import { collectFingerprints, readReviewLedgerLine } from "./_finding-markers.mts";
 import { resolveAuthenticatedLogin } from "./_viewer-login.mts";
 import { assertWorktreeAtHead, captureDiffFromBase, captureMainRelativeChangedFilesSince, isBaseOnlyMergeSince, normalizeBaseRef, parseChangedFiles, reviewedWorktreeRoot, runGitCommand } from "../lib/git-delta.mts";
@@ -90,7 +92,6 @@ type Finding = {
   judgeRationale?: string; recommendation?: string | null; failingCase?: unknown; defectKey?: string | null; failOpen?: boolean;
 };
 type Group = { name: string; angles: string[] };
-type SizeOutcome = { wholeLogicLoc?: number } | null;
 type SizeTierRecord = { tier?: SizeTier | null; wholeLogicLoc?: number | null; [key: string]: unknown };
 type FanoutDispatch = {
   groups?: Group[];
@@ -124,7 +125,6 @@ type AdjacentCode = {
 type ResidueItem = { fingerprint?: unknown; disposition?: unknown; file?: unknown; line?: unknown; title?: unknown };
 type ClosureRound = { fromHead: string; baseMerge?: boolean; priorActItems?: ResidueItem[] };
 type FollowUpRound = { fromHead: string; carriedAngles?: string[] };
-type Diff = { nameStatusOutput: string; diffOutput?: string };
 type PendingFile = { path: string; text: string };
 type CaptureComment = { id?: unknown; threadId: string; trusted?: boolean; author?: { login?: string }; body?: string };
 type CaptureThread = {
@@ -782,55 +782,6 @@ function pickFence(text: unknown) {
   const runs = String(text).match(/`+/g);
   const longest = runs ? Math.max(...runs.map((run) => run.length)) : 0;
   return "`".repeat(Math.max(3, longest + 1));
-}
-
-/**
- * Split a unified diff into per-file blocks: `{ path, hunks }`, where `hunks`
- * is each `@@ ... @@` section's raw text (header line + body), verbatim. A file
- * with no `@@` section (binary diff, pure rename) yields `hunks: []`.
- * @param {string} diffOutput
- * @returns {Array<{ path: string|null, hunks: string[] }>}
- */
-export function parseDiffFileBlocks(diffOutput: unknown) {
-  if (typeof diffOutput !== "string" || diffOutput.length === 0) return [];
-  const lines = diffOutput.split("\n");
-  const blocks: { path: string | null; hunks: string[] }[] = [];
-  let current = null as { headerLines: string[]; hunks: string[] } | null;
-  let currentHunkLines = null as string[] | null;
-  const closeHunk = () => {
-    if (current && currentHunkLines) {
-      current.hunks.push(currentHunkLines.join("\n"));
-      currentHunkLines = null;
-    }
-  };
-  const closeBlock = () => {
-    closeHunk();
-    if (current) {
-      const { oldPath, newPath } = diffBlockPaths(current.headerLines);
-      blocks.push({ path: newPath ?? oldPath, hunks: current.hunks });
-    }
-    current = null;
-  };
-  for (const line of lines) {
-    if (line.startsWith("diff --git ")) {
-      closeBlock();
-      current = { headerLines: [line], hunks: [] };
-      continue;
-    }
-    if (!current) continue; // no leading preamble is expected in a `git diff` output
-    if (line.startsWith("@@")) {
-      closeHunk();
-      currentHunkLines = [line];
-      continue;
-    }
-    if (currentHunkLines) {
-      currentHunkLines.push(line);
-      continue;
-    }
-    current.headerLines.push(line);
-  }
-  closeBlock();
-  return blocks;
 }
 
 /**
@@ -1627,7 +1578,7 @@ export async function resolveReviewFollowUp({ repoRoot, prBase, latest, reviewAn
 export async function selectFollowUpAngles(config: Config, { reviewAngles, latest, diff, hasEarlierItems, bodyChanged, fullLabel, seamInput }: { reviewAngles: string[]; latest: RoundLog | null; diff: Diff | null; hasEarlierItems: boolean; bodyChanged: boolean; fullLabel: boolean; seamInput: GateContextOptions }, repoRoot: string) {
   const keys = new Set<string>();
   const add = (name: unknown) => keys.add(baseAngleName(String(name)).trim().toLowerCase());
-  for (const gate of ["draft_gate", "pre_approval_gate"]) {
+  for (const gate of LIFECYCLE_GATES) {
     const resolved = await resolveHeadAngles(config, gate, { diff, fullLabel: fullLabel === true, sizeOutcome: null, checkFloors: false, seamInput: { ...seamInput, gate } }, repoRoot);
     for (const angle of resolved?.recommendedAngles ?? []) add(angle);
   }
@@ -3048,55 +2999,6 @@ function detectRefinementHasAcChecklist(prBody: string) {
   return artifact.acItems.length > 0;
 }
 
-// SECURITY_SENSITIVE_SEAM override scope: a draft round, or a pre_approval round
-// at a head where no draft_gate round ran threat-model (its gate-context
-// artifact is missing, unreadable, or does not list threat-model).
-export async function seamFirstRoundFor({ gate, repo, pr, headSha, tmpRoot }: { gate: string; repo: string; pr: number | string; headSha: string; tmpRoot?: string }, repoRoot: string) {
-  if (gate === "draft_gate") return true;
-  if (gate !== "pre_approval_gate") return false;
-  try {
-    const draftPath = buildGateContextPath({ repo, pr, gate: "draft_gate", headSha, tmpRoot: tmpRoot || "tmp" });
-    const { resolvedAngles } = JSON.parse(await readFile(path.resolve(repoRoot, draftPath), "utf8"));
-    return !(Array.isArray(resolvedAngles) && resolvedAngles.includes("threat-model"));
-  } catch {
-    return true;
-  }
-}
-
-const FULL_LABEL_READ_TIMEOUT_MS = 30_000;
-
-/**
- * The live PR's gate:full label, shared by the context builder and the carry-forward resolver so both resolve the same angles.
- * `secondModelLabel` is present only on a PR that carries gate:adversarial; the dispatch resolver reads it.
- * Any failure of the bounded read (GitHub, login, timeout) fails closed to labelled (`error` carries the cause); only a programming error (TypeError, ReferenceError, RangeError) propagates.
- */
-export async function readFullLabel({ repo, pr }: { repo: string; pr: number }): Promise<{ fullLabel: boolean; secondModelLabel?: boolean; error?: unknown }> {
-  try {
-    const { pr: view } = await viewPr({ repo, pr, fields: "labels" }, { signal: AbortSignal.timeout(FULL_LABEL_READ_TIMEOUT_MS) });
-    const has = (wanted: string) => Array.isArray(view?.labels) && view.labels.some((label: { name?: string } | string) => ((label as { name?: string })?.name ?? label) === wanted);
-    return { fullLabel: has(GATE_FULL_LABEL), ...(has(SECOND_MODEL_LABEL) ? { secondModelLabel: true } : {}) };
-  } catch (error) {
-    if (error instanceof TypeError || error instanceof ReferenceError || error instanceof RangeError) throw error;
-    return { fullLabel: true, error };
-  }
-}
-
-/** The size-budget outcome of the base diff; it fails closed to null, which checkFloors treats as ambiguous. */
-export async function readSizeOutcome({ base, repoRoot, head = "HEAD" }: { base: string; repoRoot: string; head?: string }, { evaluateSize = evaluatePrSizeBudget } = {}): Promise<SizeOutcome> {
-  try {
-    return await evaluateSize({ base, head, repoRoot } as Parameters<typeof evaluatePrSizeBudget>[0]);
-  } catch {
-    return null;
-  }
-}
-
-/** The dynamic angle resolution of one head: the one call the context builder and the carry-forward resolver both make. */
-export async function resolveHeadAngles(config: Config, gate: string, { diff, fullLabel, sizeOutcome, checkFloors, explicitAngles, seamInput }: { diff?: Diff | null; fullLabel?: boolean; sizeOutcome?: SizeOutcome; checkFloors?: boolean; explicitAngles?: string[]; seamInput: { gate: string; repo: string; pr: number | string; headSha: string; tmpRoot?: string } }, repoRoot: string) {
-  return resolveGateAnglesDynamic(config, mapGateToConfigKey(gate), {
-    diff, hasFullLabel: fullLabel === true, checkFloors, sizeOutcome, explicitAngles, seamFirstRound: await seamFirstRoundFor(seamInput, repoRoot),
-  });
-}
-
 /** The size-tier record the same-head context artifact recorded (`fanout.sizeTier`); undefined when no readable artifact records one. */
 async function recordedSizeTier(input: GateContextOptions, repoRoot: string) {
   return ((await readGateContext(input, { repoRoot }).catch(() => null))?.fanout as FanoutDispatch | undefined)?.sizeTier;
@@ -3377,7 +3279,7 @@ export async function main(
     // and the verdict post is the authoritative backstop.
     // Also read by the closure round's clean-round test; null leaves the ledger as the only source.
     let coordination = null as Coordination;
-    if ((options.gate === "pre_approval_gate" || options.gate === "draft_gate") && !options.prefixFile) {
+    if (isLifecycleGate(options.gate) && !options.prefixFile) {
       try {
         coordination = await loadCoordination({ repo: options.repo, pr: options.pr }, { expectedHeadSha: options.headSha, matchLightweight: false });
       } catch {
@@ -3441,7 +3343,7 @@ export async function main(
     if (typeof prBase !== "string" || !prBase) throw new Error(`base_unresolved: PR #${options.pr} in ${options.repo} reports no baseRefName; refusing to dispatch without a base freshness check.`);
     const freshness: Freshness = await checkBaseFreshness({ base: prBase, head: options.headSha, cwd: repoRoot, env, trusted: true });
     // GATE-EXEC-BASE-REFRESH scopes the stale-head refusal to pre_approval_gate (ADR 0326). A draft_gate run continues on base_stale_integrate_first only: after base_fetch_failed or base_head_unresolved the base diff would use a stale local origin/<base>. A review run records any non-current result and continues.
-    const refuses = options.gate === "pre_approval_gate" || (options.gate === "draft_gate" && freshness.error !== "base_stale_integrate_first");
+    const refuses = isLifecycleGate(options.gate) && !(options.gate === "draft_gate" && freshness.error === "base_stale_integrate_first");
     if (refuses && !freshness.ok) {
       // A same-head retry that finds the base advanced must not leave the earlier base_current context or emit plan for emit-fanout-dispatch to consume.
       const key = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || "tmp" };
@@ -3460,7 +3362,7 @@ export async function main(
       throw Object.assign(new Error(`${freshness.error}: origin/${freshness.base} has ${newer.length} commit(s) the PR head lacks (${shown}${more}); files differing only because of the stale base: ${freshness.foreignFiles!.join(", ") || "none"}. ${freshness.remedy}`), { recovery: freshness.recovery });
     }
     // GATE-EXEC-CAP-BRAKES: a draft_gate or pre_approval_gate round past the cap is the scoped final round, or refuses with the policy reason. The findings ledger is main-anchored.
-    if (options.gate === "draft_gate" || options.gate === "pre_approval_gate") {
+    if (isLifecycleGate(options.gate)) {
       options.closureRound = await resolveScopedFinalRound({ ...options, tmpRoot: undefined }, { repoRoot, prBase, config }) ?? undefined;
     }
     // ADR 2149: a `review` round follows the latest closed `review` ledger of another head as a follow-up round, or runs in full with a recorded reason.
@@ -3581,7 +3483,7 @@ export async function main(
     // full_fanout dispatch but leaves the angle set at the matched tier or
     // dynamic best-effort selection. A --prefix-file/no-base thin briefing has
     // no diff to evaluate a size outcome against, so checkFloors stays off.
-    const sizeOutcome = options.base ? await readSizeOutcome({ base: options.base, repoRoot }) : null;
+    const sizeOutcome = options.base ? await readSizeOutcome({ base: options.base, repoRoot }, { evaluateSize: evaluatePrSizeBudget }) : null;
 
     // Angle resolution: when --angles is omitted, resolve dynamically from the
     // loaded config (.devloops) + the captured --base diff (resolveGateAnglesDynamic). When

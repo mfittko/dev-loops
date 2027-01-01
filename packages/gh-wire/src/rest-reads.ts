@@ -17,6 +17,10 @@ export const listPullRequestCommits = (client: GitHubClient, target: PageTarget 
   get(client, "GET /repos/{owner}/{repo}/pulls/{pull_number}/commits", paged({ ...target, pr: undefined, pull_number: target.pr }));
 export const listPullRequestFiles = (client: GitHubClient, target: PageTarget & { pr: number }) =>
   get(client, "GET /repos/{owner}/{repo}/pulls/{pull_number}/files", paged({ ...target, pr: undefined, pull_number: target.pr }));
+export const listPullRequestReviewsPage = (client: GitHubClient, target: PageTarget & { pr: number }) =>
+  get(client, "GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews", paged({ ...target, pr: undefined, pull_number: target.pr }));
+export const listReviewCommentsPage = (client: GitHubClient, target: PageTarget & { pr: number }) =>
+  get(client, "GET /repos/{owner}/{repo}/pulls/{pull_number}/comments", paged({ ...target, pr: undefined, pull_number: target.pr }));
 export const listIssueCommentsPage = (client: GitHubClient, target: PageTarget & { issue: number }) =>
   get(client, "GET /repos/{owner}/{repo}/issues/{issue_number}/comments", paged({ ...target, issue: undefined, issue_number: target.issue }));
 export const listTimelinePage = (client: GitHubClient, target: PageTarget & { issue: number }) =>
@@ -59,7 +63,8 @@ export async function queryPullRequest(client: GitHubClient, { owner, repo, pr, 
   return data?.repository?.pullRequest;
 }
 export const getRepository = (client: GitHubClient, { owner, repo }: RepoTarget) => get(client, "GET /repos/{owner}/{repo}", { owner, repo });
-export const getViewer = (client: GitHubClient) => get(client, "GET /user", {});
+// The recommended media type also tells this read apart from the `@me` lookup of a write in the test fake.
+export const getViewer = (client: GitHubClient) => get(client, "GET /user", { headers: { accept: "application/vnd.github+json" } });
 export const getRateLimit = (client: GitHubClient) => get(client, "GET /rate_limit", {});
 
 /** null on 404: unprotected, missing, or not visible to the token. */
@@ -147,15 +152,16 @@ export async function allNodes(read: (after: string | null, remaining: number) =
 
 /**
  * The rows under `key` of all pages of a REST list, until a short page or `limit` rows. With `whole`,
- * fewer rows than the `total_count` of the answer is an error.
+ * fewer rows than the `total_count` of the answer is an error. With `partial`, the rows of an incomplete
+ * search are returned.
  */
-export async function allRows(client: GitHubClient, route: string, params: object, key: string, limit = Infinity, whole = false): Promise<any[]> {
+export async function allRows(client: GitHubClient, route: string, params: object, key: string, limit = Infinity, whole = false, partial = false): Promise<any[]> {
   const rows: any[] = [];
   let total: number | undefined;
   for (let page = 1; rows.length < limit; page += 1) {
     const answer = await get(client, route, { ...params, per_page: 100, page });
     // Only the search answers this: GitHub stopped early, so the list is not the whole result.
-    if (answer?.incomplete_results === true) throw new Error("GitHub returned an incomplete search result. Run the command again, or narrow the search.");
+    if (!partial && answer?.incomplete_results === true) throw new Error("GitHub returned an incomplete search result. Run the command again, or narrow the search.");
     const batch = needList(answer, key);
     rows.push(...batch);
     total = answer.total_count;
@@ -189,6 +195,23 @@ export async function searchIssues(client: GitHubClient, { owner, repo, terms, l
       url: need(row, "html_url"),
     };
   });
+}
+
+/**
+ * At most `limit` pull requests of any repository that match the search qualifiers, latest update first.
+ * `repository.nameWithOwner`, `state` (`open`, `closed`, `merged`) and `isDraft` as `gh search prs --json`.
+ */
+export async function searchPullRequests(client: GitHubClient, { qualifiers, limit }: { qualifiers: string[]; limit: number }): Promise<object[]> {
+  const q = [...qualifiers, "type:pr"].join(" ");
+  const rows = await allRows(client, `GET /search/issues?q=${encodeURIComponent(q)}`, { advanced_search: true, sort: "updated", order: "desc" }, "items", limit, false, true);
+  return rows.map((row) => ({
+    number: need(row, "number"),
+    title: need(row, "title"),
+    repository: { nameWithOwner: String(need(row, "repository_url")).split("/").slice(-2).join("/") },
+    updatedAt: need(row, "updated_at"),
+    state: row.pull_request?.merged_at ? "merged" : need(row, "state"),
+    isDraft: row.draft === true,
+  }));
 }
 
 /** The workflows of the repository. A run answer holds no workflow name. */

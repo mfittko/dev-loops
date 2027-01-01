@@ -10,7 +10,7 @@
 import path from "node:path";
 import { workOrderDigest } from "./work-order-digest.mjs";
 import { validateHandoffEnvelope } from "./handoff-envelope.mts";
-import { sha256Hex } from "./review-dispatch-plan.mts";
+import { sha256Hex } from "./sha256.mts";
 
 const INPUT_KEYS = new Set(["envelope", "pinnedReads"]);
 

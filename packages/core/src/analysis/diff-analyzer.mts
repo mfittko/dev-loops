@@ -183,6 +183,55 @@ export function diffBlockPaths(blockLines: string[]): { oldPath: string | null; 
   return { oldPath, newPath };
 }
 
+/**
+ * Split a unified diff into per-file blocks: `{ path, hunks }`, where `hunks`
+ * is each `@@ ... @@` section's raw text (header line + body), verbatim. A file
+ * with no `@@` section (binary diff, pure rename) yields `hunks: []`.
+ * @param {string} diffOutput
+ * @returns {Array<{ path: string|null, hunks: string[] }>}
+ */
+export function parseDiffFileBlocks(diffOutput: unknown) {
+  if (typeof diffOutput !== "string" || diffOutput.length === 0) return [];
+  const lines = diffOutput.split("\n");
+  const blocks: { path: string | null; hunks: string[] }[] = [];
+  let current = null as { headerLines: string[]; hunks: string[] } | null;
+  let currentHunkLines = null as string[] | null;
+  const closeHunk = () => {
+    if (current && currentHunkLines) {
+      current.hunks.push(currentHunkLines.join("\n"));
+      currentHunkLines = null;
+    }
+  };
+  const closeBlock = () => {
+    closeHunk();
+    if (current) {
+      const { oldPath, newPath } = diffBlockPaths(current.headerLines);
+      blocks.push({ path: newPath ?? oldPath, hunks: current.hunks });
+    }
+    current = null;
+  };
+  for (const line of lines) {
+    if (line.startsWith("diff --git ")) {
+      closeBlock();
+      current = { headerLines: [line], hunks: [] };
+      continue;
+    }
+    if (!current) continue; // no leading preamble is expected in a `git diff` output
+    if (line.startsWith("@@")) {
+      closeHunk();
+      currentHunkLines = [line];
+      continue;
+    }
+    if (currentHunkLines) {
+      currentHunkLines.push(line);
+      continue;
+    }
+    current.headerLines.push(line);
+  }
+  closeBlock();
+  return blocks;
+}
+
 // ---------------------------------------------------------------------------
 // Glob-style path-pattern matching (shared by gates.size tier patterns and
 // `classify.paths`). A minimal shell-glob subset: "**/" matches zero-or-more

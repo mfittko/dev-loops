@@ -6,6 +6,7 @@ import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { sanitizeCopilotSummonTokens } from "@dev-loops/core/github/copilot-helpers";
 import { JUDGE_DISPOSITIONS, normalizeSeverity } from "@dev-loops/core/loop/gate-fanin";
+import { LIFECYCLE_GATES } from "@dev-loops/core/loop/gates";
 import { escapeProse, sanitizeCodeSpan, sanitizeInline } from "./_gate-finding-text.mts";
 import { resolveAuthenticatedLogin } from "./_viewer-login.mts";
 
@@ -140,7 +141,7 @@ export function collectSuppressedFingerprints({ reviews, threads, login }: { rev
  * The header markers of a review body that name one of `gates`. Only a marker at a line start counts: the review header
  * (buildReviewHeaderMarker) is always on its own line, never quoted mid-line.
  */
-export function reviewHeaderMarkers(body: unknown, gates: readonly string[] = ["draft_gate", "pre_approval_gate"]) {
+export function reviewHeaderMarkers(body: unknown, gates: readonly string[] = LIFECYCLE_GATES) {
   if (typeof body !== "string") return [];
   return [...body.matchAll(/^<!--\s*dev-loops:gate-findings-review\s+(draft_gate|pre_approval_gate|review)\s+([0-9a-f]{7,64})\s+round=(\d+)\s*-->/gm)]
     .filter((match) => gates.includes(match[1]!))

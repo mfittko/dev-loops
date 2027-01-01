@@ -12,7 +12,7 @@ import {
   parseCloseGateFindingsCliArgs,
 } from "../../scripts/github/close-gate-findings.mts";
 import { shellQuote } from "../../scripts/_cli-primitives.mts";
-import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mts";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
 import { renderInlineCommentBody } from "../../scripts/github/_finding-rendering.mts";
 import { buildDeferredFindingsComment } from "../../scripts/github/_finding-markers.mts";
 import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mts";

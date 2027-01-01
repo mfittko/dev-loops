@@ -14,6 +14,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parsePrNumber } from "../_cli-primitives.mts";
 import { repoSlugFor } from "../github/_gate-artifact-paths.mts";
+import { GATE_NAMES } from "../github/_gate-names.mts";
 import { ROLE, RECOVERY, refuse, render, unitDir } from "../github/_gate-coordinator-work-order.mts";
 import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mts";
 import { WorkOrderRefusal, assertDispatchAdapter, buildDispatchPayload, gateChildAgentTypes, publishExecution, workOrderDigest } from "../github/_work-order-protocol.mts";
@@ -22,8 +23,7 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandCo
 import { resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { checkBaseFreshness } from "./pre-write-remote-freshness-guard.mts";
 
-const GATES = ["draft_gate", "pre_approval_gate", "review"];
-const USAGE = `Usage: emit-gate-coordinator-work-order.mjs --repo <owner/name> --pr <n> --gate <${GATES.join("|")}> --head-sha <sha> --harness <claude|pi|codex> [--operator-focus-file <path>] [--angles <json>]
+const USAGE = `Usage: emit-gate-coordinator-work-order.mjs --repo <owner/name> --pr <n> --gate <${GATE_NAMES.join("|")}> --head-sha <sha> --harness <claude|pi|codex> [--operator-focus-file <path>] [--angles <json>]
 
 Emit the gate-coordinator context of one gate round and its exact dispatch payload. Run it from the review-target checkout.
 The context holds repo, PR, gate and head; the operator focus file is a pinned required read. Dispatch dispatchPayload unchanged.
@@ -78,7 +78,7 @@ async function emitOrder(options: Options, { cwd = process.cwd(), env, stderr }:
     const pr = parsePrNumber(values.pr!);
     const head = values["head-sha"]?.toLowerCase();
     // cast (`values.gate!`): no list holds a missing gate.
-    if (!GATES.includes(values.gate!) || !/^[0-9a-f]{40}$/.test(head ?? "")) throw refuse("invalid_gate_round", `--gate must be one of ${GATES.join(", ")} and --head-sha 40 hex characters`);
+    if (!GATE_NAMES.includes(values.gate!) || !/^[0-9a-f]{40}$/.test(head ?? "")) throw refuse("invalid_gate_round", `--gate must be one of ${GATE_NAMES.join(", ")} and --head-sha 40 hex characters`);
     // cast: the check above refuses a missing gate or head.
     const gate = values.gate!;
     const headSha = head!;

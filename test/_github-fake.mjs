@@ -47,7 +47,7 @@ const issueNode = ({ labels = [], assignees = [], comments = [], ...issue }) => 
   milestone: null, state: "OPEN", title: "", updatedAt: "2026-01-01T00:00:00Z", url: `https://github.com/o/r/issues/${issue.number}`,
   ...issue,
   labels: { nodes: labels.map((label) => ({ id: `L_${label.name}`, description: "", color: "000000", ...label })) },
-  assignees: { nodes: assignees.map((user) => ({ id: `U_${user.login}`, name: "", databaseId: 1, ...user })) },
+  assignees: { nodes: assignees.map((user) => user && { id: `U_${user.login}`, name: "", databaseId: 1, ...user }) },
   comments: {
     pageInfo: { hasNextPage: false, endCursor: null },
     // A field that a stub leaves out reads as GitHub's null or false, so a case can leave an author out.
@@ -139,10 +139,58 @@ function boardCommand(query, variables) {
   };
 }
 
+// GitHub answers a rate limit with 403, which the client waits for or names.
+const limitStatus = (message) => (/rate limit/iu.test(message) ? 403 : 422);
+
 // The `gh` command that a read stood for, and the answer of GitHub that its output stands for.
 function ghCommandOf(url, { query = "", variables = {} }) {
   const path = url.pathname.slice(1);
   if (path === "graphql" && BOARD_QUERY.test(query)) return boardCommand(query, variables);
+  if (path === "user") return { args: ["api", "user"], answer: (stdout) => parsed(stdout) ?? {} };
+  const slug = ["-f", `query=${query}`, "-f", `owner=${variables.owner}`, "-f", `name=${variables.name}`];
+  if (query.startsWith("query IssueParent(")) {
+    // A stub that answers every call with one JSON object has no `data` here: the issue then has no parent.
+    const answer = (stdout) => {
+      const payload = parsed(stdout);
+      return payload === undefined ? {} : { data: {}, ...payload };
+    };
+    return { args: ["api", "graphql", ...slug, "-F", `number=${variables.number}`], answer };
+  }
+  if (query.startsWith("query SpecChangeFacts(")) {
+    // The stub prints the node, as `--jq .data.repository.issueOrPullRequest` did.
+    return {
+      args: ["api", "graphql", ...slug, "-F", `number=${variables.number}`, "--jq", ".data.repository.issueOrPullRequest"],
+      answer: (stdout) => {
+        const node = parsed(stdout);
+        return node === undefined ? githubAnswer({ message: "fake GitHub: the gh stub gave no JSON" }, 422) : { data: { repository: { issueOrPullRequest: node } } };
+      },
+    };
+  }
+  if (query.startsWith("query CommitPullRequests(")) {
+    return { args: ["api", "graphql", ...slug, "-f", `oid=${variables.oid}`, ...(variables.after ? ["-f", `after=${variables.after}`] : [])], answer: (stdout) => parsed(stdout) ?? githubAnswer({ message: "fake GitHub: the gh stub gave no JSON" }, 422), failStatus: limitStatus };
+  }
+  if (query.startsWith("query IssuePullLinks")) {
+    const paging = variables.issue === undefined ? [] : ["-F", `issue=${variables.issue}`, ...(variables.after ? ["--field", `after=${variables.after}`] : [])];
+    return {
+      args: ["api", "graphql", "--field", `owner=${variables.owner}`, "--field", `name=${variables.name}`, ...paging, "--field", `query=${query}`],
+      errorAnswer: (stdout) => (parsed(stdout)?.data ? parsed(stdout) : undefined),
+      answer: (stdout) => parsed(stdout) ?? githubAnswer({ message: "fake GitHub: the gh stub gave no JSON" }, 422),
+    };
+  }
+  if (/^repos\/.+\/pulls\/\d+\/(?:comments|commits)$/u.test(path)) return { args: ["api", `${path}?per_page=100`], answer: (stdout) => parsed(stdout) ?? {} };
+  if (query.includes("search(type:ISSUE_ADVANCED") && query.includes("... on PullRequest{")) {
+    const q = variables.q;
+    const terms = q.slice(2, q.indexOf(" ) repo:"));
+    const fields = selectedFields(query.slice(query.indexOf("... on PullRequest{") + 19, query.lastIndexOf("}}}")));
+    return {
+      args: ["pr", "list", "--repo", q.match(/repo:(\S+)/u)[1], "--search", terms, "--state", q.match(/state:(\w+)/u)?.[1] ?? "all", "--json", fields],
+      // The stub of a `--jq .[0]` read prints one row or nothing.
+      answer: (stdout) => {
+        const rows = stdout.trim() ? parsed(stdout) : [];
+        return rows === undefined ? githubAnswer({ message: "fake GitHub: the gh stub gave no JSON" }, 422) : { data: { search: pageOf([rows].flat()) } };
+      },
+    };
+  }
   // The stubs print the sub-issues as `--slurp` pages or as one list.
   if (/^repos\/.+\/issues\/\d+\/sub_issues$/u.test(path)) {
     return { args: ["api", "--paginate", "--slurp", path], answer: (stdout) => [parsed(stdout) ?? {}].flat(2) };
@@ -180,12 +228,13 @@ function ghCommandOf(url, { query = "", variables = {} }) {
   if (/^repos\/.+\/pulls\/\d+\/requested_reviewers$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
   if (/^repos\/.+\/issues\/\d+\/timeline$/u.test(path)) {
     // The stub prints one `{login, created_at}` line or one bare login for each review request. `gh` returned all pages at once.
+    // A stub of a first-page read prints the events as one list.
     if (url.searchParams.get("page") !== "1") return { body: [] };
     return {
       args: ["api", path, "--paginate", "--jq",
         '.[] | select(.event == "review_requested") | select(.requested_reviewer.login != null) | {login: .requested_reviewer.login, created_at: .created_at}'],
-      answer: (stdout) => stdout.split("\n").map((line) => line.trim()).filter(Boolean).map((line) => parsed(line) ?? { login: line })
-        .map((row) => ({ event: "review_requested", requested_reviewer: { login: row.login }, created_at: row.created_at })),
+      answer: (stdout) => (Array.isArray(parsed(stdout)) ? parsed(stdout) : stdout.split("\n").map((line) => line.trim()).filter(Boolean).map((line) => parsed(line) ?? { login: line })
+        .map((row) => ({ event: "review_requested", requested_reviewer: { login: row.login }, created_at: row.created_at }))),
     };
   }
   // The paged comment read is the one `--jq .[]` stream of `gh`, one comment on each line.
@@ -369,16 +418,24 @@ function ghCommandOf(url, { query = "", variables = {} }) {
       answer: (stdout) => {
         const issue = parsed(stdout);
         const found = issue !== null && typeof issue === "object" && !Array.isArray(issue);
-        return { data: { repository: { issue: found ? issueNode(issue) : null } } };
+        const node = found ? issueNode(issue) : null;
+        // An answer without the assignees stays without them: the ownership check must refuse it.
+        if (node && selectedFields(issueSelection) === "assignees" && !("assignees" in issue)) delete node.assignees;
+        return { data: { repository: { issue: node } } };
       },
     };
   }
   if (query.includes("pullRequests(first:")) {
+    const fields = selectedFields(query.slice(query.indexOf("nodes{") + 6, query.lastIndexOf("}}}}")));
     return {
-      args: ["pr", "list", "--repo", repo, "--state", variables.states[0].toLowerCase(), "--limit", String(variables.first), "--json", "number"],
+      args: ["pr", "list", "--repo", repo, "--state", variables.states[0].toLowerCase(), "--limit", String(variables.first), "--json", fields,
+        ...given([["--head", variables.head ?? undefined]])],
+      failStatus: limitStatus,
       answer: (stdout) => {
         const rows = parsed(stdout);
-        return { data: { repository: { pullRequests: Array.isArray(rows) ? pageOf(rows) : null } } };
+        // A field that a stub leaves out reads as GitHub's null.
+        const empty = Object.fromEntries(fields.split(",").map((name) => [name, null]));
+        return { data: { repository: { pullRequests: Array.isArray(rows) ? pageOf(rows.map((row) => pullNode({ ...empty, ...row }))) : null } } };
       },
     };
   }
@@ -411,7 +468,7 @@ const milestoneTitle = (number) => (number === null ? "" : MILESTONES[number - 1
 
 // The `gh` command that a write stood for. A read that only prepares a write has a fixed answer, so it
 // takes no entry of a sequential stub.
-function ghWriteOf(method, url, body = {}) {
+function ghWriteOf(method, url, body = {}, accept = "") {
   const { query = "", variables = {} } = body;
   const path = url.pathname.slice(1);
   if (path === "graphql") {
@@ -439,7 +496,8 @@ function ghWriteOf(method, url, body = {}) {
     return undefined;
   }
   if (method === "GET") {
-    if (path === "user") return { body: { login: "@me" } };
+    // The `@me` lookup of a write. A command's viewer read has the other media type and asks the stub.
+    if (path === "user" && accept !== "application/vnd.github+json") return { body: { login: "@me" } };
     if (/^repos\/[^/]+\/[^/]+\/milestones$/u.test(path)) return { body: MILESTONES.map((title, index) => ({ title, number: index + 1 })) };
     return /^repos\/[^/]+\/[^/]+\/(?:labels|assignees)\/[^/]+$/u.test(path) ? { body: {} } : undefined;
   }
@@ -525,14 +583,14 @@ export function removeGhBridge() {
 export function installGhBridge(runChild) {
   // Runs that a single run read answered. Its jobs read takes no entry of a sequential stub.
   const singleRuns = new Set();
-  const fetch = async (address, { method, body, signal } = {}) => {
+  const fetch = async (address, { method, body, signal, headers } = {}) => {
     signal?.throwIfAborted();
     const aborted = new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { once: true }));
     // An abort after the race, or on a route without one, is not an unhandled rejection.
     aborted.catch(() => {});
     const url = new URL(address);
     const sent = body ? JSON.parse(body) : {};
-    const command = ghWriteOf(method, url, sent) ?? (method === "GET" || url.pathname === "/graphql" ? ghCommandOf(url, sent) : undefined);
+    const command = ghWriteOf(method, url, sent, headers?.accept) ?? (method === "GET" || url.pathname === "/graphql" ? ghCommandOf(url, sent) : undefined);
     const jobsOf = url.pathname.match(/\/actions\/runs\/(\d+)\/jobs$/u)?.[1];
     let answer = command && "body" in command ? githubAnswer(command.body) : undefined;
     if (jobsOf && singleRuns.delete(jobsOf)) answer = githubAnswer({ total_count: 0, jobs: [] });
