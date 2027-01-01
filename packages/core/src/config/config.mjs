@@ -274,7 +274,7 @@ const GateTierMatchKind = z.enum(FILE_KIND_NAMES);
 // valid angle/tier kind (see FILE_KIND_NAMES).
 const CLASSIFY_KIND_NAMES = Object.freeze(["code", "docs", "config", "test", "ci", "asset"]);
 
-// Repo-relative glob shared by `classify.paths` and `validation.paths`.
+// Repo-relative glob shared by `classify.paths`, `validation.paths` and `uiE2e.pages`.
 const RepoRelativeGlob = z.string().min(1)
   .refine((v) => {
     const n = v.replaceAll("\\", "/");
