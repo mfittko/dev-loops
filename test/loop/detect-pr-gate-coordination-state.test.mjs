@@ -4378,6 +4378,7 @@ async function runCarryFixture({ nonBaseCommit = false, ci = "SUCCESS", draft = 
       else if (joined.includes("graphql")) out = { data: { repository: { pullRequest: { reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } } } } } };
       else if (joined.includes("/issues/") && joined.includes("comments")) out = [comments];
       else if (joined.includes("/reviews")) out = [[]];
+      else if (joined.includes("/actions/runs?head_sha=")) out = [{ workflow_runs: [] }];
       return { code: 0, stdout: out === null ? "" : JSON.stringify(trustCommentFixtures(out)), stderr: "" };
     };
     const runtime = { env: runIdFreeEnv({ GH_TOKEN: "t", DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: dir, cwd: dir, ...runtimeExtra };

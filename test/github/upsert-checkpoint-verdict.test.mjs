@@ -11078,6 +11078,7 @@ function makeAcRunChild({
     calls.push({ command: cmd, args: [...args], stdinText: _stdin ?? "" });
     if (cmd === "git") return { code: 0, stdout: "", stderr: "" };
     const a = args.join(" ");
+    if (a.includes("/actions/runs?head_sha=")) return { code: 0, stdout: '[{"workflow_runs":[]}]', stderr: "" };
     if ((args[0] === "pr" || args[0] === "issue") && args[1] === "edit" && (args.includes("--body") || args.includes("--body-file"))) {
       if (control.failBodyEdit === true || control.failBodyEdit === args[0]) return { code: 1, stdout: "", stderr: "HTTP 502: body edit failed\n" };
       const body = args.includes("--body") ? args[args.indexOf("--body") + 1] : await readFile(args[args.indexOf("--body-file") + 1], "utf8");
