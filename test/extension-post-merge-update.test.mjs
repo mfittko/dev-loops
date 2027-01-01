@@ -1,4 +1,4 @@
-import { test } from "bun:test";
+import { test, afterAll } from "bun:test";
 import assert from "node:assert/strict";
 import os from "node:os";
 import path from "node:path";
@@ -18,6 +18,11 @@ import {
 } from "@dev-loops/core/loop/bash-command-classify";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { buildWorktreeCleanupCommand, buildPostMergeActionsCommand } from "../packages/core/src/loop/main-checkout-ff.mts";
+
+// The hook reads GH_REPO, so the shell that starts the tests must not set it.
+const shellRepo = process.env.GH_REPO;
+delete process.env.GH_REPO;
+afterAll(() => { if (shellRepo !== undefined) process.env.GH_REPO = shellRepo; });
 
 // Mirrors the private `shellQuotePath` in packages/core/src/loop/main-checkout-ff.mts so
 // these tests can assert the exact step commands `syncMainCheckout` submits, without
