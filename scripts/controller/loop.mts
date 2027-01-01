@@ -34,6 +34,9 @@ const waitOf = ({ repo, issue, pr }: Managed, name: string, detail: string, reco
   ({ repo, issue, pr, name, detail, ...(recovery && { recovery }) });
 /** A stored wait text holds no head, and the reasons of the state read in `packages/core` name one. */
 const withoutHead = (text: string): string => text.replace(/\bhead [0-9a-f]{40,64}\b/g, "the current head").replace(/\b[0-9a-f]{40,64}\b/g, "an earlier head");
+/** A recovery is a command or an exact grant question, so a rewritten head breaks it. One with a commit id is replaced as a whole. */
+const storedRecovery = (recovery: string, { repo, pr }: PrTarget): string => /\b[0-9a-f]{40,64}\b/.test(recovery)
+  ? `operator: run \`dev-loops loop gate-coordination --repo ${repo} --pr ${pr}\`; it prints the exact recovery for the current head.` : recovery;
 const matches = (claim: Managed, target: Target): boolean => claim.repo === target.repo && (target.pr === undefined ? claim.issue === target.issue : claim.pr === target.pr);
 const refused = (target: Target, name: string, detail: string, recovery?: string): Wait =>
   waitOf({ repo: target.repo, issue: target.issue ?? null, pr: target.pr ?? null, active: false }, name, detail, recovery);
@@ -110,7 +113,7 @@ export function createControllerLoop(store: Store, options: LoopOptions) {
             return waitOf(claim, "stale_base", "The pull request needs its base integrated, and its verdict is clean. The controller refreshes the base once the pull request has a merge permission.");
           }
           if (nextAction === PR_CHECKPOINT_ACTION.WAIT_FOR_CI || !(ROUTINE_NEXT_ACTIONS as readonly string[]).includes(nextAction)) {
-            return waitOf(claim, nextAction, withoutHead(reason || "The state read gave no reason, and the controller starts no run for this step."), recovery ? withoutHead(recovery) : undefined);
+            return waitOf(claim, nextAction, withoutHead(reason || "The state read gave no reason, and the controller starts no run for this step."), recovery ? storedRecovery(recovery, prTarget) : undefined);
           }
           next = nextAction;
         }
