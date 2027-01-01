@@ -63,6 +63,7 @@ Error output (stderr, JSON):
     { "ok": false, "error": "...", "usage": "..." }
   gh/runtime failures:
     { "ok": false, "error": "..." }
+  A failed or malformed second rollup read counts as pending and does not change the exit code.
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
