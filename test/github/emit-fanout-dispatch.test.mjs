@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
 import { initGitFixture, runForCode, runInProcess, seedFaninProvenance, spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
 import os from "node:os";
@@ -3354,7 +3354,8 @@ test("issue 3416: an exit-2 failure after the retirement still reports retiredRo
   });
 });
 
-test("issue 3604: a posted round of PR-body act items retires its body-reading unit and the unit of the body item's angle, keeps the other units and the ledger as a retained round, and emits only the retired units", async () => {
+// `stopped`: tmp/ without write permission stops the first emission's retirement at the sentinel rename, and the next emission retires the whole round.
+for (const stopped of [false, true]) test(`issue 3604: a posted round of PR-body act items retires its body-reading unit and the unit of the body item's angle, keeps the other units and the ledger as a retained round, and emits only the retired units${stopped ? ", also after a retirement stopped between two files" : ""}`, { skip: stopped && process.getuid?.() === 0 }, async () => {
   await withTmpDir(async (tmpDir) => {
     const oldBody = "a".repeat(64);
     const newBody = "b".repeat(64);
@@ -3374,25 +3375,48 @@ test("issue 3604: a posted round of PR-body act items retires its body-reading u
     const record = path.join(tmpDir, "tmp", `checkpoint-dispatch-prompt-pre-approval-gate-dry-${HEAD_SHA}.json`);
     const addedFiles = [sentinels[1], path.join(reviews, "dry.json"), record];
     const before = await Promise.all(addedFiles.map((file) => readFile(file, "utf8")));
+    if (stopped) {
+      await mkdir(path.join(tmpDir, "tmp", "retired-gate-rounds", HEAD_SHA), { recursive: true });
+      await chmod(path.join(tmpDir, "tmp"), 0o555);
+      try {
+        const partial = await runEmitInProcess(args, { cwd: tmpDir });
+        assert.equal(partial.status, 2, partial.stderr || partial.stdout);
+        assert.match(partial.stderr, /partial retirement/);
+      } finally {
+        await chmod(path.join(tmpDir, "tmp"), 0o755);
+      }
+      // A sentinel rewritten after the stop is a running reviewer: the emission refuses and moves nothing, also with no keyed plan.
+      await rm(path.join(tmpDir, buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: "tmp" })), { force: true });
+      const later = new Date(Date.now() + 60_000);
+      await utimes(sentinels[1], later, later);
+      const running = await runEmitInProcess(args, { cwd: tmpDir });
+      assert.equal(running.status, 1, running.stderr || running.stdout);
+      assert.match(JSON.parse(running.stdout).error, /may still be running/);
+      for (const file of [...sentinels, record]) assert.equal(existsSync(file), true);
+      await utimes(sentinels[1], new Date(0), new Date(0));
+      await utimes(path.join(tmpDir, "tmp", "retired-gate-rounds", HEAD_SHA, "round-1", "findings-artifacts", "dry.json"), later, later);
+    }
     const second = await runEmitInProcess(args, { cwd: tmpDir });
     assert.equal(second.status, 0, second.stderr || second.stdout);
     const payload = JSON.parse(second.stdout);
-    assert.deepEqual(payload.units.map((unit) => unit.name), ["contradiction-lens", "dry"]);
+    // A stopped retirement reruns every unit.
+    assert.deepEqual(payload.units.map((unit) => unit.name), stopped ? ["contradiction-lens", "dry", "kiss"] : ["contradiction-lens", "dry"]);
     // The saved plan keeps the kept unit as a resumed entry so fan-in derives its provenance.
     const savedPlan = JSON.parse(await readFile(path.join(tmpDir, buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: "tmp" })), "utf8"));
-    assert.deepEqual(savedPlan.units.map((unit) => [unit.name, unit.resumed === true]), [["contradiction-lens", false], ["dry", false], ["kiss", true]]);
+    assert.deepEqual(savedPlan.units.map((unit) => [unit.name, unit.resumed === true]), [["contradiction-lens", false], ["dry", false], ["kiss", !stopped]]);
     assert.equal(existsSync(sentinels[0]), false);
     assert.equal(existsSync(path.join(reviews, "contradiction-lens.json")), false);
     // The added unit's old files moved to the retirement directory. The emission writes a new dispatch record at the live path.
-    const retired = await Promise.all((await readdir(payload.retiredRound.retirementDir, { recursive: true, withFileTypes: true }))
+    // After a stop the findings files sit in the stopped record's directory, beside the directory of this retirement.
+    const retired = await Promise.all((await readdir(stopped ? path.dirname(payload.retiredRound.retirementDir) : payload.retiredRound.retirementDir,{ recursive: true, withFileTypes: true }))
       .filter((entry) => entry.isFile()).map(async (entry) => [entry.name, await readFile(path.join(entry.parentPath, entry.name), "utf8")]));
     for (const [index, file] of addedFiles.entries()) {
       assert.ok(retired.some(([name, text]) => name === path.basename(file) && text === before[index]), `retired ${path.basename(file)}`);
     }
     assert.equal(existsSync(sentinels[1]), false);
     assert.equal(existsSync(path.join(reviews, "dry.json")), false);
-    assert.equal(existsSync(sentinels[2]), true);
-    assert.equal(existsSync(path.join(reviews, "kiss.json")), true);
+    assert.equal(existsSync(sentinels[2]), !stopped);
+    assert.equal(existsSync(path.join(reviews, "kiss.json")), !stopped);
     assert.equal(existsSync(log), false);
     assert.equal(existsSync(log.replace(/\.json$/, ".round-1.json")), true);
   });

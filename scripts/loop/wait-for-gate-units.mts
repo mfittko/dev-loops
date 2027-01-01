@@ -161,7 +161,7 @@ function selectUnits({ plan, judge, wanted }: { plan: any; judge: boolean; wante
   return { gate: plan.gate, headSha: plan.headSha, role: "review", target: { repo: plan.repo, pr: plan.pr }, units: wanted === undefined ? units : units.filter((unit) => wanted.includes(unit.scope)) };
 }
 
-// A partially written retirement.json (non-atomic writer) counts as not retired on this tick.
+// A retirement.json that does not parse counts as not retired on this tick.
 function retiredNow(...args: [tmpRoot: string, gate: string, headSha: string, sinceMs: number, scope?: string]) {
   try { return findRetirementAfter(...args) !== null; } catch (error) { if (error instanceof SyntaxError) return false; throw error; }
 }
