@@ -450,7 +450,7 @@ dev-loops-run cli/index.mjs queue archive-done --repo mfittko/dev-loops --projec
 
 The output reports `ok`, `olderThan`, `scanned` (the integer count of all board items of
 the repo, including open, closed and archived), `archivable` (the integer count of the
-closed-duration subset), and `archived` (one entry per archived item; each entry carries
+Done-column cards closed for at least the duration), and `archived` (one entry per archived item; each entry carries
 `itemId`, `issueNumber`, `prNumber`, `closedAt`). A `--dry-run` result carries
 `dryRun: true` and `mutations` (the planned archive mutations) and has no `archived`
 field. Open items (even in the `Done` column) and already-archived items
