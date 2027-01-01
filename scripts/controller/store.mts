@@ -11,7 +11,7 @@ import {
   assertRule, bindPrRule, claimRule, controllerClaimRule, dropRule, handoffRule, releaseRule,
   type Claim, type Decision, type Request, type Result, type Target,
 } from "../loop/_pr-claim-rules.mts";
-import { acquireControllerLock, operatorRefusal, sqliteCode } from "./lock.mts";
+import { acquireControllerLock, controllerLockHeld, operatorRefusal, sqliteCode } from "./lock.mts";
 
 // No release creates a database yet, so new tables join version 1 without a migration.
 export const SCHEMA_VERSION = 1;
@@ -28,6 +28,8 @@ const SCHEMA = `
   CREATE TABLE writes (id INTEGER PRIMARY KEY, repo TEXT NOT NULL, pr INTEGER NOT NULL, base TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('merge', 'push', 'rerun', 'after_merge')), head TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('sent', 'confirmed', 'already satisfied', 'rejected', 'partial', 'unknown')), detail TEXT);
+  CREATE TABLE requests (id INTEGER PRIMARY KEY, action TEXT NOT NULL CHECK (action IN ('start', 'resume', 'stop')), repo TEXT NOT NULL, issue INTEGER, pr INTEGER, run_id TEXT, write_id INTEGER);
+  CREATE TABLE waits (repo TEXT NOT NULL, issue INTEGER, pr INTEGER, name TEXT NOT NULL, message TEXT NOT NULL);
   PRAGMA user_version = ${SCHEMA_VERSION};`;
 const DAMAGE_CODES = [11, 26]; // SQLITE_CORRUPT, SQLITE_NOTADB
 const START = "Stop a running controller. Start the controller, which creates a new one.";
@@ -76,6 +78,19 @@ function pending(row: RunRow): PendingRun {
 const refusedRun = (error: string, message: string, recovery: string): Decision => ({ result: { ok: false, error, message, recovery } });
 
 const databasePath = (cwd: string): string => path.join(resolveRepoCoordinationRoot(cwd), ".pi", "controller", "controller.db");
+const lockPath = (cwd: string): string => path.join(path.dirname(databasePath(cwd)), "controller.lock.db");
+
+/** True while a controller of this checkout runs. */
+export const controllerRuns = (cwd: string = process.cwd()): boolean => controllerLockHeld(lockPath(cwd));
+
+/**
+ * What `start`, `resume` and `stop` ask the running controller to do. `runId` of a `resume` is the run that waited for
+ * its confirmation when the operator gave it, or null, and `writeId` the highest write of that moment.
+ */
+export type ControllerRequest = { action: "start" | "resume" | "stop"; target: Target; runId?: string | null; writeId?: number };
+/** A wait of the last pass of the controller, as text for `status`. The controller never reads it. */
+export type WaitText = { repo: string; issue: number | null; pr: number | null; name: string; message: string };
+export type RunLine = { runId: string; repo: string; issue: number | null; pr: number | null; endedAt: string | null; result: RunResult | null };
 
 function versionError(file: string, version: number): Error {
   return operatorRefusal(`${file} has schema version ${version}, and this dev-loops requires version ${SCHEMA_VERSION}.`, "Update the installed dev-loops package.");
@@ -214,6 +229,11 @@ export function openClaimStore(cwd: string = process.cwd()) {
   return {
     claim: apply(claimRule),
     controllerClaim: apply(controllerClaimRule),
+    /** The claim of `start`: held by the controller, with no active run. One write, so no crash leaves a run behind. */
+    controllerManage: apply((claim, request) => {
+      const decision = controllerClaimRule(claim, request);
+      return decision.next ? { ...decision, next: { ...decision.next, activeRun: null } } : decision;
+    }),
     assertOwner: apply(assertRule),
     release: apply(releaseRule),
     handoff: apply(handoffRule),
@@ -275,11 +295,11 @@ export function openClaimStore(cwd: string = process.cwd()) {
      * call that is still in flight ends its own row, and an unknown result opens it again. The release of an open merge
      * also ends the permission for its base, so a new merge needs a new grant.
      */
-    releaseWrites: (target: Target): void => {
+    releaseWrites: (target: Target, upTo: number = Number.MAX_SAFE_INTEGER): number => {
       const { repo, pr } = pullRequest(target);
-      withDatabase(file, (db) => {
-        db.prepare(`DELETE FROM permissions WHERE repo = ? AND pr = ? AND base IN (SELECT base FROM writes WHERE repo = ? AND pr = ? AND kind = 'merge' AND ${OPEN_WRITE})`).run(repo, pr, repo, pr);
-        db.prepare(`UPDATE writes SET state = 'rejected', detail = 'released by the operator' WHERE repo = ? AND pr = ? AND ${OPEN_WRITE}`).run(repo, pr);
+      return withDatabase(file, (db) => {
+        db.prepare(`DELETE FROM permissions WHERE repo = ? AND pr = ? AND base IN (SELECT base FROM writes WHERE repo = ? AND pr = ? AND id <= ? AND kind = 'merge' AND ${OPEN_WRITE})`).run(repo, pr, repo, pr, upTo);
+        return Number(db.prepare(`UPDATE writes SET state = 'rejected', detail = 'released by the operator' WHERE repo = ? AND pr = ? AND id <= ? AND ${OPEN_WRITE}`).run(repo, pr, upTo).changes);
       });
     },
     /** The pull request that the run of an issue claim opened. */
@@ -346,6 +366,34 @@ export function openClaimStore(cwd: string = process.cwd()) {
     dir: path.dirname(file),
     read: (target: Target): Claim | null => withDatabase(file, (db) => find(db, file, normalizeTarget(target))?.claim ?? null, "DEFERRED"),
     confirmNoEarlierRuns: (): void => withDatabase(file, (db) => setMeta(db, "runs_confirmed", "1")),
+    earlierRunsConfirmed: (): boolean => withDatabase(file, (db) => meta(db, "runs_confirmed") === "1", "DEFERRED"),
+    addRequest: ({ action, target }: ControllerRequest): void => {
+      const normalized = normalizeTarget(target);
+      const { repo, issue, pr } = normalized;
+      withDatabase(file, (db) => {
+        // A confirmation holds for the runs that the operator could see, so it names the run of this moment.
+        const claim = action === "resume" ? find(db, file, normalized) : null;
+        const run = claim && db.prepare(`SELECT run_id FROM runs WHERE repo = ? AND (issue = ? OR pr = ?) AND ${UNCONFIRMED} ORDER BY started_at, run_id LIMIT 1`)
+          .get(repo, claim.issue, claim.pr) as { run_id: string } | undefined;
+        const writes = action === "resume" ? db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM writes").get() as { id: number } : null;
+        db.prepare("INSERT INTO requests (action, repo, issue, pr, run_id, write_id) VALUES (?, ?, ?, ?, ?, ?)").run(action, repo, issue ?? null, pr ?? null, run?.run_id ?? null, writes?.id ?? null);
+      });
+    },
+    /** The requests in their order. Each one is taken once. */
+    takeRequests: (): ControllerRequest[] => withDatabase(file, (db) => {
+      const rows = db.prepare("SELECT action, repo, issue, pr, run_id AS runId, write_id AS writeId FROM requests ORDER BY id").all() as { action: ControllerRequest["action"]; repo: string; issue: number | null; pr: number | null; runId: string | null; writeId: number | null }[];
+      db.exec("DELETE FROM requests");
+      return rows.map(({ action, repo, issue, pr, runId, writeId }) => ({ action, target: pr === null ? { repo, issue: issue as number } : { repo, pr }, ...(action === "resume" && { runId, writeId: writeId as number }) }));
+    }),
+    /** Replaces the texts of the last pass. */
+    saveWaits: (waits: WaitText[]): void => withDatabase(file, (db) => {
+      db.exec("DELETE FROM waits");
+      const insert = db.prepare("INSERT INTO waits VALUES (?, ?, ?, ?, ?)");
+      for (const { repo, issue, pr, name, message } of waits) insert.run(repo, issue, pr, name, message);
+    }),
+    waitTexts: (): WaitText[] => withDatabase(file, (db) => (db.prepare("SELECT repo, issue, pr, name, message FROM waits ORDER BY rowid").all() as WaitText[]).map((row) => ({ ...row })), "DEFERRED"),
+    /** Every run, oldest first. */
+    runs: (): RunLine[] => withDatabase(file, (db) => (db.prepare("SELECT run_id AS runId, repo, issue, pr, ended_at AS endedAt, result FROM runs ORDER BY started_at, run_id").all() as RunLine[]).map((row) => ({ ...row })), "DEFERRED"),
   };
 }
 
@@ -389,7 +437,7 @@ function holderHint(file: string): string {
 export function startController(cwd: string = process.cwd(), { now = new Date().toISOString() }: { now?: string } = {}) {
   const file = databasePath(cwd);
   mkdirSync(path.dirname(file), { recursive: true });
-  const release = acquireControllerLock(path.join(path.dirname(file), "controller.lock.db"));
+  const release = acquireControllerLock(lockPath(cwd));
   if (!release) throw operatorRefusal(`A controller already runs for this checkout.${holderHint(file)}`, "Use it, or stop it before you start another one.");
   try {
     const reason = unusable(file);
@@ -408,6 +456,8 @@ export function startController(cwd: string = process.cwd(), { now = new Date().
       setMeta(db, "controller", JSON.stringify({ pid: process.pid, host: os.hostname(), startedAt: now }));
       // This controller holds the lock, so no other one watches a run without an end. It never adopts one.
       db.prepare("UPDATE runs SET ended_at = ?, result = 'interrupted' WHERE ended_at IS NULL").run(now);
+      // A request or a wait text of an earlier controller says nothing about this one.
+      db.exec("DELETE FROM requests; DELETE FROM waits;");
       return meta(db, "runs_confirmed") === "1";
     });
     const cause = reason === "lost" ? "There was no claim database (lost or never created)." : `The claim database was ${reason}.`;

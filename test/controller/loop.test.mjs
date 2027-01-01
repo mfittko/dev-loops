@@ -7,6 +7,7 @@ import { createControllerLoop } from "../../scripts/controller/loop.mts";
 import { claimRunnerOwnership, loadRunnerCoordinationState } from "../../scripts/loop/_pr-runner-coordination.mts";
 import { detectPrGateCoordinationState } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { refreshPrBase } from "../../scripts/loop/refresh-pr-base.mts";
+import { GATE_ACTION_TRAITS } from "@dev-loops/core/loop/gate-actions";
 import { buildAdrTripwireField, buildSizeBudgetField } from "@dev-loops/core/loop/pr-gate-coordination";
 import { buildPlanFilePromotionMarker } from "@dev-loops/core/loop/plan-file-promote-contract";
 import { answerCurrentHeadCi, makeGhMock, NO_APPROVAL_KEY_ENV, runIdFreeEnv, trustGhEntries, useGhBridge } from "../_helpers.mjs";
@@ -31,7 +32,7 @@ function loopOn(site, { mode = "ok", github = {}, options = {}, store = site.sto
     commands,
     claudeBin: site.claudeBin,
     env,
-    readState: async (target) => { reads.push(target.pr); return { nextAction: facts.nextAction }; },
+    readState: async (target) => { reads.push(target.pr); return { nextAction: facts.nextAction, reason: facts.reason, recovery: facts.recovery, preApprovalGate: facts.preApprovalGate }; },
     readPr: async () => facts.pr,
     worktreeOf: () => site.root,
     ...options,
@@ -56,11 +57,35 @@ test("a valid packet leads to the next routine action, and waits and report_done
   assert.notEqual(lastRun(site), firstRun, "the next routine action starts a new run");
   assert.deepEqual(site.store.pendingRuns(), []);
   const last = lastRun(site);
-  for (const action of ["wait_for_ci", "await_final_human_approval", "resolve_merge_conflicts"]) {
+  const waiting = Object.keys(GATE_ACTION_TRAITS).filter((action) => action === "wait_for_ci" || (action !== "report_done" && !GATE_ACTION_TRAITS[action].routine));
+  for (const action of waiting) {
     facts.nextAction = action;
-    assert.deepEqual(names(await loop.pass()), [action]);
+    const waits = await loop.pass();
+    assert.deepEqual(names(waits), [action]);
+    assert.ok(!waits[0].detail.includes(action), `the stored text names no next action: ${action}`);
+    // The loop holds none of these, so `resume` has nothing to release and starts nothing.
+    assert.equal(await loop.resume(PR), null, action);
   }
-  assert.equal(reads.length, 5, "a named wait of the next action is read again");
+  assert.equal(lastRun(site), last);
+  facts.nextAction = "resolve_merge_conflicts";
+  const sha = "b".repeat(40);
+  [facts.reason, facts.recovery] = [`head ${sha} is behind, and the round at ${sha} is old.`, `ask: "Proceed at head ${sha}?"`];
+  const [unclean] = await loop.pass();
+  assert.deepEqual([unclean.detail, unclean.recovery], ["the current head is behind, and the round at an earlier head is old.",
+    "operator: run `dev-loops loop gate-coordination --repo o/r --pr 7`; it prints the exact recovery for the current head."]);
+  // A refused gate round gives one text as reason and recovery, and its grant question holds the commit id.
+  facts.reason = facts.recovery = `Grant pre_approval_gate round 3 for o/r PR #7 at head ${sha}?`;
+  const [grant] = await loop.pass();
+  assert.equal(grant.detail, grant.recovery, "a recovery inside a reason is replaced, so no altered grant question is shown");
+  assert.doesNotMatch(grant.detail, /Grant|at the current head\?/);
+  facts.recovery ="operator: fix the branch.";
+  assert.equal((await loop.pass())[0].recovery, facts.recovery, "a recovery without a commit id is stored unchanged");
+  facts.preApprovalGate = { currentHeadClean: true };
+  const [behind] = await loop.pass();
+  assert.deepEqual([behind.name, behind.recovery], ["stale_base", undefined], "the controller refreshes a clean stale base, so no manual step is named");
+  assert.match(behind.detail, /controller refreshes the base/);
+  assert.equal(await loop.resume(PR), null, "stale_base");
+  assert.equal(reads.length, waiting.length + 6,"a named wait of the next action is read again");
   facts.nextAction = "report_done";
   assert.deepEqual(await loop.pass(), []);
   assert.equal(site.store.read(PR), null, "report_done drops the claim");
@@ -68,13 +93,15 @@ test("a valid packet leads to the next routine action, and waits and report_done
 }, 60_000);
 
 /** Two passes over one managed pull request. `tries` counts the worktree reads, the first step of each action. */
-async function twoPasses({ github, options = {}, store = (real) => real } = {}) {
+async function twoPasses({ github, options = {}, store = (real) => real, resume = false } = {}) {
   const site = checkout();
   manage(site.store, PR);
   let tries = 0;
   const worktreeOf = () => { tries += 1; return options.worktreeOf ? options.worktreeOf() : site.root; };
   const { loop } = loopOn(site, { github, options: { ...options, worktreeOf }, store: store(site.store) });
   const first = await loop.pass();
+  // For a wait that the loop does not hold: `resume` releases nothing and starts nothing.
+  if (resume) assert.equal(await loop.resume(PR), null);
   const second = await loop.pass();
   assert.deepEqual(site.store.pendingRuns(), []);
   return { first, second, tries };
@@ -93,7 +120,7 @@ test("a failed read and a throwing drop are read again", async () => {
     [{ github: { nextAction: "report_done" }, store: (real) => ({ ...real, drop: down }) }, /GitHub is down/],
   ];
   for (const [setup, detail] of rows) {
-    const { first, second, tries } = await twoPasses(setup);
+    const { first, second, tries } = await twoPasses({ ...setup, resume: true });
     assert.deepEqual([names(first), names(second), tries], [["read_failed"], ["read_failed"], 2], String(detail));
     assert.match(first[0].detail, detail);
   }
@@ -117,7 +144,7 @@ test("a failed start is held, with its recovery", async () => {
 
 test("a refused drop is tried again, with its recovery", async () => {
   const refusedDrop = () => ({ ok: false, error: "active_run_exists", message: "claimed", recovery: "operator: release it." });
-  const { first, second, tries } = await twoPasses({ github: { nextAction: "report_done" }, store: (real) => ({ ...real, drop: refusedDrop }) });
+  const { first, second, tries } = await twoPasses({ github: { nextAction: "report_done" }, store: (real) => ({ ...real, drop: refusedDrop }), resume: true });
   assert.deepEqual([names(first), second, tries], [["active_run_exists"], first, 2]);
   assert.match(first[0].recovery, /release it/);
 }, 60_000);
@@ -130,9 +157,11 @@ test("several closing issues are read again, and a start follows the correction"
   assert.equal(wait.name, "several_closing_issues");
   assert.match(wait.detail, /#5, #6/);
   assert.match(wait.recovery, /leave one closing reference/);
+  assert.equal(await loop.resume(PR), null);
+  assert.deepEqual(names(await loop.pass()), ["several_closing_issues"]);
   facts.pr = { closingIssuesReferences: [{ number: 5 }], body: "" };
   assert.deepEqual(await loop.pass(), []);
-  assert.equal(reads.length, 2);
+  assert.equal(reads.length, 3);
   await loop.settled();
   assert.match(lastRun(site), /^ctl-/);
 }, 60_000);
@@ -149,6 +178,9 @@ test("a start refused by the run of another target starts after that run ends or
     const blocked = (await loop.pass()).find((wait) => wait.pr === PR.pr);
     assert.equal(blocked.name, name);
     assert.match(blocked.recovery, /ctl-other/, name);
+    // `resume` of this target confirms no run of another one.
+    assert.equal(await loop.resume(PR), null, name);
+    assert.equal((await loop.pass()).find((wait) => wait.pr === PR.pr).name, name);
     if (result === "crashed") {
       assert.equal(site.store.beginRun(other, run("ctl-next", { resumes: "ctl-other" })).ok, true);
     }
@@ -185,6 +217,7 @@ test("a held wait names the pull request that its claim has now", async () => {
   assert.equal(site.store.handoff(ISSUE, { runId: "hand" }).ok, true);
   const [held] = await loop.pass();
   assert.deepEqual([held.name, held.issue, held.pr], ["pre_pr_handback", 5, 7]);
+  assert.doesNotMatch(held.detail, /next action|wait_for_ci/);
 }, 60_000);
 
 test("a run that ends during a pass is not reported as a foreign run", async () => {
@@ -299,7 +332,7 @@ test("shutdown stops the coordinators or waits for them, and starts nothing more
   // The run is stopped and gone before the read is released.
   await failing.loop.settled();
   read8.resolve({ nextAction: "run_draft_gate" });
-  await assert.rejects(failed, { message: "GitHub is down" });
+  await assert.rejects(failed, /GitHub is down/);
   assert.deepEqual(await waiting, []);
   // The same error reaches a shutdown that arrives after the run ended, with no pass in between.
   const early = checkout();
@@ -307,7 +340,7 @@ test("shutdown stops the coordinators or waits for them, and starts nothing more
   const gone = loopOn(early, { store: { ...early.store, endRun: down } });
   await gone.loop.pass();
   await gone.loop.settled();
-  await assert.rejects(gone.loop.shutdown("wait"), { message: "GitHub is down" });
+  await assert.rejects(gone.loop.shutdown("wait"), /GitHub is down/);
   // A shutdown that arrives during the state read starts nothing.
   const site = checkout();
   manage(site.store, PR);
@@ -317,6 +350,17 @@ test("shutdown stops the coordinators or waits for them, and starts nothing more
   assert.deepEqual(await read, []);
   assert.equal(site.store.read(PR).activeRun, null);
   assert.throws(() => site.seen(), /ENOENT/);
+  // A `resume` whose read ends after the shutdown began says that it started nothing.
+  assert.equal(site.store.beginRun(PR, { runId: "ctl-lost", worktree: site.root, linkedIssue: null, startCommit: "a", clean: true }).ok, true);
+  site.store.endRun("ctl-lost", "crashed");
+  const answer = Promise.withResolvers();
+  const late = loopOn(site, { options: { readPr: () => answer.promise } });
+  const resumed = late.loop.resume(PR, "ctl-lost");
+  late.loop.close();
+  answer.resolve({ closingIssuesReferences: [], body: "" });
+  const { name, recovery } = await resumed;
+  assert.deepEqual([name, recovery.startsWith("operator: ")], ["controller_stopping", true]);
+  assert.equal(site.store.pendingRuns().length, 1);
 }, 60_000);
 
 test("a running target is not read", async () => {
@@ -424,4 +468,160 @@ test("a state read and a base refresh at a terminal action keep the claim of the
   });
   assert.equal(refreshed.reason, "verdict_not_current", refreshed.error);
   assert.deepEqual(await holders(), ["run-lane", "controller"]);
+}, 60_000);
+
+test("no third run at one head and next action; a new head, another action and `resume` begin the count again", async () => {
+  for (const change of ["head", "action", "resume"]) {
+    const site = checkout();
+    manage(site.store, PR);
+    const { loop, facts } = loopOn(site, { github: { pr: { closingIssuesReferences: [], body: "", headRefOid: "head-one" } } });
+    const pass = async () => {
+      const waits = await loop.pass();
+      await loop.settled();
+      return names(waits);
+    };
+    await pass();
+    facts.nextAction = "wait_for_ci";
+    await pass();
+    facts.nextAction = "run_draft_gate";
+    await pass();
+    assert.equal(site.store.runs().length, 2, change);
+    assert.deepEqual([await pass(), site.store.runs().length], [["repeated_run"], 2], change);
+    assert.doesNotMatch((await loop.pass())[0].detail, /head-one|run_draft_gate/, "the stored text holds no head and no next action");
+    if (change === "head") facts.pr = { ...facts.pr, headRefOid: "head-two" };
+    else if (change === "action") facts.nextAction = "run_pre_approval_gate";
+    else assert.equal(await loop.resume(PR), null);
+    assert.deepEqual([await pass(), await pass()], [[], []], change);
+    assert.deepEqual([await pass(), site.store.runs().length], [["repeated_run"], 4], change);
+  }
+}, 120_000);
+
+test("`resume` releases each held wait of the target and starts one new run", async () => {
+  const refusedEmit = async (_argv, { stdout }) => { stdout.write('{"ok":false,"error":"no_order"}\n'); };
+  let broken = true;
+  const emitWorkOrder = (argv, io) => (broken ? refusedEmit : commands.emitWorkOrder)(argv, io);
+  const rows = [
+    ["open_questions", PR, () => ({ mode: "question" })],
+    ["pre_pr_handback", ISSUE, () => ({ mode: "no_pr" })],
+    ["coordinator_not_started", PR, () => ({ options: { commands: { ...commands, emitWorkOrder } } })],
+    ["start_failed", PR, (site) => ({ options: { worktreeOf: () => site.root, commands: { ...commands, emitWorkOrder }, claudeBin: site.claudeBin }, store: { ...site.store, beginRun: (...args) => (broken ? down() : site.store.beginRun(...args)) } })],
+    // The refusals of the claim store that the loop holds.
+    ...["active_run_exists", "nothing_to_confirm"].map((error) => [error, PR, (site) => ({ store: { ...site.store, beginRun: (...args) => (broken ? { ok: false, error, message: error } : site.store.beginRun(...args)) } })]),
+  ];
+  // `run_failed` is the one held wait that neither way releases; its case is the last one of this file.
+  for (const end of ["resume", "shutdown"]) {
+    for (const [name, target, setup] of rows) {
+      broken = name !== "open_questions" && name !== "pre_pr_handback";
+      const site = checkout();
+      manage(site.store, target);
+      const { loop } = loopOn(site, setup(site));
+      await loop.pass();
+      await loop.settled();
+      assert.deepEqual(names(await loop.pass()), [name]);
+      await loop.settled();
+      if (end === "shutdown") {
+        // A held wait is no failure of the shutdown.
+        await loop.shutdown("wait");
+        continue;
+      }
+      const before = site.store.runs().length;
+      broken = false;
+      assert.equal(await loop.resume(target), null, name);
+      await loop.pass();
+      await loop.settled();
+      assert.equal(site.store.runs().length, before + 1, name);
+    }
+  }
+}, 120_000);
+
+test("a run for the merge order does not start over a held wait, and `stop` and `resume` name an unmanaged target", async () => {
+  const site = checkout();
+  manage(site.store, PR);
+  const { loop } = loopOn(site, { mode: "question" });
+  assert.deepEqual(await loop.startRun(PR), { ok: true });
+  await loop.settled();
+  assert.equal((await loop.startRun(PR)).error, "open_questions");
+  assert.equal((await loop.resume({ repo: "o/r", pr: 8 })).name, "not_managed");
+  assert.equal((await loop.stop(PR)).name, "no_run");
+}, 60_000);
+
+test("`resume` without the run that it confirms starts nothing over a run that waits", async () => {
+  const site = checkout();
+  manage(site.store, PR);
+  const { loop } = loopOn(site, { mode: "silent" });
+  await loop.pass();
+  await loop.settled();
+  const [waiting] = site.store.pendingRuns();
+  assert.equal(await loop.resume(PR), null);
+  assert.equal(await loop.resume(PR, "another"), null);
+  assert.equal(site.store.runs().length, 1);
+  assert.equal(await loop.resume(PR, waiting.runId), null);
+  assert.equal(site.store.runs().length, 2);
+  await loop.settled();
+}, 60_000);
+
+test("only a state read gets the main checkout: each run starts in the lane worktree", async () => {
+  const lane = checkout().root;
+  const worktreeOf = (_target, read) => (read ? site.root : lane);
+  const site = checkout();
+  manage(site.store, PR);
+  const { loop } = loopOn(site, { mode: "silent", options: { worktreeOf } });
+  const worktrees = [];
+  for (const start of [() => loop.pass(), () => loop.resume(PR, site.store.pendingRuns()[0].runId)]) {
+    await start();
+    await loop.settled();
+    worktrees.push(site.store.pendingRuns()[0].worktree);
+  }
+  assert.deepEqual(worktrees, [lane, lane]);
+}, 60_000);
+
+test("a run for the merge order does not count toward the repeat limit", async () => {
+  const site = checkout();
+  manage(site.store, PR);
+  const { loop } = loopOn(site, { github: { pr: { closingIssuesReferences: [], body: "", headRefOid: "one" } } });
+  for (const start of [() => loop.pass(), () => loop.startRun(PR), () => loop.pass()]) {
+    await start();
+    await loop.settled();
+  }
+  assert.equal(site.store.runs().length, 3);
+}, 60_000);
+
+test("`manage` writes one claim without an active run, so a crash cannot leave one behind", async () => {
+  const site = checkout();
+  const { loop } = loopOn(site, { store: { ...site.store, handoff: down } });
+  assert.equal(loop.manage(PR), null);
+  assert.equal(site.store.read(PR).activeRun, null);
+});
+
+test("`manage` takes a target into the controller once, and the next pass starts it", async () => {
+  const site = checkout();
+  const { loop } = loopOn(site);
+  assert.equal(loop.manage(PR), null);
+  assert.equal(loop.manage(PR), null);
+  assert.deepEqual(await loop.pass(), []);
+  await loop.settled();
+  assert.equal(site.store.runs().length, 1);
+}, 60_000);
+
+test("a shutdown names each run whose end could not be recorded, and `resume` does not release it", async () => {
+  const site = checkout();
+  const other = { repo: "o/r", pr: 8 };
+  manage(site.store, PR);
+  manage(site.store, other);
+  const lanes = { 7: site.root, 8: checkout().root };
+  const { loop, facts } = loopOn(site, { store: { ...site.store, endRun: down }, options: { worktreeOf: ({ pr }) => lanes[pr] } });
+  await loop.pass();
+  const runs = site.store.runs().map((run) => run.runId);
+  assert.equal(runs.length, 2);
+  await loop.settled();
+  assert.equal(await loop.resume(PR), null);
+  // The pull request ends after its run handed back: the wait stays until the shutdown names it.
+  facts.nextAction = "report_done";
+  await loop.pass();
+  const waits = await loop.pass();
+  assert.deepEqual(names(waits), ["run_failed", "run_failed"]);
+  assert.match(waits[0].recovery, /Ctrl-C.*controller run.*`resume`/);
+  const error = await loop.shutdown("wait").then(() => null, (thrown) => thrown);
+  for (const part of [...runs, "PR o/r#7", "PR o/r#8", "interrupted"]) assert.match(error.message, new RegExp(part));
+  assert.match(error.recovery, /controller run.*`resume`/);
 }, 60_000);

@@ -2,6 +2,9 @@ import { execFileSync } from "node:child_process";
 import { createHarnessAdapter } from "./adapter.mts";
 import { gitEnvNoDirOverrides } from "../loop/git-env.mts";
 
+/** The env vars and values by which the Pi runtime marks its own processes. */
+export const INSIDE_PI_ENV = Object.freeze({ PI_SESSION: "1", PI_CODING_AGENT: "true" });
+
 /**
  * Create the concrete Pi harness adapter.
  *
@@ -33,7 +36,7 @@ export function createPiAdapter({ cwd = process.cwd(), env = process.env } = {})
   }
 
   function isInsidePi() {
-    return env.PI_SESSION === "1" || env.PI_CODING_AGENT === "true" || typeof (globalThis as { pi?: unknown }).pi !== "undefined"; // cast: the Pi host sets this global, which no type declares
+    return Object.entries(INSIDE_PI_ENV).some(([name, value]) => env[name] === value) || typeof (globalThis as { pi?: unknown }).pi !== "undefined"; // cast: the Pi host sets this global, which no type declares
   }
 
   return createHarnessAdapter({
