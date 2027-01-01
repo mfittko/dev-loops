@@ -75,8 +75,8 @@ export const FINDING_FIELDS: Readonly<Record<keyof Finding, FindingFieldRow>> = 
   files: { keep: texts, by: "reviewer" },
   line: { keep: positive, by: "reviewer" },
   disposition: { keep: text },
-  operatorVisible: { keep: (value) => (typeof value === "boolean" ? value : undefined), log: false },
-  resolvedIn: { keep: text, log: false },
+  operatorVisible: { keep: raw, log: false },
+  resolvedIn: { keep: raw, log: false },
   judgeDisposition: { keep: text, by: "judge" },
   remedyKind: { keep: (value) => (isRemedyKind(value) ? value : undefined), log: false },
   failOpen: { keep: flag, by: "judge" },
@@ -91,9 +91,9 @@ export const FINDING_FIELDS: Readonly<Record<keyof Finding, FindingFieldRow>> = 
   fingerprint: { keep: text, log: false },
   followUpIssueNumber: { keep: positive, log: false },
   followUpDraft: { keep: (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : undefined), by: "judge" },
-  clusterId: { keep: (value) => (Number.isInteger(value) && (value as number) >= 0 ? value : undefined), log: false },
-  openSince: { keep: text, log: false },
-  checkedCriteria: { keep: (value) => (Array.isArray(value) ? value : undefined), log: false },
+  clusterId: { keep: raw, log: false },
+  openSince: { keep: raw, log: false },
+  checkedCriteria: { keep: raw, log: false },
 });
 export const FINDING_FIELD_NAMES = Object.freeze(Object.keys(FINDING_FIELDS) as (keyof Finding)[]);
 
