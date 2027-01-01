@@ -25,7 +25,8 @@ import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-l
 import { normalizeStructuredFindings, renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mts";
 import { checkFanoutAngleCoverage } from "@dev-loops/core/loop/gate-fanin";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
-import { renderBriefingPointerLine, sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { renderBriefingPointerLine } from "@dev-loops/core/loop/review-dispatch-plan";
+import { sha256Hex } from "@dev-loops/core/loop/sha256";
 import { dispatchPromptLayoutRecordPath } from "../../scripts/github/record-dispatch-prompt-layout.mts";
 import { pullReceiptPath, templateReceiptPath } from "../../scripts/github/_work-order-protocol.mts";
 import { writeJson } from "@dev-loops/core/loop/phase-files";
