@@ -8,8 +8,8 @@ import { readRoundGrant } from "@dev-loops/core/github/ask-merge-approval";
 import { GATES } from "@dev-loops/core/loop/gates";
 import { mapGateToConfigKey } from "./_gate-artifact-paths.mts";
 import { fingerprintFinding } from "./_gate-finding-text.mts";
-import { actFingerprintSet, completedRoundState, countCapRounds, countCompletedRounds, isBodyOnlyRerun, latestActFingerprints, listPriorActItems, readClosedPriorRoundLogs, readRoundBase, type Counting, type RoundLog, type RoundQuery } from "./_gate-rounds.mts";
-import { readOperatorFocusFile } from "../loop/_operator-focus.mts";
+import { actFingerprintSet, completedRoundState, countCapRounds, countCompletedRounds, isBodyOnlyRerun, isStampedRerun, latestActFingerprints, listPriorActItems, readClosedPriorRoundLogs, readRoundBase, readWithLiveRound, type Counting, type RoundLog, type RoundQuery } from "./_gate-rounds.mts";
+import { closedFingerprints, readOperatorFocusFile } from "../loop/_operator-focus.mts";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { runGitCommand } from "../lib/git-delta.mts";
 
@@ -84,6 +84,9 @@ export async function resolveClosureRound(options: RoundQuery, { repoRoot, cap, 
 export const emptyClosureDeltaRecovery = ({ repo, pr, gate, headSha, closureRound }: GrantQuery & { closureRound: { fromHead: string } }) =>
   `rerun loop gate-coordination --repo ${repo} --pr ${pr} to route the act items of ${closureRound.fromHead} to the fixer; if it names no fixer step, run dev-loops-run scripts/loop/emit-fixer-work-order.mjs --harness <claude|pi|codex> --phase full --repo ${repo} --pr ${pr} --gate ${gate} --head-sha ${headSha} --act-list-file <judge-pass --out of the ${closureRound.fromHead} round>; or operator: close them with --operator-focus-file <path> (GATE-EXEC-CAP-BRAKES)`;
 
+/** The fingerprints the operator deferred or rejected in `options.operatorFocusFile`. */
+export const readOperatorClosed = async (options: FocusFileOption, repoRoot: string) => closedFingerprints(await readOperatorFocusFile(options.operatorFocusFile ? path.resolve(repoRoot, options.operatorFocusFile) : undefined));
+
 /** Whether the direct operator focus file (`options.operatorFocusFile`) holds an operator focus decision for each act fingerprint `last` of the latest closed round. An issued fixer plan decides nothing. */
 export async function operatorDecidedLatestRound(options: FocusFileOption, { repoRoot, last }: { repoRoot: string; last: string[] }) {
   const focus = await readOperatorFocusFile(options.operatorFocusFile ? path.resolve(repoRoot, options.operatorFocusFile) : undefined) as { items?: { decision?: unknown; fingerprint?: string }[] } | null | undefined;
@@ -152,7 +155,12 @@ async function resolveOperatorClearedRound(options: CapQuery, { repoRoot, includ
  */
 export async function refusesPastScopedRound(options: CapQuery, { repoRoot, cap, round, includeLiveCurrentHead = false, bodySha256 = null, env = process.env }: Counting & { cap: number; round: number; bodySha256?: string | null; env?: NodeJS.ProcessEnv }) {
   // A poster passes the digest the rerun read: the retained round it superseded makes the post a body-only rerun, which is no cap round (GATE-EXEC-BODY-ONLY-RERUN).
-  const bodyOnlyRerun = await isBodyOnlyRerun(options, { repoRoot, bodySha256, includeLiveCurrentHead });
+  let bodyOnlyRerun = await isBodyOnlyRerun(options, { repoRoot, bodySha256, includeLiveCurrentHead });
+  // The finished rerun of a mixed list: the poster reads no live ledger, so the stamp of the live ledger proves the rerun (never a later operator decision).
+  if (!bodyOnlyRerun && !includeLiveCurrentHead) {
+    const { logs, live } = await readWithLiveRound(options, repoRoot);
+    bodyOnlyRerun = live !== -1 && isStampedRerun(logs, live);
+  }
   const decision = decideCapRound({ round, cap, bodyOnlyRerun });
   if (decision.reason !== "round_cap_reached") return false;
   // The operator grant of exactly this round is checked before the cap+3 focus-file clear.
@@ -169,7 +177,7 @@ export async function resolveScopedFinalRound(options: CapQuery, { repoRoot, prB
   if (!(cap > 0)) return null;
   const round = await countCapRounds(options, { repoRoot, prBase, includeLiveCurrentHead: true });
   // Issue 3604: the same-head rerun after a PR-body edit of a round of PR-body act items is no cap round and has no fix to budget.
-  if (await isBodyOnlyRerun(options, { repoRoot })) return null;
+  if (await isBodyOnlyRerun(options, { repoRoot, operatorClosed: await readOperatorClosed(options, repoRoot) })) return null;
   const decision = decideCapRound({ round, cap });
   if (decision.action === "operator") {
     // GATE-EXEC-CAP-BRAKES: a granted round past the ceiling is a full round, checked before the focus-file clear.

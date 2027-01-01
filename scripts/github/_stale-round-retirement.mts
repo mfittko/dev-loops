@@ -2,7 +2,8 @@ import type { Dirent } from "node:fs";
 import { access, lstat, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
-import { baseAngleName, listOpenActItems, validateAngleResult } from "@dev-loops/core/loop/gate-fanin";
+import { baseAngleName, listOpenActItems, normalizeSeverity, validateAngleResult } from "@dev-loops/core/loop/gate-fanin";
+import { fingerprintFinding } from "./_gate-finding-text.mts";
 import { isDeltaBodyItem } from "@dev-loops/core/loop/fixer-disposition";
 import { claimRetainedRound, nextRetainedPath, readSealed } from "./_gate-artifact-seal.mts";
 import { CHECKPOINT_SENTINEL_PREFIX } from "../lib/checkpoint-sentinel.mts";
@@ -317,7 +318,7 @@ export function buildFullEmissionRecovery({ repo, pr, gate, headSha, tmpRoot }: 
 /**
  * Retire the undispatched or finished round of one gate at one head, through `retireGateRound`, so a rebuilt
  * context or a re-emission mints a fresh round (GATE-EXEC-ROUND-RETIREMENT). A round with a posted verdict (a findings
- * log at that head) is never retired, except a round whose open act items are all `remedyKind: pr_body` and whose PR body digest changed (issue 3604): it retires through the scoped body-reading retirement when the caller passes a non-empty `bodyReadingUnits` list and `currentPrBodySha256`; it also retires each of the caller's `units` that holds an angle of an open PR-body act item. A whole-round call (`wholeRound`) also retires such a round without a `bodyReadingUnits` list and reruns every unit, and retires a posted round whose recorded spec digest differs from the loaded digests. Any other posted round gets a refusal with a `recovery` field. So does a round
+ * log at that head) is never retired, except a round whose open act items are all `remedyKind: pr_body` and whose PR body digest changed (issue 3604): it retires through the scoped body-reading retirement when the caller passes a non-empty `bodyReadingUnits` list and `currentPrBodySha256`; it also retires each of the caller's `units` that holds an angle of an open PR-body act item. With `operatorClosed`, the items the operator closed are left out of a mixed list first (see {@link bodyOnlySupersededDigest}). A whole-round call (`wholeRound`) also retires such a round without a `bodyReadingUnits` list and reruns every unit, and retires a posted round whose recorded spec digest differs from the loaded digests. Any other posted round gets a refusal with a `recovery` field. So does a round
  * with a live sentinel (no valid artifact for its unit newer than it): its reviewer may still be running. An error other
  * than ENOENT while probing the round throws, so the guards fail closed.
  *
@@ -348,13 +349,13 @@ const angleKey = (angle: unknown) => baseAngleName(String(angle)).toLowerCase();
 
 /**
  * `{ priorBody, itemAngles }` of a posted ledger whose round is superseded by a PR-body edit (issue 3604): the ledger has at least one open act item,
- * every one a PR-body item, and its `prBodySha256` is a digest that differs from `currentPrBodySha256`. `itemAngles` are the angle keys of those items. Null otherwise, and for an unreadable ledger, so every other case keeps the refusal.
+ * every one a PR-body item (after {@link bodyOnlySupersededDigest} leaves out `operatorClosed` items), and its `prBodySha256` is a digest that differs from `currentPrBodySha256`. `itemAngles` are the angle keys of the PR-body items. Null otherwise, and for an unreadable ledger, so every other case keeps the refusal.
  */
-async function readBodyOnlySuperseded(ledgerPath: string, currentPrBodySha256: string | null) {
+async function readBodyOnlySuperseded(ledgerPath: string, currentPrBodySha256: string | null, operatorClosed: Set<string>) {
   try {
     const log = JSON.parse(await readSealed(ledgerPath));
-    const priorBody = bodyOnlySupersededDigest(log, currentPrBodySha256);
-    return priorBody === null ? null : { priorBody, itemAngles: listOpenActItems(log.findings).map((item) => angleKey(item.angle)) };
+    const priorBody = bodyOnlySupersededDigest(log, currentPrBodySha256, operatorClosed);
+    return priorBody === null ? null : { priorBody, itemAngles: listOpenActItems(log.findings).filter(isDeltaBodyItem).map((item) => angleKey(item.angle)) };
   } catch {
     return null;
   }
@@ -370,21 +371,35 @@ async function readStaleSpecDigest(ledgerPath: string, loadedDigests: readonly u
   }
 }
 
-/** The {@link readBodyOnlySuperseded} condition over a parsed ledger. The context writer, the detector and the retirement all read the condition here. */
-export function bodyOnlySupersededDigest(log: any, currentPrBodySha256: unknown): string | null {
+// The severities a mixed list may leave out. The judge could close any other item, and pastCapBlockers would block it at the cap.
+const LEAVABLE_SEVERITIES = new Set<unknown>(["medium", "low", "nit", "question"]);
+
+/**
+ * The {@link readBodyOnlySuperseded} condition over a parsed ledger. The context writer, the detector, the emitter and the retirement all read the condition here.
+ * `operatorClosed` holds the fingerprints the operator deferred or rejected. A mixed list leaves those items out; an item with `pendingHumanDecision` is never left out,
+ * a left-out item that is fail-open, `high` or of unknown severity gives null, and so does a remaining item with `pendingHumanDecision`.
+ */
+export function bodyOnlySupersededDigest(log: any, currentPrBodySha256: unknown, operatorClosed: Set<string> = new Set()): string | null {
   if (!/^[0-9a-f]{64}$/.test(String(currentPrBodySha256)) || !/^[0-9a-f]{64}$/.test(String(log?.prBodySha256)) || log.prBodySha256 === currentPrBodySha256) return null;
   const open = listOpenActItems(log.findings);
-  return open.length > 0 && open.every(isDeltaBodyItem) ? log.prBodySha256 : null;
+  if (open.length === 0) return null;
+  if (open.every(isDeltaBodyItem)) return log.prBodySha256;
+  if (operatorClosed.size === 0) return null;
+  const leftOut = new Set(open.filter((item) => !item.pendingHumanDecision && operatorClosed.has(fingerprintFinding(item))));
+  // cast: a ledger item carries `failOpen` and `clusterSeverities`, which the fan-in finding type does not declare.
+  const blocked = ([...leftOut] as Array<(typeof open)[number] & { failOpen?: unknown; clusterSeverities?: string[] }>).some((item) => item.failOpen === true || [item.severity, ...(item.clusterSeverities ?? [])].some((severity) => !LEAVABLE_SEVERITIES.has(normalizeSeverity(severity))));
+  const rest = open.filter((item) => !leftOut.has(item));
+  return !blocked && rest.length > 0 && rest.every((item) => isDeltaBodyItem(item) && !item.pendingHumanDecision) ? log.prBodySha256 : null;
 }
 
 type StaleRoundArgs = RoundKey & {
   verdictRoots?: string[]; findingsTmpRoot?: string; recordsTmpRoot?: string; liveOnly?: boolean;
   currentSpecDigest?: string | null; otherSpecDigests?: string[]; specDecisionOnly?: boolean; currentPrBodySha256?: string | null;
-  bodyReadingUnits?: RoundUnit[] | null; units?: RoundUnit[]; wholeRound?: boolean;
+  bodyReadingUnits?: RoundUnit[] | null; units?: RoundUnit[]; wholeRound?: boolean; operatorClosed?: Set<string>;
 };
 
 // `otherSpecDigests` are further digests the spec source could have; the stop needs the pinned digest to differ from all of them and from `currentSpecDigest`.
-async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdictRoots = [tmpRoot], findingsTmpRoot = tmpRoot, recordsTmpRoot = tmpRoot, liveOnly = false, currentSpecDigest = null, otherSpecDigests = [], specDecisionOnly = false, currentPrBodySha256 = null, bodyReadingUnits = null, units = [], wholeRound = false }: StaleRoundArgs) {
+async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdictRoots = [tmpRoot], findingsTmpRoot = tmpRoot, recordsTmpRoot = tmpRoot, liveOnly = false, currentSpecDigest = null, otherSpecDigests = [], specDecisionOnly = false, currentPrBodySha256 = null, bodyReadingUnits = null, units = [], wholeRound = false, operatorClosed = new Set() }: StaleRoundArgs) {
   const head = String(headSha).trim().toLowerCase();
   if (!FULL_SHA_RE.test(head)) return { retiredRound: null };
   const findingsDir = buildGateReviewsDir({ repo, pr, gate, headSha: head, tmpRoot: findingsTmpRoot });
@@ -427,7 +442,7 @@ async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdic
     if (await exists(marker)) {
       // GATE-EXEC-ROUND-RETIREMENT: a round whose open act items are all PR-body items and whose body digest is stale retires; the ledger stays as a retained round.
       // The scoped rerun needs at least one body-reading unit; a caller that names none (or an empty list) keeps the refusal, so `loop gate-coordination` and the emitter reach the same body-only decision. `wholeRound` reruns every unit, so it needs no list.
-      const superseded = wholeRound || (Array.isArray(bodyReadingUnits) && bodyReadingUnits.length > 0) ? await readBodyOnlySuperseded(marker, currentPrBodySha256) : null;
+      const superseded = wholeRound || (Array.isArray(bodyReadingUnits) && bodyReadingUnits.length > 0) ? await readBodyOnlySuperseded(marker, currentPrBodySha256, operatorClosed) : null;
       if (superseded !== null) {
         supersededBodies.push({ marker, ...superseded });
         continue;
@@ -460,7 +475,7 @@ async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdic
   // The ledger moves first: a crash after it leaves a round with no live ledger, which the next rebuild retires as an ordinary stale round that reruns every unit (GATE-EXEC-BODY-ONLY-RERUN).
   for (const { marker } of [...supersededBodies, ...supersededSpecs]) await claimRetainedRound(marker, await nextRetainedPath(marker));
   const reason = supersededBodies.length > 0
-    ? `automatic: GATE-EXEC-BODY-ONLY-RERUN, every open act item is a PR-body item and the PR body changed (prBodySha256 ${shortDigest(supersededBodies[0].priorBody)} to ${shortDigest(currentPrBodySha256)}); the ledger is kept as a retained round`
+    ? `automatic: GATE-EXEC-BODY-ONLY-RERUN, every open act item the operator did not close is a PR-body item and the PR body changed (prBodySha256 ${shortDigest(supersededBodies[0].priorBody)} to ${shortDigest(currentPrBodySha256)}); the ledger is kept as a retained round`
     : supersededSpecs.length > 0
     ? `automatic: the posted verdict read a stale spec (specDigest ${shortDigest(supersededSpecs[0].priorSpec)} to ${shortDigest(currentSpecDigest)}); the ledger is kept as a retained round and the whole round reruns`
     : stopped

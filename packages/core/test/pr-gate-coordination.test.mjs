@@ -190,7 +190,7 @@ test("issue 3868: a clean draft_gate marker with open gate threads names the sam
   assert.match(result.agentRemedy.command, /gate upsert-verdict --repo owner\/repo --pr 10 --gate draft_gate --verdict clean --head-sha abc123456789 --findings-ledger .* --findings-summary '<text>'$/);
   assert.match(result.agentRemedy.summary, /judged findings log of this head for the draft_gate \(written by write-gate-findings-log with --judge-verdict\)/);
   assert.match(result.reason, /same-head clean gate verdict repost/);
-  assert.match(result.reason, /report blocked for an operator decision/);
+  assert.match(result.reason, /Report blocked for an operator decision only for a thread without such a recovery/);
   assert.match(result.reason, /threads order/);
   assert.doesNotMatch(result.reason, /close-gate-findings/);
 });
@@ -296,6 +296,7 @@ test("issue 3868: a ready PR with a clean pre_approval_gate marker and only gate
   assert.match(result.agentRemedy.command, /gate upsert-verdict --repo owner\/repo --pr 11 --gate pre_approval_gate --verdict clean --head-sha abc123456789 --findings-ledger .* --findings-summary '<text>'$/);
   assert.match(result.reason, /same-head clean gate verdict repost/);
   assert.match(result.reason, /the repost leaves open goes to the fixer in a threads order/);
+  assert.match(result.reason, /first follow the recovery that a dispositionFailures entry names; a rerun at this head named there is permitted despite forbiddenActions\. Report blocked for an operator decision only for a thread without such a recovery/);
   assert.doesNotMatch(result.reason, /close-gate-findings/);
 });
 
@@ -4432,6 +4433,7 @@ test("#3373: the reply_resolve_review_threads reason names the routed clean-post
     assert.match(result.reason, /resolved by the close that the same-head clean gate verdict repost runs/);
     assert.match(result.reason, /disposed it act with a pr_body remedy after the PR-body edit is applied/);
     assert.match(result.reason, /closed by the close of the next clean gate verdict post after a new PR commit, and until then it goes to the fixer in a threads order/);
+    assert.match(result.reason, /first follow the recovery that a dispositionFailures entry names; a rerun at this head named there is permitted despite forbiddenActions\. Report blocked for an operator decision only for a thread without such a recovery/);
     assert.match(result.reason, /judge-disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied — closed by that same close/);
     assert.doesNotMatch(result.reason, /close-gate-findings/);
   }
@@ -4823,4 +4825,62 @@ test("issue 3473: internal_only waits for pending or missing required CI before 
     assert.notEqual(result.gateBoundary, PR_CHECKPOINT.FINAL_APPROVAL_READY, ciStatus);
     assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW), ciStatus);
   }
+});
+
+const NO_CI_TEXT = /report blocked and ask the operator/i;
+const noCiEvaluate = (overrides) => evaluatePrGateCoordination({
+  repo: "o/r",
+  pr: 4808,
+  currentHeadSha: "abc123456789",
+  prDraft: false,
+  ciStatus: "none",
+  unresolvedThreadCount: 0,
+  copilotReviewRoundCount: 5,
+  maxCopilotRounds: 5,
+  draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
+  draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
+  ...overrides,
+});
+
+for (const [name, overrides] of [
+  ["draft state", { prDraft: true, lifecycleState: STATE.PR_DRAFT, draftGate: gate(), draftGateMarker: gate() }],
+  ["waiting_for_ci", { lifecycleState: STATE.WAITING_FOR_CI }],
+  ["pr_ready_no_feedback, internal review", { lifecycleState: STATE.PR_READY_NO_FEEDBACK, reviewMode: "internal_only" }],
+  ["ready_to_rerequest_review", { lifecycleState: STATE.READY_TO_REREQUEST_REVIEW }],
+  ["round_cap_reached", { lifecycleState: STATE.ROUND_CAP_REACHED }],
+  ["round_cap_clean_fallback", { lifecycleState: STATE.ROUND_CAP_CLEAN_FALLBACK }],
+  ["low_signal_converged", { lifecycleState: STATE.LOW_SIGNAL_CONVERGED }],
+  ["copilot_unavailable", { lifecycleState: STATE.COPILOT_UNAVAILABLE }],
+]) {
+  test(`wait_for_ci with ciStatus none names the way on: ${name}`, () => {
+    const result = noCiEvaluate(overrides);
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
+    for (const part of [
+      "wait-pr-checks.mjs", "--timeout 600", "reissue", "--timeout 0", "settled: true",
+      "gates.draft.requireCi: false", "gates.preApproval.requireCi: false", "validation.mode: local", "merge.requireCi: false",
+    ]) {
+      assert(result.reason.includes(part), `${name}: ${part}`);
+    }
+    assert.match(result.reason, /a check was cancelled/);
+    assert.match(result.reason, /`ci\.headsNeverCheckless: true` in `\.devloops`, `status: "timeout"` with `ciStatus: "none"`/);
+    assert.match(result.reason, /When the repository has no CI workflow, report blocked and ask the operator/);
+
+    const pending = noCiEvaluate({ ...overrides, ciStatus: "pending" });
+    assert.doesNotMatch(pending.reason, NO_CI_TEXT);
+    assert.equal(pending.nextAction, result.nextAction);
+    assert.deepEqual(pending.agentRemedy, result.agentRemedy);
+    assert.deepEqual(pending.allowedNextActions, result.allowedNextActions);
+  });
+}
+
+test("wait_for_ci for an unknown merge state holds no settings text", () => {
+  const result = noCiEvaluate({ lifecycleState: STATE.WAITING_FOR_CI, mergeable: "UNKNOWN" });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
+  assert.doesNotMatch(result.reason, NO_CI_TEXT);
+});
+
+test("wait_for_ci without required CI holds no settings text", () => {
+  const result = noCiEvaluate({ lifecycleState: STATE.WAITING_FOR_CI, preApprovalRequireCi: false });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
+  assert.doesNotMatch(result.reason, NO_CI_TEXT);
 });

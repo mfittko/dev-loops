@@ -15,11 +15,8 @@ async function run({ stdout = process.stdout, repoRoot = process.cwd() } = {}) {
   for (const { label, gate } of gates) {
     const gateConfig = resolveGateConfig(config, gate);
     const angles = resolveGateAngles(config, gate);
-    const ciLabel = gate === "draft"
-      ? String(gateConfig.requireCi)
-      : "true (always enforced)";
     stdout.write(`${label}:\n`);
-    stdout.write(`  requireCi: ${ciLabel}\n`);
+    stdout.write(`  requireCi: ${gateConfig.requireCi}\n`);
     if (!angles || angles.length === 0) {
       stdout.write("  (no angles configured)\n\n");
       continue;

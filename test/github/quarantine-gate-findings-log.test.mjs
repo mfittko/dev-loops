@@ -104,6 +104,16 @@ test("quarantine refuses a log that passes integrity and moves nothing", async (
   });
 });
 
+test("quarantine of a missing log refuses with a recovery that has no placeholder", async () => {
+  await withRepo(async (dir) => {
+    const cli = spawnSync("node", [quarantineCli, "--repo", REPO, "--pr", String(PR), "--gate", GATE, "--prev-head", PRIOR, "--tmp-root", "tmp"], { encoding: "utf8", cwd: dir });
+    assert.equal(cli.status, 1);
+    const payload = JSON.parse(cli.stderr);
+    assert.equal(payload.code, "quarantine_log_not_found");
+    assert.equal(payload.recovery, "nothing is left to quarantine at this path; run the gate round again");
+  });
+});
+
 test("a missing ledger is recorded in quarantine.json", async () => {
   await withRepo(async (dir) => {
     await seed(dir, { withLedger: false });

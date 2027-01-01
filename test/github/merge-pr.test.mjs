@@ -3094,10 +3094,19 @@ const refusalOf = (runtime) => mergePr(baseOptions(), runtime).then(() => assert
 test("default config: no checks and a passing artifact refuses with ci_green and no ciRequirement", async () => {
   await withCiWaiver({ requireCi: null }, async (make) => {
     const result = await mergePr(baseOptions({ check: true }), make().runtime);
-    assert.equal(ciFailure(result).reason, "CI is not green on the current head (status=none)");
+    assert.equal(ciFailure(result).reason, "CI is not green on the current head (status=none); for a repository without a CI workflow, set merge.requireCi: false and validation.mode: local in .devloops; merge.requireCi: false counts when the PR base branch holds it, and validation.mode: local counts when the default branch holds it");
     assert.equal("ciRequirement" in result, false);
     assert.equal("ciRequirement" in (await refusalOf(make().runtime)), false);
   });
+});
+
+test("default config: a failed or queued check refuses without the settings advice", async () => {
+  for (const [rollup, status] of [[FAILED, "failure"], [QUEUED, "pending"]]) {
+    await withCiWaiver({ rollup, requireCi: null }, async (make) => {
+      const result = await mergePr(baseOptions({ check: true }), make().runtime);
+      assert.equal(ciFailure(result).reason, `CI is not green on the current head (status=${status})`);
+    });
+  }
 });
 
 test("merge.requireCi:false: a passing artifact satisfies ci_green from the main checkout or a linked worktree", async () => {
