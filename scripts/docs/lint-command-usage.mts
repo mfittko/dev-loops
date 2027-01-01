@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Help-safety lint: runs every CLI script under scripts/github, scripts/loop, scripts/projects and
- * scripts/refine with `--help`. Each run must exit 0, print a first stdout line that starts with
+ * Help-safety lint: runs every CLI script under scripts/controller, scripts/github, scripts/loop,
+ * scripts/projects and scripts/refine with `--help`. Each run must exit 0, print a first stdout line that starts with
  * `Usage:`, call no `gh`, leave `git status --porcelain` unchanged, finish within the timeout and
  * name every option that the script declares to `parseArgs`.
  */
@@ -17,13 +17,18 @@ import { runCommandCli, type CommandIo, type CommandShell, type OutputOptions, t
 import { collectReport, REPORT_SHELL, type Report } from "../lib/report-shell.mts";
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
 
-const SCRIPT_DIRS = Object.freeze(["scripts/github", "scripts/loop", "scripts/projects", "scripts/refine"]);
+const SCRIPT_DIRS = Object.freeze(["scripts/controller", "scripts/github", "scripts/loop", "scripts/projects", "scripts/refine"]);
 // shortcut: the flag check sees only options declared to `parseArgs` of `node:util` during `--help`. A script
 // that prints its help first passes unchecked, also one that changes to that order. Upgrade when such a flag ships.
 const PRELOAD = "./_record-parse-args.mts";
 
 /** Non-`_` files that are library modules with no CLI. */
 export const LIBRARY_MODULES = Object.freeze([
+  "scripts/controller/coordinator-run.mjs",
+  "scripts/controller/lock.mjs",
+  "scripts/controller/loop.mjs",
+  "scripts/controller/merge-order.mjs",
+  "scripts/controller/store.mjs",
   "scripts/github/build-adjacent-bundle.mjs",
   "scripts/github/head-declared-keys-schema.mjs",
   "scripts/github/observe-head-ci.mjs",

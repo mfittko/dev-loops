@@ -52,6 +52,15 @@ const ROWS = {
     "prior-heads": ["scripts/loop/gate-prior-heads.mjs", "List the closed-round heads of a PR's gate, oldest first, for PREV and PRIORS (read-only)"],
     "check-operator-focus": ["scripts/loop/check-operator-focus.mjs", "Check an operator focus file against the reader's bounds and shape before the coordinator is dispatched (read-only)"],
   },
+  controller: {
+    run: ["scripts/controller/commands.mjs", "Run the controller of this checkout (macOS, terminal only)"],
+    status: ["scripts/controller/commands.mjs", "Show who must act, what runs and the next command for each target"],
+    start: ["scripts/controller/commands.mjs", "Ask the controller to manage an issue or pull request"],
+    resume: ["scripts/controller/commands.mjs", "Confirm that an earlier run ended and release the waits (terminal only)"],
+    stop: ["scripts/controller/commands.mjs", "Ask the controller to stop the coordinator of a target"],
+    permit: ["scripts/controller/commands.mjs", "Give the permission to merge one pull request (terminal only)"],
+    withdraw: ["scripts/controller/commands.mjs", "Withdraw a merge permission"],
+  },
   loop: {
     startup: ["scripts/loop/resolve-dev-loop-startup.mjs", "Resolve dev-loop startup bundle"],
     "build-envelope": ["scripts/loop/build-handoff-envelope.mjs", "Build handoff envelope from startup output"],

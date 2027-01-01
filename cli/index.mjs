@@ -4,7 +4,7 @@ import { lstatSync, realpathSync, readFileSync, statSync, constants as fsConstan
 import { access } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   describeReadiness,
@@ -138,6 +138,7 @@ const HELP_CATEGORY_LABELS = {
   project: "Alias for queue (GitHub Projects queue helpers)",
   inspect: "Inspection: run snapshot + managed viewer lifecycle",
   refine: "Epic tree refinement verification",
+  controller: "The controller: run it, its requests, status and merge permissions (v2)",
 };
 
 // Viewer lifecycle actions run IN-PROCESS through the shared executor (the same
@@ -156,7 +157,7 @@ const EXTRA_SUBCOMMAND_HELP = {
     .map(([action, description]) => `    ${action.padEnd(16)} ${description} [--repo <owner/name>]`),
 };
 
-const TOP_LEVEL_HELP_CATEGORY_ORDER = ["gate", "loop", "pr", "decision", "issue", "queue", "project", "inspect", "refine"];
+const TOP_LEVEL_HELP_CATEGORY_ORDER = ["gate", "loop", "pr", "decision", "issue", "queue", "project", "inspect", "refine", "controller"];
 
 function spawnResult(command, args, options = {}) {
   try {
@@ -356,9 +357,12 @@ function resolveSubcommandRoute(args) {
 
   return {
     scriptPath: resolveScriptPath(scriptPath),
-    forwardedArgs: category === "gate" && subcommand === "verify-pre-approval-acts"
+    // `controller` routes each subcommand to one script, which reads its name.
+    forwardedArgs: category === "controller" ? args.slice(1) : category === "gate" && subcommand === "verify-pre-approval-acts"
       ? ["--verify-pre-approval", ...args.slice(2)]
       : args.slice(2),
+    // `controller run` is a foreground process: in this process, one signal reaches it once.
+    ...(category === "controller" ? { inProcess: true } : {}),
     ...(alias ? { deprecationNotice: alias.notice } : {}),
   };
 }
@@ -631,6 +635,13 @@ export async function runCli({
       if (!isCoreResolvable()) return writeCoreUnresolvableError(stderr);
       if (fromTop.deprecationNotice) { writeLines(stderr, [fromTop.deprecationNotice]); }
       const scriptArgs = fromTop.forwardedArgs || [];
+      if (fromTop.inProcess) {
+        const { runCli: command } = await import(pathToFileURL(fromTop.scriptPath).href);
+        await command(scriptArgs, { cwd, env, stdout, stderr });
+        const code = process.exitCode ?? 0;
+        process.exitCode = 0;
+        return Number(code);
+      }
       // Interactive launchers hand the terminal to the child: inherited stdio.
       if (INHERIT_STDIO_SCRIPTS.has(fromTop.scriptPath)) {
         // Ctrl-C reaches the whole foreground group; the child handles it, this wrapper must stay alive.
