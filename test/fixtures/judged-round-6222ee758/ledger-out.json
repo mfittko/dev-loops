@@ -1,0 +1,45 @@
+{
+  "overallVerdict": "findings_present",
+  "overallVerdictBasis": "severity",
+  "findings": [
+    {
+      "severity": "medium",
+      "angle": "correctness",
+      "summary": "a defect",
+      "disposition": "unjudged",
+      "clusterId": 0,
+      "judgeDisposition": "act",
+      "judgeRationale": "why",
+      "judgeTitle": "t",
+      "judgeDetail": "d",
+      "judgeFix": "f",
+      "judgeReason": "r",
+      "fingerprint": "ee6231498aa31deb"
+    },
+    {
+      "severity": "medium",
+      "angle": "correctness",
+      "summary": "later",
+      "disposition": "unjudged",
+      "clusterId": 1,
+      "judgeDisposition": "defer",
+      "judgeRationale": "why",
+      "judgeTitle": "t",
+      "judgeDetail": "d",
+      "judgeFix": "f",
+      "judgeReason": "r",
+      "followUpDraft": {
+        "title": "t",
+        "body": "b"
+      },
+      "fingerprint": "d367e3baabc7b8f5",
+      "followUpIssueNumber": 7
+    }
+  ],
+  "scopeDrift": {
+    "verdict": "within_scope",
+    "rationale": "r",
+    "driftedAreas": []
+  },
+  "judgeExecution": "j1798760524459-6932fbfc"
+}
