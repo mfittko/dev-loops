@@ -1,0 +1,1 @@
+- Reviewers and the judge now look for every place of a defect in the changed files when it is first reported (#4825)
