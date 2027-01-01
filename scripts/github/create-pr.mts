@@ -5,7 +5,9 @@ import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { resolveBodyOrFile, runChild as _runChild } from "../_cli-primitives.mts";
 import { assertConfigLoaded, loadDevLoopConfig } from "@dev-loops/core/config";
 import { resolveBaseBranch } from "../lib/git-delta.mts";
-import { gitEnvNoDirOverrides, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
+import { gitEnvNoDirOverrides, originHostTest, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
+import { createGitHubClient, listPullRequests } from "@dev-loops/core/github/rest-reads";
+import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { main as addQueueItemMain } from "../projects/add-queue-item.mts";
 import { enqueueIssuelessLightweightPr } from "../lib/enqueue-board-item.mts";
 import { spawnCreatePr } from "@dev-loops/core/github/pr-writes";
@@ -285,11 +287,13 @@ function factReaders(runtime: CreateRuntime): { [K in Need]: (request: Request) 
     created: ({ ghArgs, captureStdout }) => spawnCreatePr(ghArgs!, runtime, { captureStdout }),
     listed: async ({ repo, branch }) => {
       try {
-        const list = await (runtime.runChild ?? _runChild)("gh", ["pr", "list", ...(repo ? ["--repo", repo] : []), "--head", branch!, "--state", "open", "--json", "number,url,baseRefName,headRepositoryOwner,isCrossRepository"], gitEnv());
-        if (list.code !== 0) return {};
-        const prs: unknown = JSON.parse(list.stdout);
-        // Any other answer is an unreadable list, so the plan keeps the recovery of a failed read.
-        return Array.isArray(prs) && !prs.includes(null) ? { prs: prs as ListedPr[] } : {};
+        const { owner, name } = parseRepoSlug(repo ?? detectRepoSlug(cwd(), originHostTest(env()))!);
+        const prs = await listPullRequests(await createGitHubClient({ env: env(), cwd: cwd() }), {
+          owner, repo: name, state: "open", head: branch!, limit: 100,
+          fields: ["number", "url", "baseRefName", "headRepositoryOwner", "isCrossRepository"],
+        });
+        // A full page can be a cut list, so it counts as unreadable.
+        return prs.length < 100 ? { prs: prs as unknown as ListedPr[] } : {};
       } catch {
         return {};
       }

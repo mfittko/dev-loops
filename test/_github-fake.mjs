@@ -461,7 +461,7 @@ function ghCommandOf(url, { query = "", variables = {} }) {
         const rows = parsed(stdout);
         // A field that a stub leaves out reads as GitHub's null.
         const empty = Object.fromEntries(fields.split(",").map((name) => [name, null]));
-        return { data: { repository: { pullRequests: Array.isArray(rows) ? pageOf(rows.map((row) => pullNode({ ...empty, ...row }))) : null } } };
+        return { data: { repository: { pullRequests: Array.isArray(rows) ? pageOf(rows.map((row) => row && pullNode({ ...empty, ...row }))) : null } } };
       },
     };
   }

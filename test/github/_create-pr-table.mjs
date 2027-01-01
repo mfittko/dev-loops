@@ -43,7 +43,7 @@ const LINKED_READ = ["linked PR read"];
 const create = (...extra) => ["create", ...BASE, ...extra];
 const created = (body, ...extra) => create("--body", body, "--assignee", "@me", "--draft", ...extra);
 const createdWithoutBody = create("--assignee", "@me", "--draft", "--body", "");
-const LIST = ["list", "--repo", "owner/repo", "--head", "feature", "--state", "open", "--json", "number,url,baseRefName,headRepositoryOwner,isCrossRepository"];
+const LIST = ["list", "--repo", "owner/repo", "--state", "open", "--limit", "100", "--json", "number,url,baseRefName,headRepositoryOwner,isCrossRepository", "--head", "feature"];
 
 // --- printed lines ---
 const URL = "https://github.com/owner/repo/pull/1";

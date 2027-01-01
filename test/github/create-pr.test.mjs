@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { runNodeWithPrePrRecord, writeGhStub as writeGhStubHelper, initSizeBudgetFixtureRepo as initBareFixtureRepo, repeatedLinesContent, runGitFixture } from "../_helpers.mjs";
+import { runNodeWithPrePrRecord, writeGhStub as writeGhStubHelper, initSizeBudgetFixtureRepo as initBareFixtureRepo, repeatedLinesContent, runGitFixture, useGhBridge } from "../_helpers.mjs";
 
 import { detectClosingKeyword, extractClosingIssueNumber } from "@dev-loops/core/github/closing-ref-guard";
 import { createPr, resolveBaseDefault } from "../../scripts/github/create-pr.mts";
@@ -976,11 +976,11 @@ test("create-pr strips an owner: prefix from --head before the read-back list", 
       env,
       evaluateEarlySurface: async () => ({}),
       validatePrePrReview: async () => ({ ok: true }),
-      runChild: async (cmd, args) => {
+      runChild: useGhBridge(async (cmd, args) => {
         if (args[1] !== "list") return { code: 0, stdout: "", stderr: "" };
         listCalls.push(args);
         return { code: 0, stdout: listed(7).stdout, stderr: "" };
-      },
+      }),
     });
     assert.equal(code, 0);
     assert.equal(listCalls.length, 1);
@@ -1027,7 +1027,7 @@ test("create-pr rejects a read-back PR whose head owner differs from the --head 
       env,
       evaluateEarlySurface: async () => ({}),
       validatePrePrReview: async () => ({ ok: true }),
-      runChild: async (cmd, args) => (args[1] === "list" ? { code: 0, stdout: fork.stdout, stderr: "" } : { code: 0, stdout: "", stderr: "" }),
+      runChild: useGhBridge(async (cmd, args) => (args[1] === "list" ? { code: 0, stdout: fork.stdout, stderr: "" } : { code: 0, stdout: "", stderr: "" })),
     }), /no open PR was found/);
   } finally {
     process.stdout.write = stdoutWrite;
