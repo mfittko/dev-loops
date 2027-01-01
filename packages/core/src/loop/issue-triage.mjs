@@ -1,0 +1,44 @@
+// ARTIFACT-TRIAGE-START-ORDER: the verdict comment of an issue and the one answer whether it may start automatically.
+import { PRIORITY_LEVELS, labelToLevel } from "../config/config.mjs";
+import { isTrustedGraphqlComment } from "../github/comment-trust.mjs";
+
+export const TRIAGE_DECISIONS = Object.freeze(["accept", "refuse", "duplicate"]);
+
+// The marker is the first line of the comment; a quoted marker is no verdict.
+const VERDICT_MARKER_RE = /^<!-- dev-loops:triage-verdict issue=([1-9]\d*) decision=(accept|refuse|duplicate) level=(P[0-3]|none) execution=([\w-]+) -->\r?(?:\n|$)/;
+
+export const buildTriageMarker = ({ issue, decision, level, execution }) =>
+  `<!-- dev-loops:triage-verdict issue=${issue} decision=${decision} level=${level ?? "none"} execution=${execution} -->`;
+
+/** The verdict a comment body records for `issue`, or null. An `accept` without a level is none. */
+export function parseTriageVerdict(body, issue) {
+  const text = String(body ?? "");
+  const match = VERDICT_MARKER_RE.exec(text);
+  if (!match || Number(match[1]) !== Number(issue)) return null;
+  const [, , decision, level, execution] = match;
+  if (decision === "accept" && level === "none") return null;
+  return { decision, level: level === "none" ? null : level, execution, reason: /^Reason: (.*)$/m.exec(text)?.[1]?.trim() ?? "" };
+}
+
+/** The oldest verdict of a trusted author among `gh issue view --json comments` nodes (GATE-REVIEW-COMMENT-TRUST). */
+export function findTriageVerdict(comments, issue) {
+  const found = (comments ?? []).filter((comment) => isTrustedGraphqlComment(comment))
+    .map((comment) => ({ at: String(comment.createdAt ?? ""), verdict: parseTriageVerdict(comment.body, issue) }))
+    .filter((entry) => entry.verdict !== null);
+  found.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  return found[0]?.verdict ?? null;
+}
+
+/**
+ * `answer` is `priority_p3`, `triage_needed`, `triage_refused` or `eligible`; the first matching row wins.
+ * `labels` are label names, `priorities` the resolved level-to-label map. `labelLevel` is P3 when any label says P3,
+ * else the highest level a label names, else null.
+ */
+export function decideTriageEligibility({ labels = [], verdict = null, priorities }) {
+  const levels = labels.map((label) => labelToLevel(label, priorities)).filter(Boolean);
+  const labelLevel = levels.includes("P3") ? "P3" : PRIORITY_LEVELS.find((level) => levels.includes(level)) ?? null;
+  const answer = labelLevel === "P3" || verdict?.level === "P3" ? "priority_p3"
+    : !verdict ? "triage_needed"
+      : verdict.decision !== "accept" ? "triage_refused" : "eligible";
+  return { answer, labelLevel, verdict };
+}
