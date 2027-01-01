@@ -67,6 +67,8 @@ Diagnostic output (stderr):
     { "ok": false, "error": "..." }
   An expired own runner claim stops a watch (--timeout > 0, exit 1); "recovery" is the claim command:
     { "ok": false, "error": "...", "recovery": "..." }
+  A claim file that cannot be read stops the watch of a caller with a run id too; "recovery" names
+  the file and the claim command.
 Exit codes:
   0  Success
   1  Argument error or GitHub failure

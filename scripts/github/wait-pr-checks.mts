@@ -74,7 +74,9 @@ then wait again. When the result carries both "reissue" and "recovery", run the
 "recovery" first.
 "changed" means the head SHA advanced during the wait; "recovery" is the command
 that waits for the new head. A wait whose own runner claim expired stops (exit 1)
-and names the claim command as "recovery"; a --no-claim wait does not stop.
+and names the claim command as "recovery". A claim file that cannot be read stops
+the wait of a caller with a run id too; "recovery" names the file and the claim
+command. A --no-claim wait goes on in both cases.
 "stuck" means a zero-allocation stall bail (#1631): every check-run stayed
 QUEUED with zero jobs allocated for ~5 min; bailed early instead of the full
 budget.

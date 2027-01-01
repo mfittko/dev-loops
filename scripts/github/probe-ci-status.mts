@@ -91,6 +91,8 @@ No-checks rule (grace, race-safe):
   { "ok": false, "code": "RATE_LIMITED", "resetAt", "budget" } (exit 1). A "changed"
   result carries "recovery", the command that waits for the new head. A wait whose
   own runner claim expired stops and names the claim command as "recovery".
+  A claim file that cannot be read stops the wait of a caller with a run id too;
+  "recovery" names the file and the claim command.
   Exception: when the GraphQL head read is rate limited, the head is read over
   REST, expected checks are unknown, and a check-less head stays pending (no
   grace settle and no --timeout 0 settle).

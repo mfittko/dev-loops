@@ -55,6 +55,8 @@ Error output (stderr, JSON):
     { "ok": false, "error": "..." }
   An expired own runner claim stops the cycle (exit 1); "recovery" is the claim command:
     { "ok": false, "error": "...", "recovery": "..." }
+  A claim file that cannot be read stops the cycle of a caller with a run id too; "recovery" names
+  the file and the claim command.
   An unusable compare answer prints one plain-text line on stderr, before any JSON error, and does not change the exit code.
 Concise mode:
   --concise, --summary      Human-readable summary: loop state, copilot rounds,
