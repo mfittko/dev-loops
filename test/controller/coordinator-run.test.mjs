@@ -68,6 +68,10 @@ test("an end for a missing login or a used-up quota names its cause, and another
     ["login_text", "login_missing", "The login of Claude Code is missing."],
     ["quota", "quota_used_up", "The quota of Claude Code is used up. It resets at 2027-01-01T16:00:00.000Z."],
     ["quota_no_reset", "quota_used_up", "The quota of Claude Code is used up. Claude Code named no reset time."],
+    ["quota_overage_rejected", "quota_used_up", "The quota of Claude Code is used up. It resets at 2027-01-01T16:00:00.000Z."],
+    // Extra usage covers these rejections, so the later error is a server throttle.
+    ["overage_allowed"],
+    ["overage_warning"],
     ["throttle"],
   ]) {
     const site = checkout();

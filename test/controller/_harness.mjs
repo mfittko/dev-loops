@@ -30,9 +30,10 @@ while (mode.startsWith("late_") && !fs.existsSync("release")) Atomics.wait(new I
 // The ends for a missing login, a used-up quota and a server throttle, with the fields of the Claude Code documentation.
 const ended = mode.replace("late_", "");
 if (mode === "sleep") setInterval(() => {}, 1000);
-else if (["login", "login_text", "quota", "quota_no_reset", "throttle"].includes(ended)) {
+else if (["login", "login_text", "quota", "quota_no_reset", "quota_overage_rejected", "overage_allowed", "overage_warning", "throttle"].includes(ended)) {
   const login = ended.startsWith("login");
-  if (ended.startsWith("quota")) emit({ type: "rate_limit_event", rate_limit_info: { status: "rejected", ...(ended === "quota" && { resetsAt: 1798819200 }) } });
+  const overageStatus = { quota_overage_rejected: "rejected", overage_allowed: "allowed", overage_warning: "allowed_warning" }[ended];
+  if (overageStatus || ended.startsWith("quota")) emit({ type: "rate_limit_event", rate_limit_info: { status: "rejected", overageStatus, ...(ended !== "quota_no_reset" && { resetsAt: 1798819200 }) } });
   // A later event of another status follows the rejection.
   if (ended === "quota") emit({ type: "rate_limit_event", rate_limit_info: { status: "allowed" } });
   if (ended !== "login_text")emit({ type: "assistant", parent_tool_use_id: null, error: login ? "authentication_failed" : "rate_limit" });
