@@ -52,6 +52,7 @@ the runtime environment in the order Claude Code, Codex, Pi, or \`*Posted throug
 evidence. The variables are inherited: a Pi or Codex session started from a Claude Code shell is named
 Claude Code, and a Pi session started from a Codex shell is named Codex. The line is no proof of identity
 and no approval, and a comment without it proves nothing about its author. Do not add your own signature line.
+Closing italic lines of the body that start with \`Posted by \` or \`Posted through \` are removed before the post.
 Refusal: a body with an operator-owned line (\`approve merge\`, \`approve light-track\`, \`approve release v<version>\`,
 \`adr-tripwire:allow\`, or a Copilot \`operator\` marker without the flag) is refused with
 OPERATOR-OWNED-LINE, exit 1, no GitHub write. \`--allowed-refs\` never clears it. The human posts the line.
@@ -195,12 +196,23 @@ function attributionLine(env) {
   return name ? `*Posted by ${name} through dev-loops*` : "*Posted through dev-loops*";
 }
 
+// One italic span that opens a signature; four or more leading spaces make it code.
+const SIGNATURE_LINE = /^ {0,3}([*_])Posted (?:by|through) (?:(?!\1).)*\1[ \t\r]*$/;
+
+// The command adds its own line, so the closing signature lines of the body go.
+function withoutClosingSignatures(body) {
+  const lines = body.split("\n");
+  while (lines.length > 0 && (lines.at(-1).trim() === "" || SIGNATURE_LINE.test(lines.at(-1)))) lines.pop();
+  return lines.join("\n");
+}
+
 // Post the comment via `gh issue comment`, then read its URL back from
 // `gh issue comment` output. `gh issue comment` prints the new comment URL on
 // success — capture it so callers don't need a follow-up read.
 export async function commentIssue(options, { env = process.env, ghCommand = "gh", run = runChild } = {}) {
   // Resolve once here so the check sees the same text that is posted (stdin reads once).
-  const resolved = await resolveCommentBody(options);
+  // The second check refuses a body that held only signature lines.
+  const resolved = await resolveCommentBody({ body: withoutClosingSignatures(await resolveCommentBody(options)) });
   if (options.operatorInput && isAlreadyMarked(resolved)) {
     throw new Error("--operator-input refused: the first non-empty line is a dev-loops marker or the grill results heading, so the comment would stay uncounted. Remove that line and rerun.");
   }

@@ -44,6 +44,34 @@ for (const [name, env, line] of [
   });
 }
 
+const OWN = "*Posted by Claude Code*";
+const STANDARD = "*Posted by Claude Code through dev-loops*";
+for (const [name, body, kept = body] of [
+  ["a body without a signature", "hello\n\nworld"],
+  ["one own signature line", `hello\n\n${OWN}`, "hello"],
+  ["two signature lines", `hello\n\n${OWN}\n\n_Posted through my agent_\n\n`, "hello"],
+  ["the standard line", `hello\n\n${STANDARD}`, "hello"],
+  ["CRLF line ends", `hello\r\n\r\nworld\r\n\r\n   ${OWN}  \r\n${STANDARD}\r\n`, "hello\r\n\r\nworld"],
+  ["a signature inside the body", `a\n${OWN}\nb`],
+  ["a signature in a quote", `a\n\n> ${OWN}`],
+  ["a signature in a fenced code block", `a\n\n\`\`\`\n${OWN}\n\`\`\``],
+  ["a signature in an indented code block", `a\n\n    ${OWN}`],
+  ["a tab-indented signature", `a\n\n\t${OWN}`],
+  ["two italic spans on one line", "a\n\n*Posted by x* and *y*"],
+  ["other closing italic text", "a\n\n*posted by x*"],
+  ["a bold line", "a\n\n**Posted by x**"],
+]) {
+  test(`commentIssue: one signature for ${name}`, async () => {
+    assert.equal(await post({ body }, { CLAUDECODE: "1" }), `${MARKER}\n${kept}\n\n${STANDARD}`);
+  });
+}
+
+test("commentIssue: a body of only signature lines is refused as empty, a marker line keeps it", async () => {
+  const body = `${OWN}\n\n${STANDARD}\n`;
+  await assert.rejects(() => post({ body }), /--body is empty/);
+  assert.equal(await post({ body: `${MARKER}\n${body}` }), signed(MARKER));
+});
+
 test("runCli: --help documents the attribution line", async () => {
   const stdout = captureStream();
   assert.equal(await runCli(["--help"], { stdout }), 0);
