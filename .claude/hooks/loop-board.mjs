@@ -139,7 +139,8 @@ function boardModel({ board, agents, seen, now }) {
       decision: Boolean(unit.decision),
       grey: !unit.decision && !live && unit.state === "ready_to_merge",
       running: Boolean(live) || unit.state === "running",
-      silentMinutes: silent ? minutesSince(unit.lastEventAt, now) : null,
+      // The command counts its `stateText` up to `generatedAt`, so the headline does too.
+      silentMinutes: silent ? minutesSince(unit.lastEventAt, Date.parse(board.generatedAt)) : null,
       check: silent ? `Check why ${name} is silent.` : null,
       notes: [
         !live && unit.stateReadAt ? `Review state is ${age(unit.stateReadAt, now)} old${unit.stateOfOldHead ? ", of an older commit" : ""}` : null,
@@ -170,7 +171,7 @@ function boardModel({ board, agents, seen, now }) {
   }
   const elsewhere = new Map();
   for (const unit of board.units.filter((one) => !drawn.includes(one))) {
-    const author = clean(unit.author);
+    const author = clean(unit.author ?? "unknown author");
     elsewhere.set(author, (elsewhere.get(author) ?? 0) + 1);
   }
   return {
@@ -272,7 +273,7 @@ async function clockNow($) {
 
 // Reads the agents of this session and notes when each `tokenCount` changed.
 async function readAgents($, state) {
-  const own = state.poll;
+  const own = state.timer; // `off` or a new /loop-board replaces it, which makes this result stale
   let agents = null;
   try {
     const list = await $.agent.list();
@@ -281,7 +282,7 @@ async function readAgents($, state) {
     // the board is drawn without activity
   }
   const now = await clockNow($);
-  if (own !== state.poll) return;
+  if (own !== state.timer) return false;
   state.now = now;
   state.agents = agents;
   state.seen = new Map((agents ?? []).map(({ id, tokenCount }) => {
@@ -290,6 +291,14 @@ async function readAgents($, state) {
     return [id, { count: tokenCount, at }];
   }));
   $.ui.invalidate("ui.render"); // render results are cached
+  return agents !== null;
+}
+
+// The engine forbids a probe of `$.agent`, so a failed first read starts no agent timer.
+async function watchAgents($, state) {
+  const own = state.timer;
+  if (!(await readAgents($, state)) || own !== state.timer) return;
+  state.poll = $.clock.every(AGENT_PERIOD_MS, () => void readAgents($, state));
 }
 
 /** The label of one built-in agent row, from the `AgentRow` props. Missing data leaves out its part. */
@@ -347,10 +356,8 @@ async function refresh($, state) {
   const { board, failure } = readBoard(outcome);
   state.now = now;
   state.failure = failure === undefined ? null : failureLines(failure, root, $.plugin.root);
-  if (board) {
-    state.board = board;
-    state.typed = new Set(); // "Type: <sentence>" stays until the next board
-  }
+  state.typed = new Set(); // "Type: <sentence>" stays until the next refresh
+  if (board) state.board = board;
   show($, state, null);
   if (!board) return;
   for (const text of newToasts(state.toasted, board)) {
@@ -388,10 +395,7 @@ export function register(on) {
     stop(state);
     reset(state);
     state.timer = $.clock.every(PERIOD_MS, () => void refresh($, state));
-    if (typeof $.agent?.list === "function") {
-      state.poll = $.clock.every(AGENT_PERIOD_MS, () => void readAgents($, state));
-      void readAgents($, state);
-    }
+    void watchAgents($, state);
     show($, state, "Loading the loop board...");
     void refresh($, state); // not awaited: a refresh can take TIMEOUT_MS
     return { text: "Loop board refreshes every 120 s. Stop with /loop-board off." };

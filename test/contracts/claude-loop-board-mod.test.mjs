@@ -153,9 +153,14 @@ test("the desktop and terminal panes draw the same fixture board", async () => {
   assert.deepEqual(mod.pane("vscode"), mod.pane("terminal"));
 });
 
-const orange = (mod) => walk(mod.tree()).filter((node) => node.props.color === "warning").map((node) => node.props.children);
+const orange = (mod, surface) => walk(mod.tree(surface)).filter((node) => node.props.color === "warning").map((node) => node.props.children);
+const failNextRead = async (session) => {
+  session.$.process.run = async () => ({ exitCode: 1, stdout: "", stderr: "bad" });
+  session.timers[0].fn();
+  await flush();
+};
 const LIVE_ON_1 = () => [coordinator("c", "PR 1")];
-for (const [state, board, agents, expected, colored = []] of [
+for (const [state, board, agents, expected, colored = [], options = {}] of [
   ["two decisions", boardOf([decided(1, "a", "Q one"), decided(2, "b", "Q two")]), undefined,
     ["2 decisions wait for you", "Change 1: Q one | 12 min"], ["Change 1: Q one", "Waits for you: Q one", "Waits for you: Q two"]],
   ["a decision of an elsewhere change", boardOf([decided(1, "a", "Q", ago(1), { where: "elsewhere", author: "bot" }), unit(2, { where: "elsewhere", author: "bot" })]), undefined,
@@ -174,12 +179,20 @@ for (const [state, board, agents, expected, colored = []] of [
   ["a live agent on a silent change", boardOf([silent(1, 34)]), LIVE_ON_1, ["1 of 1 changes are running", "Coordinator waits"]],
   ["an unreadable claim", boardOf([unit(1, { error: "boom" })]), undefined, ["Work runs", "Its local claim could not be read"]],
   ["empty", boardOf([], { release: { ...RELEASE, dueOn: null, openCount: 1 } }), undefined, ["No change is in work", "v1.5.0: 1 issue open"]],
+  ["a CI wait", boardOf([unit(1, { state: "waits_ci", stateText: "Waits for CI" })]), undefined, ["Waits for CI"]],
+  ["a review state of an older commit", boardOf([unit(1, { stateReadAt: ago(9), stateOfOldHead: true })]), undefined, ["Review state is 9 min old, of an older commit"]],
+  ["an unknown state", boardOf([unit(1, { state: "unknown", stateText: "No review state yet" })]), undefined, ["No review state yet"]],
+  ["a failed command with the last rows", boardOf([unit(1)]), undefined, ["loop board failed: exit 1: bad", "Last read 0 min ago", "Work runs"], [],
+    { act: failNextRead }],
+  ["a refused fill", boardOf([decided(1, "a", "Q")]), undefined, ["[a: Ask me now] | Type: Ask me the open decision of PR 1."], ["Change 1: Q", "Waits for you: Q"],
+    { fill: async () => ({ isFilled: false }), act: (session, mod) => mod.press("ask-decision") }],
 ]) {
   test(`the pane draws ${state}`, async () => {
-    const { mod } = await open(board, agents && { agents });
+    const { session, mod } = await open(board, { agents, fill: options.fill });
+    await options.act?.(session, mod);
     const drawn = mod.pane("desktop");
     for (const line of expected) assert.ok(drawn.includes(line), `${line} in ${JSON.stringify(drawn)}`);
-    assert.deepEqual(orange(mod), colored);
+    for (const surface of ["desktop", "terminal"]) assert.deepEqual(orange(mod, surface), colored);
     if (state === "a live agent on a base wait") assert.ok(!drawn.some((line) => /Review state|Waits for an update/.test(line)));
     if (state === "a live agent on a silent change") assert.ok(!drawn.some((line) => /silent/i.test(line)));
   });
@@ -287,25 +300,58 @@ test("a toast appears once for each new decision id", async () => {
 test("external text stays one line without control or format characters, and agent text is not shown", async () => {
   const bad = "a\u001b[2J\nb\u202ec\u200bd\u2028e";
   const safe = "a [2J b c d e";
-  const board = boardOf([decided(1, "a", bad, ago(1), { title: bad }), unit(2, { where: "elsewhere", author: bad })], { release: { ...RELEASE, title: bad, dueOn: null } });
+  const board = boardOf([decided(1, "a", bad, ago(1), { title: bad }), unit(2, { where: "elsewhere", author: bad }), unit(3)], { release: { ...RELEASE, title: bad, dueOn: null } });
   const secret = "sk-secret-123";
-  const { session, mod } = await open(board, { agents: () => [coordinator("c", "PR 1"), agentInfo("d", "developer", { parentId: "c", label: secret, description: secret, type: secret })] });
+  // The agent sits on a change without a decision, so its activity text is drawn.
+  const { session, mod } = await open(board, { agents: () => [coordinator("c", "PR 3"), agentInfo("d", "developer", { parentId: "c", label: secret, description: secret, type: secret })] });
   const drawn = mod.pane("desktop");
   assert.ok(drawn.includes(`${safe}: ${safe} | 1 min`));
   assert.ok(drawn.includes(`${safe}: 1 PRs elsewhere`));
   assert.ok(drawn.includes(`${safe}: 4 issues open`));
   assert.ok(drawn.includes(`Waits for you: ${safe}`));
   assert.deepEqual(toastsOf(session), [`${safe}: ${safe}`]);
-  assert.doesNotMatch(JSON.stringify(mod.tree()), new RegExp(`${secret}|/plug|/work`));
+  for (const surface of ["desktop", "terminal"]) {
+    assert.ok(mod.pane(surface).join("\n").includes("Agent works"));
+    assert.doesNotMatch(JSON.stringify(mod.tree(surface)), new RegExp(`${secret}|/plug|/work`));
+  }
 });
 
-test("a missing or failing agent list draws the board without activity", async () => {
+test("a missing or failing agent list draws the board without activity and starts no agent timer", async () => {
   const board = boardOf([unit(1)]);
   for (const options of [undefined, { agents: () => { throw new Error("no list"); } }]) {
     const { session, mod } = await open(board, options);
     assert.deepEqual(mod.pane("terminal"), ["1 of 1 changes are running", "Nothing waits for you", "Change 1 | final review | Work runs"]);
-    assert.equal(session.timers.length, options ? 2 : 1);
+    assert.equal(session.timers.length, 1);
   }
+});
+
+test("/loop-board off during the first agent read starts no agent timer", async () => {
+  let settle;
+  const { session, mod } = await open(boardOf([]), { agents: () => new Promise((resolve) => (settle = resolve)) });
+  await mod.run("off");
+  settle([]);
+  await flush();
+  assert.deepEqual(names(session.calls, "clock.every"), [["clock.every", 120000]]);
+});
+
+test("the silent headline counts up to generatedAt, as the row text does", async () => {
+  const session = stubSession(async () => ran(boardOf([silent(1, 34)])));
+  session.clock.now += 5 * 60_000;
+  const mod = await load(session);
+  await mod.run();
+  assert.equal(mod.pane()[0], "Change 1 is silent for 34 min");
+});
+
+test("a failed refresh removes the sentence to type", async () => {
+  const { session, mod } = await open(boardOf([decided(1, "a", "Q")]), { fill: async () => ({ isFilled: false }) });
+  await mod.press("ask-decision");
+  await failNextRead(session);
+  assert.doesNotMatch(mod.pane().join("\n"), /Type:/);
+});
+
+test("a PR elsewhere without an author counts for an unknown author", async () => {
+  const { mod } = await open(boardOf([unit(1, { where: "elsewhere", author: null })]));
+  assert.ok(mod.pane().includes("unknown author: 1 PRs elsewhere"));
 });
 
 test("a board of an older command shows one line", async () => {
@@ -533,6 +579,30 @@ test("the mod passes $ only to top-level functions", () => {
   visit(source);
   assert.ok(passed.length, "expected at least one call that passes $");
   assert.deepEqual(passed.filter((callee) => !topLevel.has(callee)), []);
+});
+
+// The engine loads a mod only when each use of `$` is spelled `$.noun.event(...)`.
+test("the mod spells every use of $ as a literal call", () => {
+  const text = fs.readFileSync(path.join(hooksDir, "loop-board.mjs"), "utf8");
+  const source = ts.createSourceFile("loop-board.mjs", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const plain = (node) => ts.isPropertyAccessExpression(node) && !node.questionDotToken;
+  const bad = [];
+  let uses = 0;
+  const visit = (node) => {
+    const { parent } = node;
+    if (ts.isIdentifier(node) && node.text === "$" && !ts.isParameter(parent) && !(ts.isCallExpression(parent) && parent.arguments.includes(node))) {
+      uses += 1;
+      const member = parent.parent;
+      const call = member?.parent;
+      const ok = plain(parent) && plain(member)
+        && (member.getText() === "$.plugin.root" || (ts.isCallExpression(call) && call.expression === member && !call.questionDotToken));
+      if (!ok) bad.push((member ?? parent).getText());
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  assert.ok(uses, "expected at least one use of $");
+  assert.deepEqual(bad, []);
 });
 
 test("hooks.json declares the mod module next to the hooks", () => {
