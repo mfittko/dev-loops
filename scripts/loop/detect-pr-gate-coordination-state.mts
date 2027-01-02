@@ -462,9 +462,9 @@ export function extractChangedFiles(prData: Json): string[] {
 
 // Whether the browser tests passed for this head, read deterministically from
 // the statusCheckRollup: every check of `uiE2e.checks` that is present must be
-// SUCCESS. Returns null when none is present in the rollup (unknown → the
-// evaluator fails closed), false if any present one is not a success, true if
-// all present ones succeeded.
+// SUCCESS or SKIPPED. Returns null when none is present in the rollup (unknown → the
+// evaluator fails closed), false if any present one is neither, true if
+// all present ones are one of the two.
 export function deriveUiE2ePassed(prData: Json, checkNames: readonly string[]) {
   const rollup = Array.isArray(prData?.statusCheckRollup) ? prData.statusCheckRollup : [];
   const wanted = new Set(checkNames);
