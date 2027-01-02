@@ -10,17 +10,17 @@ import { runChild as liveRunChild } from "../_cli-primitives.mjs";
 import { isDirectCliRun } from "../_core-helpers.mjs";
 import { WorkOrderRefusal, verifyExecutionReceipts } from "../github/_work-order-protocol.mjs";
 import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
-import { OPERATOR_QUESTION_SCOPES, validateCoordinatorHandback } from "./_coordinator-handback.mjs";
+import { OPERATOR_QUESTION_SCOPES, ROUTINE_BOUNDARY_CAP, validateCoordinatorHandback } from "./_coordinator-handback.mjs";
 // The import also registers the coordinator role adapter that names the work order's target.
 import { recordCoordinatorHandback } from "./emit-coordinator-work-order.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage: validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>
-The hand-back is accepted only with both matching receipts of the coordinator work order (ADR 2482, ADR 0274): the context receipt and the role template receipt of --execution, the identity the coordinator pulled. A missing receipt refuses with its name (receipt_missing, template_receipt_missing, template_receipt_mismatch, template_not_pinned) and a recovery that names the pull or the re-emission; a missing --execution refuses as execution_required. A work order that targets a pull request refuses a packet that names another pull request (execution_target_mismatch).
+The hand-back is accepted only with both matching receipts of the coordinator work order (ADR 2482, ADR 0274): the context receipt and the role template receipt of --execution, the identity the coordinator pulled. A missing receipt refuses with its name (receipt_missing, template_receipt_missing, template_receipt_mismatch, template_not_pinned) and a recovery that names the pull or the re-emission; a missing --execution refuses an otherwise accepted packet as execution_required (a routine packet below the default cap of 3 stays routine_boundary). A work order that targets a pull request refuses a packet that names another pull request (execution_target_mismatch).
 Reads the hand-back packet JSON ({pr, head, nextAction, workerRunning[, verdictRefusal: {reason: "ci_red", actListPath}]}) and prints the result.
 A verdictRefusal needs nextAction "fix_ci_failure".
 A pre-PR decision stop omits both pr and head and sets a non-empty status other than gate_round_end, fix_pass_end and gate_verdict_posted.
-Optional: status, and routineBoundaries (the gate-round and fix-pass ends this run already crossed; missing counts as 0). A round-boundary packet (status gate_round_end, fix_pass_end, gate_verdict_posted or none) with a routine nextAction refuses as routine_boundary below the cap: supervised.routineBoundaryCap of the work order, else 3 routine boundaries.
+Optional: status, and routineBoundaries (the gate-round and fix-pass ends this run already crossed; missing counts as 0). A round-boundary packet (status gate_round_end, fix_pass_end, gate_verdict_posted or none) with a routine nextAction refuses as routine_boundary below the cap: supervised.routineBoundaryCap of the work order, else 3 routine boundaries; while no order is verified, the refusal names the cap in those words.
 Optional: openQuestions, an array of {question, scope} where scope is one of ${OPERATOR_QUESTION_SCOPES.join(", ")}. A value that is not such an array, an empty question or an unlisted scope refuses as question_not_operator_scope; the coordinator answers any other question itself.
 Stdout: {ok:true}, {ok:false, refusal, message[, missing][, recovery on missing_fields, verdict_refusal_route, question_not_operator_scope, routine_boundary, execution_required, execution_target_mismatch and the receipt refusals]}, or {ok:false, error} for a usage error or unreadable packet.
 Exit codes: 0 valid, 1 refused, unreadable packet or usage error, 2 invalid --jq/--fields filter.
@@ -111,9 +111,13 @@ export async function runCli({ argv = process.argv.slice(2), stdout = process.st
       result = validateCoordinatorHandback(packet);
       // The cap lives in the verified order, so a routine_boundary result is decided again once the receipts match.
       const routine = result.refusal === "routine_boundary";
-      // A count of 0 is below every cap, so only then does routine_boundary hold without the order.
+      // A count of 0 is below every cap, so only then do failed receipts keep routine_boundary.
       const capUnknown = routine && validateCoordinatorHandback(packet, 1).ok;
-      if ((result.ok || capUnknown) && !values.execution) {
+      // Until an order is verified, the text names no number as its cap.
+      if (routine) result = validateCoordinatorHandback(packet, ROUTINE_BOUNDARY_CAP, `supervised.routineBoundaryCap of the work order, else ${ROUTINE_BOUNDARY_CAP}`);
+      // A run that no work order started continues to the default cap, so only an accepted packet needs the receipts.
+      if (routine && !values.execution) result.recovery = `If your dispatch names a coordinator work order pull, run this check again with --execution <executionIdentity> and follow that result. A run whose dispatch named none continues until ${ROUTINE_BOUNDARY_CAP} routine boundaries. ${result.recovery}`;
+      if (result.ok && !values.execution) {
         result = { ok: false, refusal: "execution_required", message: "the hand-back is accepted only with the coordinator's pull receipts, and no --execution names them", recovery: "if your dispatch names a coordinator work order pull, run that pull if you skipped it, then run `dev-loops-run scripts/loop/validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>` again, with that identity. If no work order pull started this run (your dispatch named none), release your runner claim under RUNNER-HANDOFF-TEARDOWN and hand back the packet with this refusal JSON under COORDINATOR-ROUND-BOUNDARY-HANDBACK; do not emit or pull a work order for this run yourself" };
       } else if ((result.ok || routine) && values.execution) {
         const check = await verifyReceipts(values.execution);

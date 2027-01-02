@@ -404,6 +404,13 @@ test("4883 AC3: without the hand-back record of its issue the pull request order
   });
 });
 
+test("4883 AC3: a --ux-refine order from Pi is not refused by the supervision of its issue", async () => {
+  await withLane(async ({ order }) => {
+    await order("claude", "pi");
+    await order("pi", "pi", ["--issue", "42", "--ux-refine"]);
+  });
+});
+
 test("4883 AC4 AC6: the pulled order prints the supervised section and its hand-back uses the cap 1", async () => {
   await withLane(async ({ dir, envs, order }) => {
     const plain = await order("claude", "claude", ["--issue", "43"]);
@@ -426,21 +433,26 @@ test("4883 AC4 AC6: the pulled order prints the supervised section and its hand-
   });
 });
 
-test("4883 AC4: without a verified order a routine packet with a count of 1 or 2 refuses by the receipts, never as routine_boundary", async () => {
+test("4883 AC4: without a verified order routine_boundary names no number, and a given --execution with no receipts refuses a count of 1 or 2", async () => {
   await withLane(async ({ dir, envs, order }) => {
     const unit = await order("claude", "pi");
     const packet = path.join(dir, "packet.json");
     const refusalAt = async (count, ...execution) => {
       await writeFile(packet, JSON.stringify({ pr: 7, head: "0".repeat(40), nextAction: "run_draft_gate", workerRunning: false, status: "gate_round_end", routineBoundaries: count }));
       const result = await runNodeHelper(HANDBACK, ["--packet", packet, ...execution], { cwd: dir, env: envs.pi });
-      return JSON.parse(result.stdout).refusal;
+      return JSON.parse(result.stdout);
     };
-    for (const count of [1, 2]) {
-      // The order was never pulled, so both receipts are missing.
-      assert.equal(await refusalAt(count, "--execution", unit.executionIdentity), "receipt_missing");
-      assert.equal(await refusalAt(count), "execution_required");
+    // The order was never pulled, so both receipts are missing.
+    const execution = ["--execution", unit.executionIdentity];
+    const capName = /at supervised\.routineBoundaryCap of the work order, else 3 routine boundaries/;
+    for (const count of [1, 2]) assert.equal((await refusalAt(count, ...execution)).refusal, "receipt_missing");
+    for (const [count, args] of [[0, execution], [0, []], [1, []], [2, []]]) {
+      const out = await refusalAt(count, ...args);
+      assert.equal(out.refusal, "routine_boundary", `count ${count}`);
+      assert.match(out.message, new RegExp(`crossed ${count} of supervised\\.routineBoundaryCap of the work order, else 3 routine boundaries`));
+      assert.match(out.recovery, capName);
+      assert.equal(/run this check again with --execution[^.]*\. [^.]*named none continues until 3 routine boundaries/.test(out.recovery), args.length === 0, out.recovery);
     }
-    assert.equal(await refusalAt(0, "--execution", unit.executionIdentity), "routine_boundary");
-    assert.equal(await refusalAt(0), "routine_boundary");
+    assert.equal((await refusalAt(3)).refusal, "execution_required");
   });
 });
