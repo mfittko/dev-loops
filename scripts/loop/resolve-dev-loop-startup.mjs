@@ -60,7 +60,7 @@ import {
 } from "@dev-loops/core/loop/plan-file-intake-contract";
 import { evaluateSpikeIntakeState } from "@dev-loops/core/loop/spike-intake-contract";
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { buildTriageCommentsGhArgs, decideTriageEligibility, findTriageVerdict, parseTriageComments } from "@dev-loops/core/loop/issue-triage";
+import { buildTriageCommentsGhArgs, decideTriageEligibility, findTriageVerdict, hasStartConfirmation, parseTriageComments, startConfirmationRecovery } from "@dev-loops/core/loop/issue-triage";
 import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import { loadCommentTrustConfig } from "../github/_comment-trust-config.mjs";
 import {
@@ -548,6 +548,7 @@ function triageStartRefusal({ repo, issue, repoRoot, env }) {
     ({ answer, labelLevel } = decideTriageEligibility({
       labels: facts.labels.map((label) => label.name),
       verdict,
+      confirmed: hasStartConfirmation(comments, issue),
       priorities: resolvePriorities(settings.priorities),
     }));
   } catch (error) {
@@ -555,10 +556,13 @@ function triageStartRefusal({ repo, issue, repoRoot, env }) {
       `the triage facts of issue #${issue} could not be read (${error?.message ?? error}), so ARTIFACT-TRIAGE-START-ORDER cannot be checked. ${retry}`, { issue }, retry);
   }
   if (answer === "eligible") return null;
-  const wait = `No operator confirmation for the question \`Approve start of ${repo} issue #${issue}?\` exists yet: it comes with the confirm slice. The issue waits in \`Backlog\`.`;
+  const confirm = startConfirmationRecovery({
+    harness: resolveRuntimeHarness(env), repo, issue,
+    command: `${cliLauncher(shellWord(repoRoot), env)} issue triage --confirm --repo ${repo} --issue ${issue}`,
+  });
   let detail;
   let message;
-  let recovery = wait;
+  let recovery = `${confirm} Then rerun startup. Without a \`Yes\` the issue waits in \`Backlog\`.`;
   if (answer === "triage_needed") {
     // The emitter has no CLI route, so the recovery names the script itself.
     const emit = resolveRuntimeHarness(env) === "claude"
