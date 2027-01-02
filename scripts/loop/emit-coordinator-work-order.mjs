@@ -7,7 +7,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,7 @@ import { assertConfigLoaded, loadDevLoopConfig, resolveConductorDispatch, resolv
 import { workOrderDigest as digestWorkOrder } from "@dev-loops/core/loop/work-order-digest";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { emittedAt, writeRecord } from "@dev-loops/core/loop/loop-board";
+import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { WorkOrderRefusal, assertDispatchAdapter, buildDispatchPayload, executionIndexPath, materializationHash, publishExecution, registerWorkOrderRole, renderTemplatePullRead } from "../github/_work-order-protocol.mjs";
@@ -23,6 +24,7 @@ import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mj
 import { repoSlugFor } from "../github/_gate-artifact-paths.mjs";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { buildHandoffEnvelopeCli } from "./build-handoff-envelope.mjs";
+import { ROUTINE_BOUNDARY_CAP } from "./_coordinator-handback.mjs";
 import { OperatorFocusRefusal, operatorFocusDigestEntry, readOperatorFocusFile } from "./_operator-focus.mjs";
 
 const USAGE = `Usage: emit-coordinator-work-order.mjs --input <startup-output path> [--repo <owner/name>] [--harness <claude|pi|codex> --entry <queue|direct> [--tmp-root <path>] [--operator-focus-file <path>]]
@@ -35,6 +37,8 @@ With --harness and --entry it also materializes the order under <tmp-root>/coord
 (default: the main checkout's tmp/) and prints {ok,workOrderRef,workOrderDigest,executionIdentity,
 dispatchPrompt,dispatchPayload,planPath}. Dispatch dispatchPayload unchanged. A changed order has a new
 digest and ref; a resume re-emits the same ref under a fresh execution identity. Any other harness refuses.
+Supervision (MAIN-AGENT-PI-LANE-HANDOFF): an order that Claude Code emits with --harness pi holds supervised.routineBoundaryCap (1 when the newest order of the unit is supervised, else 3).
+Outside Claude Code a unit whose newest order is supervised refuses with supervised_lane before any write.
 Codex emits {task_name,message,fork_turns:"none"} plus non-null native model/reasoning_effort
 from models.harnesses.codex.conductor. The claude and pi payloads add the config-resolved dev-loop role
 model when it is non-null. Config errors stop before materialization for codex, claude and pi; native rejection
@@ -42,7 +46,7 @@ must stop dispatch without dropping overrides or launching an inherited replacem
 After the exact pull, verify/read codexBootstrap
 contracts from the emitting toolchain before scoped work. Native dispatch has no cwd argument.
 ${JQ_OUTPUT_USAGE}
-Stdout: {ok:true,workOrder,workOrderDigest} on success, {ok:false,refusal?,error,detail?,recovery?} on failure (refusal is unsupported_adapter, invalid_entry or pr_not_open for a refused emit) (nothing under --silent).
+Stdout: {ok:true,workOrder,workOrderDigest} on success, {ok:false,refusal?,error,detail?,recovery?} on failure (refusal is unsupported_adapter, invalid_entry, pr_not_open or supervised_lane for a refused emit) (nothing under --silent).
 A failure ignores --fields and --jq.
 Exit codes: 0 emitted, 1 refused or runtime failure, 2 invalid --jq/--fields usage on success output.`;
 
@@ -53,6 +57,7 @@ const ENTRIES = ["queue", "direct", "fresh"];
 const FRESH_ONLY_OPTIONS = ["issue", "pr", "spike", "plan-file", "review", "ui-review", "ux-refine", "lightweight", "lightweight-text", "auto"];
 const HELP_RECOVERY = "run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --help` and re-run the emitter with one of its forms";
 const TOOLCHAIN_ROOT = realpathSync(fileURLToPath(new URL("../../", import.meta.url)));
+const SUPERVISED_LANE_RECOVERY = "In a lane that Claude Code handed over, start no work and send one stop report to the orchestrator. In every other case, run the same command in a Claude Code session on this host and account.";
 
 /** The unit key of a work order: its issue or PR number, or, for a start with neither, `startup.lightweightKey` or a hash of the spike path or the plan-file path (never a number, always filesystem-safe). */
 function unitKey({ target, startup = {} }) {
@@ -140,8 +145,44 @@ export async function materializeCoordinatorWorkOrder({ workOrder, workOrderDige
 }
 
 /**
- * Record an accepted hand-back beside the `current.json` of its work order, for `loop board` only:
- * no gate, merge or claim reads it. The tmp root that indexes the execution holds the record.
+ * True when the newest order of the unit is supervised (ADR 4883). A unit is its own folder. A pull request order also
+ * belongs to each issue unit whose `board-handback.json` names that pull request; sibling issues never join each other. The copy that wins is the latest emission in any
+ * `current.json` of the unit over all checkouts. Local files only; a missing or unreadable record counts as not supervised.
+ */
+async function newestOrderIsSupervised(tmpRoots, workOrder) {
+  const { target, startup } = workOrder;
+  const key = unitKey(workOrder);
+  // A --ux-refine unit is its own folder and joins nothing.
+  const own = startup?.uxRefine ? [key] : [key, target.issue, target.pr].filter(Boolean).map(String);
+  const repoDir = (tmpRoot) => path.dirname(path.dirname(currentPath(tmpRoot, target.repo, key)));
+  const readJson = (file) => readFile(file, "utf8").then(JSON.parse).catch(() => null);
+  const joins = []; // [issue folder, pull request folder] of each hand-back record
+  for (const tmpRoot of tmpRoots) {
+    for (const n of await readdir(repoDir(tmpRoot)).catch(() => [])) {
+      if (!/^\d+$/.test(n)) continue; // only issue and pull request folders join
+      const pr = (await readJson(path.join(repoDir(tmpRoot), n, "board-handback.json")))?.pr;
+      if (pr && String(pr) !== n) joins.push([n, String(pr)]);
+    }
+  }
+  // One hop only: following a pull request back to its other issues would join siblings.
+  const unit = new Set([...own, ...joins.flatMap(([n, pr]) => (own.includes(n) ? [pr] : own.includes(pr) ? [n] : []))]);
+  let newest = null;
+  for (const tmpRoot of tmpRoots) {
+    for (const n of unit) {
+      const current = await readJson(currentPath(tmpRoot, target.repo, n));
+      const match = COORDINATOR_REF_RE.exec(current?.workOrderRef ?? "");
+      if (!match) continue;
+      const at = emittedAt(current.executionIdentity) ?? 0;
+      if (newest && at < newest.at) continue;
+      newest = { at, planPath: path.join(unitDir(tmpRoot, match[1], match[2], match[3], match[4]), "plan.json") };
+    }
+  }
+  return newest !== null && Boolean((await readJson(newest.planPath))?.workOrder?.supervised);
+}
+
+/**
+ * Record an accepted hand-back beside the `current.json` of its work order, for `loop board` and the
+ * unit join of this emitter (ADR 4883): no gate, merge or claim reads it. The tmp root that indexes the execution holds the record.
  */
 export async function recordCoordinatorHandback({ execution, tmpRoots, packet, recordIo }) {
   for (const tmpRoot of tmpRoots) {
@@ -211,7 +252,7 @@ registerWorkOrderRole("coordinator", {
         : null,
 });
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, cwd = process.cwd() } = {}) {
+export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, cwd = process.cwd(), env = process.env } = {}) {
   let values;
   const options = {
     input: { type: "string" }, repo: { type: "string" }, issue: { type: "string" }, pr: { type: "string" },
@@ -277,8 +318,15 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
         const allowed = resolveLedgerCheckouts(cwd).map((root) => realpathNearestExisting(path.join(root, "tmp")));
         if (!allowed.includes(realpathNearestExisting(tmpRoot))) throw new WorkOrderRefusal("invalid_tmp_root",`--tmp-root ${tmpRoot} is not a checkout's tmp root (${allowed.join(", ")}); the pull cannot find an order elsewhere, so omit --tmp-root or pass one of these`, false, "operator: rerun the emitter without --tmp-root, or with the tmp directory of one listed checkout");
       }
+      // Supervision of a lane that Claude Code hands to Pi (ADR 4883). The check runs before the first write.
+      const claude = resolveRuntimeHarness(env) === "claude";
+      const supervised = claude && values.harness !== "pi" ? false
+        : await newestOrderIsSupervised([...new Set([tmpRoot, ...resolveLedgerCheckouts(cwd).map((root) => path.join(root, "tmp"))])], workOrder);
+      if (!claude && supervised) throw new WorkOrderRefusal("supervised_lane", "the newest coordinator work order of this unit is supervised: only a Claude Code session creates the next one", false, SUPERVISED_LANE_RECOVERY);
+      const marked = claude && values.harness === "pi";
+      if (marked) workOrder = { ...workOrder, supervised: { routineBoundaryCap: supervised ? 1 : ROUTINE_BOUNDARY_CAP } };
       // The context pins its stored role template, so its digest covers the template digest (ADR 2482).
-      const keys = [...(fresh ? ["entry:fresh"] : []), `harness:${values.harness}`];
+      const keys = [...(fresh ? ["entry:fresh"] : []), `harness:${values.harness}`, ...(marked ? ["supervised"] : [])];
       workOrder = { ...workOrder, suggestedReads: [], roleTemplate: await pinRoleTemplate({ role: "coordinator", tmpRoot, keys }) };
       // The normalized copy is named by its own bytes, so the path never depends on the digest that pins `round` and `items`.
       if (focus) {

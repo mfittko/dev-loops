@@ -4,6 +4,8 @@
 
 Accepted, 2027-01-01 ([issue 4880](https://github.com/mfittko/dev-loops/issues/4880)).
 
+Amended by [4883](4883-supervised-pi-lanes.md): point 3. The work-order emitter also reads the `pr` of `board-handback.json`.
+
 ## Context
 
 `loop board` evaluated the gates of each PR with the toolchain of its own checkout. A PR that changes the gate toolchain then showed `toolchain_head_mismatch`, and each PR cost about 11 GitHub calls. The coordinators already evaluate the gates with the right toolchain and already hand back their questions.
