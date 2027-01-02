@@ -745,6 +745,20 @@ test("readGateFindingsLedger passes a finding's operatorVisible through unchange
   );
 });
 
+test("readGateFindingsLedger carries only a known basis alongside an overall verdict", async () => {
+  for (const [overallVerdict, overallVerdictBasis, expected] of [
+    ["clean", "judged", "judged"], ["blocked", "severity", "severity"],
+    ["clean", undefined, undefined], ["clean", "unknown", undefined], [undefined, "judged", undefined],
+  ]) {
+    await withLedgerFile({ ...VALID_LEDGER, overallVerdict, overallVerdictBasis }, async (file) => {
+      const ledger = await readGateFindingsLedger(file);
+      assert.equal(ledger.overallVerdict, overallVerdict ?? null);
+      assert.equal(ledger.overallVerdictBasis, expected);
+      assert.equal("overallVerdictBasis" in ledger, expected !== undefined);
+    });
+  }
+});
+
 test("readGateFindingsLedger returns the normalized ledger for a valid file", async () => {
   await withLedgerFile(
     { ...VALID_LEDGER, findings: [{ ...VALID_LEDGER.findings[0], files: ["  src/a.mjs  "], line: 4 }] },

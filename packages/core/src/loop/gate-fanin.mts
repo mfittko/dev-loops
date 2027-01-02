@@ -46,7 +46,7 @@ import {
 } from "./finding.mts";
 import type { Finding } from "./finding.mts";
 import type { DispatchGroup } from "./fanout-provenance.mts";
-import { GATES, GATE_VERDICTS, LIFECYCLE_GATES, gateRow, type LifecycleGate } from "./gates.mts";
+import { GATES, LIFECYCLE_GATES, gateRow, type LifecycleGate } from "./gates.mts";
 
 // Findings are parsed agent JSON, so every field is optional and checked where it is read.
 type FindingRecord = Partial<Finding> & { reportedSeverity?: string; angle?: string; line?: number };
@@ -1045,24 +1045,6 @@ export function pastCapBlockers(findings: unknown, { round, cap }: { round?: num
 export function isFullyJudged(findings: unknown) {
   const list = Array.isArray(findings) ? findings : [];
   return list.length > 0 && list.every((f) => JUDGE_DISPOSITIONS.includes(f?.judgeDisposition));
-}
-
-/**
- * Compose a round's review verdict from the judge's dispositions alone: a
- * non-empty act list gives `findings_present` and an empty one gives `clean`,
- * whatever the severities. A round is judged only when EVERY finding carries a
- * judge disposition. A round with no judged finding or a partly judged ledger
- * keeps the fan-in verdict unless an act item is open (fail closed: an unjudged
- * finding never drops out), and `blocked` is never lowered.
- * @param {(typeof GATE_VERDICTS)[number]} overallVerdict
- * @param {unknown} findings
- * @returns {(typeof GATE_VERDICTS)[number]}
- */
-export function composeReviewVerdict(overallVerdict: (typeof GATE_VERDICTS)[number], findings: unknown) {
-  const list = Array.isArray(findings) ? findings : [];
-  if (overallVerdict === "blocked") return overallVerdict;
-  if (listOpenActItems(list).length > 0) return "findings_present";
-  return isFullyJudged(list) ? "clean" : overallVerdict;
 }
 
 /**

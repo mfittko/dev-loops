@@ -12,8 +12,9 @@ import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mts";
 import { resolveFindingsInput } from "./_findings-input.mts";
-import { EXECUTION_MODES, gatePolicyKey } from "@dev-loops/core/loop/gates";
-import { SEVERITY_ORDER, VALID_SEVERITIES, neverDeferredSeverity, UNJUDGED_DISPOSITION, angleCoverageFailures, isFixerActItem, listOpenActItems, ledgerAngleNames, normalizeSeverity, resolveFindingFile, resolveGateAngleCatalogKey, QUESTION_DEFER_REASON } from "@dev-loops/core/loop/gate-fanin";
+import { EXECUTION_MODES } from "@dev-loops/core/loop/gates";
+import { composeRoundVerdict } from "@dev-loops/core/loop/gate-verdict";
+import { SEVERITY_ORDER, VALID_SEVERITIES, neverDeferredSeverity, UNJUDGED_DISPOSITION, angleCoverageFailures, isFixerActItem, ledgerAngleNames, normalizeSeverity, resolveFindingFile, resolveGateAngleCatalogKey, QUESTION_DEFER_REASON } from "@dev-loops/core/loop/gate-fanin";
 import { DEFECT_KEY_RE, FINDING_FIELDS, FINDING_FIELD_NAMES, REMEDY_KINDS, isRemedyKind, isValidDefectKey, type Finding } from "@dev-loops/core/loop/finding";
 import { fanoutReviewerPairingError, provenanceConsistencyError } from "@dev-loops/core/loop/fanout-provenance";
 // JUDGE_DISPOSITIONS is a frozen array in the core export; wrap as a Set for
@@ -22,7 +23,7 @@ import { JUDGE_DISPOSITIONS as _JUDGE_DISPOSITIONS_ARRAY } from "@dev-loops/core
 import { REVIEWER_UNIT_MAX_ANGLES, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
 const JUDGE_DISPOSITIONS = new Set(_JUDGE_DISPOSITIONS_ARRAY);
 import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
-import { loadDevLoopConfigStrict, resolveGateConfig, resolveRejectForeignAngles } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict, resolveRejectForeignAngles } from "@dev-loops/core/config";
 import { resolveFanoutGroups, resolveGateAngleContract } from "@dev-loops/core/loop/gate-dispatch-policy";
 import { capClosedFor } from "@dev-loops/core/loop/gate-fanin";
 import { readGateContext, readReviewedBodySha256 } from "./_gate-context-reader.mts";
@@ -31,8 +32,8 @@ import { resolveDraftRoundCap } from "./_gate-round-cap.mts";
 import { findUnknownVerifiedItems } from "@dev-loops/core/loop/pr-body-spec";
 import { verifiedItemsMismatchError } from "./_verified-items-refusal.mts";
 import { buildFullEmissionRecovery } from "./_stale-round-retirement.mts";
-import { pinsAppendedJudgeSource, raiseVerdictForActedCopilotBlock, reviewerPrefixLength, withPinnedJudgeClusters } from "./_copilot-body-disposition.mts";
-import { FINDINGS_LOG_RULES, disposeJudgedRound, actsAtInputSeverity, readSiblingSpecOutcomes, settleJudgedRound } from "../loop/_judged-round.mts";
+import { pinsAppendedJudgeSource, reviewerPrefixLength, withPinnedJudgeClusters } from "./_copilot-body-disposition.mts";
+import { FINDINGS_LOG_RULES, disposeJudgedRound, readSiblingSpecOutcomes, settleJudgedRound } from "../loop/_judged-round.mts";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mts";
 import { HUMAN_DECISION_RECOVERY } from "@dev-loops/core/loop/spec-authority";
 import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
@@ -114,18 +115,19 @@ Optional:
                                  findings (ADR 4177), which the writer appends and re-checks by sha256; a verdict in a j<id>
                                  directory whose judge-emit-plan.json is missing, unreadable or names another round, repo, PR,
                                  gate or head, and a verdict outside a judge execution directory while the plan pins a
-                                 copilot-body-feedback or second-model read, FAIL CLOSED. An acted blocking Copilot or
+                                 copilot-body-feedback or second-model read, FAIL CLOSED. An open act on a Copilot or
                                  second-model finding raises a clean verdict to findings_present;
                                  an evidence_only act does not (GATE-EXEC-COPILOT-BODY-TO-JUDGE).
                                  With --spec-authority, a sibling spec-authority-verdict.json next to the judge
                                  verdict is validated against that identity, and each finding_conflicts finding is
                                  written as judgeDisposition reject (ADR 0089). An invalid or mismatched sibling
                                  FAILS CLOSED; an absent one changes nothing.
-                                 After a judge pass the log's verdict is findings_present whenever an act item is open (blocked
-                                 stays blocked). A non-review write without this flag refuses judge_verdict_required when a
+                                 The log records findings_present for an open act, clean for a fully judged round without one
+                                 (overallVerdictBasis: judged). Otherwise it keeps the input (basis: severity), including blocked.
+                                 A log without overallVerdict omits the basis. A non-review write without this flag refuses judge_verdict_required when a
                                  j<id>/judge-verdict.json exists for the round, or a fanout_fanin round has a judge plan with
-                                 no verdict yet. An explicit --verdict may equal the wrapper's overallVerdict or that composed
-                                 findings_present.
+                                 no verdict yet. An explicit --verdict may equal the keyed fan-in verdict (or the wrapper's
+                                 overallVerdict without a keyed ledger) or the composed verdict.
   --tmp-root <path>              Root tmp directory. Default: the MAIN worktree's tmp/
                                  — the ledger is anchored at the primary git
                                  worktree so the merge (running from the main checkout)
@@ -994,7 +996,6 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
   // out-of-range index, or dispositions that do not cover every finding.
   let findings = rawFindings;
   let reviewerFindings = rawFindings;
-  let copilotActedSeverities: Json[] = [];
   let scopeDrift;
   const specAuthorityIdentity = await readSpecAuthorityIdentity(
     options.specAuthority !== undefined ? path.resolve(repoRoot, options.specAuthority) : undefined,
@@ -1141,8 +1142,6 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
       ? null
       : await readSiblingSpecOutcomes(disposed.enriched.slice(0, prefixLength), judgePath, specAuthorityIdentity, judgePlan?.workOrder, parseError);
     findings = settleJudgedRound(disposed.enriched, { spec, specCount: prefixLength, closingRefIssues: judgePlan?.workOrder?.sliceLinkageIssues, judgedInput: rawFindings }, FINDINGS_LOG_RULES).findings;
-    // Read after the settle, as judge-pass does: a Copilot act coerced to reject raises no verdict.
-    copilotActedSeverities = actsAtInputSeverity(findings, pinnedFindings, judgeVerdict).filter((a) => a.i >= prefixLength).map((a) => a.f.severity);
   }
   // An open record lets through only a judged round that still holds work for the fixer (SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT).
   if (specAuthorityIdentity !== undefined && options.gate !== "review" && !(options.judgeVerdict && findings.some(isFixerActItem))) await refuseOpenHumanDecision(options, repoRoot, specAuthorityIdentity.specDigest);
@@ -1167,65 +1166,24 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
       }
     }
   }
-  // The consolidator's own computed verdict (consolidate-fanin.mjs's
-  // `overallVerdict`) threads through `--ledger-out`'s wrapper into here — a
-  // bare-array input (legacy --findings-file, hand-authored --findings) has
-  // no wrapper, so `overallVerdict` stays undefined, but the persisted
-  // `verdict` is always the canonical normalized caller verdict either way
-  // (GATE-COMMENT-VERDICT-VALUES).
-
-  // Validate --verdict domain up front: the shared normalizeVerdict
-  // (scripts/github/_gate-names.mjs) already guards non-strings internally,
-  // so this outer typeof check is redundant defense-in-depth, not
-  // load-bearing — it ensures a bare-array input never persists a
-  // null/undefined/out-of-domain verdict un-normalized.
-  const callerVerdict = typeof options.verdict === "string" ? normalizeVerdict(options.verdict) : null;
+  // Validate after judge delivery and before provenance, in refusal order.
+  const callerVerdict = normalizeVerdict(options.verdict);
   // --verdict is optional only when the fan-in ledger supplies the verdict.
   if (options.verdict === undefined ? faninLedger === undefined : !callerVerdict) {
     throw parseError("--verdict must be clean, findings_present, or blocked");
   }
-  let normalizedOverallVerdict;
-  // Persist the canonical (normalized) verdict on both input paths, in a
-  // local rather than mutating `options` (which programmatic callers may
-  // reuse across calls).
-  let persistedVerdict;
-  if (overallVerdict !== undefined) {
-    // Same redundant defense-in-depth as above: normalizeVerdict already
-    // rejects non-strings.
-    const verdict = typeof overallVerdict === "string" ? normalizeVerdict(overallVerdict) : null;
-    if (!verdict) {
-      throw parseError(
-        `--${options.findingsFile ? "findings-file" : "findings"} "${options.findingsFile ?? "<inline>"}" wrapper "overallVerdict" must be one of: clean, findings_present, or blocked (got: ${JSON.stringify(overallVerdict)})`,
-      );
-    }
-    normalizedOverallVerdict = verdict;
-    // Fail closed on a caller-passed --verdict that contradicts the
-    // consolidator's computed verdict (GATE-COMMENT-VERDICT-VALUES).
-    // The comparison accepts the consolidator's severity verdict and, on a judged round with an open
-    // act item, the composed findings_present the log persists (below). A --judge-verdict run can still fail
-    // earlier: an unreadable, malformed, or incomplete-coverage judge
-    // artifact throws its own error before this contradiction check runs.
-    const composedVerdict = options.judgeVerdict && normalizedOverallVerdict !== "blocked" && listOpenActItems(findings).length > 0 ? "findings_present" : normalizedOverallVerdict;
-    if (callerVerdict !== null && callerVerdict !== normalizedOverallVerdict && callerVerdict !== composedVerdict) {
-      throw parseError(
-        `--verdict ${JSON.stringify(callerVerdict)} contradicts the wrapper's "overallVerdict" ${JSON.stringify(normalizedOverallVerdict)} (GATE-COMMENT-VERDICT-VALUES; skills/docs/gate-review-comment-contract.md) — the consolidator's computed round verdict (the severity verdict), or on a --judge-verdict run with an open act item the composed ${JSON.stringify(composedVerdict)} the log persists (ADR 0275)`,
-      );
-    }
+  const inputVerdict = overallVerdict === undefined ? callerVerdict : normalizeVerdict(overallVerdict);
+  if (!inputVerdict) {
+    if (overallVerdict === undefined) throw parseError("the fan-in ledger carries no overallVerdict; pass --verdict");
+    throw parseError(
+      `--${options.findingsFile ? "findings-file" : "findings"} "${options.findingsFile ?? "<inline>"}" wrapper "overallVerdict" must be one of: clean, findings_present, or blocked (got: ${JSON.stringify(overallVerdict)})`,
+    );
   }
-  persistedVerdict = callerVerdict ?? normalizedOverallVerdict;
-  if (!persistedVerdict) throw parseError("the fan-in ledger carries no overallVerdict; pass --verdict");
-  // An acted blocking Copilot body cluster (evidence_only excepted) raises a clean verdict, as judge-pass does for its --ledger-out (GATE-EXEC-COPILOT-BODY-TO-JUDGE).
-  if (copilotActedSeverities.length > 0) {
-    const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
-    const blocking = resolveGateConfig(config, gatePolicyKey(options.gate)).blockCleanOnFindingSeverities;
-    const severities = copilotActedSeverities;
-    persistedVerdict = raiseVerdictForActedCopilotBlock(persistedVerdict, severities, blocking);
-    if (normalizedOverallVerdict !== undefined) normalizedOverallVerdict = raiseVerdictForActedCopilotBlock(normalizedOverallVerdict, severities, blocking);
-  }
-  // After a judge pass an open act item makes the persisted verdict findings_present (ADR 0275); blocked stays blocked.
-  if (options.judgeVerdict && persistedVerdict !== "blocked" && listOpenActItems(findings).length > 0) {
-    persistedVerdict = "findings_present";
-    if (normalizedOverallVerdict !== undefined && normalizedOverallVerdict !== "blocked") normalizedOverallVerdict = "findings_present";
+  const composed = composeRoundVerdict(inputVerdict, findings);
+  if (callerVerdict !== null && callerVerdict !== inputVerdict && callerVerdict !== composed.verdict) {
+    throw parseError(
+      `--verdict ${JSON.stringify(callerVerdict)} contradicts the wrapper's "overallVerdict" ${JSON.stringify(inputVerdict)} (GATE-COMMENT-VERDICT-VALUES; skills/docs/gate-review-comment-contract.md) — pass the consolidator's computed round verdict or the composed ${JSON.stringify(composed.verdict)} the log persists (ADR 4624)`,
+    );
   }
   // Resolve + validate the fan-in ledger's provenance JSON STRING: resolve this
   // round's dispatch groups first (so a claimed `group` is cross-checked
@@ -1302,7 +1260,7 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
     pr: options.pr,
     gate: options.gate,
     headSha: options.headSha,
-    verdict: persistedVerdict,
+    verdict: composed.verdict,
     roundCause,
     // GATE-EXEC-BODY-ONLY-RERUN: the emit plan's stamp; a stamped ledger with an earlier ledger of its head is no cap round.
     ...(planBodyOnlyRerun ? { bodyOnlyRerun: true } : {}),
@@ -1321,14 +1279,10 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
     roundIdentity: { ...roundIdentity, completed: roundCompleted() },
     findings,
   };
-  // `overallVerdict` is optional and additive (absent on a bare-array input);
-  // `verdict` above is always the canonical normalized caller value (GATE-COMMENT-VERDICT-VALUES).
-  if (normalizedOverallVerdict !== undefined) {
-    log.overallVerdict = normalizedOverallVerdict;
-  } else if (options.gate !== "review" && executionMode === "inline_single_agent") {
-    // An inline round has no consolidator: the caller's verdict is its round verdict. The GATE-EXEC-ROUND-CAP
-    // choke point and the poster's derived severity counts need the ledger to carry overallVerdict.
-    log.overallVerdict = persistedVerdict;
+  // Inline lifecycle rounds need overallVerdict even without a wrapper (GATE-EXEC-ROUND-CAP).
+  if (overallVerdict !== undefined || (options.gate !== "review" && executionMode === "inline_single_agent")) {
+    log.overallVerdict = composed.verdict;
+    log.overallVerdictBasis = composed.basis;
   }
   // The poster reads the inline reason from the ledger; a fan-out ledger carries none.
   if (executionMode === "inline_single_agent" && options.inlineReason) log.inlineReason = options.inlineReason;

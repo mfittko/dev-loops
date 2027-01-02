@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { describe, test } from "bun:test";
 
 import * as fanin from "../src/loop/gate-fanin.mts";
+import { composeRoundVerdict } from "../src/loop/gate-verdict.mts";
 import {
   consolidateFanin,
-  composeReviewVerdict,
   isFullyJudged,
   listOpenActItems,
   toFindingsLogShape,
@@ -1229,7 +1229,7 @@ describe("applyJudgeDispositions (#1525)", () => {
       const findings = ["low", "low", "low", "nit"].map((s, i) => ({ severity: s, angle: `a${i}`, summary: `finding ${i}`, clusterId: i }));
       const { findings: out } = applyJudgeDispositions(findings, judgeVerdict(findings.map((_f, i) => ({ index: i, ...act }))), { pastCap: true });
       assert.equal(listOpenActItems(out).length, 3);
-      assert.equal(composeReviewVerdict("findings_present", out), "findings_present");
+      assert.equal(composeRoundVerdict("findings_present", out).verdict, "findings_present");
     });
 
     test("in draft round 2 the same ledger keeps the 3 lows as act items and rejects the all-nit cluster (ADR 4083)", () => {
@@ -1512,41 +1512,41 @@ describe("resolveFindingFile (#1900): one shared file resolver for both shapes",
   }
 });
 
-describe("composeReviewVerdict / listOpenActItems", () => {
+describe("composeRoundVerdict / listOpenActItems", () => {
   const medium = (judgeDisposition) => ({ severity: "medium", angle: "correctness", summary: "medium issue", judgeDisposition });
   const low = (judgeDisposition) => ({ severity: "low", angle: "docs", summary: "low issue", judgeDisposition });
 
   test("a clean round with one judged act finding becomes findings_present", () => {
     const findings = [medium("act"), low("reject")];
-    assert.equal(composeReviewVerdict("clean", findings), "findings_present");
+    assert.equal(composeRoundVerdict("clean", findings).verdict, "findings_present");
     assert.deepEqual(listOpenActItems(findings), [findings[0]]);
   });
 
   test("medium and low findings all rejected or deferred stay clean", () => {
     const findings = [medium("reject"), low("defer")];
-    assert.equal(composeReviewVerdict("clean", findings), "clean");
+    assert.equal(composeRoundVerdict("clean", findings).verdict, "clean");
     assert.deepEqual(listOpenActItems(findings), []);
   });
 
   test("never lowers blocked, and an unjudged round keeps the fan-in verdict", () => {
-    assert.equal(composeReviewVerdict("blocked", []), "blocked");
-    assert.equal(composeReviewVerdict("blocked", [medium("act")]), "blocked");
-    assert.equal(composeReviewVerdict("findings_present", [medium(undefined)]), "findings_present");
-    assert.equal(composeReviewVerdict("clean", [medium(undefined)]), "clean");
+    assert.deepEqual(composeRoundVerdict("blocked", []), { verdict: "blocked", basis: "severity" });
+    assert.deepEqual(composeRoundVerdict("blocked", [medium("act")]), { verdict: "blocked", basis: "severity" });
+    assert.deepEqual(composeRoundVerdict("findings_present", [medium(undefined)]), { verdict: "findings_present", basis: "severity" });
+    assert.deepEqual(composeRoundVerdict("clean", [medium(undefined)]), { verdict: "clean", basis: "severity" });
   });
 
   test("a partly judged ledger keeps the fan-in verdict: an unjudged high never drops out", () => {
     const high = { severity: "high", angle: "correctness", summary: "high issue" };
-    assert.equal(composeReviewVerdict("findings_present", [high, low("reject")]), "findings_present");
+    assert.equal(composeRoundVerdict("findings_present", [high, low("reject")]).verdict, "findings_present");
     assert.equal(isFullyJudged([high, low("reject")]), false);
     assert.equal(isFullyJudged([medium("act"), low("reject")]), true);
     assert.equal(isFullyJudged([]), false);
   });
 
   test("a judged round depends only on the act list: only rejected or deferred findings give clean", () => {
-    assert.equal(composeReviewVerdict("findings_present", [medium("reject")]), "clean");
-    assert.equal(composeReviewVerdict("findings_present", [medium("defer"), low("reject")]), "clean");
-    assert.equal(composeReviewVerdict("clean", [low("act")]), "findings_present");
+    assert.equal(composeRoundVerdict("findings_present", [medium("reject")]).verdict, "clean");
+    assert.equal(composeRoundVerdict("findings_present", [medium("defer"), low("reject")]).verdict, "clean");
+    assert.equal(composeRoundVerdict("clean", [low("act")]).verdict, "findings_present");
   });
 
   test("a rejected high gives clean: the severity floor never overrides the judge", () => {
@@ -1558,11 +1558,11 @@ describe("composeReviewVerdict / listOpenActItems", () => {
       dispositions: [{ index: 0, disposition: "reject", title: "t", detail: "d", fix: "f", reason: "r", rationale: "judged out of scope", criterion: "Non-goal 1" }],
     });
     assert.equal(findings[0].judgeDisposition, "reject");
-    assert.equal(composeReviewVerdict(consolidated.verdict, findings), "clean");
+    assert.equal(composeRoundVerdict(consolidated.verdict, findings).verdict, "clean");
   });
 
   test("tolerates a missing findings list", () => {
-    assert.equal(composeReviewVerdict("clean", undefined), "clean");
+    assert.equal(composeRoundVerdict("clean", undefined).verdict, "clean");
     assert.deepEqual(listOpenActItems(null), []);
   });
 });
@@ -1711,7 +1711,7 @@ test("a ledger written before the words of a finding got their own module is rea
   // Output of write-gate-findings-log.mjs at commit d7d0922ea, fingerprints included.
   const { findings, overallVerdict } = JSON.parse('{"overallVerdict":"findings_present","findings":[{"severity":"high","angle":"renderer-security-delta-at-d7d0922","summary":"unescaped title","recommendation":"escape it","files":["a.mjs"],"line":3,"disposition":"unjudged","judgeDisposition":"act","judgeRationale":"r","fingerprint":"29fc98a50ebfef70"},{"severity":"nit","angle":"dry","summary":"copy","disposition":"unjudged","judgeDisposition":"reject","judgeRationale":"r","fingerprint":"2082b1f26cdccb65"}]}');
   assert.deepEqual(listOpenActItems(findings), [findings[0]]);
-  assert.equal(composeReviewVerdict(overallVerdict, findings), "findings_present");
+  assert.equal(composeRoundVerdict(overallVerdict, findings).verdict, "findings_present");
   assert.equal(resolveFindingFile(findings[0]), "a.mjs");
   assert.deepEqual(tallySeverities(findings), { high: 1, question: 0, medium: 0, low: 0, nit: 1 });
   assert.deepEqual(fanin.pastCapBlockers(findings, { round: 3, cap: 2 }), [

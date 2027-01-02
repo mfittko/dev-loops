@@ -64,6 +64,7 @@
     "./loop/gate-dispatch-policy": "./src/loop/gate-dispatch-policy.mts",
     "./loop/gate-evidence-reconcile": "./src/loop/gate-evidence-reconcile.mts",
     "./loop/gate-fanin": "./src/loop/gate-fanin.mts",
+    "./loop/gate-verdict": "./src/loop/gate-verdict.mts",
     "./loop/gates": "./src/loop/gates.mts",
     "./loop/gate-round-retirement": "./src/loop/gate-round-retirement.mjs",
     "./loop/gate-actions": "./src/loop/gate-actions.mts",

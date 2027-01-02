@@ -128,8 +128,8 @@ Optional:
                                  are the authoritative records), findings is the flat per-finding shape
                                  (the exact --findings-file input write-gate-findings-log.mjs and
                                  post-gate-findings.mjs accept). Embedding overallVerdict here
-                                 lets it flow to the durable ledger (write-gate-findings-log.mjs
-                                 threads it through) and on to upsert-checkpoint-verdict.mjs's
+                                 lets write-gate-findings-log.mjs compose the durable verdict
+                                 for upsert-checkpoint-verdict.mjs's
                                  enforcement (#1616) without an orchestrator hand-off — a value the
                                  orchestrator re-types as --verdict reproduces the same defect.
                                  The optional verifiedItems field is present only when non-empty:
@@ -316,8 +316,8 @@ Output (stdout, JSON):
   upsert-checkpoint-verdict.mjs's --findings-json. "findings" is the FLAT per-finding shape — pass
   --ledger-out's file straight to write-gate-findings-log.mjs/post-gate-findings.mjs's
   --findings-file (a { overallVerdict, findings } wrapper object — both tools
-  unwrap it; write-gate-findings-log.mjs threads overallVerdict into the
-  durable ledger, post-gate-findings.mjs ignores it), and is ALWAYS complete (never budgeted). "severityCounts" is likewise ALWAYS the
+  unwrap it; write-gate-findings-log.mjs uses overallVerdict to compose the
+  durable verdict, post-gate-findings.mjs ignores it), and is ALWAYS complete (never budgeted). "severityCounts" is likewise ALWAYS the
   true, unbudgeted totals across every finding, independent of any marking applied to "findingsJson"
   below. Every output finding's "disposition" is "unjudged" (fan-in never disposes; only the judge does, and severity is the reviewer's input)
   — an input finding's own "disposition" is never honored,

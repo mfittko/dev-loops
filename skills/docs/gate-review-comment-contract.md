@@ -428,7 +428,7 @@ with the fixed meaning below:
 
 | Verdict | Meaning |
 |---|---|
-| `clean` | A fully judged round (every finding carries a judge disposition) has an empty judge act list, whatever the severities; a round with an unjudged finding keeps the fan-in verdict, so no finding at a `blockCleanOnFindingSeverities` severity may remain. The `GATE-EXEC-NO-DEAD-END` body-only post (ADR 0271, medium, low or nit PR-body act items that are not fail-open and not from a security angle) is one exception. The low-only draft exit of `GATE-EXEC-NO-DEAD-END` is the other: its `clean` means the draft exit and is no proof that a reviewer checked the fix |
+| `clean` | A non-empty, fully judged round (every finding carries a judge disposition) has no open act item, whatever the severities. An empty or partly judged round also needs a clean fan-in verdict. The `GATE-EXEC-NO-DEAD-END` body-only post (ADR 0271, medium, low or nit PR-body act items that are not fail-open and not from a security angle) is one exception. The low-only draft exit of `GATE-EXEC-NO-DEAD-END` is the other: its `clean` means the draft exit and is no proof that a reviewer checked the fix |
 | `findings_present` | A fully judged round has a non-empty judge act list; a round with an unjudged finding has an issue at a blocking severity or a non-empty act list; fixes are required before the gate boundary can be crossed |
 | `blocked` | The gate could not complete or a hard blocker prevented a verdict |
 
@@ -437,26 +437,27 @@ with the fixed meaning below:
 
 Enforcement at write time and post time:
 
-- The consolidator (`consolidate-fanin.mjs`) computes the severity `overallVerdict`. It threads
-  through `--ledger-out`'s `{ overallVerdict, overallVerdictBasis?, findings, verifiedItems?, artifactDigests?, priorItems?, followUpFromHead?, provenance? }` wrapper (`artifactDigests?` and `provenance?` are present only with `--emit-plan`; `priorItems?` and `followUpFromHead?` are present only on `review`) into the durable ledger
-  (`write-gate-findings-log.mjs`). `overallVerdictBasis: "severity"` marks that value as the pre-judge verdict. The findings log and the posted verdict are the authoritative verdict records.
+- The consolidator (`consolidate-fanin.mjs`) writes the severity `overallVerdict` and `overallVerdictBasis: "severity"`
+  in `--ledger-out`'s `{ overallVerdict, overallVerdictBasis, findings, verifiedItems?, artifactDigests?, priorItems?, followUpFromHead?, provenance? }` wrapper (`artifactDigests?` and `provenance?` are present only with `--emit-plan`; `priorItems?` and `followUpFromHead?` are present only on `review`).
+- `judge-pass --ledger-out` and the durable findings log normalize the input verdict (trim and lowercase)
+  and compose `overallVerdict` from the settled findings (ADR 4624).
+  `blocked` stays `blocked`. Otherwise an open act item gives `findings_present`, and a non-empty,
+  fully judged list without one gives `clean`. An `evidence_only` act is not open. These two decisions
+  have `overallVerdictBasis: "judged"`. All other rounds, including blocked and empty rounds, keep the
+  input verdict with basis `severity`. A ledger without `overallVerdict` carries no basis. Earlier ledgers
+  need no basis to post. `judge-pass` still refuses a clean fan-in verdict over a blocking act in the reviewer input.
 - `write-gate-findings-log.mjs` refuses a `--verdict` that contradicts the `overallVerdict` it
   resolves before any ledger is written. With the keyed fan-in ledger present, that is the ledger's
   `overallVerdict` (the wrapper's value is ignored and `--verdict` is optional); otherwise it is the
-  `--findings`/`--findings-file` wrapper's `overallVerdict`. The
-  check accepts the `overallVerdict` and, on a `--judge-verdict` run with a non-empty judge act
-  list, the composed `findings_present` the log persists: the judge only adds
-  `act`/`defer`/`reject` dispositions
-  ([Gate judge rules](./gate-judge-contract.md#phase-35--judge-relevance-disposition-1525)).
-  After a judge pass the log's `overallVerdict` and `verdict` are `findings_present` whenever the
-  judge act list is non-empty (`blocked` stays `blocked`), so a verdict derived from the log is
-  `findings_present`. The body-only post and the low-only post of `GATE-EXEC-NO-DEAD-END` still post `clean` for a fully judged round; a round with an unjudged finding keeps the ledger `overallVerdict`, which is `findings_present` after a judge pass with open act items. A non-review write without `--judge-verdict` refuses `judge_verdict_required`
+  `--findings`/`--findings-file` wrapper's `overallVerdict`. The check accepts either that input or
+  the composed verdict. The log persists the composed value in `verdict` and, when present, `overallVerdict`.
+  A non-review write without `--judge-verdict` refuses `judge_verdict_required`
   while a `j<id>/judge-verdict.json` exists for the round (a judge emitted before the round's
   fan-out emit plan, or one emitted at or before a judge execution that a live or retained same-head ledger
   already stamps as a completed `roundIdentity.judgeExecution`, belongs to an earlier same-head round and is ignored, ADR 0275).
 - `upsert-checkpoint-verdict.mjs` composes the ledger's `overallVerdict` with its open judge act
   items (ADR 0089) for the same head and gate (#1616), so a non-empty act list yields
-  `findings_present` (except the `GATE-EXEC-NO-DEAD-END` body-only and low-only posts, for a fully judged round only). A fully judged round takes its verdict from the act list alone, and a round with an unjudged finding keeps the ledger `overallVerdict`. It derives the verdict by default (passing no `--verdict` is valid),
+  `findings_present` (except the `GATE-EXEC-NO-DEAD-END` body-only and low-only posts, for a fully judged round only). `blocked` is never lowered. Closed act items, convergence and gate blockers affect only the post, never the ledger. It derives the verdict by default (passing no `--verdict` is valid),
   accepts a matching explicit value, and refuses a contradiction citing this rule. A ledger
   without `overallVerdict` still refuses an explicit `clean` while its act list is not empty, except the `GATE-EXEC-NO-DEAD-END` body-only and low-only posts.
 - The act list for a verdict post comes from judge-enriched data: the ledger written with
@@ -464,7 +465,7 @@ Enforcement at write time and post time:
   `findings_present` over a ledger). A durable log written before the judge pass carries no
   dispositions. A fan-out `draft_gate` or `pre_approval_gate` post over such a ledger refuses
   unless a `--findings-json` finding with a `judgeDisposition` covers every unjudged ledger
-  finding, where coverage means the same summary text after trimming. Pass the full enriched
+  finding, where coverage means the same fingerprint (first file and normalized summary). Pass the full enriched
   findings (judge-pass `--ledger-out`), not the `--out` act list. The post counts as fan-out when `--execution-mode` or the ledger's own
   `executionMode` is `fanout_fanin`.
 - No override flag exists. A round whose verdict genuinely differs from the computed one is a

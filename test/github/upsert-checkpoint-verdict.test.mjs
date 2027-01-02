@@ -9925,7 +9925,7 @@ test("normalizeStructuredFindings aliases the legacy severity so no posted body 
 
 const VERDICT_LEDGER_HEAD = "abc1234000000000000000000000000000000000";
 
-async function writeVerdictLedger(tempDir, { overallVerdict, verdict, findings = [], gate = "draft_gate", verifiedItems, provenance, specAuthority, ledgerExecutionMode, ledgerInlineReason }) {
+async function writeVerdictLedger(tempDir, { overallVerdict, overallVerdictBasis, verdict, findings = [], gate = "draft_gate", verifiedItems, provenance, specAuthority, ledgerExecutionMode, ledgerInlineReason }) {
   const ledgerPath = path.join(tempDir, "verdict-ledger.json");
   const log = {
     repo: "owner/repo",
@@ -9938,6 +9938,7 @@ async function writeVerdictLedger(tempDir, { overallVerdict, verdict, findings =
   };
   if (overallVerdict !== undefined) {
     log.overallVerdict = overallVerdict;
+    log.overallVerdictBasis = overallVerdictBasis;
   }
   if (verifiedItems !== undefined) {
     log.verifiedItems = verifiedItems;
@@ -11153,10 +11154,10 @@ function makeCompositionRunChild(prBody, extraComments = [], { prFiles, issueBod
 // fresh acceptance-criteria (or pr-checklist) review.
 const TICK_PROVENANCE = { distinctReviewers: 1, perAngle: [{ angle: "acceptance-criteria", reviewer: "reviewer-ac" }] };
 
-async function withCompositionRound({ overallVerdict, prBody, gate = "pre_approval_gate", requireFanoutEvidence = false, extraComments = [], verifiedItems, provenance = verifiedItems === undefined ? undefined : TICK_PROVENANCE, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies, findings, prFiles, specAuthority, ledgerExecutionMode, ledgerInlineReason, lightMode, reviewThreadNodes, copilotOnEarlierHead, maxCopilotRounds }, fn) {
+async function withCompositionRound({ overallVerdict, overallVerdictBasis, prBody, gate = "pre_approval_gate", requireFanoutEvidence = false, extraComments = [], verifiedItems, provenance = verifiedItems === undefined ? undefined : TICK_PROVENANCE, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies, findings, prFiles, specAuthority, ledgerExecutionMode, ledgerInlineReason, lightMode, reviewThreadNodes, copilotOnEarlierHead, maxCopilotRounds }, fn) {
   const repoRoot = await stageConfigRepoRoot(requireFanoutEvidence, { lightMode, maxCopilotRounds });
   try {
-    const ledgerPath = await writeVerdictLedger(repoRoot, { overallVerdict, gate, verifiedItems, provenance, findings, specAuthority, ledgerExecutionMode, ledgerInlineReason });
+    const ledgerPath = await writeVerdictLedger(repoRoot, { overallVerdict, overallVerdictBasis, gate, verifiedItems, provenance, findings, specAuthority, ledgerExecutionMode, ledgerInlineReason });
     const ledgerBefore = await readFile(ledgerPath, "utf8");
     const { runChild, calls, editedBodies, control } = gate === "draft_gate"
       ? makeAcRunChild({ isDraft: true, prBody })
@@ -14928,7 +14929,10 @@ async function withFocusRound(items, round, fn) {
 
 test("tick: an operator-deferred or operator-rejected act item naming ac:0 holds back no row and the verdict is clean", async () => {
   for (const decision of ["defer", "reject: the row is out of scope"]) {
-    await withFocusRound([{ fingerprint: FOCUS_FP, decision }], {}, async ({ post, editedBodies, postedBody, focus }) => {
+    const overallVerdictBasis = decision === "defer" ? "judged" : undefined;
+    await withFocusRound([{ fingerprint: FOCUS_FP, decision }], { overallVerdict: "findings_present", overallVerdictBasis }, async ({ post, editedBodies, postedBody, focus }) => {
+      const basis = overallVerdictBasis ?? "severity";
+      await assert.rejects(() => post({ verdict: "findings_present", operatorFocusFile: focus }), new RegExp(`${basis} overallVerdict "findings_present" is composed with 0 open judge act`));
       const result = await post({ findingsSeverityCounts: CLEAN_COUNTS, operatorFocusFile: focus });
       assert.doesNotMatch(editedBodies[0].body, /- \[ \]/, decision);
       assert.equal(result.gateBlockers, undefined, decision);

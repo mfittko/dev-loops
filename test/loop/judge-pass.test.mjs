@@ -320,7 +320,7 @@ test("judgePassCli resolves a relative findings-file against repo-root (#1658)",
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-root-"));
   await writeFile(
     path.join(tmpDir, "ledger.json"),
-    JSON.stringify({ overallVerdict: "findings_present", findings: [finding({ summary: "resolve me" })] }),
+    JSON.stringify([finding({ summary: "resolve me" })]),
   );
   await writeFile(
     path.join(tmpDir, "judge-verdict.json"),
@@ -344,7 +344,10 @@ test("judgePassCli resolves a relative findings-file against repo-root (#1658)",
   assert.equal(payload.ok, true);
   assert.equal(payload.actCount, 1);
   assert.deepEqual(JSON.parse(await readFile(path.join(tmpDir, "act.json"), "utf8")).length, 1);
-  assert.equal(JSON.parse(await readFile(path.join(tmpDir, "enriched.json"), "utf8")).findings[0].judgeDisposition, "act");
+  const enriched = JSON.parse(await readFile(path.join(tmpDir, "enriched.json"), "utf8"));
+  assert.equal(enriched.findings[0].judgeDisposition, "act");
+  assert.equal("overallVerdict" in enriched, false);
+  assert.equal("overallVerdictBasis" in enriched, false);
 });
 
 test("judgePassCli --out is deduped to one remediation per acted cluster; --ledger-out keeps every acted finding (#2156)", async () => {
@@ -403,9 +406,8 @@ test("judgePassCli --out is deduped to one remediation per acted cluster; --ledg
   const enrichedLedger = JSON.parse(await readFile(path.join(tmpDir, "enriched.json"), "utf8"));
   // The durable ledger is NOT deduped — every acted finding is still present.
   assert.equal(enrichedLedger.findings.filter((f) => f.judgeDisposition === "act").length, 3);
-  // The ledger verdict is the pre-judge severity verdict and says so (#3573).
   assert.equal(enrichedLedger.overallVerdict, "findings_present");
-  assert.equal(enrichedLedger.overallVerdictBasis, "severity");
+  assert.equal(enrichedLedger.overallVerdictBasis, "judged");
 });
 
 // #2246: a "clean" consolidator verdict means no BLOCKING-severity finding
