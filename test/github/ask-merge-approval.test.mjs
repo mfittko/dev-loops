@@ -1685,6 +1685,16 @@ test("a start near miss yields to the light-track and merge outcomes, and an exa
   }
 });
 
+test("a start question without a yes leaves the feedback of an exact merge question in the same call", () => {
+  const f = draftsFixture();
+  const payload = operatorPayload(startQuestion(), "No");
+  const merge = askPayload(question(), "No");
+  payload.tool_input.questions.push(...merge.tool_input.questions);
+  Object.assign(payload.tool_response.answers, merge.tool_response.answers);
+  assert.match(hookText(runHook(POST_HOOK, payload, f.env)), /MERGE-ASK-APPROVAL: the operator declined the approval/);
+  assert.deepEqual(recordFiles(f), []);
+});
+
 test("a signed record counts for its own question only, and every other reader refuses it", () => {
   const other = "e".repeat(64);
   const questions = [startQuestion(), startQuestion({ issue: 8 }), startQuestion({ repo: "example/other" }), filingQuestion(), filingQuestion({ digest: other }), filingQuestion({ repo: "example/other" })];

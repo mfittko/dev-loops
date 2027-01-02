@@ -129,8 +129,8 @@ if (hookDiff) {
   } catch (error) {
     tell(`ARTIFACT-TRIAGE-START-ORDER: nothing recorded (${error?.message ?? error}). ${error?.keyProblem ? `${ASK_APPROVAL_KEY_RECOVERY} For this question, do not ask the merge approval question. ` : fileRecovery}${OPERATOR_ASK_AGAIN}`);
   }
-// A start or filing near miss answers last, so it never takes the feedback of an existing question.
-} else if (operatorOutcome !== null && (operatorOutcome !== "near_miss" || [hookDiffOutcome, grantOutcome, lightTrackOutcome, dispositionOutcome, classifyApprovalOutcome(input)].every((other) => other === null))) {
+// A start or filing outcome never takes the feedback of an existing question; only an exact one wins over an existing near miss.
+} else if (operatorOutcome !== null && [hookDiffOutcome, grantOutcome, lightTrackOutcome, dispositionOutcome, classifyApprovalOutcome(input)].every((other) => other === null || (other === "near_miss" && operatorOutcome !== "near_miss"))) {
   const reasons = {
     declined: "the operator declined, so the action stays refused. Do not ask again; report the decline and wait for the operator",
     unknown_shape: "the AskUserQuestion payload has no string answer for the question, so asking again cannot help",
