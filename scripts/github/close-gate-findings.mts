@@ -457,11 +457,7 @@ async function runDispositionPass({ repo, pr, gate, headSha, tmpRoot, repoRoot, 
       recordFailure(target, err);
     }
   }
-  const result: { deferredResolved: number; foldedFiled: number; followUpIssueNumber?: number; closingRelationship?: unknown; dispositionFailures?: Failure[] } = { deferredResolved, foldedFiled };
-  if (issueNumber !== undefined) result.followUpIssueNumber = issueNumber;
-  if (closingRelationship !== undefined) result.closingRelationship = closingRelationship;
-  if (dispositionFailures.length > 0) result.dispositionFailures = dispositionFailures;
-  return result;
+  return { closed: deferredResolved, dispositionFailures, foldedFiled, followUpIssueNumber: issueNumber, closingRelationship };
 }
 
 // ---------------------------------------------------------------------------
@@ -613,7 +609,7 @@ async function runEvidenceOnlyClosePass({ repo, pr, gate, headSha, round, thread
       return `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary()}" was accepted by the judge with an evidence-only remedy, so no file change applies — ${rationale}.`;
     },
   );
-  return { evidenceOnlyClosed: closed, dispositionFailures };
+  return { closed, dispositionFailures };
 }
 
 // Fixed act close (GATE-EXEC-THREAD-DISPOSITION): the full-phase fix pass posts no reply and resolves no thread, so a
@@ -631,7 +627,7 @@ async function runEvidenceOnlyClosePass({ repo, pr, gate, headSha, round, thread
 // a clean inline one (a converged comment does not count) or no commit of the pull request follows the act head.
 async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, verdict, provenance, executionMode, priorItems, records, closed: operatorClosed, allowedRefs = [] }: PassArgs & { verdict: string; provenance: Json; executionMode: unknown; priorItems: ReturnType<typeof normalizePriorItems>; records: Json[]; closed: Set<string> }, gh: Gh) {
   const inline = executionMode === "inline_single_agent" && isLifecycleGate(gate);
-  if (verdict !== "clean" && (inline || verdict !== "findings_present")) return { fixedActClosed: 0, dispositionFailures: [] };
+  if (verdict !== "clean" && (inline || verdict !== "findings_present")) return { closed: 0, dispositionFailures: [] };
   // Reviews carry submitted_at only; the newest comment of this gate at this full head wins.
   const posted: Json | null | undefined = inline
     ? (summarizeGateReviewCommentMarkers(records.map((r) => ({ ...r, updated_at: r.updated_at ?? r.submitted_at })), { headSha }) as Json)[gate]
@@ -687,7 +683,7 @@ async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, s
     },
     (marker, summary, outcome) => `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary()}" was accepted by the judge in an earlier round, the head moved, and ${outcome}`,
   );
-  return { fixedActClosed: closed, dispositionFailures };
+  return { closed, dispositionFailures };
 }
 
 // Low-only draft exit close (GATE-EXEC-THREAD-DISPOSITION, GATE-EXEC-NO-DEAD-END): once the draft_gate comment at the ledger head is converged to a
@@ -695,10 +691,10 @@ async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, s
 // `closed` holds the operator-deferred and rejected fingerprints. The delivered handoff names the declined ones; a round without a fixer delivery
 // (a body-only post) closes no code thread.
 async function runConvergedActClosePass({ repo, pr, gate, headSha, round, threads, snapshot, login, findings, records, closed: operatorClosed, repoRoot, allowedRefs = [] }: Omit<PassArgs, "tmpRoot"> & { records: Json[]; closed: Set<string> }, gh: Gh) {
-  if (gate !== "draft_gate") return { convergedActClosed: 0, dispositionFailures: [] };
+  if (gate !== "draft_gate") return { closed: 0, dispositionFailures: [] };
   const fixed = records.map((record) => parseGateReviewCommentBody(record.body))
     .find((parsed) => parsed?.gate === gate && parsed.headSha === headSha && parsed.verdict === "clean" && parsed.converged?.fixerCommit)?.converged!.fixerCommit; // cast: `find` matched a parsed with a fixer commit.
-  if (!fixed || fixed === headSha) return { convergedActClosed: 0, dispositionFailures: [] };
+  if (!fixed || fixed === headSha) return { closed: 0, dispositionFailures: [] };
   const accepted = (fp: string) => {
     const matches = findings.filter((f) => f && findingFingerprintMatches(f, fp));
     return !operatorClosed.has(fp) && matches.length > 0 && matches.every((f) => isOpenActItem(f) && !isDeltaBodyItem(f) && isLowOnlyActItem(f));
@@ -716,7 +712,7 @@ async function runConvergedActClosePass({ repo, pr, gate, headSha, round, thread
     },
     (marker, summary) => `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary()}" was accepted by the judge as a low or nit finding, and the fixer delivered a fix at head ${fixed}. No reviewer checked this fix yet; pre_approval_gate reviews the fixed head.`,
   );
-  return { convergedActClosed: closed, dispositionFailures };
+  return { closed, dispositionFailures };
 }
 
 // The gate context sits in the reviewed worktree while the ledger sits in the main checkout. repoRoot is the reviewed worktree, so
@@ -777,7 +773,7 @@ async function runPrBodyActClosePass({ repo, pr, gate, headSha, round, threads, 
       return `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary()}" was accepted by the judge with a PR-body remedy, and the PR body changed after the verdict (digest ${was} to ${liveDigest.slice(0, 12)}), so no file change applies.`;
     },
   );
-  return { prBodyActClosed: closed, dispositionFailures };
+  return { closed, dispositionFailures };
 }
 
 const NO_JUDGE_RATIONALE_TEXT = "the judge rejected this finding on its merits; no rationale text is recorded for it";
@@ -813,7 +809,7 @@ async function runRejectClosePass({ repo, pr, gate, headSha, round, threads, sna
     },
     (marker, summary, judgement) => rejectCloseMessage({ fp: marker.fp, severity: marker.severity, angle: marker.angle, round, rationale: judgement.rationale, summary }),
   );
-  return { rejectClosed: closed, dispositionFailures };
+  return { closed, dispositionFailures };
 }
 
 // ---------------------------------------------------------------------------
@@ -841,6 +837,25 @@ function selectFoldedFileableEntries({ findings, floor }: { findings: Json[]; fl
     .filter((f) => !currentLedgerActOrAmbiguous(findings, fingerprintFinding(f)))
     .map((f) => ({ fingerprint: fingerprintFinding(f), severity: f.severity, angle: f.angle, summary: f.summary }));
 }
+
+// ---------------------------------------------------------------------------
+// The close kinds
+// ---------------------------------------------------------------------------
+
+// What every pass can read; each pass takes the fields it needs.
+type CloseContext = Parameters<typeof runDispositionPass>[0] & Parameters<typeof runFixedActClosePass>[0] & Parameters<typeof runPrBodyActClosePass>[0];
+type KindResult = { closed: number; dispositionFailures: Failure[]; foldedFiled?: number; followUpIssueNumber?: number; closingRelationship?: unknown };
+
+// One row per way to close a thread, in the order of the passes, which is the order of the failures and of the result keys.
+// Every pass runs over every thread: two passes can close the same thread (GATE-EXEC-THREAD-DISPOSITION).
+const CLOSE_KINDS = [
+  { field: "deferredResolved", pass: runDispositionPass },
+  { field: "rejectClosed", pass: runRejectClosePass },
+  { field: "evidenceOnlyClosed", pass: runEvidenceOnlyClosePass },
+  { field: "prBodyActClosed", pass: runPrBodyActClosePass },
+  { field: "fixedActClosed", pass: runFixedActClosePass },
+  { field: "convergedActClosed", pass: runConvergedActClosePass },
+] as const satisfies readonly { field: string; pass: (context: CloseContext, gh: Gh) => Promise<KindResult> }[];
 
 // ---------------------------------------------------------------------------
 // CLI args
@@ -1003,58 +1018,28 @@ export async function closeGateFindings(options: CloseOptions, { env = process.e
   });
   const foldedEntries = selectFoldedFileableEntries({ findings, floor: inlineSeverityFloor });
   const trackerProvider = resolveTrackerProvider(config);
-  const { deferredResolved, foldedFiled, followUpIssueNumber, closingRelationship, dispositionFailures } = await runDispositionPass(
-    { repo, pr, gate, headSha, tmpRoot, repoRoot, round, threads, snapshot, login, findings, foldedEntries, trackerProvider, allowedRefs: options.allowedRefs ?? [] },
-    gh,
-  );
-
-  // 4b. Reject-close pass (ADR 0088, widened by ADR 0144): a
-  // judge-rejected `question` thread or a judge-rejected medium/low defect
-  // thread has no other sanctioned resolution path. Runs against the SAME
-  // pre-defer `threads` snapshot as the disposition pass above —
-  // selectDispositionTargets skips every thread this pass owns, so the two
-  // passes never contend for the same thread.
-  const { rejectClosed, dispositionFailures: rejectCloseFailures } = await runRejectClosePass(
-    { repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, allowedRefs: options.allowedRefs ?? [] },
-    gh,
-  );
-  const { evidenceOnlyClosed, dispositionFailures: evidenceOnlyFailures } = await runEvidenceOnlyClosePass(
-    { repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, allowedRefs: options.allowedRefs ?? [] },
-    gh,
-  );
-
-  // Gate-authored threads still unresolved AFTER the defer pass: the pre-defer
-  // total minus deferredResolved (only the targets runDispositionPass actually
-  // replied+resolved — a per-target failure is recorded in dispositionFailures
-  // and stays counted here rather than deadlocking the batch). This is high
-  // not yet closed by the fixed-act close, in-window medium, a question the judge did not defer or reject, or any
-  // triaged-but-not-closed gate-authored thread. Folded findings never create
-  // a thread (they fold into the verdict body's <details> block instead), so
-  // they never enter this count either way. The gate-close assertion
-  // (fetchDraftGateEvidence / ready-for-review) refuses ready-for-review while
-  // this is non-zero. `threads` is the PRE-DEFER snapshot; runDispositionPass
-  // resolves threads via the GitHub API but does not mutate this in-memory
-  // array's `isResolved` flags — re-fetch here if a future change makes it do
-  // so (GATE-EXEC-FINDING-THREADS). rejectClosed (ADR 0088) subtracts the same
-  // way deferredResolved does: both passes reply+resolve a thread this count
-  // would otherwise still include.
-  const { prBodyActClosed, dispositionFailures: prBodyActFailures } = await runPrBodyActClosePass(
-    { repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, ledgerPath: options.ledgerPath, currentBodySha256: ledgerBodySha256, allowedRefs: options.allowedRefs ?? [] },
-    gh,
-  );
   const records = filterTrustedRoundInputs([...reviews.filter((r: Json) => r.state !== "PENDING"), ...issueComments], login);
-  const { fixedActClosed, dispositionFailures: fixedActFailures } = await runFixedActClosePass(
-    { repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, verdict, provenance, executionMode: ledger.executionMode, priorItems: ledger.priorItems, records, closed: operatorClosed, allowedRefs: options.allowedRefs ?? [] },
-    gh,
-  );
-  const { convergedActClosed, dispositionFailures: convergedFailures } = await runConvergedActClosePass(
-    { repo, pr, gate, headSha, round, threads, snapshot, login, findings, records, closed: operatorClosed, repoRoot, allowedRefs: options.allowedRefs ?? [] },
-    gh,
-  );
-  const unresolvedGateThreadCount = countUnresolvedGateAuthoredThreads(allThreads, login) - deferredResolved - rejectClosed - evidenceOnlyClosed - prBodyActClosed - fixedActClosed - convergedActClosed;
-  const combinedDispositionFailures = [...unreadableFailures, ...(dispositionFailures ?? []), ...rejectCloseFailures, ...evidenceOnlyFailures, ...prBodyActFailures, ...fixedActFailures, ...convergedFailures];
+  const context: CloseContext = { repo, pr, gate, headSha, tmpRoot, repoRoot, round, threads, snapshot, login, findings, foldedEntries, trackerProvider, ledgerPath: options.ledgerPath, currentBodySha256: ledgerBodySha256, verdict, provenance, executionMode: ledger.executionMode, priorItems: ledger.priorItems, records, closed: operatorClosed, allowedRefs: options.allowedRefs ?? [] };
 
-  const result: CloseResult = { ok: true, repo, pr, gate, headSha, round, deferredResolved, rejectClosed, evidenceOnlyClosed, prBodyActClosed, fixedActClosed, unresolvedGateThreadCount, foldedFiled };
+  const counts = {} as Record<(typeof CLOSE_KINDS)[number]["field"], number>; // cast: the loop sets every field.
+  const failures = [...unreadableFailures];
+  const deferral: Pick<KindResult, "foldedFiled" | "followUpIssueNumber" | "closingRelationship"> = {};
+  for (const { field, pass } of CLOSE_KINDS) {
+    const { closed, dispositionFailures, ...extra } = await pass(context, gh);
+    counts[field] = closed;
+    failures.push(...dispositionFailures);
+    Object.assign(deferral, extra);
+  }
+  const { convergedActClosed, ...closedCounts } = counts;
+  const { foldedFiled, followUpIssueNumber, closingRelationship } = deferral;
+
+  // `threads` and `allThreads` are the snapshot before every pass, and no pass sets `isResolved` on it, so each closed
+  // count is subtracted. A failed target stays counted. The gate-close assertion (fetchDraftGateEvidence,
+  // ready-for-review) refuses ready-for-review while this is non-zero (GATE-EXEC-FINDING-THREADS). A folded finding
+  // has no thread, so it never enters the count.
+  const unresolvedGateThreadCount = Object.values(counts).reduce((open, closed) => open - closed, countUnresolvedGateAuthoredThreads(allThreads, login));
+
+  const result: CloseResult = { ok: true, repo, pr, gate, headSha, round, ...closedCounts, unresolvedGateThreadCount, foldedFiled };
   if (convergedActClosed > 0) result.convergedActClosed = convergedActClosed;
   // GATE-EXEC-DEFERRAL-RECORD: only present when the round had a fileable
   // deferral — the number of the comment target (linked spec issue or PR).
@@ -1066,8 +1051,8 @@ export async function closeGateFindings(options: CloseOptions, { env = process.e
   // GATE-EXEC-THREAD-DISPOSITION: surface any target whose reply could not be built/posted this pass,
   // so a malformed thread body is diagnosable instead of silently swallowed
   // (it also keeps unresolvedGateThreadCount non-zero, blocking gate close).
-  if (combinedDispositionFailures.length > 0) {
-    result.dispositionFailures = combinedDispositionFailures;
+  if (failures.length > 0) {
+    result.dispositionFailures = failures;
   }
   return result;
 }
