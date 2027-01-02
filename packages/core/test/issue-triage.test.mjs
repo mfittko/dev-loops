@@ -11,6 +11,12 @@ test("a draft title holds at most 256 code points, and an emoji counts once", ()
   assert.throws(() => parse("a".repeat(257)), /at most 256 characters/);
 });
 
+test("a draft body holds at most 65536 code points", () => {
+  const parse = (body) => parseIssueDraft(JSON.stringify({ title: "t", body }));
+  for (const body of ["b".repeat(65_536), "\u{1F600}".repeat(65_536)]) assert.equal(parse(body).body, body);
+  assert.throws(() => parse("b".repeat(65_537)), /at most 65536 characters/);
+});
+
 const verdict = (decision, level) => ({ decision, level, execution: "j1-aa", reason: "r" });
 const DEFAULTS = resolvePriorities(undefined);
 const EMPTY = resolvePriorities({});

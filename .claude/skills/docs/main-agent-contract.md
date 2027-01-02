@@ -234,7 +234,7 @@ concrete settings cannot supply Codex model or effort. Observed telemetry stays
 separate from requested settings (see Generic Codex dispatch); child self-report is
 not proof of an effective model.
 
-For resumed direct/queue entries (`--entry queue|direct --input <startup output>`) and for fresh entries (`--entry fresh --repo <owner/name> --issue <n>|--pr <n>|--spike <path>|--plan-file <path>|--lightweight --lightweight-text <text>`), emit with `--harness codex` and dispatch the printed
+For resumed direct/queue entries (`--entry queue|direct --input <startup output>`) and for fresh entries (`--entry fresh --repo <owner/name> --issue <n>|--pr <n>|--spike <path>|--plan-file <path>|--lightweight --lightweight-text <text>|--triage-draft <path>`), emit with `--harness codex` and dispatch the printed
 `dispatchPayload` unchanged through `collaboration.spawn_agent`. Its exact fields are
 `{task_name: "coordinator_<executionIdentity with hyphens replaced by underscores>",
 message: dispatchPrompt, fork_turns: "none"}`, plus non-null native `model` and

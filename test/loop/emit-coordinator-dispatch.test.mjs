@@ -262,6 +262,40 @@ test("4225: --ux-refine applies only to --entry fresh", async () => {
   });
 });
 
+test("4871: a draft start carries the absolute draft path, keys its unit by that path and pulls", async () => {
+  await withDirs(async ({ dir, tmp }) => {
+    for (const harness of ["claude", "pi", "codex"]) {
+      const result = await runNode(script, ["--entry", "fresh", "--harness", harness, "--repo", "o/r", "--triage-draft", "d.json", "--tmp-root", tmp], { cwd: dir });
+      assert.equal(result.code, 0, result.stdout + result.stderr);
+      const out = JSON.parse(result.stdout);
+      const { workOrder } = JSON.parse(await readFile(out.planPath, "utf8"));
+      const draft = path.join(await realpath(dir), "d.json");
+      assert.deepEqual([workOrder.target, workOrder.startup], [{ repo: "o/r" }, { triageDraft: draft }]);
+      const key = createHash("sha256").update(draft).digest("hex").slice(0, 16);
+      assert.match(out.workOrderRef, new RegExp(`^coordinator:o/r#draft-${key}:fresh:[0-9a-f]{12}$`));
+      const pull = await runNode(path.resolve("scripts/github/pull-work-order.mjs"), [out.executionIdentity, "--tmp-root", tmp], { cwd: dir });
+      assert.equal(pull.code, 0, pull.stdout + pull.stderr);
+    }
+  });
+});
+
+test("4871: a draft start refuses every other start or route flag, and a resumed entry, before any write", async () => {
+  await withDirs(async ({ dir, tmp, input }) => {
+    const refused = async (args) => {
+      const result = await runNode(script, [...args, "--repo", "o/r", "--harness", "claude", "--triage-draft", "d.json", "--tmp-root", tmp], { cwd: dir });
+      assert.equal(result.code, 1, args.join(" "));
+      return JSON.parse(result.stdout);
+    };
+    for (const extra of [["--issue", "7"], ["--pr", "7"], ["--spike", "a.md"], ["--plan-file", "p.md"], ["--lightweight"], ["--lightweight-text", "t"], ["--auto"], ["--review"], ["--ui-review"], ["--ux-refine"]]) {
+      const refusal = await refused(["--entry", "fresh", ...extra]);
+      assert.match(refusal.error, /--triage-draft takes --repo alone/);
+      assert.match(refusal.recovery, /--triage-draft <path>/);
+    }
+    assert.match((await refused(["--input", input, "--entry", "direct"])).error, /--triage-draft apply only to --entry fresh/);
+    assert.equal(existsSync(path.join(tmp, "coordinator-work-orders")), false);
+  });
+});
+
 test("coordinator pulls deliver only the current entry and harness with the hand-back contract", async () => {
   const harnessHeading = { claude: "Claude CLI invocation", pi: "Pi CLI invocation", codex: "Codex bootstrap" };
   await withDirs(async (ctx) => {

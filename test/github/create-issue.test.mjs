@@ -225,7 +225,7 @@ test("a finding without a judge order, or without a pull receipt, files nothing"
   await withRepo(async ({ draft, emit, deliver, refused }) => {
     const path = await draft("alpha");
     const missing = await refused("verdict_missing", [path]);
-    assert.match(missing.recovery, /--triage-draft .*alpha\.json/);
+    assert.match(missing.recovery, /emit-coordinator-work-order\.mjs --entry fresh --harness pi --repo o\/n --triage-draft \S*alpha\.json/);
     assert.match(missing.recovery, /hands back, then the orchestrator re-runs the same issue create command/);
     await deliver(await emit(path), {}, { pulled: false });
     await refused("receipt_missing", [path]);
@@ -234,11 +234,22 @@ test("a finding without a judge order, or without a pull receipt, files nothing"
 
 test("a refused or duplicate verdict files nothing, also with a yes", async () => {
   for (const [decision, refusal, recovery] of [["refuse", "verdict_refused", /draft file stays/], ["duplicate", "verdict_duplicate", /comment on the existing issue/]]) {
-    await withRepo(async ({ judged, refused }) => {
-      const draft = await judged("alpha", { decision, level: "none" });
-      assert.match((await refused(refusal, [draft])).recovery, recovery);
+    await withRepo(async ({ judged, emit, deliver, refused, yes }) => {
+      // The yes answers the drafts file of an accepting verdict; a newer order at the same level keeps that file.
+      const draft = await judged("alpha");
+      const answerFile = await yes(await refused("confirmation_missing", [draft]));
+      await deliver(await emit(draft), { decision });
+      assert.match((await refused(refusal, [draft], { answerFile })).recovery, recovery);
     });
   }
+});
+
+test("a draft body above the GitHub limit in any draft of the call refuses with zero GitHub calls", async () => {
+  await withRepo(async ({ draft, refused, github }) => {
+    const paths = [await draft("alpha"), await draft("beta", { body: "b".repeat(65_537) })];
+    assert.match((await refused("invalid_draft", paths, { basis: "operator" })).message, /at most 65536 characters/);
+    assert.deepEqual(github.calls, []);
+  });
 });
 
 test("a duplicate verdict writes nothing on an open issue that already holds the draft", async () => {

@@ -36,10 +36,10 @@ export class CoordinatorWorkOrderRefusal extends Error {
 
 /** The route flags a fresh entry carries as `startup`: `review`, `uiReview`, `uxRefine` and `lightweight` are `loop startup` flags; `auto` is the operator's autonomy request (`loop startup` has no `--auto`). */
 export const FRESH_STARTUP_FLAGS = ["review", "uiReview", "uxRefine", "lightweight", "auto"];
-/** The start identities that are a value, not a flag: `spike` and `planFile` are the `--spike` and `--plan-file` paths; `lightweightText` is the emitter-only text of an issue-less `--lightweight` start (`loop startup` takes none). */
-export const FRESH_STARTUP_VALUES = ["spike", "planFile", "lightweightText"];
+/** The start identities that are a value, not a flag: `spike` and `planFile` are the `--spike` and `--plan-file` paths; `lightweightText` is the emitter-only text of an issue-less `--lightweight` start (`loop startup` takes none); `triageDraft` is the draft path of a draft start, which runs no `loop startup` and takes no other start or route flag. */
+export const FRESH_STARTUP_VALUES = ["spike", "planFile", "lightweightText", "triageDraft"];
 
-const FRESH_FORMS = "exactly one of --issue <n> [--lightweight | --ux-refine], --pr <n> [--review | --ui-review], --spike <path>, --plan-file <path>, or --lightweight --lightweight-text <text> (an issue-less start)";
+const FRESH_FORMS = "exactly one of --issue <n> [--lightweight | --ux-refine], --pr <n> [--review | --ui-review], --spike <path>, --plan-file <path>, --lightweight --lightweight-text <text> (an issue-less start), or --triage-draft <path> with no other start or route flag";
 
 /**
  * The context of a fresh coordinator entry (ADR 2482): a target, the route flags of `startup` and no handoff envelope. The
@@ -56,7 +56,8 @@ export function buildFreshCoordinatorWorkOrder({ repo, issue, pr, startup = {} }
   if ((issue !== undefined && !positive(issue)) || (pr !== undefined && !positive(pr))) throw refuse("--issue and --pr take a positive integer");
   const badField = Object.entries(startup).find(([key, value]) => FRESH_STARTUP_VALUES.includes(key) ? typeof value !== "string" || value.trim() === "" : !FRESH_STARTUP_FLAGS.includes(key) || value !== true);
   if (badField) throw refuse(`a fresh coordinator startup field is one of ${FRESH_STARTUP_FLAGS.join(", ")} (set to true) or ${FRESH_STARTUP_VALUES.join(", ")} (a non-empty string); refused: ${badField[0]}`);
-  const identities = [issue, pr, startup.spike, startup.planFile].filter((value) => value !== undefined).length;
+  if (startup.triageDraft !== undefined && (issue !== undefined || pr !== undefined || Object.keys(startup).length > 1)) throw refuse("--triage-draft takes --repo alone: no other start or route flag");
+  const identities = [issue, pr, startup.spike, startup.planFile, startup.triageDraft].filter((value) => value !== undefined).length;
   if (identities > 1) throw refuse("--issue, --pr, --spike and --plan-file are mutually exclusive; provide exactly one");
   if ((startup.review || startup.uiReview) && (pr === undefined || (startup.review && startup.uiReview))) throw refuse("--review and --ui-review take a pull request target and exclude each other");
   if (startup.uxRefine && (issue === undefined || startup.lightweight || startup.review || startup.uiReview)) throw refuse("--ux-refine takes --issue <n> and no other selector (not --lightweight, --review, --ui-review, --pr, --spike or --plan-file)");

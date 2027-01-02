@@ -16,6 +16,7 @@ import { createIssue, FILING_BASES, viewIssue } from "@dev-loops/core/github/iss
 import { detectRepoSlug, parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { parseJsonText } from "@dev-loops/core/github/review-threads";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
+import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { draftDigest, duplicateCandidates, FILING_CONFIRMATION_LINE, findTriageVerdict, parseIssueDraft, readTriageComments, renderDraftsFile, sameIssueText, searchFiledIssues } from "@dev-loops/core/loop/issue-triage";
 import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
@@ -88,8 +89,9 @@ async function findFiled(repo, draft, issues, io) {
 
 // Step 2 for a finding: the verdict of the newest order of this draft digest, with its pull receipt.
 async function readDraftVerdict({ repo, draft, repoRoot, env }) {
-  const emit = renderCliText(`node <dev-loops-package-root>/scripts/loop/emit-judge-work-order.mjs --repo ${repo} --triage-draft ${shellQuote(draft.file)}`, { env });
-  const reemit = `the dev-loop coordinator runs \`${emit}\`, dispatches the judge with the printed dispatchPrompt and hands back, then the orchestrator re-runs the same issue create command`;
+  // The main session may not dispatch a judge, so the recovery starts a dev-loop coordinator. The quoted path goes last for renderCliText.
+  const emit = renderCliText(`node <dev-loops-package-root>/scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness ${resolveRuntimeHarness(env)} --repo ${repo} --triage-draft ${shellQuote(draft.file)}`, { env });
+  const reemit = `the orchestrator runs \`${emit}\` and dispatches the printed dispatchPayload unchanged, the dev-loop coordinator has the draft judged and hands back, then the orchestrator re-runs the same issue create command`;
   const found = await findDraftTriagePlan({ repo, digest: draft.digest, tmpRoots: resolveLedgerCheckouts(repoRoot).map((root) => path.join(root, "tmp")) });
   if (!found) throw new Refusal("verdict_missing", `draft ${draft.file} has no judge order, and a finding needs a judge verdict before it is filed`, reemit);
   const { plan, planPath } = found;

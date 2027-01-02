@@ -49,5 +49,9 @@ test("the order names the filing commands, and every filing surface states its b
 });
 
 test("the coordinator template names the triage dispatch", async () => {
-  assert.ok((await readRepo("agents/templates/coordinator.md")).includes(RULE));
+  const template = await readRepo("agents/templates/coordinator.md");
+  assert.ok(template.includes(RULE));
+  // The draft start of a finding: the fresh entry names it, and the delegation exception allows its judge.
+  assert.match(template, /A draft start \(`startup\.triageDraft`\) runs no `loop startup`[^\n]*--triage-draft <startup\.triageDraft>/);
+  assert.match(template, /third exception:[^\n]*in a draft start \(`startup\.triageDraft`/);
 });
