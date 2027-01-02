@@ -529,6 +529,7 @@ Failure behavior:
 - exception to the `gh` failure rule above: an unusable compare answer prints one plain-text line on stderr, before any JSON error, and does not change the exit code
 - exception to the same rule: a failed or malformed second rollup read counts as pending and does not change the exit code ([Replaced workflow runs](../skills/docs/copilot-ci-status-contract.md#replaced-workflow-runs))
 - `toolchain_head_mismatch` (issue 3139) refuses with a non-zero exit when the toolchain root is a dev-loops git checkout whose origin equals `--repo`, the PR is open, changes a path under `scripts/`, `packages/` or `cli/`, and the toolchain checkout that runs the helper does not contain the PR head. The message names the concrete worktree path, as a `dev-loops-run --repo-root <worktree> scripts/loop/detect-pr-gate-coordination-state.mjs --repo <owner/name> --pr <n>` command, only when exactly one linked worktree holds the PR head. Otherwise it prints a `<worktree>` placeholder and names `git fetch origin` and the worktree path rule (see Self-hosting gates in the gate-review sub-loop contract)
+- an open PR with changed files whose `origin/<base>` settings cannot be read or do not load is refused with `config_load_failed`; the message names the base ref and the recovery
 
 ### `scripts/github/detect-checkpoint-evidence.mjs`
 

@@ -364,7 +364,7 @@ export const CiConfig = z.strictObject({
 const UiE2eConfig = z.strictObject({
   pages: z.array(RepoRelativeGlob).min(1).describe("Globs of the pages that need a browser test, in the form of `validation.paths`."),
   checks: z.array(z.string().trim().min(1)).min(1).describe("CI check names of the browser test."),
-}).describe("Browser test policy. No command reads this key yet.");
+}).describe("Browser test policy: a changed page needs a passed browser test. Gate coordination reads it from the PR base branch. Without the key, no browser test is required.");
 
 export const ValidationConfig = z
   .strictObject({

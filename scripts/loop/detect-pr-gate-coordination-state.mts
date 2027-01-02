@@ -26,7 +26,7 @@ import { checkBaseFreshness } from "./pre-write-remote-freshness-guard.mts";
 import { applyFormalRequestGuard, applyStaleBase, buildAdrTripwireField, buildSizeBudgetField, evaluatePrGateCoordination, isRoundCapReachedCleanGrant, NOT_READ, PR_CHECKPOINT, PR_CHECKPOINT_ACTION, PRE_APPROVAL_BOUNDARIES, REFINEMENT_ARTIFACT_SPEC_SOURCE, shouldGuardCopilotReviewRequest, type GateCoordinationFacts } from "@dev-loops/core/loop/pr-gate-coordination";
 import { consumerFiles } from "./_internal-only.mts";
 import { PLAN_FILE_PROMOTION_DOC_PATH_PATTERN } from "@dev-loops/core/loop/plan-file-promote-contract";
-import { UI_E2E_CHECK_NAMES } from "@dev-loops/core/loop/ui-e2e-scoping";
+import type { UiE2ePolicy } from "@dev-loops/core/loop/ui-e2e-scoping";
 import { repoSlugFor } from "../github/_gate-artifact-paths.mts";
 import { gatePolicyKey } from "@dev-loops/core/loop/gates";
 import { OUT_OF_BAND_WRITE, readSealed, writeSealed } from "../github/_gate-artifact-seal.mts";
@@ -57,7 +57,7 @@ import { fingerprintFinding } from "../github/_gate-finding-text.mts";
 import { fixedActThreadMembers, isDeferredGateThread, parseFindingMarker, readableFindingMarkers, resolvedGateThreadsOf, startsUnreadable } from "../github/_finding-markers.mts";
 import { resolveAuthenticatedLogin } from "../github/_viewer-login.mts";
 import { detectPostConvergenceSignificantChange } from "./_post-convergence-change.mts";
-import { detectCheckpointEvidence } from "../github/detect-checkpoint-evidence.mts";
+import { detectCheckpointEvidence, loadPolicyConfig } from "../github/detect-checkpoint-evidence.mts";
 import { evaluateCopilotConvergence } from "@dev-loops/core/loop/merge-approval";
 import { resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "./_copilot-convergence-carry.mts";
 import { copilotBodyJudgePath, readReviewMarkerCommits } from "../github/_copilot-body-disposition.mts";
@@ -196,6 +196,7 @@ Error output (stderr, JSON):
   { "ok": false, "error": "...", "usage": "..." }
   { "ok": false, "error": "..." }
   An unusable compare answer prints one plain-text line on stderr, before any JSON error, and does not change the exit code.
+  An open PR with changed files whose origin/<base> settings cannot be read or do not load is refused with config_load_failed.
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
@@ -262,6 +263,7 @@ interface EvaluatorArgs {
   postConvergenceSignificantChange: boolean;
   designerReviewExempt?: boolean;
   designerReviewEvidence?: Json;
+  uiE2ePolicy?: UiE2ePolicy | null;
   earlySurface?: { adrTripwire?: Json; sizeBudget?: Json } | null;
   conflictFiles?: string[] | typeof NOT_READ;
   draftRoundRefused?: boolean | typeof NOT_READ | null;
@@ -458,12 +460,12 @@ export function extractChangedFiles(prData: Json): string[] {
     .filter((p: unknown) => typeof p === "string" && p.length > 0);
 }
 
-// Whether the shared UI e2e suite passed for this head, read deterministically
-// from the statusCheckRollup: every UI e2e check that is present must be
-// SUCCESS. Returns null when no UI e2e check is present in the rollup (unknown
-// → the evaluator fails closed), false if any present UI e2e check is not a
-// success, true if all present ones succeeded.
-export function deriveUiE2ePassed(prData: Json, checkNames = UI_E2E_CHECK_NAMES) {
+// Whether the browser tests passed for this head, read deterministically from
+// the statusCheckRollup: every check of `uiE2e.checks` that is present must be
+// SUCCESS or SKIPPED. Returns null when none is present in the rollup (unknown → the
+// evaluator fails closed), false if any present one is neither, true if
+// all present ones are one of the two.
+export function deriveUiE2ePassed(prData: Json, checkNames: readonly string[]) {
   const rollup = Array.isArray(prData?.statusCheckRollup) ? prData.statusCheckRollup : [];
   const wanted = new Set(checkNames);
   const present = rollup.filter((entry: Json) => wanted.has(entry?.name) || wanted.has(entry?.context));
@@ -1902,6 +1904,7 @@ export function buildGateCoordinationEvaluatorInput({
   lowOnlyExit = null,
   operatorFocus = false,
   capBrakes = null,
+  uiE2ePolicy = null,
 }: EvaluatorArgs): GateCoordinationFacts {
   return {
     // GATE-EXEC facts this run does not read; a later spread replaces the ones it does.
@@ -1915,7 +1918,8 @@ export function buildGateCoordinationEvaluatorInput({
     conflictFiles,
     // UI e2e auto-scoping: path-triggered + fail-closed precondition.
     changedFiles: extractChangedFiles(context.prData),
-    uiE2ePassed: deriveUiE2ePassed(context.prData),
+    uiE2ePassed: deriveUiE2ePassed(context.prData, uiE2ePolicy?.checks ?? []),
+    uiE2ePolicy,
     // Designer/vision recorded-evidence scoping (ADR 0041 UI half):
     // path-triggered + fail-closed, modeled on the UI e2e precondition above.
     // The recorded evidence flows through the --designer-review-evidence read
@@ -1961,6 +1965,11 @@ export async function detectPrGateCoordinationState(options: DetectTarget, baseR
   // ADR 0117 (issue 3139): an open self-hosting PR is answered by its own head's toolchain; another checkout refuses inside the loader, before any shared gate state is written.
   const fetchedAtMs = Date.now();
   const context = await loadPrGateCoordinationContext(options, { ...runtime, guardToolchain: true, deferred });
+  const prBaseRefName = typeof context.prData?.baseRefName === "string" ? context.prData.baseRefName.trim() : "";
+  // The base branch owns `uiE2e`, so a PR head cannot drop its own browser test; an unreadable base refuses.
+  const uiE2ePolicy = !["MERGED", "CLOSED"].includes(String(context.prData?.state ?? "").toUpperCase()) && extractChangedFiles(context.prData).length > 0
+    ? (await loadPolicyConfig(repoRoot, prBaseRefName)).uiE2e ?? null
+    : null;
   await writePrGateCoordinationSnapshot(options, runtime, context, fetchedAtMs);
   const { toolchain } = context;
   const draftGateConfig = resolveGateConfig(config, "draft");
@@ -2012,7 +2021,6 @@ export async function detectPrGateCoordinationState(options: DetectTarget, baseR
     ? { ...context, interpretation: reopenedInterpretation, disposition: summarizeLoopInterpretation(reopenedInterpretation) }
     : context;
   // ADR-TRIPWIRE-EARLY-SURFACE: draft PRs only; a payload without baseRefName yields unknown.
-  const prBaseRefName = typeof context.prData?.baseRefName === "string" ? context.prData.baseRefName.trim() : "";
   const earlySurface = context.prData?.isDraft !== true ? null : prBaseRefName.length === 0
     ? { adrTripwire: buildAdrTripwireField(null), sizeBudget: buildSizeBudgetField(null) }
     : await (runtime.evaluateEarlySurface ?? evaluateEarlySurface)({
@@ -2073,6 +2081,7 @@ export async function detectPrGateCoordinationState(options: DetectTarget, baseR
     draftGateConfig,
     preApprovalGateConfig,
     postConvergenceSignificantChange,
+    uiE2ePolicy,
     designerReviewExempt: deriveUiDesignerReviewExempt({
       lightweight: options.lightweight,
       spike: options.spike === true,

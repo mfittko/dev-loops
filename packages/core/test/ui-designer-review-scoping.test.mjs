@@ -117,3 +117,10 @@ test("viewer model: viewer + rendered artifact change still requires designer ev
   assert.deepEqual(r.missing, ["docs/articles/new-page.html"]);
   assert.deepEqual(r.artifacts.map((a) => a.kind), ["article"]);
 });
+
+test("each simulator file requires recorded designer evidence as an article", () => {
+  const files = ["docs/articles/assets/simulator-model.mjs", "docs/articles/assets/simulator-overview-model.mjs", "docs/articles/assets/simulator-shared.mjs"];
+  const r = evaluateUiDesignerReviewScoping(files);
+  assert.deepEqual(r.missing, files);
+  assert.deepEqual(r.artifacts.map((a) => a.kind), ["article", "article", "article"]);
+});

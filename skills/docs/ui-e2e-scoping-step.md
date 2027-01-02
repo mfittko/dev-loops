@@ -2,57 +2,54 @@
 
 Canonical owner for **when the shared UI/mobile e2e loop is required**. Inclusion is **path-triggered and deterministic**. It does not depend on a human annotating the PR or a phase doc.
 
-## Trigger: a rendered-artifact change requires UI e2e coverage
+## Trigger: a changed page of `uiE2e.pages`
 
-A PR that **adds or modifies a rendered HTML artifact** MUST run the shared UI e2e assertions (mobile + desktop) AND register that artifact in the e2e suite. A "rendered artifact" is anything that renders to a served page or component:
+The repository sets the policy in `.devloops` (ADR 4760):
 
-- a presentation deck: `docs/presentations/*.html` (registered in `DECK_REGISTRY`)
-- an article page: `docs/articles/*.html` (registered in `ARTICLE_REGISTRY`; the intro article is the published landing page)
-- the inspect-run viewer's served page/component: `scripts/loop/inspect-run-viewer.mjs`
-- original Simulator model assets: `docs/articles/assets/simulator-model.mjs` and `docs/articles/assets/simulator-overview-model.mjs` (covered by their owning Detailed/Overview article suite)
+```yaml
+uiE2e:
+  pages:
+    - "docs/articles/*.html"
+    - "scripts/loop/inspect-run-viewer.m*s"
+  checks: [viewer-smoke, article-smoke]
+```
 
-The trigger is the PR's **changed-file set** matched against explicit paths: exact directory + single-segment `*.html` globs (no recursion), the viewer source path and the two original Simulator model assets. Other JavaScript assets do not inherit a rendered-artifact exception.
+`pages` holds repo-relative patterns in the form of `validation.paths`. `checks` holds CI check names. Both lists are required and hold at least one entry. A changed path that matches `pages` needs a passed browser test for the PR head. A repository without the key has no browser test requirement.
 
-Registration is keyed on the **full repo-relative path**, not the basename. `docs/articles/X.html` and `docs/presentations/X.html` (for example `introducing-dev-loops.html`) are therefore **distinct** artifacts. Editing the article never counts as deck coverage, and the reverse also holds.
+The base branch of the PR owns both lists, so a PR cannot change its own requirement. Without a base branch name, the settings of the checkout apply. The designer review has its own fixed paths and does not depend on this key ([UI designer review loop](./ui-designer-review-loop.md)).
 
-### Examples — required
+In dev-loops, `uiE2e` lists the deck and article pages, the three Simulator files that those articles load and the inspect-run viewer source.
 
-- `docs/presentations/introducing-dev-loops.html` edited → UI e2e **required** (deck-smoke CI job runs the deck fit specs).
-- `docs/articles/introducing-dev-loops.html` (the landing page) edited → UI e2e **required** (article-smoke CI job runs the article fit specs); it is its own registration, NOT covered by the same-named deck.
-- A new `docs/articles/new-page.html` added → UI e2e **required**. The new page is not yet in `ARTICLE_REGISTRY`, so the gate **fails closed** until it is registered (add an entry + a thin spec calling `defineArticleSuite`).
-- `scripts/loop/inspect-run-viewer.mjs` edited → UI e2e **required** (the viewer is registered in `VIEWER_REGISTRY`).
-- `docs/articles/assets/simulator-model.mjs` or `simulator-overview-model.mjs` edited → the owning original article's mobile + desktop UI e2e is **required**, even without an HTML change.
+## Register the page in a suite
 
-### Examples — not required
+The gate holds no page registry. In dev-loops, `test/contracts/ui-e2e-pages-contract.test.mjs` checks that each file that matches `uiE2e.pages` has:
 
-- `packages/core/src/loop/copilot-loop-state.mts`, `README.md`, `*.test.mjs`, `docs/articles/foo.md` (not `.html`), or a nested `docs/articles/sub/x.html` (the glob is single-segment) → UI e2e **not required**; the gate passes through.
+- a browser suite in the first matching rule of `validation.paths`;
+- a job in `.github/workflows/ci.yml` that is named in `uiE2e.checks` and runs that suite;
+- a change trigger, so that a change of the page alone turns that job on.
 
-## Register the artifact in the suite
+The test runs on the PR head, so one PR can add a page and its suite. The suites come from the shared registries:
 
-"Registered" means the artifact appears in the shared registries:
-
-- decks → `DECK_REGISTRY` in `test/playwright/harness/deck-fit-harness.mjs` (served from `docs/presentations/<deck>`) with a thin spec calling `defineDeckSuite`.
-- ordinary prose articles → `ARTICLE_REGISTRY` in `test/playwright/harness/deck-fit-harness.mjs` (served from `docs/articles/<file>`) with a thin spec calling `defineArticleSuite` (shared fit/CSP/no-horizontal-scroll assertions, minus the deck's per-section named captures).
-- original Simulator pages (`simulator.html` and `simulator-overview.html`) → the same `ARTICLE_REGISTRY`, with thin specs calling `defineSimulatorSuite` in `test/playwright/harness/simulator-harness.mjs` (shared fit/no-horizontal-scroll and interaction assertions on desktop and mobile). These preserved teaching pages intentionally retain their inline runtime rather than being CSP-locked prose articles; their runner does not assert CSP.
-- the viewer → `VIEWER_REGISTRY` in `test/playwright/harness/inspect-run-viewer-harness.mjs`.
-
-The gate checks membership against `packages/core/src/loop/ui-e2e-scoping.mts` (`REGISTERED_ARTIFACT_PATHS`, keyed by full repo-relative path; `VIEWER_ARTIFACT_ID`). Keep HTML paths aligned with the shared registries and the two native model paths mapped to their owning original article suites. Actual Playwright discovery tests protect project selection.
+- decks: `DECK_REGISTRY` in `test/playwright/harness/deck-fit-harness.mjs` (served from `docs/presentations/<deck>`) with a thin spec calling `defineDeckSuite`.
+- ordinary prose articles: `ARTICLE_REGISTRY` in `test/playwright/harness/deck-fit-harness.mjs` (served from `docs/articles/<file>`) with a thin spec calling `defineArticleSuite` (shared fit/CSP/no-horizontal-scroll assertions, minus the deck's per-section named captures).
+- original Simulator pages (`simulator.html` and `simulator-overview.html`): the same `ARTICLE_REGISTRY`, with thin specs calling `defineSimulatorSuite` in `test/playwright/harness/simulator-harness.mjs` (shared fit/no-horizontal-scroll and interaction assertions on desktop and mobile). These preserved teaching pages intentionally retain their inline runtime rather than being CSP-locked prose articles; their runner does not assert CSP.
+- the viewer: `VIEWER_REGISTRY` in `test/playwright/harness/inspect-run-viewer-harness.mjs`.
 
 ## Fail-closed semantics
 
-The check is a gate precondition in `evaluatePrGateCoordination` (`packages/core/src/loop/pr-gate-coordination.mts`), separate from the mergeability (#980) and retrospective (#982) preconditions. It fails closed:
+The check is a gate precondition in `evaluatePrGateCoordination` (`packages/core/src/loop/pr-gate-coordination.mts`), separate from the mergeability and retrospective preconditions.
 
-- **Unregistered rendered artifact touched** → gate blocks with `nextAction: run_ui_e2e_suite`, reason naming the artifact and that it needs registration in the suite.
-- **Registered artifact, but UI e2e suite did not pass for this head** (`uiE2ePassed` is `false`/unknown) → gate blocks with the same action, reason that the suite must run and pass first.
-- **Non-UI change** → `required: false`, gate passes through untouched.
+- **Changed page, checks did not pass for this head** (`uiE2ePassed` is `false`/unknown): the gate blocks with `nextAction: run_ui_e2e_suite`. The reason names the changed pages, the check names and `uiE2e`.
+- **No matching path, or no `uiE2e` key:** the gate passes through.
+- **Base settings that cannot be read or do not load:** for an open PR with changed files, `detect-pr-gate-coordination-state` refuses with `config_load_failed`. Fetch the base branch or repair its settings, then run the command again.
 
-The detect layer reads the changed-file set from the `files` of the pull request read and derives `uiE2ePassed` from the counted UI e2e check(s) (`UI_E2E_CHECK_NAMES`, see [Replaced workflow runs](copilot-ci-status-contract.md#replaced-workflow-runs)). Every counted UI e2e check must be `SUCCESS` or `SKIPPED`. If none is counted, the value is unknown and the gate fails closed.
+The detect layer reads the changed-file set from the `files` of the pull request read and derives `uiE2ePassed` from the counted checks named in `uiE2e.checks` (see [Replaced workflow runs](copilot-ci-status-contract.md#replaced-workflow-runs)). Every counted one must be `SUCCESS` or `SKIPPED`. If none is counted, the value is unknown and the gate fails closed.
 
-Each rendered-artifact family has a satisfiable CI job in `.github/workflows/ci.yml`. The `changes` job path-conditions each one, and each is named to match `UI_E2E_CHECK_NAMES`:
+The dev-loops CI jobs are path-conditioned by the `changes` job:
 
-- `viewer-smoke` → inspect-run viewer spec and UI review drive spec (triggered by the viewer source set, the drive spec, the two drive modules, the two viewer harness files and the WebKit action in `.github/actions/playwright-webkit/`).
-- `deck-smoke` → every registered deck fit spec (triggered by `docs/presentations/**` and the deck specs/harness/configs).
-- `article-smoke` → every registered article fit spec (triggered by `docs/articles/**` and the article specs/harness/configs).
+- `viewer-smoke`: inspect-run viewer spec and UI review drive spec (triggered by the viewer source set, the drive spec, the two drive modules, the two viewer harness files and the WebKit action in `.github/actions/playwright-webkit/`).
+- `deck-smoke`: every registered deck fit spec (triggered by `docs/presentations/**` and the deck specs/harness/configs).
+- `article-smoke`: every registered article fit spec (triggered by `docs/articles/**` and the article specs/harness/configs).
 
 ## Verifying a UI change: render and look, but don't persist ad-hoc checks
 
@@ -66,4 +63,4 @@ Before trusting any UI assertion, confirm it **fails on the defect**. Run it aga
 
 ## Non-goals
 
-Not always-on screenshot testing; not mandatory multi-browser. The criterion is only the conservative path-glob + registry-membership + passing-coverage check.
+Not always-on screenshot testing; not mandatory multi-browser. The criterion is only the path patterns of `uiE2e` and the passed checks.

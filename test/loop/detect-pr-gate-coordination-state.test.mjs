@@ -928,7 +928,7 @@ const PASS_EARLY_SURFACE = async () => ({
 });
 
 // ADR-TRIPWIRE-EARLY-SURFACE: one draft/non-draft PR fixture carrying clean draft_gate evidence.
-async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurface, linkedIssues = [], runtimeExtra = {}, headSha = "abc1234567", ci = null, load = detectPrGateCoordinationState, state = "OPEN", reviews = [] }) {
+async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurface, linkedIssues = [], runtimeExtra = {}, headSha = "abc1234567", ci = null, load = detectPrGateCoordinationState, state = "OPEN", reviews = [], files = null }) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-early-surface-"));
   try {
     const cleanDraftGateBody = renderGateReviewCommentBody({ gate: "draft_gate", headSha, verdict: "clean", findingsSummary: "no blocking issues found", nextAction: "mark ready for review" });
@@ -944,6 +944,7 @@ async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurfa
           body: "## Objective\n\nShip.\n\n## In scope\n\n- x\n\n## Explicit non-goals\n\n- y\n\n## Acceptance criteria\n\n- [ ] x\n\n## Definition of done\n\n- [ ] tests pass\n\n## Open questions/risks\n\n- none\n",
           closingIssuesReferences: linkedIssues.map(({ number }) => ({ number })),
           reviews,
+          ...(files === null ? {} : { files: files.map((path) => ({ path })) }),
           statusCheckRollup: ci?.rollup ?? [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
         }) + "\n",
       },
@@ -964,13 +965,14 @@ async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurfa
   }
 }
 
+const UI_CHECKS = ["viewer-smoke", "deck-smoke", "article-smoke"];
 const BLOCKED_BY_CI = ["report_blocked", "blocked_needs_user_decision"];
 const CI_NOT_BLOCKING = ["run_pre_approval_gate", "pr_ready_no_feedback"];
 const CI_PENDING = ["wait_for_ci", "waiting_for_ci"];
 test("replaced-run rule: gate coordination reads ciStatus success and a passed UI e2e result beside a replaced run with a failed UI e2e check", async () => {
   const context = await runEarlySurfaceFixture({ isDraft: false, baseRefName: "main", evaluateEarlySurface: PASS_EARLY_SURFACE, ci: CI_SCENARIOS.replaced, load: loadPrGateCoordinationContext });
   assert.equal(context.snapshot.ciStatus, "success");
-  assert.equal(deriveUiE2ePassed(context.prData), true);
+  assert.equal(deriveUiE2ePassed(context.prData, UI_CHECKS), true);
 });
 
 test("gate coordination head refresh keeps a check name that only the first rollup holds", async () => {
@@ -3272,25 +3274,83 @@ test("extractChangedFiles reads paths from the files of the pull request read", 
 });
 
 test("deriveUiE2ePassed reads UI e2e checks from statusCheckRollup", () => {
-  assert.equal(deriveUiE2ePassed({ statusCheckRollup: [] }), null, "no UI e2e check present -> unknown");
-  assert.equal(
-    deriveUiE2ePassed({ statusCheckRollup: [{ name: "viewer-smoke", conclusion: "SUCCESS" }] }),
-    true,
-  );
-  assert.equal(
-    deriveUiE2ePassed({ statusCheckRollup: [{ name: "viewer-smoke", conclusion: "FAILURE" }] }),
-    false,
-  );
-  assert.equal(
-    deriveUiE2ePassed({ statusCheckRollup: [{ context: "viewer-smoke", state: "SUCCESS" }] }),
-    true,
-  );
+  const passed = (statusCheckRollup) => deriveUiE2ePassed({ statusCheckRollup }, UI_CHECKS);
+  assert.equal(passed([]), null, "no UI e2e check present -> unknown");
+  assert.equal(passed([{ name: "viewer-smoke", conclusion: "SUCCESS" }]), true);
+  assert.equal(passed([{ name: "viewer-smoke", conclusion: "FAILURE" }]), false);
+  assert.equal(passed([{ context: "viewer-smoke", state: "SUCCESS" }]), true);
   // SKIPPED = not applicable to this run (e.g. viewer-smoke when no viewer files changed) — passes.
   assert.equal(
-    deriveUiE2ePassed({ statusCheckRollup: [{ name: "viewer-smoke", conclusion: "SKIPPED" }, { name: "deck-smoke", conclusion: "SUCCESS" }] }),
+    passed([{ name: "viewer-smoke", conclusion: "SKIPPED" }, { name: "deck-smoke", conclusion: "SUCCESS" }]),
     true,
     "SKIPPED check should not block the gate",
   );
+});
+
+// A repository whose origin/main holds `base` (null: no .devloops) and whose head holds `head`.
+async function withUiE2eRepo({ base, head }, run) {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ui-e2e-policy-"));
+  const commit = async (settings) => {
+    if (settings) await writeFile(path.join(repoRoot, ".devloops"), JSON.stringify(settings), "utf8");
+    else await rm(path.join(repoRoot, ".devloops"), { force: true });
+    runGitFixture(repoRoot, ["add", "-A"]);
+    runGitFixture(repoRoot, ["commit", "-q", "--allow-empty", "-m", "settings"]);
+    return runGitFixture(repoRoot, ["rev-parse", "HEAD"]);
+  };
+  try {
+    initGitFixture(repoRoot);
+    const publish = async (settings) => runGitFixture(repoRoot, ["update-ref", "refs/remotes/origin/main", await commit(settings)]);
+    await publish(base);
+    await commit(head);
+    const detect = ({ files = ["docs/articles/x.html"], baseRefName = "main", state = "OPEN" } = {}) => runEarlySurfaceFixture({
+      isDraft: true, baseRefName: baseRefName ?? undefined, state, files, evaluateEarlySurface: PASS_EARLY_SURFACE, runtimeExtra: { repoRoot },
+    });
+    await run({ detect, publish, repoRoot });
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+}
+
+const PAGE_POLICY = { version: 1, uiE2e: { pages: ["docs/articles/*.html"], checks: ["article-smoke"] } };
+
+test("the base branch uiE2e lists judge a head that removes a page, changes a check name or removes the key", async () => {
+  for (const head of [
+    { version: 1, uiE2e: { pages: ["docs/other/*.html"], checks: ["article-smoke"] } },
+    { version: 1, uiE2e: { pages: ["docs/articles/*.html"], checks: ["other-check"] } },
+    { version: 1 },
+  ]) {
+    await withUiE2eRepo({ base: PAGE_POLICY, head }, async ({ detect }) => {
+      const result = await detect();
+      assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_UI_E2E_SUITE, JSON.stringify(head));
+      assert.match(result.reason, /docs\/articles\/x\.html.*article-smoke.*`uiE2e`/u);
+    });
+  }
+});
+
+test("a base without the uiE2e key or without a settings file requires no browser test, also when the head adds the key", async () => {
+  for (const base of [{ version: 1 }, null]) {
+    await withUiE2eRepo({ base, head: PAGE_POLICY }, async ({ detect }) => {
+      // One changed file is light, so no designer review is due and the draft goes ready.
+      assert.equal((await detect()).nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW, JSON.stringify(base));
+    });
+  }
+});
+
+test("an unreadable base refuses an open PR with changed files and the same command runs after the recovery", async () => {
+  const broken = { version: 1, uiE2e: { pages: ["docs/articles/*.html"] } };
+  await withUiE2eRepo({ base: broken, head: PAGE_POLICY }, async ({ detect, publish, repoRoot }) => {
+    const refusal = (pattern) => (error) => error.code === "config_load_failed" && pattern.test(error.message)
+      && /run `git fetch origin main` or fix the base .*, then run the command again/u.test(error.recovery);
+    await assert.rejects(detect(), refusal(/base config at origin\/main: .*uiE2e/u));
+    assert.equal((await detect({ state: "MERGED" })).ok, true);
+    assert.equal((await detect({ files: [] })).ok, true);
+    // No base branch name: the checkout settings apply.
+    assert.equal((await detect({ baseRefName: null })).nextAction, PR_CHECKPOINT_ACTION.RUN_UI_E2E_SUITE);
+    runGitFixture(repoRoot, ["update-ref", "-d", "refs/remotes/origin/main"]);
+    await assert.rejects(detect(), refusal(/base config at origin\/main: \.devloops could not be read/u));
+    await publish(PAGE_POLICY);
+    assert.equal((await detect()).nextAction, PR_CHECKPOINT_ACTION.RUN_UI_E2E_SUITE);
+  });
 });
 
 // #1443: designer/vision recorded-evidence carve-out derives from light/spike relaxed-gate profiles.
@@ -5771,6 +5831,8 @@ test("detect-pr-gate-coordination-state (issue 3139 AC4): emits the toolchain fi
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-toolchain-"));
   try {
     await seedCapFixedRepo(tempDir, { headSha: PR_HEAD });
+    // An open PR with changed files reads the base branch settings.
+    runGitFixture(tempDir, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
     const body = renderGateReviewCommentBody({ gate: "draft_gate", headSha: PR_HEAD, verdict: "clean", findingsSummary: "no blocking issues found", nextAction: "mark ready for review" });
     const run = async (toolchain) => detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, buildMockRuntime(
       await capFixedDetectorEnv(tempDir, { isDraft: true, headSha: PR_HEAD, draftGateBody: body, files: ["scripts/x.mjs"] }),

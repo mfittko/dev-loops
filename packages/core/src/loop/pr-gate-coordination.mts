@@ -1,7 +1,7 @@
 import { classifyMergeability, DISPOSITION, isCopilotRoundCapReached, STATE } from "./copilot-loop-state.mts";
 import { FOCUS_FILE_SPENT_TEXT, OPERATOR_FOCUS_COMMANDS, ROUND_CAP_ONCE_RULE, decideCapRound, describeCapStop, describeGrantExit, isFocusFileSpent, isOperatorClearRound } from "./review-round-cap.mts";
 import { findBlockingTitleMarkers } from "./pr-title-markers.mts";
-import { evaluateUiE2eScoping } from "./ui-e2e-scoping.mts";
+import { evaluateUiE2eScoping, type UiE2ePolicy } from "./ui-e2e-scoping.mts";
 import { evaluateUiDesignerReviewScoping } from "./ui-designer-review-scoping.mts";
 import { trimmedOrNull } from "./normalize.mts";
 import { BLOCKED_ON, NO_CI_RESULT_ANSWER, ciAgentRemedy, gateRemedy, titleMarkerAgentRemedy, waitRemedy, type AgentRemedy, type Remedy } from "./gate-remedies.mts";
@@ -65,6 +65,7 @@ export interface GateCoordinationFacts {
   gateFullInvalidated: Fact<string[] | null>;
   changedFiles: Fact<string[] | null>;
   uiE2ePassed: Fact<boolean | null>;
+  uiE2ePolicy: Fact<UiE2ePolicy | null>;
   designerReviewEvidence: Fact<Json | null>;
   designerReviewExempt: Fact<boolean>;
   refinementArtifact: Fact<Json | null>;
@@ -1218,10 +1219,11 @@ function baseFacts(input: ReadFacts) {
     : null;
   const postConvergenceSignificantChange = input.postConvergenceSignificantChange === true;
   const roundCapNewCycleRequired = roundCapReached && copilotReviewRoundCount > 0 && postConvergenceSignificantChange;
-  // UI e2e auto-scoping: the PR changed-file set + whether the shared UI
-  // e2e suite passed for this head. Inclusion is path-triggered, never annotated.
+  // UI e2e scoping: the PR changed-file set, the base branch `uiE2e` policy and
+  // whether its checks passed for this head. Path-triggered, never annotated.
   const changedFiles = Array.isArray(input.changedFiles) ? input.changedFiles : [];
   const uiE2ePassed = input.uiE2ePassed === true ? true : (input.uiE2ePassed === false ? false : null);
+  const uiE2ePolicy = input.uiE2ePolicy ?? null;
   // Designer/vision recorded-evidence scoping (ADR 0041 UI half). See
   // the designer-review scoping block below. Evidence reuses the loop's
   // existing outcome + artifact-bundle record; exempt when a light/spike
@@ -1289,7 +1291,7 @@ function baseFacts(input: ReadFacts) {
     input, currentHeadSha, lifecycleState, loopDisposition, prDraft, prClosed, prMerged, isDraft, draftReviewForbidden,
     copilotConvergenceOk, postConvergenceReviewSuppressed, copilotReviewDisabled, reviewMode, mergeStateStatus, mergeable,
     conflictFiles, ciStatus, draftGateRequireCi, preApprovalRequireCi, copilotReviewRoundCount, maxCopilotRounds,
-    roundCapReached, unresolvedThreadCount, roundCapNewCycleRequired, changedFiles, uiE2ePassed, designerReviewEvidence,
+    roundCapReached, unresolvedThreadCount, roundCapNewCycleRequired, changedFiles, uiE2ePassed, uiE2ePolicy, designerReviewEvidence,
     designerReviewExempt, refinementArtifact, refinementArtifactStatus, refinementLinkedIssue, effectiveLifecycleState,
     sameHeadCleanConverged, invalidated, draftGate, preApprovalGate, draftGateCarried, draftReady,
     allowedNextActions, forbiddenActions, result,
@@ -1453,16 +1455,11 @@ function mergeConflictStage({ mergeable, mergeStateStatus, conflictFiles, headAc
   return null;
 }
 
-function uiE2eStage({ changedFiles, uiE2ePassed, effectiveLifecycleState, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
-  // UI e2e auto-scoping precondition. Path-triggered + fail-closed:
-  // if the PR's changed files touch a rendered artifact (a deck under
-  // docs/articles|presentations, or the inspect-run viewer source), it MUST be
-  // registered in the shared UI e2e suite AND that suite must have passed for
-  // this head. A rendered-artifact change with no registered/passing coverage
-  // blocks here with a reason naming the artifact. Distinct seam from the
-  // mergeability preconditions to minimize
-  // merge-time conflict. Non-UI changes pass through untouched (required=false).
-  const uiE2eScoping = evaluateUiE2eScoping(changedFiles, { uiE2ePassed });
+function uiE2eStage({ changedFiles, uiE2ePassed, uiE2ePolicy, effectiveLifecycleState, allowedNextActions, forbiddenActions, result }: GateContext): StageResult {
+  // UI e2e scoping precondition. Path-triggered + fail-closed: a changed page
+  // of `uiE2e.pages` needs a passed browser test for this head. Without the
+  // policy, nothing is required.
+  const uiE2eScoping = evaluateUiE2eScoping(changedFiles, { uiE2ePassed, policy: uiE2ePolicy });
   if (uiE2eScoping.required && !uiE2eScoping.satisfied) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_UI_E2E_SUITE]);
     pushUnique(forbiddenActions, UI_EVIDENCE_FORBIDDEN);

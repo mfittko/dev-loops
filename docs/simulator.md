@@ -36,7 +36,7 @@ Use repository-pinned Bun 1.4.1. Node >=24 remains the consumer/site-builder run
 bun scripts/run-bun-test.mjs test/pages/build-site.test.mjs
 bun scripts/run-bun-test.mjs test/pages/simulator-models.test.mjs
 bun scripts/run-bun-test.mjs test/packaged-install-smoke.test.mjs
-bun scripts/run-bun-test.mjs packages/core/test/ui-e2e-scoping.test.mjs packages/core/test/validation-classify.test.mjs test/loop/rendered-artifact-ci-changes.test.mjs test/loop/playwright-config-generation.test.mjs
+bun scripts/run-bun-test.mjs packages/core/test/ui-e2e-scoping.test.mjs packages/core/test/validation-classify.test.mjs test/loop/rendered-artifact-ci-changes.test.mjs test/loop/playwright-config-generation.test.mjs test/contracts/ui-e2e-pages-contract.test.mjs
 bun run test:playwright:simulator-article
 bun run test:playwright:simulator-overview-article
 dev-loops-run scripts/pages/build-site.mjs --out /tmp/dev-loops-simulator-site
