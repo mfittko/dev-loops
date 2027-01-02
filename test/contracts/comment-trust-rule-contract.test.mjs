@@ -95,11 +95,10 @@ const PR_READS_IMPORTERS = ["github/_gate-angles","loop/_copilot-loop-snapshot",
 const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUERY", "LIST_REVIEW_THREADS_QUERY", "readReviewThreads"];
 const THREAD_FILTERS = ["parseReviewThreads", "parseUnresolvedThreadBodies", "isTrustedGraphqlComment"];
 
-// The diagnose command reads the PR diff and the board lists PR numbers. Neither read holds comment text.
+// The diagnose command reads the PR diff. That read holds no comment text.
 // Each file may import these names and no other.
 const REST_READ_NAMES = new Map([
   ["scripts/loop/ui-review-diagnose.mjs", ["createGitHubClient", "getPullRequestDiff"]],
-  ["scripts/loop/loop-board.mjs", ["createGitHubClient", "listPullRequests"]],
   // The round metrics of a run inspection use the authors and times of these rows only. The names of the
   // other files read pull request numbers, states, titles, branch names and commit data, and no comment text.
   ["scripts/loop/_inspect-run.mjs", ["createGitHubClient", "getPullRequestHeadSha", "listPullRequestCommits", "listPullRequestReviewsPage", "listReviewCommentsPage", "listTimelinePage"]],
@@ -168,9 +167,6 @@ test("source text that breaks a raw-read rule is reported", () => {
   for (const clause of ["{ listIssueCommentsPage }", "{ listIssueCommentsPage as getPullRequestDiff }", "* as reads"]) {
     assert.equal(rawReadViolations(diagnose, `import ${clause} ${from}`).length, 1, clause);
   }
-  const board = "scripts/loop/loop-board.mts";
-  assert.deepEqual(rawReadViolations(board, `import { createGitHubClient, listPullRequests } ${from}`), []);
-  assert.equal(rawReadViolations(board, `import { getPullRequestDiff } ${from}`).length, 1);
   assert.deepEqual(rawReadViolations("scripts/github/gh-read.mjs", 'import { listIssueCommentsPage } from "@dev-loops/core/github/rest-reads";'), []);
   assert.deepEqual(rawReadViolations(file, 'import { REVIEW_THREADS_QUERY } from "y"; parseReviewThreads(REVIEW_THREADS_QUERY);'), []);
 });

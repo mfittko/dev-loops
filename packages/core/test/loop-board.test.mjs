@@ -123,10 +123,6 @@ const decisionCases = {
     { prs: [openPr(1)], claims: { 1: claim() }, gates: { 1: gate(1, "resolve_adr_tripwire", 2) } },
     { state: "decision", decision: { id: "pr-1:blocked:head1", text: "why", since: ago(2) } },
   ],
-  "the size decision": [
-    { prs: [openPr(1)], claims: { 1: claim() }, gates: { 1: gate(1, "resolve_size_budget", 2) } },
-    { state: "decision", decision: { id: "pr-1:blocked:head1", text: "why", since: ago(2) } },
-  ],
   "a merge approval": [
     { prs: [openPr(1)], claims: { 1: claim() }, gates: { 1: gate(1, "await_final_human_approval", 2) } },
     { state: "decision", step: "final_review", decision: { id: "pr-1:merge:head1", text: "Approve the merge", since: ago(2) } },
@@ -232,7 +228,6 @@ test("keeps the operator actions of the present head and of a stale claim", asyn
       1: gate(1, "await_final_human_approval"),
       2: gate(2, "report_blocked", 1, { blockedOn: "operator_decision" }),
       3: gate(3, "resolve_adr_tripwire"),
-      4: gate(4, "resolve_size_budget"),
       5: gate(5, "wait_for_ci"),
     },
     lanes: { 6: { lastActivityAt: ago(180), ageMinutes: 180, stale: true } },
@@ -242,7 +237,6 @@ test("keeps the operator actions of the present head and of a stale claim", asyn
     fromGate(1, "approve merge"),
     fromGate(2, "unblock", "operator_decision: why"),
     fromGate(3, "ADR tripwire decision"),
-    fromGate(4, "size budget decision"),
     { pr: 6, action: "check or take over stale run", detail: "no activity for 180 min", source: "runner-coordination" },
   ]);
 });

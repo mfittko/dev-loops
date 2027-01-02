@@ -11,9 +11,7 @@ import { LIFECYCLE_GATES } from "./gates.mts";
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 const SILENT_AFTER_MINUTES = 20;
 const MERGE_ACTION = "await_final_human_approval";
-const DECISION_ACTIONS = ["resolve_adr_tripwire", "resolve_size_budget"];
-// Not a gate action, so it has no row in GATE_ACTION_TRAITS; the board still labels a record that holds it.
-const EXTRA_BOARD_LABELS: Readonly<Record<string, string>> = { resolve_size_budget: "size budget decision" };
+const DECISION_ACTIONS = ["resolve_adr_tripwire"];
 /** One plain sentence for each gate action (PR_CHECKPOINT_ACTION). */
 export const ACTION_TEXT: Readonly<Record<string, string>> = Object.freeze({
   run_draft_gate: "Waits for the draft review",
@@ -259,7 +257,7 @@ export async function buildLoopBoard({ now = Date.now(), repo, humanMergeOnly, r
     const actions: { pr: number | null; action: string; detail: string; source: string }[] = [];
     if (decides) {
       // A blocked result without `blockedOn` is for the agent to clear. An unknown action gives no row, which the optional chain skips.
-      const action = decides.nextAction === "report_blocked" && !decides.blockedOn ? null : GATE_ACTION_TRAITS[decides.nextAction as GateAction]?.boardLabel ?? EXTRA_BOARD_LABELS[decides.nextAction];
+      const action = decides.nextAction === "report_blocked" && !decides.blockedOn ? null : GATE_ACTION_TRAITS[decides.nextAction as GateAction]?.boardLabel;
       if (action) actions.push({ pr: prNumber, action, detail: action === "unblock" ? `${decides.blockedOn}: ${decides.reason}` : decides.reason, source: "gate-coordination" });
     }
     if (active && lane?.stale) actions.push({ pr: prNumber, action: "check or take over stale run", detail: `no activity for ${lane.ageMinutes} min`, source: "runner-coordination" });
