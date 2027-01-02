@@ -87,10 +87,12 @@ Installed from npm, point at the bundled copy: `claude --plugin-dir node_modules
 
 The dev-loops source checkout disables the plugin in its own `.claude/settings.json`, so the checkout hooks are the only hook source there. A contributor puts `.claude/bin` on `PATH` so that `dev-loops-run` resolves without the plugin.
 
-The plugin also ships the loop board, a read-only Claude Code pane over `dev-loops loop board` with a toast for each new operator action. It lists the changes that `loop board` returns:
+The plugin also ships the loop board, a Claude Code pane over `dev-loops loop board` with a toast for each new decision. It shows the open decisions, each change in work with its step and its live agents, and the next release. The board approves and stops nothing.
 
-- `/loop-board` opens the pane and refreshes it every 120 s.
+- `/loop-board` opens the pane. The board refreshes every 120 s, and the agent activity every 5 s.
 - `/loop-board off` stops the refresh.
+- "Ask me now" (key `a`) and "Ask Claude to check" (key `c`) add one sentence to the prompt box. You send it. The keys work while the pane has the keyboard (ctrl+x tab or a click).
+- The desktop app shows more than the terminal: the step of each change as a bar and one line for each author of the other open PRs.
 
 In the dev-loops source checkout, load the board with a `claude --plugin-dir .claude` session. In that session the checkout hooks and the plugin hooks both run, so each hook runs twice.
 
