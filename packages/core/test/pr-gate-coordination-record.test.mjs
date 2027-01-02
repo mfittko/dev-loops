@@ -12,6 +12,8 @@ import { CLAUDE_HARNESS_MARKER } from "../src/loop/run-context.mjs";
 import { applyFormalRequestGuard, applyStaleBase, evaluatePrGateCoordination } from "../src/loop/pr-gate-coordination.mts";
 
 const INPUTS = 120_000;
+// A fixed input outside DOMAINS, so the generated inputs do not depend on it.
+const UI_E2E_POLICY = { pages: ["docs/articles/*.html", "docs/articles/assets/simulator-model.mjs"], checks: ["article-smoke"] };
 const HEAD = "a".repeat(40);
 const OLD = "b".repeat(40);
 
@@ -173,7 +175,7 @@ function record() {
   let count = 0;
   for (const input of inputs()) {
     count += 1;
-    const result = evaluatePrGateCoordination(input);
+    const result = evaluatePrGateCoordination({ ...input, uiE2ePolicy: UI_E2E_POLICY });
     const guarded = applyFormalRequestGuard(result, { copilotReviewRequestStatus: "none", copilotReviewRoundCount: 0, maxCopilotRounds: 5 });
     const stale = applyStaleBase(result, { freshness: { ok: false, error: "base_stale_integrate_first", remedy: "merge" }, base: "main", currentHeadSha: HEAD });
     for (const r of [result, guarded, stale]) {
@@ -194,7 +196,7 @@ function record() {
 
 const RECORDED = {
   inputs: 145920,
-  digest: "9c955999ee18ff39d11dfdfd41e714d218d9e97743870be96fe18b5a06c68ff5",
+  digest: "c1668e8f0d807e7d72cd63d792b479b24511134f747529df086c32f62d86010a",
   actions: 17,
   forbiddenLists: 36,
   remedyKinds: 16,

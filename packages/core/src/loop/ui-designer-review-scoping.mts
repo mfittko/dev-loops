@@ -1,10 +1,9 @@
 // UI designer/vision recorded-evidence auto-scoping — UI half of ADR 0041
 // (RFC issue #1438, decision #0041), tracked by issue #1443.
 //
-// Deterministic, path-triggered, fail-closed criterion modeled on the UI e2e
-// scoping check (./ui-e2e-scoping.mts): a PR that adds or modifies
+// Deterministic, path-triggered, fail-closed criterion: a PR that adds or modifies
 // a *rendered* HTML artifact (docs/articles/*.html or docs/presentations/*.html)
-// MUST carry recorded designer/vision review evidence for every touched
+// or a simulator file it loads MUST carry recorded designer/vision review evidence for every touched
 // rendered artifact, and each recorded outcome MUST be the loop's satisfied
 // state (`ui_review_satisfied`). The check is grounded in the designer/vision
 // review loop's EXISTING outcome + artifact bundle contract — no new evidence
@@ -19,7 +18,24 @@
 // designer/vision check is exempt (the requirement is relaxed exactly like the
 // other gates), letting small and exploratory work stay cheap (ADR 0041).
 
-import { classifyRenderedArtifactPath } from "./ui-e2e-scoping.mts";
+import { matchesGlob } from "../analysis/diff-analyzer.mts";
+
+// The rendered pages and the simulator files they load. Fixed here and not a
+// setting, so that ADR 0041 holds in every repository.
+const DESIGNER_REVIEW_PATTERNS = Object.freeze([
+  "docs/articles/*.html",
+  "docs/presentations/*.html",
+  "docs/articles/assets/simulator-model.mjs",
+  "docs/articles/assets/simulator-overview-model.mjs",
+  "docs/articles/assets/simulator-shared.mjs",
+]);
+
+function classifyDesignerReviewPath(filePath: unknown) {
+  const path = String(filePath ?? "").trim().replace(/^\.\/+/u, "");
+  if (!DESIGNER_REVIEW_PATTERNS.some((pattern) => matchesGlob(path, pattern))) return null;
+  // The full path is the id, so an article and a deck with one basename stay distinct.
+  return { path, kind: path.startsWith("docs/articles/") ? "article" : "deck", id: path };
+}
 
 // The recorded outcome the required check treats as the satisfied state. The
 // designer/vision loop emits exactly one of these (ui-designer-review-loop.md);
@@ -76,7 +92,7 @@ export function normalizeDesignerReviewEvidence(evidence: any): Map<string, { ou
  *     applies (relaxes the requirement entirely).
  * @returns {{
  *   required: boolean,
- *   artifacts: Array<{path,kind,id,registered}>,
+ *   artifacts: Array<{path,kind,id}>,
  *   missing: string[],
  *   unsatisfied: string[],
  *   satisfied: boolean,
@@ -87,16 +103,11 @@ export function evaluateUiDesignerReviewScoping(changedPaths: string[] = [], {
   designerReviewEvidence = null,
   designerReviewExempt = false,
 }: { designerReviewEvidence?: unknown; designerReviewExempt?: boolean } = {}) {
-  const artifacts: NonNullable<ReturnType<typeof classifyRenderedArtifactPath>>[] = [];
+  const artifacts: NonNullable<ReturnType<typeof classifyDesignerReviewPath>>[] = [];
   const seen = new Set();
   for (const p of Array.isArray(changedPaths) ? changedPaths : []) {
-    const descriptor = classifyRenderedArtifactPath(p);
-    // The designer/vision recorded-evidence requirement applies ONLY to
-    // rendered HTML deliverables (docs/articles|presentations/*.html). The
-    // shared classifier also recognizes the headless viewer source path
-    // (kind "viewer"), which is a runtime script, not a rendered artifact -
-    // exclude it so a viewer-source change does not demand designer evidence.
-    if (descriptor && descriptor.kind !== "viewer" && !seen.has(descriptor.path)) {
+    const descriptor = classifyDesignerReviewPath(p);
+    if (descriptor && !seen.has(descriptor.path)) {
       seen.add(descriptor.path);
       artifacts.push(descriptor);
     }

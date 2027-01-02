@@ -2451,7 +2451,7 @@
         "checks"
       ],
       "additionalProperties": false,
-      "description": "Browser test policy. No command reads this key yet."
+      "description": "Browser test policy: a changed page needs a passed browser test. Gate coordination reads it from the PR base branch. Without the key, no browser test is required."
     }
   },
   "required": [

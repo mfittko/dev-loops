@@ -8,7 +8,7 @@ A sibling loop, the [Slides Content & Storytelling Review Loop](./slides-story-r
 
 - `dev-loop` remains the single public entrypoint. This review loop is an internal capability behind it and adds no second public workflow name.
 - The loop consumes the harness from [UI Smoke Harness](./ui-smoke-harness.md) and the bundle from [UI Artifact Contract](./ui-artifact-contract.md). It does not redefine browser capture, artifact naming, or when UI e2e is required. [UI e2e scoping step](./ui-e2e-scoping-step.md) owns that path-triggered, fail-closed rule.
-- This loop is a required, fail-closed **recorded-evidence** pass on the rendered-HTML paths that already gate smoke (`docs/articles/*.html`, `docs/presentations/*.html`). The review records its artifact bundle and review outcome. The gate blocks unless that evidence is present and the recorded outcome is `ui_review_satisfied` (ADR 0041, UI half, issue #1443). This gate is distinct from the required, auto-scoped UI e2e gate. Light/spike relaxed-gate carve-outs still exempt the recorded-evidence requirement.
+- This loop is a required, fail-closed **recorded-evidence** pass on fixed paths: `docs/articles/*.html`, `docs/presentations/*.html` and the three Simulator files `docs/articles/assets/simulator-model.mjs`, `simulator-overview-model.mjs` and `simulator-shared.mjs`. These paths are no setting, so `uiE2e` does not change them. The review records its artifact bundle and review outcome. The gate blocks unless that evidence is present and the recorded outcome is `ui_review_satisfied` (ADR 0041, UI half, issue #1443). This gate is distinct from the required, auto-scoped UI e2e gate. Light/spike relaxed-gate carve-outs still exempt the recorded-evidence requirement.
 
 ## Purpose
 
