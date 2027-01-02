@@ -134,9 +134,7 @@ export async function readGateFindingsLedger(ledgerPath: string, { errorFactory 
     throw fail(`Gate findings ledger "${ledgerPath}" must contain a JSON object`);
   }
   const { repo, pr, gate, headSha, verdict, findings } = parsed;
-  // The consolidator's computed verdict, threaded from `--ledger-out`'s
-  // wrapper by write-gate-findings-log.mjs. Optional and additive: when absent
-  // the ledger reads exactly as before (inline and fallback paths unaffected).
+  // The round verdict is optional on earlier and bare-array ledgers.
   // Fail closed on a present-but-invalid value rather than silently treating it
   // as absent (GATE-COMMENT-VERDICT-VALUES): a malformed `overallVerdict` must not let a contradicting
   // `--verdict` slip through enforcement by defaulting to "no overallVerdict".
@@ -234,6 +232,9 @@ export async function readGateFindingsLedger(ledgerPath: string, { errorFactory 
     repo: repoSlug, pr: pr as number, gate: gate as string, headSha: fullHeadSha, verdict: verdict as string, findings: normalizedFindings, provenance,
     ...(typeof parsed.loggedAt === "string" ? { loggedAt: parsed.loggedAt as string } : {}),
     overallVerdict: overallVerdictRaw !== undefined ? overallVerdictRaw : null,
+    // Descriptive only: a missing or unknown basis never changes a verdict.
+    ...(overallVerdictRaw !== undefined && (parsed.overallVerdictBasis === "judged" || parsed.overallVerdictBasis === "severity")
+      ? { overallVerdictBasis: parsed.overallVerdictBasis } : {}),
     executionMode: parsed.executionMode,
     // Unvalidated text: the poster collapses, wraps and length-checks it like the --inline-reason flag.
     ...(typeof parsed.inlineReason === "string" ? { inlineReason: parsed.inlineReason as string } : {}),

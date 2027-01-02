@@ -4,7 +4,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { applyJudgeDispositions, assertNoProjectedForbiddenDefer, isOpenActItem, validateJudgeVerdict } from "@dev-loops/core/loop/gate-fanin";
-import { isRemedyKind } from "@dev-loops/core/loop/finding";
 import { clusterFindings, clustersFromStampedIds, projectClusterDisposition } from "@dev-loops/core/loop/finding-cluster";
 import {
   PR_SCOPE_SPEC_KIND,
@@ -27,16 +26,14 @@ type Json = any;
 type ParseError = (message: string) => Error;
 
 export type JudgedRoundRules = {
-  /** `judge-pass` turns the verdict into the fixer act list, so it refuses a verdict of another head. The log does not check the head of the verdict. */
+  /** `judge-pass` refuses a verdict of another head. The log validates it but keeps the input findings instead. */
   refuseStaleVerdict: boolean;
   /** `judge-pass` hands the fixer the remedy scope and the rejected remedies. The log records only the remedy kinds that name no site. */
   remedySiteScope: boolean;
-  /** `judge-pass` applies the closing-reference rule to its own verdict. The log takes that rejection only from an input that `judge-pass` judged. */
-  closingRefs: "reject" | "from_judged_input";
 };
 
-export const JUDGE_PASS_RULES: JudgedRoundRules = { refuseStaleVerdict: true, remedySiteScope: true, closingRefs: "reject" };
-export const FINDINGS_LOG_RULES: JudgedRoundRules = { refuseStaleVerdict: false, remedySiteScope: false, closingRefs: "from_judged_input" };
+export const JUDGE_PASS_RULES: JudgedRoundRules = { refuseStaleVerdict: true, remedySiteScope: true };
+export const FINDINGS_LOG_RULES: JudgedRoundRules = { refuseStaleVerdict: false, remedySiteScope: false };
 
 type DisposeOptions = { headSha: string; pastCap?: boolean; round?: number; operatorDeferred?: string[]; operatorRejected?: string[] };
 
@@ -46,7 +43,8 @@ type DisposeOptions = { headSha: string; pastCap?: boolean; round?: number; oper
  */
 export function disposeJudgedRound(findings: Json[], judgeVerdict: Json, { headSha, ...cap }: DisposeOptions, rules: JudgedRoundRules) {
   const validated = validateJudgeVerdict(judgeVerdict);
-  if (rules.refuseStaleVerdict && validated.headSha.trim().toLowerCase() !== String(headSha).trim().toLowerCase()) {
+  const currentHead = validated.headSha.trim().toLowerCase() === String(headSha).trim().toLowerCase();
+  if (rules.refuseStaleVerdict && !currentHead) {
     throw new Error(
       `judge verdict headSha ${JSON.stringify(validated.headSha)} does not match current head ${JSON.stringify(headSha)} — refuse a stale verdict; re-run the judge at the current head`
     );
@@ -61,7 +59,7 @@ export function disposeJudgedRound(findings: Json[], judgeVerdict: Json, { headS
   assertNoProjectedForbiddenDefer(enriched, clusters);
   // A new judgment drops every earlier pending mark; only its own spec verdict sets one again (issue 3056).
   for (const f of enriched) delete f.pendingHumanDecision;
-  return { enriched, clusters, scopeDrift: applied.scopeDrift, headSha: validated.headSha };
+  return { enriched, clusters, scopeDrift: applied.scopeDrift, headSha: validated.headSha, currentHead };
 }
 
 /** The finding outcomes of a validated whole-spec authority verdict. */
@@ -100,26 +98,23 @@ function applySpecOutcomes(findings: Json[], outcomes: SpecOutcomes, siteScope: 
         f.judgeRationale = `spec-authority remediation_conflicts: finding valid, proposed remedy rejected — route to a spec-compliant alternative. ${f.judgeRationale ?? ""}`.trim();
       }
     }
-    for (const { index, ...scope } of outcomes.remediationScopes) Object.assign(findings[index], scope);
-  } else {
-    for (const { index, remedyKind } of outcomes.remediationScopes) {
-      if (isRemedyKind(remedyKind)) findings[index].remedyKind = remedyKind;
-    }
+  }
+  // A site remedy reopens evidence-only work. The log keeps an existing pr_body route unless explicitly replaced.
+  for (const { index, remedyKind, ...scope } of outcomes.remediationScopes) {
+    if (siteScope || remedyKind !== undefined || findings[index].remedyKind === "evidence_only") findings[index].remedyKind = remedyKind;
+    if (siteScope) Object.assign(findings[index], scope);
   }
   markPendingHumanDecisions(findings, outcomes.humanDecisionIndices);
 }
 
-// A judge-pass --ledger-out input carries the bridge's coercions, bound by its seal and judgeExecution stamp; an unsealed or unstamped input has neither, so take from it only a rejection the log can re-derive (an act the pinned slice-linkage rule rejects), and a validated follow-up target. Every other field keeps the re-derived value, and a tail-length mismatch keeps the re-derived findings.
-function carryJudgedInput(findings: Json[], input: Json[], closingRefIssues: readonly number[] | undefined) {
+// Carry metadata only for matching decisions. The pinned rule, not the input, decides a linkage rejection.
+function carryJudgedInput(findings: Json[], input: Json[], linkageRejected: boolean[]) {
   if (input.length !== findings.length || !input.every((f) => typeof f?.judgeDisposition === "string")) return findings;
-  const linkageRejected = findings.map((f) => ({ ...f }));
-  rejectClosingRefRemoval(linkageRejected, closingRefIssues);
   return findings.map((f, i) => {
     const raw = input[i];
-    const derivable = f.judgeDisposition === "act" && linkageRejected[i].judgeDisposition === "reject";
-    if (raw.judgeDisposition === "reject" && derivable) {
+    if (raw.judgeDisposition === "reject" && linkageRejected[i]) {
       const { followUpDraft: _draft, followUpIssueNumber: _target, ...rest } = f;
-      return { ...rest, judgeDisposition: "reject", ...(raw.judgeReason !== undefined ? { judgeReason: raw.judgeReason } : {}) };
+      return { ...rest, judgeReason: raw.judgeReason ?? f.judgeReason };
     }
     return raw.judgeDisposition === f.judgeDisposition && f.followUpIssueNumber == null && Number.isInteger(raw.followUpIssueNumber) && raw.followUpIssueNumber > 0 ? { ...f, followUpIssueNumber: raw.followUpIssueNumber } : f;
   });
@@ -130,17 +125,19 @@ type SettleOptions = {
   /** The count of findings the spec verdict covers; the appended clusters follow them. */
   specCount?: number;
   closingRefIssues?: readonly number[];
-  /** The findings input of the log, read when `rules.closingRefs` is `from_judged_input`. */
+  /** The log may receive the enriched ledger instead of the original fan-in. */
   judgedInput?: Json[];
 };
 
 /** Apply the closing-reference rule and the spec outcomes to disposed findings. `coerced` counts the findings the rule rejected directly. */
 export function settleJudgedRound(enriched: Json[], { spec, specCount = enriched.length, closingRefIssues, judgedInput }: SettleOptions, rules: JudgedRoundRules) {
   // Only the pinned work order's sliceLinkageIssues arm the rule; the emitter already read the spec and PR body Non-goals.
-  const coerced = rules.closingRefs === "reject" ? rejectClosingRefRemoval(enriched, closingRefIssues) : 0;
+  const before = judgedInput && enriched.map((f) => f.judgeDisposition);
+  const coerced = rejectClosingRefRemoval(enriched, closingRefIssues);
+  const linkageRejected = coerced && before ? enriched.map((f, i) => before[i] === "act" && f.judgeDisposition === "reject") : [];
   // The slice shares the finding objects, so the outcomes land on `enriched`.
   if (spec) applySpecOutcomes(enriched.slice(0, specCount), spec, rules.remedySiteScope);
-  const findings = rules.closingRefs === "from_judged_input" ? carryJudgedInput(enriched, judgedInput ?? [], closingRefIssues) : enriched;
+  const findings = judgedInput ? carryJudgedInput(enriched, judgedInput, linkageRejected) : enriched;
   return { findings, coerced };
 }
 

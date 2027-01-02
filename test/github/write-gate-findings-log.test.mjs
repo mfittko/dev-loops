@@ -1990,9 +1990,11 @@ test("an inline draft_gate and pre_approval_gate ledger records overallVerdict a
     for (const gate of ["draft_gate", "pre_approval_gate"]) {
       const parsed = JSON.parse(await readFile((await writeGateFindingsLog({ ...base, gate })).path, "utf8"));
       assert.equal(parsed.overallVerdict, "clean", gate);
+      assert.equal(parsed.overallVerdictBasis, "severity", gate);
     }
     const review = JSON.parse(await readFile((await writeGateFindingsLog({ ...base, gate: "review" })).path, "utf8"));
     assert.equal("overallVerdict" in review, false);
+    assert.equal("overallVerdictBasis" in review, false);
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
@@ -2949,16 +2951,7 @@ test("writeGateFindingsLog --judge-verdict fails closed when the verdict does no
   }
 });
 
-// #1745: a wrapper carrying overallVerdict PLUS --judge-verdict on the same
-// call. The judge only enriches findings with act/defer/reject dispositions
-// (applyJudgeDispositions); it never revises the round verdict, so the
-// write-time contradiction refusal ALWAYS compares --verdict against the
-// wrapper's overallVerdict. Arm (b)'s judge artifact is adversarial: it
-// rejects the only finding, agreeing with the caller's contradicting "clean"
-// verdict rather than the wrapper's "findings_present" — a judge-consulting
-// implementation would accept "clean" here, so the refusal firing anyway
-// proves the comparison never falls back to the judge artifact's content.
-test("#1745: writeGateFindingsLog with wrapper overallVerdict + --judge-verdict: matching --verdict succeeds with enrichment, contradicting --verdict refuses against the wrapper regardless of the judge artifact", async () => {
+test("writeGateFindingsLog accepts the fan-in and composed verdicts, refusing a third value before writing", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-judge-verdict-conflict-"));
   try {
     const headSha = "c3".repeat(20);
@@ -2993,14 +2986,7 @@ test("#1745: writeGateFindingsLog with wrapper overallVerdict + --judge-verdict:
     assert.equal(parsed.overallVerdict, "findings_present");
     assert.equal(parsed.findings[0].judgeDisposition, "act");
 
-    // (b) A contradicting --verdict refuses, naming the wrapper's
-    // overallVerdict as the consolidator's authoritative round verdict. This
-    // arm's judge artifact is adversarial: it dispositions the only finding
-    // "reject" (out of scope), which agrees with the caller's contradicting
-    // "clean" verdict, not with the wrapper's "findings_present". A
-    // judge-consulting implementation would derive "no actionable findings"
-    // from that and accept "clean"; this pin proves the refusal still fires
-    // and still names the wrapper as its source regardless of the judge.
+    // (b) The judge rejects the only finding. Only blocked now contradicts both values.
     const headShaB = "d4".repeat(20);
     const judgeVerdictPathB = path.join(tmpDir, "judge-verdict-adversarial.json");
     await writeFile(judgeVerdictPathB, JSON.stringify({
@@ -3016,15 +3002,15 @@ test("#1745: writeGateFindingsLog with wrapper overallVerdict + --judge-verdict:
         pr: 22,
         gate: "draft_gate",
         headSha: headShaB,
-        verdict: "clean",
+        verdict: "blocked",
         findings,
         judgeVerdict: judgeVerdictPathB,
         tmpRoot: tmpDir,
       }),
       (err) => {
-        assert.match(err.message, /--verdict "clean"/);
+        assert.match(err.message, /--verdict "blocked"/);
         assert.match(err.message, /"overallVerdict" "findings_present"/);
-        assert.match(err.message, /consolidator's computed round verdict/);
+        assert.match(err.message, /composed "clean"/);
         assert.match(err.message, /GATE-COMMENT-VERDICT-VALUES/);
         return true;
       },
@@ -3034,6 +3020,10 @@ test("#1745: writeGateFindingsLog with wrapper overallVerdict + --judge-verdict:
       /ENOENT/,
       "a contradicting pair must not write a ledger before failing, even with --judge-verdict attached",
     );
+    for (const verdict of ["clean", "findings_present"]) {
+      const { log } = await writeGateFindingsLog({ repo: "o/n", pr: 22, gate: "draft_gate", headSha: headShaB, verdict, findings, judgeVerdict: judgeVerdictPathB, tmpRoot: tmpDir });
+      assert.deepEqual([log.verdict, log.overallVerdict, log.overallVerdictBasis], ["clean", "clean", "judged"]);
+    }
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
@@ -3900,13 +3890,13 @@ test("writeGateFindingsLog refuses a judge-execution verdict beside a plan for a
   }
 });
 
-test("writeGateFindingsLog raises the verdict from the input severity of an acted Copilot cluster, as judge-pass does (issue 3080 AC11)", async () => {
+test("writeGateFindingsLog raises the verdict for an open Copilot act promoted by failOpen", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-copilot-failopen-"));
   try {
     const headSha = "abc1234567890abcdef000000000000000000000";
     await writeFile(path.join(tmpDir, ".devloops"), "version: 1\ngates:\n  preApproval:\n    blockCleanOnFindingSeverities: [high, medium]\n", "utf8");
     const judgeVerdict = path.join(tmpDir, "j1730000000000-deadbeef", "judge-verdict.json");
-    // A failOpen act promotes the low Copilot finding to medium after the consolidator weighed it; judge-pass keeps clean from the input severity, so the writer must too.
+    // A failOpen act promotes the low Copilot finding to medium. The act is open either way.
     await copilotPinFixture(tmpDir, headSha, { judgeVerdictPath: judgeVerdict, planDir: tmpDir, pr: 52, bodySeverity: "low", failOpen: true });
     const result = await writeGateFindingsLog({
       repo: "owner/repo", pr: 52, gate: "pre_approval_gate", headSha, verdict: "clean",

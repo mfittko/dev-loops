@@ -52,7 +52,7 @@ import { closureFromHeadOf, refusesPastScopedRound, resolveCapRound, resolveClos
 import { actFingerprintSet, capRoundActList, countCapRounds, countCompletedRounds, effectiveRounds, isInRoundRewrite, listPriorActItems, readClosedPriorRoundLogs } from "../../scripts/github/_gate-rounds.mts";
 import { buildSourceTemplate } from "../../scripts/github/_role-template.mts";
 import { parseChangedFiles } from "../../scripts/lib/git-delta.mts";
-import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mts";
+import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { resolveBodyOnlyRetire, writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mts";
 import { retireGateRound } from "../../scripts/github/_stale-round-retirement.mts";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
@@ -10143,6 +10143,24 @@ test("a clean scoped round followed by a base-only merge builds a scoped round a
     const evidence = await readFile(path.resolve(repoRoot, buildGateBriefingEvidencePath(ids)), "utf8");
     assert.match(evidence, /whole PR-own diff against the base/);
     assert.doesNotMatch(evidence, /beyond the finding|PR-own change since/);
+    // A separate PR has no earlier clean ledger, posted verdict or cached context.
+    const judgedIds = { ...ids, pr: 73 };
+    await seedClosedRounds(repoRoot, judgedIds.pr, ["1".repeat(40), baseSha], judgedIds.gate);
+    const judgeVerdict = path.join(repoRoot, "judge.json");
+    await writeFile(judgeVerdict, JSON.stringify({
+      headSha, scopeDrift: { verdict: "within_scope", rationale: "in scope", driftedAreas: [] },
+      dispositions: [{ index: 0, disposition: "reject", title: "t", detail: "d", fix: "f", reason: "r", rationale: "not a defect" }],
+    }));
+    const judged = await writeGateFindingsLog({
+      ...judgedIds, headSha, judgeVerdict, verdict: "findings_present", tmpRoot: path.join(repoRoot, "tmp"),
+      findings: JSON.stringify({ overallVerdict: "findings_present", findings: [{ angle: "correctness", severity: "high", summary: "guard missing" }] }),
+    }, { repoRoot });
+    assert.equal(judged.log.overallVerdictBasis, "judged");
+    const rebuilt = await runPreApprovalContext(repoRoot, judgedIds.pr, mergedHead, "origin/main");
+    assert.equal(rebuilt.exitCode ?? 0, 0, rebuilt.out);
+    const context = JSON.parse(await readFile(path.resolve(repoRoot, buildGateContextPath(judgedIds)), "utf8"));
+    assert.equal(context.scope.closureRound.fromHead, headSha);
+    assert.equal(await readFile(path.resolve(repoRoot, buildGateDiffPath(judgedIds)), "utf8"), diff);
     // A prior round that is not clean keeps the refusal.
     await writeFile(ledger, JSON.stringify({ ...clean, verdict: "findings_present", findings: [{ severity: "medium", summary: "guard missing", files: ["src/changed.mjs"], line: 2, judgeDisposition: "act", judgeTitle: "Guard is missing", judgeFix: "add the guard" }] }), "utf8");
     const refused = await runPreApprovalContext(repoRoot, 72, mergedHead, "origin/main");

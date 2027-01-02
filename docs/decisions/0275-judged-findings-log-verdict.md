@@ -6,6 +6,8 @@ Accepted — 2026-11-15 ([issue 3105](https://github.com/mfittko/dev-loops/issue
 
 Amends [0089](0089-judge-act-list-drives-review-verdict.md). ADR 0089 composed only the posted verdict. Accepted records remain unchanged.
 
+Amended by [4624](4624-round-verdict.md): the persisted verdict and the explicit verdict check.
+
 ## Context
 
 ADR 0089 made a non-empty judge act list keep a gate round from `clean` in the posted verdict. The durable findings log written by `write-gate-findings-log` still carried the consolidator severity verdict. A judged log with open `act` findings could therefore record `clean`, and other writers that read the log inherited the false value. Writers also passed `--verdict clean` by hand to reconcile the two values. The rules are `GATE-COMMENT-VERDICT-VALUES` in `skills/docs/gate-review-comment-contract.md`. See [issue 3105](https://github.com/mfittko/dev-loops/issues/3105).

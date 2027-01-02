@@ -274,6 +274,7 @@ const PURE = [
   "scripts/github/_finding-rendering.mts",
   "scripts/lib/head-sha.mts",
   "packages/core/src/loop/finding.mts",
+  "packages/core/src/loop/gate-verdict.mts",
   "packages/core/src/loop/gates.mts",
   "packages/core/src/github/gate-verdict-comment.mts",
   "packages/core/src/loop/issue-refinement-artifact.mts",

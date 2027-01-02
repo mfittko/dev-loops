@@ -514,7 +514,7 @@ test("second-model clusters follow the pinned Copilot body cluster", async () =>
   });
 });
 
-test("a failOpen act on a low second-model finding does not raise a clean verdict (ADR 0188)", async () => {
+test("a low failOpen second-model act raises a clean fan-in verdict and records medium severity", async () => {
   await withRepo(async (dir) => {
     await stubCli(dir, "pi");
     const config = await readFile(DEVLOOPS, "utf8");
@@ -531,7 +531,10 @@ test("a failOpen act on a low second-model finding does not raise a clean verdic
     const id = { repo: REPO, pr: PR, gate: "draft_gate", headSha: HEAD };
     await judgePassCli({ ...id, findingsFile: "judge-fixture/empty.json", judgeVerdict, judgePlan: plan.planPath, ledgerOut: "judge-fixture/out.json" }, { repoRoot: dir, receiptTmpRoot });
     const passed = JSON.parse(await readFile(path.join(dir, "judge-fixture", "out.json"), "utf8"));
-    assert.deepEqual([passed.overallVerdict, passed.findings[0].severity], ["clean", "medium"]);
+    assert.deepEqual(
+      [passed.faninVerdict, passed.overallVerdict, passed.overallVerdictBasis, passed.findings[0].severity],
+      ["clean", "findings_present", "judged", "medium"],
+    );
   });
 });
 

@@ -11,11 +11,12 @@ import { commentDeferredFindings } from "../github/_review-writes.mts";
 import { fingerprintFinding } from "../github/_gate-finding-text.mts";
 import { resolveDraftRoundCap } from "../github/_gate-round-cap.mts";
 import { gatePolicyKey } from "@dev-loops/core/loop/gates";
-import { GATE_NAMES } from "../github/_gate-names.mts";
+import { composeRoundVerdict } from "@dev-loops/core/loop/gate-verdict";
+import { GATE_NAMES, normalizeVerdict } from "../github/_gate-names.mts";
 import { buildGateEmitPlanPath, buildHumanDecisionPath } from "../github/_gate-artifact-paths.mts";
 import { writeSealed } from "../github/_gate-artifact-seal.mts";
 import { resolveFindingsInput } from "../github/_findings-input.mts";
-import { raiseVerdictForActedCopilotBlock, withPinnedJudgeClusters } from "../github/_copilot-body-disposition.mts";
+import { withPinnedJudgeClusters } from "../github/_copilot-body-disposition.mts";
 import { JUDGE_PASS_RULES, disposeJudgedRound, enforceSpecAuthority, actsAtInputSeverity, readJsonArtifact, settleJudgedRound, writeApprovalsRecord } from "./_judged-round.mts";
 import { codeTreeSkewNote, materializationHash, verifyPulledResult, workOrderDigest } from "../github/_work-order-protocol.mts";
 import { ANY_SCOPE, findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
@@ -81,10 +82,12 @@ Inputs:
                                judgeDisposition === "act", never an evidence-only
                                remedy or a finding marked pendingHumanDecision;
                                counts.act and actCount exclude those too) to this path as JSON.
-  --ledger-out <path>          Write the enriched { overallVerdict, overallVerdictBasis, findings, scopeDrift, judgeExecution }
+  --ledger-out <path>          Write the enriched { faninVerdict?, overallVerdict?, overallVerdictBasis?, findings, scopeDrift, judgeExecution }
                                to this path as JSON, with a sha256 seal at <path>.seal; judgeExecution is the judge
-                               verdict's execution directory id (null outside one); overallVerdictBasis is
-                               "severity" (the severity verdict, before composition with the judge act list (ADR 0089)); the stdout result
+                               verdict's execution directory id (null outside one). faninVerdict preserves the normalized
+                               input verdict for the findings log's --verdict check. For a valid fan-in verdict,
+                               overallVerdictBasis is "judged" for open acts (findings_present) or a fully judged
+                               round without one (clean), "severity" otherwise (including blocked). The stdout result
                                carries overridden ({ index, judged, applied, reason })
                                when a judge act or defer cluster was changed by a later step, and questions
                                ([{ fingerprint, summary }] for each question finding the round
@@ -675,11 +678,8 @@ export async function judgePassCli(
     }
   }
 
-  // A "clean" ledger verdict means no finding at a BLOCKING severity remains
-  // open. It is invalid only when a finding at a blocking severity was acted on
-  // — the ledger's severity verdict may be clean with non-blocking act findings
-  // (a medium in the fix window, a low the fixer triages), while the posted
-  // review verdict is composed with the act list (ADR 0089).
+  // A clean fan-in verdict is invalid if the judge acted on a blocking
+  // reviewer finding. Non-blocking acts are valid and raise the round verdict.
   // Fail closed here, BEFORE any durable side effect (the approvals record or a
   // deferral comment) is written, using the RAW (un-deduped) act list so
   // any acted blocking finding, clustered or not, prevents clean. The gate's
@@ -687,9 +687,9 @@ export async function judgePassCli(
   // compute overallVerdict, so the two cannot disagree on what "blocking" means.
   // A failOpen promotion (ADR 0188) raised a low to medium after the consolidator computed overallVerdict, so check the ORIGINAL severities.
   const actAtInputSeverity = actsAtInputSeverity(result.enriched, judged, judgeVerdict);
-  // Only ledger findings (below findings.length) were weighed by the consolidator; an acted Copilot body cluster at a blocking severity raises the verdict instead (evidence_only excepted).
-  assertCleanImpliesNoBlockingAct(ledgerVerdict, actAtInputSeverity.filter((a) => a.i < findings.length).map((a) => a.f), blockingSeverities);
-  const overallVerdict = raiseVerdictForActedCopilotBlock(ledgerVerdict, actAtInputSeverity.filter((a) => a.i >= findings.length).map((a) => a.f.severity), blockingSeverities);
+  // The consolidator weighed only the reviewer prefix. Appended clusters participate in composition below.
+  const inputVerdict = normalizeVerdict(ledgerVerdict);
+  assertCleanImpliesNoBlockingAct(inputVerdict, actAtInputSeverity.filter((a) => a.i < findings.length).map((a) => a.f), blockingSeverities);
 
   // Persist the durable approval record AFTER the act list is finalized, so a
   // round with remaining act findings approves nothing (re-entry stays honest).
@@ -744,8 +744,12 @@ export async function judgePassCli(
   if (options.ledgerOut) {
     const ledgerPath = path.resolve(resolvedRoot, options.ledgerOut);
     await mkdir(path.dirname(ledgerPath), { recursive: true });
+    // Bare arrays have no verdict. Preserve unknown words for the log to refuse.
+    const composed = inputVerdict ? composeRoundVerdict(inputVerdict, result.enriched) : null;
     const ledgerRecord = {
-      overallVerdict, overallVerdictBasis: "severity", findings: result.enriched, scopeDrift: result.scopeDrift, judgeExecution,
+      faninVerdict: inputVerdict ?? undefined,
+      overallVerdict: composed?.verdict ?? ledgerVerdict, overallVerdictBasis: composed?.basis,
+      findings: result.enriched, scopeDrift: result.scopeDrift, judgeExecution,
     };
     await writeSealed(
       ledgerPath,

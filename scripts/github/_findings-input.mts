@@ -5,7 +5,7 @@
 // is shared here — each tool keeps its own `validate(parsed, flagLabel)`
 // callback since their per-element validation intentionally differs (e.g.
 // disposition enforcement).
-import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mts";
+import { OUT_OF_BAND_WRITE, readSealedWithStatus } from "./_gate-artifact-seal.mts";
 
 // The consolidate-fanin CLI's `--ledger-out` writes a wrapper object
 // `{ overallVerdict, findings }` (the consolidator's computed verdict carried
@@ -51,10 +51,12 @@ export async function resolveFindingsInput(options: { findings?: string; finding
   }
   let parsed;
   let flagLabel;
+  let sealed = false;
   if (options.findingsFile !== undefined) {
     let raw;
     try {
-      raw = await readSealed(options.findingsFile);
+      // Legacy files still supply findings, but cannot attest the original fan-in verdict.
+      ({ text: raw, sealed } = await readSealedWithStatus(options.findingsFile));
     } catch (err: any) {
       if (err?.code === OUT_OF_BAND_WRITE) throw Object.assign(err, { recovery: "regenerate the file with the step that wrote it, then rerun the write" });
       throw parseError(`Cannot read --findings-file "${options.findingsFile}": ${err instanceof Error ? err.message : String(err)}`);
@@ -76,5 +78,5 @@ export async function resolveFindingsInput(options: { findings?: string; finding
     flagLabel = "--findings";
   }
   const { findings: payload, ...passThrough } = unwrapFindingsPayload(parsed);
-  return { findings: validate(payload, flagLabel), ...passThrough };
+  return { findings: validate(payload, flagLabel), ...passThrough, faninVerdict: sealed ? parsed?.faninVerdict : undefined };
 }

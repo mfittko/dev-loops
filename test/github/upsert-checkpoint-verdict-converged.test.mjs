@@ -97,10 +97,11 @@ function stubRunChild({ puts, existingReview = true, currentHead = FIX, body = e
 }
 
 async function post(tempDir, { findings, converged, extraArgs = [], runChildOptions = {}, verdict, overallVerdict = "clean", root = repoRoot, ledgerPath = path.join(tempDir, "ledger.json"), checkBaseFreshness = async () => ({ ok: true, status: "base_current" }) }) {
-  await writeFile(ledgerPath, JSON.stringify({
+  if (findings !== undefined) await writeFile(ledgerPath, JSON.stringify({
     repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: A, verdict: "clean", overallVerdict,
     loggedAt: "2026-10-20T00:00:00.000Z", findings,
   }), "utf8");
+  const ledgerBefore = await readFile(ledgerPath, "utf8");
   const args = [
     "--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", A,
     "--findings-summary", "converged test", "--findings-ledger", ledgerPath,
@@ -127,6 +128,8 @@ async function post(tempDir, { findings, converged, extraArgs = [], runChildOpti
     return { result, body: puts.join("\n") };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error), recovery: error?.recovery, puts };
+  } finally {
+    assert.equal(await readFile(ledgerPath, "utf8"), ledgerBefore);
   }
 }
 
@@ -194,7 +197,8 @@ test("3105: a judged log with a medium act item derives findings_present with no
     });
     const log = JSON.parse(await readFile(written.path, "utf8"));
     assert.equal(log.overallVerdict, "findings_present");
-    const { result, body, error } = await post(tempDir, { findings: log.findings, overallVerdict: log.overallVerdict, runChildOptions: { currentHead: A } });
+    assert.equal(log.overallVerdictBasis, "judged");
+    const { result, body, error } = await post(tempDir, { ledgerPath: written.path, runChildOptions: { currentHead: A } });
     assert.equal(error, undefined);
     assert.equal(result.action, "updated");
     assert.match(body, /\*\*Verdict:\*\* findings_present/);
@@ -368,6 +372,26 @@ test("body-only: a comment at A that is already clean or already converged is no
     const converged = `${clean}\n**Converged:** fixer \`${FIX}\` delta \`sha256:${"c".repeat(64)}\``;
     assert.match((await bodyOnlyPost(tempDir, { findings, runChildOptions: { body: converged } })).error, /already clean or converged/);
   }, { prefix: "dev-loops-converged-twice-" });
+});
+
+test("body-only: a JSON act enriching a ledger row counts once at both convergence checks", async () => {
+  await withTempDir(async (tempDir) => {
+    const cleanup = await writeReviewedRead(repoRoot, DEFAULT_TEST_PR_BODY);
+    try {
+      const act = bodyFinding("low");
+      const file = path.join(tempDir, "findings.json");
+      await writeFile(file, JSON.stringify([act]));
+      const out = await post(tempDir, {
+        findings: [{ severity: act.severity, summary: act.summary, angle: act.angle }], overallVerdict: "findings_present",
+        verdict: "clean", extraArgs: ["--findings-json", file], converged: { fixerCommit: A, actList: [act], bodyOnly: true },
+        runChildOptions: { currentHead: A, liveBody: EDITED_BODY },
+      });
+      assert.equal(out.error, undefined);
+      assert.match(out.body, /\*\*Verdict:\*\* clean/);
+    } finally {
+      await cleanup();
+    }
+  });
 });
 
 test("body-only: the act items include the ledger at A: a caller cannot list a subset", async () => {

@@ -12,7 +12,8 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/gate-verdict-comment";
-import { composeReviewVerdict, listOpenActItems } from "@dev-loops/core/loop/gate-fanin";
+import { listOpenActItems } from "@dev-loops/core/loop/gate-fanin";
+import { composeRoundVerdict } from "@dev-loops/core/loop/gate-verdict";
 
 import { buildCarryForwardPlanPath, buildGateArtifactPath, buildGateContextPath, buildLogPath, prBodyReadSuffix } from "../../scripts/github/_gate-artifact-paths.mts";
 import { prBodySha256 } from "../../scripts/github/_gate-context-reader.mts";
@@ -440,7 +441,7 @@ const READERS = {
   "poster next action": nextAction,
   "ignores closures: prior act items": priorActItems,
   "ignores closures: cap round residue": capRoundResidue,
-  "ignores closures: review verdict": () => composeReviewVerdict("clean", [ACT]),
+  "ignores closures: review verdict": () => composeRoundVerdict("clean", [ACT]).verdict,
   "ignores closures: open act list": () => `open ${listOpenActItems([ACT]).length}`,
 };
 

@@ -1,7 +1,7 @@
 /**
  * LEAF module: a sha256 seal beside the keyed fan-in ledger, the durable
  * findings log and the `judge-pass --ledger-out` file. The sanctioned writers
- * call writeSealed; every sanctioned reader calls readSealed. A hand edit changes the bytes but not the seal, so
+ * call writeSealed; readers use readSealed or readSealedWithStatus. A hand edit changes the bytes but not the seal, so
  * the next read fails with a typed integrity error naming the file.
  * ponytail: a missing seal reads as a legacy artifact and is accepted; a
  * writer that also rewrites the seal is out of reach. Refuse a missing seal
@@ -49,17 +49,22 @@ export async function writeSealed(file: string, text: string, { expectedLive }: 
   });
 }
 
-export async function readSealed(file: string, { requireSeal = false } = {}) {
+export async function readSealed(file: string, options: { requireSeal?: boolean } = {}) {
+  return (await readSealedWithStatus(file, options)).text;
+}
+
+/** Verification belongs to these bytes, not to the seal at a later point in time. */
+export async function readSealedWithStatus(file: string, { requireSeal = false } = {}) {
   const text = await readFile(file, "utf8");
   let seal;
   try { seal = (await readFile(sealPath(file), "utf8")).trim().toLowerCase(); } catch (error: any) {
-    if (error?.code === "ENOENT" && !requireSeal) return text;
+    if (error?.code === "ENOENT" && !requireSeal) return { text, sealed: false };
     throw error;
   }
   if (seal !== digest(text)) {
     throw Object.assign(new Error(`${OUT_OF_BAND_WRITE}: ${file} was modified outside its sanctioned writer (seal mismatch)`), { code: OUT_OF_BAND_WRITE, file });
   }
-  return text;
+  return { text, sealed: true };
 }
 
 // Moves the live ledger and its seal to `retained` without ever replacing an existing file: COPYFILE_EXCL fails with EEXIST on a taken name.

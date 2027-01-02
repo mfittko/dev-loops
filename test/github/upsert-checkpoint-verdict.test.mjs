@@ -9925,7 +9925,7 @@ test("normalizeStructuredFindings aliases the legacy severity so no posted body 
 
 const VERDICT_LEDGER_HEAD = "abc1234000000000000000000000000000000000";
 
-async function writeVerdictLedger(tempDir, { overallVerdict, verdict, findings = [], gate = "draft_gate", verifiedItems, provenance, specAuthority, ledgerExecutionMode, ledgerInlineReason }) {
+async function writeVerdictLedger(tempDir, { overallVerdict, overallVerdictBasis, verdict, findings = [], gate = "draft_gate", verifiedItems, provenance, specAuthority, ledgerExecutionMode, ledgerInlineReason }) {
   const ledgerPath = path.join(tempDir, "verdict-ledger.json");
   const log = {
     repo: "owner/repo",
@@ -9938,6 +9938,7 @@ async function writeVerdictLedger(tempDir, { overallVerdict, verdict, findings =
   };
   if (overallVerdict !== undefined) {
     log.overallVerdict = overallVerdict;
+    log.overallVerdictBasis = overallVerdictBasis;
   }
   if (verifiedItems !== undefined) {
     log.verifiedItems = verifiedItems;
@@ -11153,10 +11154,10 @@ function makeCompositionRunChild(prBody, extraComments = [], { prFiles, issueBod
 // fresh acceptance-criteria (or pr-checklist) review.
 const TICK_PROVENANCE = { distinctReviewers: 1, perAngle: [{ angle: "acceptance-criteria", reviewer: "reviewer-ac" }] };
 
-async function withCompositionRound({ overallVerdict, prBody, gate = "pre_approval_gate", requireFanoutEvidence = false, extraComments = [], verifiedItems, provenance = verifiedItems === undefined ? undefined : TICK_PROVENANCE, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies, findings, prFiles, specAuthority, ledgerExecutionMode, ledgerInlineReason, lightMode, reviewThreadNodes, copilotOnEarlierHead, maxCopilotRounds }, fn) {
+async function withCompositionRound({ overallVerdict, overallVerdictBasis, prBody, gate = "pre_approval_gate", requireFanoutEvidence = false, extraComments = [], verifiedItems, provenance = verifiedItems === undefined ? undefined : TICK_PROVENANCE, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies, findings, prFiles, specAuthority, ledgerExecutionMode, ledgerInlineReason, lightMode, reviewThreadNodes, copilotOnEarlierHead, maxCopilotRounds }, fn) {
   const repoRoot = await stageConfigRepoRoot(requireFanoutEvidence, { lightMode, maxCopilotRounds });
   try {
-    const ledgerPath = await writeVerdictLedger(repoRoot, { overallVerdict, gate, verifiedItems, provenance, findings, specAuthority, ledgerExecutionMode, ledgerInlineReason });
+    const ledgerPath = await writeVerdictLedger(repoRoot, { overallVerdict, overallVerdictBasis, gate, verifiedItems, provenance, findings, specAuthority, ledgerExecutionMode, ledgerInlineReason });
     const ledgerBefore = await readFile(ledgerPath, "utf8");
     const { runChild, calls, editedBodies, control } = gate === "draft_gate"
       ? makeAcRunChild({ isDraft: true, prBody })
@@ -11489,6 +11490,73 @@ test("tick: a ledger verifying 20 of 22 items ticks exactly those 20 and posts b
     ]);
   });
 });
+
+// Competing failures from --findings-json through the ledger comparison. Read/parse/empty
+// are mutually exclusive; each competes with the first independent ledger check.
+const rawRoundItem = { angle: "correctness", severity: "low", summary: "ledger item" };
+const jsonAct = { ...rawRoundItem, summary: "other item", judgeDisposition: "act" };
+const invalidJudge = { ...rawRoundItem, judgeDisposition: "wrong" };
+const needsCoverage = { fanout: true, findings: [rawRoundItem] };
+const contradicts = /contradicts the consolidated ledger's overallVerdict/;
+const rerunPost = "rerun the post without --verdict to post the composed verdict, or run `loop gate-coordination --repo owner/repo --pr 17` and follow its `nextAction`";
+const roundRefusals = [
+  // causes, input, exit, result, recovery, ordered writes
+  ["read before uncovered", { ...needsCoverage }, 1, /Cannot read --findings-json/, undefined, []],
+  ["parse before uncovered", { ...needsCoverage, json: "{" }, 1, /is not valid JSON/, undefined, []],
+  ["unknown shape before uncovered", { ...needsCoverage, json: [{}] }, 1, /matches neither recognized shape/, undefined, []],
+  ["empty before uncovered", { ...needsCoverage, json: [] }, 1, /did not contain any renderable/, undefined, []],
+  ["malformed before mixed before invalid disposition", { json: [{}, { findings: [] }, invalidJudge] }, 1, /match neither a per-angle/, undefined, []],
+  ["mixed before remedy before invalid disposition", { json: [{ findings: [] }, { ...invalidJudge, remedyKind: "wrong" }] }, 1, /mixes per-angle/, undefined, []],
+  ["remedy before invalid disposition", { json: [{ ...invalidJudge, remedyKind: "wrong" }] }, 1, /remedyKind must be/, undefined, []],
+  ["invalid disposition before uncovered before clean act", { ...needsCoverage, json: [invalidJudge, jsonAct] }, 1, /carries judgeDisposition "wrong"/, undefined, []],
+  ["uncovered before clean act", { ...needsCoverage, json: [jsonAct] }, 1, /no judgeDisposition.*Re-write the log/, undefined, []],
+  ["invalid disposition before review spec", { gate: "review", findings: [rawRoundItem], json: [invalidJudge, { ...jsonAct, ...rawRoundItem }] }, 1, /carries judgeDisposition "wrong"/, undefined, []],
+  ["review spec after merge before clean act", { gate: "review", findings: [rawRoundItem], json: [{ ...jsonAct, ...rawRoundItem }] }, 1, /requires no finding.*post with the judged spec source/, undefined, []],
+  ["clean act before dry tick before mismatch", { json: [jsonAct], badBody: true }, 1, /open judge act item.*in --findings-json.*Post "findings_present"/, undefined, []],
+  ["dry tick before mismatch", { json: [rawRoundItem], badBody: true }, 1, /Cannot tick reviewer-verified items/, undefined, []],
+  ["uncovered before convergence", { ...needsCoverage, gate: "draft_gate", json: [jsonAct], converged: true }, 1, /no judgeDisposition.*Re-write the log/, undefined, []],
+  ["convergence before mismatch", { gate: "draft_gate", json: [jsonAct], converged: true }, 1, /low-only post needs a posted findings_present/, "run `loop gate-coordination --repo owner/repo --pr 17` and follow its `nextAction`", []],
+  ["mismatch after dry tick", { json: [rawRoundItem] }, 1, contradicts, rerunPost, []],
+  ["missing verdict on legacy ledger", { json: [rawRoundItem], legacy: true, omit: true }, 1, /carries no overallVerdict.*Pass --verdict/, undefined, []],
+  ["legacy ledger act after dry tick", { json: [rawRoundItem], legacy: true, findings: [jsonAct] }, 1, /open judge act item.*in --findings-ledger/, undefined, []],
+  ["tick then post", { json: [rawRoundItem], clean: true }, 0, /^created$/, undefined, ["pr edit", "issue edit", "POST repos/owner/repo/pulls/17/reviews"]],
+];
+for (const [causes, input, code, result, recovery, writes] of roundRefusals) {
+  test(`round refusal order: ${causes}`, async () => withTempDir(async (dir) => {
+    const gate = input.gate ?? "pre_approval_gate";
+    const ledger = await writeVerdictLedger(dir, {
+      gate, findings: input.findings, overallVerdict: input.legacy ? undefined : input.clean ? "clean" : "findings_present",
+      verdict: input.clean ? "clean" : "findings_present", verifiedItems: TICK_ITEMS, provenance: TICK_PROVENANCE,
+    });
+    const before = await readFile(ledger, "utf8");
+    const file = path.join(dir, "findings.json");
+    if (input.json !== undefined) await writeFile(file, typeof input.json === "string" ? input.json : JSON.stringify(input.json));
+    const args = [...PARSE_TARGET, "--gate", gate, "--head-sha", GATE_FULL_HEAD, "--findings-ledger", ledger, "--findings-json", file];
+    if (!input.omit) args.push("--verdict", "clean");
+    if (input.fanout || gate === "review") args.push("--execution-mode", "fanout_fanin");
+    if (gate === "review") args.push("--judge-spec-source", "none", "--submit", "pending");
+    if (input.converged) {
+      args.push("--converged-json", path.join(dir, "exit.json"));
+      await writeFile(args.at(-1), JSON.stringify({ fixerCommit: GATE_FULL_HEAD }));
+    }
+    const { runChild, calls } = gate === "pre_approval_gate" ? makeCompositionRunChild(input.badBody ? null : TICK_PR_BODY, [], { issueBody: "## Acceptance criteria\n\n- [ ] criterion number 1\n" })
+      : gate === "review" ? makeGhMock(reviewGateFindingSurfaceEntries()) : makeAcRunChild();
+    const run = await runMain(mainUnderTest, augmentInlineReason(args), {
+      env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot: fanoutDisabledRepoRoot, runChild,
+    });
+    assert.equal(run.code, code, run.stderr);
+    const payload = JSON.parse(code ? run.stderr : run.stdout);
+    assert.match(code ? payload.error : payload.action, result);
+    assert.equal(payload.recovery, recovery);
+    assert.deepEqual(calls.flatMap(({ args }) => {
+      if (["edit", "create", "comment", "review"].includes(args[1])) return [args.slice(0, 2).join(" ")];
+      if (args.some((arg) => /\bmutation\b/.test(arg))) return ["mutation"];
+      const method = args.find((arg) => ["POST", "PUT", "PATCH", "DELETE"].includes(arg));
+      return method ? [`${method} ${args.find((arg) => arg.startsWith("repos/"))}`] : [];
+    }), writes);
+    assert.equal(await readFile(ledger, "utf8"), before);
+  }));
+}
 
 test("tick: draft_gate never ticks, even with verifiedItems in the ledger", async () => {
   // Both labels match an unchecked box in the fixture body, so only the gate guard prevents the tick.
@@ -14861,7 +14929,10 @@ async function withFocusRound(items, round, fn) {
 
 test("tick: an operator-deferred or operator-rejected act item naming ac:0 holds back no row and the verdict is clean", async () => {
   for (const decision of ["defer", "reject: the row is out of scope"]) {
-    await withFocusRound([{ fingerprint: FOCUS_FP, decision }], {}, async ({ post, editedBodies, postedBody, focus }) => {
+    const overallVerdictBasis = decision === "defer" ? "judged" : undefined;
+    await withFocusRound([{ fingerprint: FOCUS_FP, decision }], { overallVerdict: "findings_present", overallVerdictBasis }, async ({ post, editedBodies, postedBody, focus }) => {
+      const basis = overallVerdictBasis ?? "severity";
+      await assert.rejects(() => post({ verdict: "findings_present", operatorFocusFile: focus }), new RegExp(`${basis} overallVerdict "findings_present" is composed with 0 open judge act`));
       const result = await post({ findingsSeverityCounts: CLEAN_COUNTS, operatorFocusFile: focus });
       assert.doesNotMatch(editedBodies[0].body, /- \[ \]/, decision);
       assert.equal(result.gateBlockers, undefined, decision);

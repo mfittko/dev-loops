@@ -1,12 +1,13 @@
 // One judged round through `judge-pass` and through the findings log. Each row records every difference of the two results.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { test } from "bun:test";
+import { spyOn, test } from "bun:test";
 import { computeContentDigest, computeSpecDigest, specCriterionIds } from "@dev-loops/core/loop/spec-authority";
 
 import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mts";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
 import { pullReceiptPath } from "../../scripts/github/_work-order-protocol.mts";
@@ -15,6 +16,7 @@ import { judgePassCli } from "../../scripts/loop/judge-pass.mts";
 import { trustCommentFixtures, useGhBridge } from "../_helpers.mjs";
 import { JUDGE_SPEC, bindEvidenceToPrBody, deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "./_judge-delivery-fixture.mjs";
 
+const { mkdir, mkdtemp, readFile, rm, utimes, writeFile } = fs;
 const HEAD = "0123456789abcdef".padEnd(40, "0");
 const REPO = "o/r";
 const PR = 7;
@@ -93,9 +95,7 @@ async function round({
       {
         repo: REPO, pr: PR, gate, headSha: HEAD, verdict: overallVerdict, judgeVerdict, tmpRoot: path.join(dir, "log"),
         ...(decisions && specForLog ? { specAuthority: "identity.json" } : {}),
-        ...logInput,
-        // The writer resolves --findings-file against the process cwd.
-        findingsFile: path.join(dir, logInput?.findingsFile ?? "ledger.json"),
+        findingsFile: "ledger.json", ...logInput,
       },
       { repoRoot: dir },
     ).then((written) => written.log));
@@ -121,7 +121,8 @@ function differences({ judge, log }) {
       if (JSON.stringify(a[key]) !== JSON.stringify(b[key])) out[`${i}.${key}`] = [a[key], b[key]];
     }
   }
-  for (const key of ["overallVerdict", "scopeDrift"]) {
+  assert.equal(right.verdict, right.overallVerdict);
+  for (const key of ["overallVerdict", "overallVerdictBasis", "scopeDrift"]) {
     if (JSON.stringify(left[key]) !== JSON.stringify(right[key])) out[key] = [left[key], right[key]];
   }
   return out;
@@ -145,18 +146,97 @@ test("an act and a defer: judge-pass stamps fingerprints and the deferral target
   });
 });
 
-test("an act on a non-blocking finding of a clean ledger: only the log composes findings_present", async () => {
-  const findings = [finding({ severity: "low" })];
-  assert.deepEqual(differences(await run({ findings, overallVerdict: "clean", dispositions: [disposed()] })), {
-    ...stamp(0, findings[0]),
-    overallVerdict: ["clean", "findings_present"],
+for (const [name, item, disposition, input, expected, basis] of [
+  ["open low act", finding({ severity: "low" }), disposed(), "clean", "findings_present", "judged"],
+  ["only rejected", finding(), disposed({ disposition: "reject" }), "findings_present", "clean", "judged"],
+  ["only evidence", finding({ remedyKind: "evidence_only" }), disposed(), "findings_present", "clean", "judged"],
+  ["blocked despite rejection", finding(), disposed({ disposition: "reject" }), "blocked", "blocked", "severity"],
+]) {
+  test(`round verdict: ${name} gives both ledgers ${expected} (${basis})`, async () => {
+    const result = await run({ findings: [item], overallVerdict: input, dispositions: [disposition] });
+    assert.deepEqual(differences(result), stamp(0, item));
+    assert.equal(result.judge.value.overallVerdict, expected);
+    assert.equal(result.judge.value.overallVerdictBasis, basis);
   });
+}
+
+test("round verdict: judge-pass --ledger-out preserves the fan-in verdict for the log's explicit check", async () => {
+  const scenario = { findings: [finding()], dispositions: [disposed({ disposition: "reject" })] };
+  const fromJudge = (verdict, prepare) => run({ ...scenario, prepare, logInput: { findingsFile: "enriched.json", verdict } });
+  for (const verdict of ["findings_present", "clean"]) {
+    const { judge, log } = await fromJudge(verdict);
+    assert.equal(log.error, undefined);
+    assert.equal(judge.value.faninVerdict, "findings_present");
+    assert.deepEqual([judge.value.overallVerdict, judge.value.overallVerdictBasis], ["clean", "judged"]);
+    assert.deepEqual([log.value.verdict, log.value.overallVerdict, log.value.overallVerdictBasis], ["clean", "clean", "judged"]);
+  }
+  assert.match((await fromJudge("blocked")).log.error, /contradicts .*pass the consolidator's computed round verdict or the composed "clean"/);
+  for (const [sealed, verdict, accepted] of [
+    [true, "findings_present", true],
+    [false, "clean", true],
+    [false, "findings_present", false],
+  ]) {
+    // Change the seal after its read settles, before the reader resumes. Only the bytes read count.
+    let changed = false;
+    let spy;
+    try {
+      const { log } = await run({
+        ...scenario, logInput: { findingsFile: "copy.json", verdict },
+        beforeRun: async (plan, dir) => {
+          const file = path.join(dir, "copy.json");
+          const text = JSON.stringify({ findings: scenario.findings, overallVerdict: "clean", faninVerdict: "findings_present", judgeExecution: plan.executionIdentity });
+          if (sealed) await writeSealed(file, text);
+          else await writeFile(file, text);
+          spy = spyOn(fs, "readFile").mockImplementation(async (name, ...args) => {
+            if (name !== `${file}.seal` || changed) return readFile(name, ...args);
+            try {
+              return await readFile(name, ...args);
+            } finally {
+              changed = true;
+              if (sealed) await rm(name);
+              else await writeSealed(file, `${text}\n`);
+            }
+          });
+        },
+      });
+      assert.equal(changed, true);
+      if (accepted) assert.equal(log.value?.verdict, "clean", log.error);
+      else assert.match(log.error, /contradicts the wrapper's "overallVerdict" "clean"/);
+    } finally {
+      spy?.mockRestore();
+    }
+  }
+  for (const overallVerdict of ["invalid", "clean"]) {
+    let file;
+    const keyed = await fromJudge("findings_present", async (dir) => {
+      file = path.join(dir, buildGateFaninLedgerPath({ repo: REPO, pr: PR, gate: "pre_approval_gate", headSha: HEAD, tmpRoot: "tmp" }));
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify({ overallVerdict }));
+    });
+    assert.ok(keyed.log.error.includes(`keyed fan-in ledger ${file}`), keyed.log.error);
+    assert.match(keyed.log.error, overallVerdict === "clean" ? /contradicts .*"clean".*pass the consolidator's computed round verdict/ : /"overallVerdict" must be one of: .*invalid/);
+  }
+});
+
+test("round verdict: without a judge the log keeps the severity verdict", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "unjudged-round-"));
+  try {
+    const { log } = await writeGateFindingsLog({
+      repo: REPO, pr: PR, gate: "draft_gate", headSha: HEAD, verdict: "findings_present", tmpRoot: dir,
+      findings: JSON.stringify({ overallVerdict: "findings_present", findings: [finding({ severity: "high" })] }),
+    }, { repoRoot: dir });
+    assert.deepEqual([log.verdict, log.overallVerdict, log.overallVerdictBasis], ["findings_present", "findings_present", "severity"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("an act on a blocking finding of a clean ledger: judge-pass refuses, the log composes findings_present", async () => {
-  const { judge, log } = await run({ findings: [finding({ severity: "high" })], overallVerdict: "clean", dispositions: [disposed()] });
-  assert.match(judge.error, /clean verdict is invalid/);
-  assert.equal(log.value.verdict, "findings_present");
+  for (const overallVerdict of ["clean", " Clean "]) {
+    const { judge, log } = await run({ findings: [finding({ severity: "high" })], overallVerdict, dispositions: [disposed()] });
+    assert.match(judge.error, /clean verdict is invalid/);
+    assert.equal(log.value.verdict, "findings_present");
+  }
 });
 
 test("input shape: the log normalizes a finding, drops an unknown field and adds the disposition", async () => {
@@ -181,9 +261,24 @@ test("input validation: only the log refuses a finding without an angle and a pa
 });
 
 test("verdict head: only judge-pass refuses a verdict of another head", async () => {
-  const { judge, log } = await run({ findings: [finding()], verdictHead: "f".repeat(40), dispositions: [disposed()] });
-  assert.match(judge.error, /does not match current head/);
-  assert.equal(log.value.findings[0].judgeDisposition, "act");
+  const stale = "f".repeat(40);
+  for (const [verdictHead, disposition, item] of [
+    [HEAD, "reject", finding()],
+    [stale, "reject", finding()],
+    [stale, "act", finding()],
+    [stale, "reject", finding({ judgeDisposition: "reject", judgeReason: "earlier" })],
+  ]) {
+    const { judge, log } = await run({ findings: [item], verdictHead, dispositions: [disposed({ disposition })] });
+    if (verdictHead === HEAD) {
+      assert.deepEqual(differences({ judge, log }), stamp(0, finding()));
+      assert.deepEqual([log.value.verdict, log.value.overallVerdictBasis], ["clean", "judged"]);
+    } else {
+      assert.match(judge.error, /does not match current head.*re-run the judge at the current head/);
+      assert.deepEqual([log.value.verdict, log.value.overallVerdict, log.value.overallVerdictBasis], ["findings_present", "findings_present", "severity"]);
+      assert.deepEqual(log.value.findings, [item]);
+      assert.equal(log.value.scopeDrift, undefined);
+    }
+  }
 });
 
 test("delivery evidence: only judge-pass refuses a verdict outside the work order's outputRef", async () => {
@@ -266,43 +361,56 @@ test("a defer past the round cap: only the log records capClosed", async () => {
 const CLOSES = "Closes #10\n\n## Non-goals\n\n- Reopen #10 on merge: later slices remain.\n";
 const swap = disposed({ fix: "Replace `Closes #10` with `Refs #10` in the PR body." });
 
-test("a closing-reference removal: judge-pass rejects it, the log takes the rejection only from a judged input", async () => {
+test("both writers protect the pinned closing reference on raw and enriched input", async () => {
   const findings = [finding()];
-  const diff = differences(await run({ findings, prBody: CLOSES, dispositions: [swap] }));
-  assert.deepEqual(Object.keys(diff), ["0.fingerprint", "0.judgeDisposition", "0.judgeReason"]);
-  assert.deepEqual(diff["0.judgeDisposition"], ["reject", "act"]);
-  assert.match(diff["0.judgeReason"][0], /^closing_ref_kept/);
+  for (const [proposal, disposition, verdict] of [[disposed({ fix: "Keep `Closes #10` in the PR body." }), "act", "findings_present"], [swap, "reject", "clean"]]) {
+    const result = await run({ findings, prBody: CLOSES, dispositions: [proposal] });
+    assert.deepEqual(differences(result), stamp(0, findings[0]));
+    const { value } = result.log;
+    assert.deepEqual([value.findings[0].judgeDisposition, value.verdict, value.overallVerdictBasis], [disposition, verdict, "judged"]);
+    if (proposal === swap) assert.match(value.findings[0].judgeReason, /^closing_ref_kept/);
+  }
+  const later = finding({ summary: "later", clusterId: 1 });
   const judged = await run({
-    findings, prBody: CLOSES, dispositions: [swap], logInput: { findingsFile: "judged.json" },
-    prepare: (dir) => writeFile(path.join(dir, "judged.json"), JSON.stringify({ overallVerdict: "findings_present", findings: [{ ...finding(), judgeDisposition: "reject", judgeReason: "carried" }] })),
+    findings: [...findings, later], prBody: CLOSES, dispositions: [swap, defer({ index: 1 })], logInput: { findingsFile: "judged.json" },
+    prepare: (dir) => writeFile(path.join(dir, "judged.json"), JSON.stringify({ overallVerdict: "findings_present", findings: [
+      { ...finding(), judgeDisposition: "reject", judgeReason: "carried" },
+      { ...later, judgeDisposition: "defer", followUpDraft: defer().followUpDraft, followUpIssueNumber: PR },
+    ] })),
   });
   assert.equal(judged.log.value.findings[0].judgeDisposition, "reject");
   assert.equal(judged.log.value.findings[0].judgeReason, "carried");
+  assert.equal(judged.log.value.findings[1].followUpIssueNumber, PR);
+  for (const { value } of [judged.log, judged.judge]) assert.deepEqual([value.overallVerdict, value.overallVerdictBasis], ["clean", "judged"]);
 });
 
-test("a closing-reference removal that conflicts with the spec: the two commands name another reason", async () => {
+test("a closing-reference removal that also conflicts with the spec: both commands apply linkage first", async () => {
   const findings = [finding()];
-  const diff = differences(await run({ findings, prBody: CLOSES, dispositions: [swap], decisions: [conflict("finding_conflicts")] }));
-  assert.deepEqual(Object.keys(diff), ["0.fingerprint", "0.judgeRationale", "0.judgeReason"]);
-  assert.match(diff["0.judgeReason"][0], /^closing_ref_kept/);
-  assert.match(diff["0.judgeReason"][1], /^finding_conflicts/);
+  for (const findingsFile of ["ledger.json", "enriched.json"]) {
+    const result = await run({ findings, prBody: CLOSES, dispositions: [swap], decisions: [conflict("finding_conflicts")], logInput: { findingsFile } });
+    assert.deepEqual(differences(result), findingsFile === "ledger.json" ? stamp(0, findings[0]) : {});
+    for (const { value } of [result.log, result.judge]) {
+      assert.deepEqual([value.overallVerdict, value.overallVerdictBasis], ["clean", "judged"]);
+      assert.match(value.findings[0].judgeReason, /^closing_ref_kept/);
+    }
+  }
 });
 
-test("a compliant remedy: only judge-pass copies the remedy scope", async () => {
-  const findings = [finding()];
-  assert.deepEqual(differences(await run({ findings, dispositions: [disposed()], decisions: [compliant()] })), {
-    ...stamp(0, findings[0]),
-    "0.authorizedRemediation": ["x", undefined],
-    "0.defectClass": ["c", undefined],
-    "0.defectKind": ["other", undefined],
-    "0.siteQuery": ["q", undefined],
-  });
-});
-
-test("a compliant remedy without a remedy kind: judge-pass removes the kind of the input, the log keeps it", async () => {
-  const findings = [finding({ remedyKind: "evidence_only" })];
-  const diff = differences(await run({ findings, dispositions: [disposed()], decisions: [compliant()] }));
-  assert.deepEqual(diff["0.remedyKind"], [undefined, "evidence_only"]);
+test("a compliant site remedy clears inherited evidence_only in both ledgers; only judge-pass copies the scope", async () => {
+  for (const item of [finding(), finding({ remedyKind: "evidence_only" }), finding({ remedyKind: "pr_body" })]) {
+    const result = await run({ findings: [item], dispositions: [disposed()], decisions: [compliant()] });
+    assert.deepEqual(differences(result), {
+      ...stamp(0, item),
+      "0.authorizedRemediation": ["x", undefined],
+      "0.defectClass": ["c", undefined],
+      "0.defectKind": ["other", undefined],
+      "0.siteQuery": ["q", undefined],
+      ...(item.remedyKind === "pr_body" ? { "0.remedyKind": [undefined, "pr_body"] } : {}),
+    });
+    assert.equal(result.log.value.findings[0].remedyKind, item.remedyKind === "pr_body" ? "pr_body" : undefined);
+    assert.equal(result.log.value.overallVerdict, "findings_present");
+    assert.equal(result.log.value.overallVerdictBasis, "judged");
+  }
 });
 
 test("a rejected remedy: only judge-pass marks it", async () => {
@@ -317,6 +425,7 @@ test("spec source: a log without --spec-authority applies no spec outcome", asyn
   const findings = [finding()];
   const diff = differences(await run({ findings, dispositions: [disposed()], decisions: [conflict("finding_conflicts")], specForLog: false }));
   assert.deepEqual(diff["0.judgeDisposition"], ["reject", "act"]);
+  assert.deepEqual(diff.overallVerdict, ["clean", "findings_present"]);
 });
 
 test("an open human decision: judge-pass stops and records it, the log before that record writes the round", async () => {
@@ -340,7 +449,7 @@ test("a ledger that holds the pinned appended cluster: judge-pass refuses it, th
   assert.equal(log.value.findings.length, 2);
 });
 
-test("an acted evidence_only appended finding of a clean ledger: neither command raises the verdict", async () => {
+test("both ledgers count an appended open act at any severity but ignore evidence_only", async () => {
   const appended = async (extra) => {
     const body = async (dir) => {
       const file = copilotBodyJudgePath({ tmpRoot: path.join(dir, "tmp"), repo: REPO, pr: PR, headSha: HEAD });
@@ -354,7 +463,8 @@ test("an acted evidence_only appended finding of a clean ledger: neither command
     return [judge.value.overallVerdict, log.value.overallVerdict, log.value.verdict];
   };
   assert.deepEqual(await appended({ remedyKind: "evidence_only" }), ["clean", "clean", "clean"]);
-  assert.deepEqual(await appended({}),["findings_present", "findings_present", "findings_present"]);
+  assert.deepEqual(await appended({}), ["findings_present", "findings_present", "findings_present"]);
+  assert.deepEqual(await appended({ severity: "low" }), ["findings_present", "findings_present", "findings_present"]);
 });
 
 test("a blocking evidence_only act of a clean ledger with a compliant remedy without a kind: only judge-pass refuses", async () => {
@@ -363,7 +473,7 @@ test("a blocking evidence_only act of a clean ledger with a compliant remedy wit
     dispositions: [disposed()], decisions: [compliant()],
   });
   assert.match(judge.error, /clean verdict is invalid/);
-  assert.equal(log.value.verdict, "clean");
+  assert.equal(log.value.verdict, "findings_present");
 });
 
 test("criterion ids: judge-pass wants the criteria of the spec file, the log those of the identity file", async () => {
@@ -389,12 +499,15 @@ test("no judge plan: only judge-pass refuses a verdict outside a judge execution
   assert.equal(log.value.findings[0].judgeDisposition, "act");
 });
 
-test("wrapper verdict: only the log normalizes it and refuses an unknown word", async () => {
+test("wrapper verdict: both writers normalize before composition, only the log refuses an unknown word", async () => {
   const findings = [finding()];
-  const padded = await run({ findings, overallVerdict: " Findings_Present ", dispositions: [disposed()] });
-  assert.deepEqual(differences(padded), { ...stamp(0, findings[0]), overallVerdict: [" Findings_Present ", "findings_present"] });
+  const padded = await run({ findings, overallVerdict: " Findings_Present ", dispositions: [disposed({ disposition: "reject" })] });
+  assert.deepEqual(differences(padded), stamp(0, findings[0]));
+  assert.equal(padded.judge.value.overallVerdict, "clean");
+  assert.equal(padded.judge.value.overallVerdictBasis, "judged");
   const { judge, log } = await run({ findings, overallVerdict: "bogus", dispositions: [disposed()], logInput: { verdict: "findings_present" } });
   assert.equal(judge.value.overallVerdict, "bogus");
+  assert.equal("overallVerdictBasis" in judge.value, false);
   assert.match(log.error, /"overallVerdict" must be one of/);
 });
 
@@ -413,7 +526,8 @@ test("spec source: judge-pass without --spec-file applies no spec outcome, the l
     findings, dispositions: [disposed()], decisions: [conflict("finding_conflicts")],
     judgeInput: { specFile: undefined, contentDigest: undefined, specAuthorityVerdict: undefined },
   }));
-  assert.deepEqual(Object.keys(diff), ["0.fingerprint", "0.judgeDisposition", "0.judgeRationale", "0.judgeReason"]);
+  assert.deepEqual(Object.keys(diff), ["0.fingerprint", "0.judgeDisposition", "0.judgeRationale", "0.judgeReason", "overallVerdict"]);
+  assert.deepEqual(diff.overallVerdict, ["findings_present", "clean"]);
   assert.deepEqual(diff["0.judgeDisposition"], ["act", "reject"]);
 });
 

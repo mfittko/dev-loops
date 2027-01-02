@@ -6,7 +6,8 @@ import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-
 import { wrapOperatorOwnedPhrases } from "@dev-loops/core/github/operator-owned-lines";
 import { ConfigLoadFailedError, configLoadFailure, loadDevLoopConfig, resolveEffectiveCopilotRoundCap, resolveGateConfig, resolveRefinementConfig, resolveRejectForeignAngles, resolveRequireFanoutEvidence } from "@dev-loops/core/config";
 import { GATE_FULL_LABEL, resolveGateAngleContract, resolveLightMode } from "@dev-loops/core/loop/gate-dispatch-policy";
-import { BLOCKED_BY_OPERATOR_STEPS, GATE_CONFIG_KEY, angleCoverageFailures, baseAngleName, composeReviewVerdict, isFullyJudged, isOpenActItem, isPastRoundCap, JUDGE_DISPOSITIONS, listOpenActItems, normalizeSeverity, normalizeSeverityCounts, openActItems, pastCapBlockers, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
+import { composeRoundVerdict, mergeRoundFindings } from "@dev-loops/core/loop/gate-verdict";
+import { BLOCKED_BY_OPERATOR_STEPS, GATE_CONFIG_KEY, angleCoverageFailures, baseAngleName, isFullyJudged, isOpenActItem, isPastRoundCap, JUDGE_DISPOSITIONS, listOpenActItems, normalizeSeverity, normalizeSeverityCounts, openActItems, pastCapBlockers, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
 import { freshAngleNames, provenanceConsistencyError } from "@dev-loops/core/loop/fanout-provenance";
 import { composeBodyOnlyConvergedDraftGate, composeLowOnlyConvergedMarker, convergedActItemKey } from "@dev-loops/core/loop/fixer-disposition";
 import { parseArgs } from "node:util";
@@ -326,12 +327,9 @@ Required:
   --pr <number>
   --head-sha <sha>                            FULL current head commit SHA (40 or 64 hex chars) — a short prefix is rejected
   --verdict <clean|findings_present|blocked>   Optional when --findings-ledger
-                                            carries the consolidator's
-                                            overallVerdict (the durable
-                                            ledger written by
-                                            write-gate-findings-log.mjs from
-                                            consolidate-fanin.mjs's
-                                            --ledger-out): derived from it by
+                                            carries overallVerdict (the durable
+                                            ledger written by write-gate-findings-log.mjs):
+                                            derived from it and the round findings by
                                             default, a matching explicit value
                                             is accepted, a contradicting one is
                                             REFUSED (#1616,
@@ -453,7 +451,7 @@ Optional:
                                             ({ repo, pr, gate, headSha, verdict,
                                             findings[], executionMode?,
                                             inlineReason?, overallVerdict?,
-                                            verifiedItems?, priorItems?,
+                                            overallVerdictBasis?, verifiedItems?, priorItems?,
                                             followUpFromHead? (review only) }): the durable
                                             findings log under the main checkout's
                                             tmp/gate-findings/<owner-name>/pr-<N>/
@@ -1106,14 +1104,8 @@ export function parseUpsertCheckpointVerdictCliArgs(argv: readonly string[]) {
     const fsIdx = missing.indexOf("findingsSummary");
     if (fsIdx !== -1) missing.splice(fsIdx, 1);
   }
-  // --verdict is OPTIONAL when --findings-ledger is present: the consolidator's
-  // computed `overallVerdict` (threaded into the durable ledger by
-  // write-gate-findings-log.mjs from consolidate-fanin.mjs's --ledger-out) is
-  // the source of truth, so the caller need not pass --verdict at all — it is
-  // derived by default and a contradicting explicit value is refused at
-  // enforcement time. The requirement is deferred to runtime
-  // (upsertCheckpointVerdict) so a ledger whose `overallVerdict` is absent
-  // (a legacy/inline ledger) still requires an explicit --verdict there.
+  // With a ledger, defer this check until the poster knows whether it
+  // carries overallVerdict. A ledger without it still needs --verdict.
   if (options.findingsLedger) {
     const vIdx = missing.indexOf("verdict");
     if (vIdx !== -1) missing.splice(vIdx, 1);
@@ -2654,15 +2646,9 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
   if (options.findingsSeverityCounts && typeof options.findingsSeverityCounts === "object") {
     options.findingsSeverityCounts = normalizeSeverityCounts(options.findingsSeverityCounts);
   }
-  // Verdict consistency enforcement: when --findings-ledger carries the
-  // consolidator's computed `overallVerdict` (threaded from
-  // consolidate-fanin.mjs's --ledger-out via write-gate-findings-log.mjs), the
-  // posted --verdict MUST agree with it — hand-picking a different value is the
-  // defect this guards against. Loaded here (before the clean-verdict guard)
-  // so the resolved verdict drives every downstream guard; reused by the
-  // withheld-tier coverage check and resolveFindingSurface so the file is
-  // read once.
-  let unjudgedLedgerFindings: Loose[] = [];
+  // Read once for coverage, composition and the finding surface. Earlier
+  // ledgers without a basis use the same findings and verdict as before.
+  let requireJudgedLedger = false;
   // ADR 3905: on the review gate the gate's own tooling findings (angle gate-evidence) go to the operator only, so they reach no review surface, digest or act count.
   let operatorOnly: Loose[] = [];
   if (options.findingsLedger) {
@@ -2695,18 +2681,14 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
     if (!options.findingsSeverityCounts && preloadedFindingsLedger.overallVerdict === "clean") {
       options.findingsSeverityCounts = unresolvedSeverityCounts(preloadedFindingsLedger.findings ?? []);
     }
-    const fanout = (options.executionMode ?? DEFAULT_EXECUTION_MODE) === "fanout_fanin";
-    if (options.gate !== "review" && fanout) {
-      unjudgedLedgerFindings = (preloadedFindingsLedger.findings ?? []).filter((f: Loose) => !f?.judgeDisposition);
-    }
-    if (unjudgedLedgerFindings.length > 0 && !options.findingsJson) {
-      throw new Error(unjudgedLedgerMessage(options, canonicalHeadSha, unjudgedLedgerFindings.length));
-    }
+    requireJudgedLedger = options.gate !== "review" && (options.executionMode ?? DEFAULT_EXECUTION_MODE) === "fanout_fanin";
   }
-  // Open act items from an enriched --findings-json posted alongside a ledger.
-  let enrichedActItems: any[] = [];
-  // The --findings-json findings that are not open act items; an unjudged one keeps the round from counting as fully judged.
-  let jsonUnactedFindings: Loose[] = [];
+  let roundFindings: Loose[] = preloadedFindingsLedger?.findings ?? [];
+  let enrichedActItems: Loose[] = [];
+  if (requireJudgedLedger && !options.findingsJson) {
+    const missing = roundFindings.filter((f) => !f?.judgeDisposition);
+    if (missing.length) throw new Error(unjudgedLedgerMessage(options, canonicalHeadSha, missing.length));
+  }
   // Fan-out angle-coverage enforcement for a ledger-only round (no
   // --findings-json): runs BEFORE the tick below, so a ledger this post refuses
   // never leaves ticked boxes behind. The --findings-json coverage refusal runs
@@ -2862,37 +2844,18 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
     evidenceOnlyActNoLedger = !options.findingsLedger && flatFindings.some((f) => f.judgeDisposition === "act" && f.remedyKind === "evidence_only");
     const badDisposition = flatFindings.find((f) => f.judgeDisposition != null && !JUDGE_DISPOSITIONS.includes(f.judgeDisposition));
     if (badDisposition) throw new Error(`--findings-json "${options.findingsJson}" finding "[${badDisposition.severity}] ${badDisposition.summary}" carries judgeDisposition ${JSON.stringify(badDisposition.judgeDisposition)} outside ${JUDGE_DISPOSITIONS.join("/")} (fail closed; ADR 0089)`);
-    // An unjudged ledger finding stays unknown unless a judged --findings-json finding covers it (same fingerprint: first file plus normalized summary).
-    const judgedFingerprints = new Set(flatFindings.filter((f) => f.judgeDisposition).map((f) => fingerprintFinding(f)));
-    const uncovered = unjudgedLedgerFindings.filter((f) => !judgedFingerprints.has(fingerprintFinding(f)));
-    if (uncovered.length > 0) throw new Error(unjudgedLedgerMessage(options, canonicalHeadSha, uncovered.length));
-    // Copy the judged disposition onto each unjudged ledger finding (same fingerprint), so body visibility reads it; an existing ledger disposition stays.
-    for (const lf of preloadedFindingsLedger?.findings ?? []) {
-      if (lf?.judgeDisposition) continue;
-      // Prefer an act match so an ambiguous summary fails open to visible.
-      const lfFingerprint = fingerprintFinding(lf);
-      const same = (f: Loose) => f.judgeDisposition && fingerprintFinding(f) === lfFingerprint;
-      const judged = flatFindings.find((f) => f.judgeDisposition === "act" && same(f)) ?? flatFindings.find(same);
-      if (judged) {
-        lf.judgeDisposition = judged.judgeDisposition;
-        // The reject close quotes the judge rationale (ADR 0055), so it travels with the disposition.
-        if (!lf.judgeRationale && judged.judgeRationale) lf.judgeRationale = judged.judgeRationale;
-        if (lf.followUpIssueNumber == null && judged.followUpIssueNumber) lf.followUpIssueNumber = judged.followUpIssueNumber;
-        // Label only when every same-fingerprint act match has the same remedyKind (evidence_only or pr_body), so array order cannot hide a file-change sibling.
-        const sameMatches = flatFindings.filter((f) => f.judgeDisposition === judged.judgeDisposition && same(f));
-        if (judged.remedyKind && sameMatches.every((f) => f.remedyKind === judged.remedyKind) && !lf.remedyKind) lf.remedyKind = judged.remedyKind;
-      }
+    const merged = mergeRoundFindings(roundFindings, flatFindings, fingerprintFinding);
+    if (requireJudgedLedger && merged.unjudged.length) throw new Error(unjudgedLedgerMessage(options, canonicalHeadSha, merged.unjudged.length));
+    if (preloadedFindingsLedger) {
+      // Recheck newly supplied dispositions. Convergence, rendering and thread
+      // closure must all see the same objects as the merged round.
+      assertJudgeSpecSourceMatchesLedger(options, merged.ledgerFindings);
+      preloadedFindingsLedger = { ...preloadedFindingsLedger, findings: merged.ledgerFindings };
+      options.enrichedLedgerFindings = merged.ledgerFindings;
     }
-    // Re-check after the merge: the early check saw only the ledger's own dispositions, not the ones just copied onto it.
-    if (preloadedFindingsLedger) assertJudgeSpecSourceMatchesLedger(options, preloadedFindingsLedger.findings ?? []);
-    // The thread close after a clean post reads these merged findings, not the unjudged ledger file.
-    if (preloadedFindingsLedger) options.enrichedLedgerFindings = preloadedFindingsLedger.findings;
-    const actItems = listOpenActItems(flatFindings);
+    roundFindings = merged.roundFindings;
+    const { actItems } = merged;
     enrichedActItems = actItems;
-    // An unjudged JSON finding that duplicates a judged ledger finding (same fingerprint: first file plus normalized summary) is dropped, so fan-in's unjudged --out cannot un-judge the round.
-    const judgedLedgerFingerprints = new Set((preloadedFindingsLedger?.findings ?? []).filter((lf: Loose) => lf?.judgeDisposition).map((lf: Loose) => fingerprintFinding(lf)));
-    const isJudgedLedgerDuplicate = (f: Loose) => !f.judgeDisposition && judgedLedgerFingerprints.has(fingerprintFinding(f));
-    jsonUnactedFindings = flatFindings.filter((f) => !isOpenActItem(f) && !isJudgedLedgerDuplicate(f));
     if (options.verdict === "clean" && (await guardedActItems(actItems)).length > 0) {
       throw new Error(`--verdict "clean" for ${options.gate} @ ${canonicalHeadSha} contradicts ${actItems.length} open judge act item(s) in --findings-json "${options.findingsJson}" (GATE-COMMENT-VERDICT-VALUES, skills/docs/gate-review-comment-contract.md; ADR 0089): ${actItems.map((f) => `[${f.severity}] ${f.summary}`).join("; ")}. Post "findings_present" or fix the act items first.`);
     }
@@ -2905,8 +2868,6 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
   // present: its throwing coverage check runs later, so an input it refuses
   // must tick nothing.
   const pendingTickWrites: ((preview?: boolean) => Promise<unknown>)[] = [];
-  // ADR 0183: judged-ness is computed once over the whole round (ledger, enriched act items, judged non-act JSON findings).
-  const roundFindings = [...(preloadedFindingsLedger?.findings ?? []), ...enrichedActItems, ...jsonUnactedFindings];
   const tickCoverageOk = (options.executionMode ?? DEFAULT_EXECUTION_MODE) !== "fanout_fanin"
     || (ledgerPassesAngleCoverage(preloadedFindingsLedger, config, options.gate)
       && (!structuredFindings || (anglesPassCoverage(rawFindingsInput, config, options.gate) && anglesPassCoverage(structuredFindings, config, options.gate))));
@@ -2940,9 +2901,7 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
     // Judged non-act findings stay in the list so a judged round with an empty act list composes clean; the converged guard replaces only the act items.
     // ADR 0183: judged-ness is decided over the whole round, before the converged guard drops its act items.
     const guardedRoundActs = await guardedActItems(roundFindings);
-    const ledgerVerdict = judgedRound && preloadedFindingsLedger.overallVerdict !== "blocked"
-      ? (guardedRoundActs.length > 0 ? "findings_present" : "clean")
-      : composeReviewVerdict(preloadedFindingsLedger.overallVerdict, [...roundFindings.filter((f) => !isOpenActItem(f)), ...guardedRoundActs]);
+    const { verdict: ledgerVerdict } = composeRoundVerdict(preloadedFindingsLedger.overallVerdict, roundFindings, guardedRoundActs);
     // GATE-COMMENT-VERDICT-VALUES: the ledger carries the REVIEW verdict; for
     // pre_approval_gate it composes with the deterministic AC/DoD blockers.
     // GATE-EXEC-CAP-BRAKES: both gates share the cap. The two rounds after the cap round are scoped rounds whose act items go to the fixer, except a security high, which blocks (the choke point above refuses a draft_gate round past them).
@@ -2959,9 +2918,7 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
     ];
     const composedVerdict = composeCheckpointVerdict({ reviewVerdict: ledgerVerdict, blockers: gateBlockers });
     if (options.verdict === undefined) {
-      // Derive: the caller need not pass --verdict at all when the ledger
-      // carries the consolidator's verdict (AC: "passing no --verdict
-      // is valid and correct").
+      // The ledger carries the round verdict, not any post-time blocker.
       options.verdict = composedVerdict;
     } else if (options.verdict !== composedVerdict) {
       // Refuse the contradiction, naming both layers and the head, citing the
@@ -2976,7 +2933,7 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
           ? ` No deterministic pre-approval blocker is proven, so "blocked" cannot sit over this completed ledger; the composed checkpoint verdict is "${composedVerdict}".`
           : "");
       const actNote = ledgerVerdict !== preloadedFindingsLedger.overallVerdict
-        ? ` The ledger's severity overallVerdict "${preloadedFindingsLedger.overallVerdict}" is composed with ${new Set(guardedRoundActs.map((f) => fingerprintFinding(f))).size} open judge act item(s) (ADR 0089).`
+        ? ` The ledger's ${preloadedFindingsLedger.overallVerdictBasis ?? "severity"} overallVerdict "${preloadedFindingsLedger.overallVerdict}" is composed with ${new Set(guardedRoundActs.map((f) => fingerprintFinding(f))).size} open judge act item(s) (ADR 0089).`
         : "";
       const refusal = cliError(
         `--verdict "${options.verdict}" for ${options.gate} @ ${canonicalHeadSha} contradicts the consolidated ledger's overallVerdict "${ledgerVerdict}" (from --findings-ledger "${options.findingsLedger}" for ${preloadedFindingsLedger.repo}#${preloadedFindingsLedger.pr} ${preloadedFindingsLedger.gate} @ ${preloadedFindingsLedger.headSha}).${actNote}${compositionNote} The verdict must match the fan-in consolidator's computed value composed with any deterministic gate blocker — GATE-COMMENT-VERDICT-VALUES (skills/docs/gate-review-comment-contract.md): "clean" = a fully judged round has an empty judge act list (a round with an unjudged finding also needs no blocking-severity finding); "findings_present" = a fully judged round has a non-empty judge act list, or a round with an unjudged finding has an issue at a blocking severity or a non-empty judge act list; "blocked" = the fan-in could not complete or a proven deterministic gate blocker (unchecked AC/DoD) prevents crossing. Re-run the gate fan-in (dev-loops gate consolidate-fanin) and let its overallVerdict flow through, or omit --verdict to post the composed verdict. A contradicting posted verdict is a contract breach this script refuses to record.`,
@@ -3147,11 +3104,6 @@ async function postCheckpointVerdict(options: Loose, { env = process.env, ghComm
       );
     }
   }
-  // Populated early (above) whenever --findings-ledger is present, so the
-  // consolidator's `overallVerdict` can resolve/refuse the posted --verdict
-  // BEFORE the clean-verdict guard runs, and reused by the withheld-tier
-  // coverage check and resolveFindingSurface so the same ledger file is never
-  // read from disk twice for one round.
   // Fan-out angle-coverage enforcement (fail closed): a fanout_fanin verdict's
   // structured per-angle results must cover every configured mandatory angle,
   // and (default) must not name an angle outside the gate's configured pool.

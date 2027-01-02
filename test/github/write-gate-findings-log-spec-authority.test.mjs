@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { composeReviewVerdict, listOpenActItems } from "@dev-loops/core/loop/gate-fanin";
+import { listOpenActItems } from "@dev-loops/core/loop/gate-fanin";
+import { composeRoundVerdict } from "@dev-loops/core/loop/gate-verdict";
 import { computeContentDigest, computeSpecDigest, specCriterionIds, validateSpecAuthorityVerdict } from "@dev-loops/core/loop/spec-authority";
 import { withoutCopilotBodyDecision } from "../../scripts/github/_copilot-body-disposition.mts";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
@@ -69,7 +70,7 @@ test("a finding_conflicts finding judged act lands in the ledger as reject", asy
     assert.deepEqual(findings.map((f) => f.judgeDisposition), ["reject", "act"]);
     assert.match(findings[0].judgeRationale, /^spec-authority finding_conflicts: rejected against the spec \(was relevance-act\)/);
     assert.match(findings[0].judgeReason, /^finding_conflicts /);
-    assert.equal(composeReviewVerdict("clean", [findings[0]]), "clean");
+    assert.equal(composeRoundVerdict("clean", [findings[0]]).verdict, "clean");
   });
 });
 
@@ -202,7 +203,7 @@ test("an evidence-only valid_compliant sibling decision leaves zero open act ite
     const { findings } = JSON.parse(await readFile(ledgerPath, "utf8"));
     assert.deepEqual(findings.map((f) => f.remedyKind), ["evidence_only", "evidence_only"]);
     assert.equal(listOpenActItems(findings).length, 0);
-    assert.equal(composeReviewVerdict("clean", findings), "clean");
+    assert.equal(composeRoundVerdict("clean", findings).verdict, "clean");
   });
 });
 
