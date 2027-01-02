@@ -816,7 +816,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   // HEAD's committed config, not this invoking checkout's — see
   // resolveAngleLayerConfig. ONE resolution, reused for every resolver below
   // (resolveGateConfig, resolveGateAngleContract, resolveFanoutGroups,
-  // including the per-candidate resolution inside readLedgerProvenanceInAny)
+  // including the per-copy group resolution in unitFacts)
   // so they can never drift apart on which config governs the angle layer.
   const angleConfig = await resolveAngleLayerConfig({ policyConfig: config, repoRoot, pr, headSha: currentHeadSha, headDeclaredKeys, baseRefName });
   // Gate ACTIVATION (`.required`) stays sourced from the policy `config`,

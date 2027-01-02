@@ -6,6 +6,7 @@ test("gate coordination reads no usability study output, so the study blocks no 
     "packages/core/src/loop/pr-gate-coordination.mts",
     "scripts/loop/detect-pr-gate-coordination-state.mts",
     "scripts/github/detect-checkpoint-evidence.mts",
+    "scripts/github/_merge-evidence.mts",
     "scripts/github/ready-for-review.mts",
   ]) assert.doesNotMatch(await readRepo(file), /usability|design spike/iu, file);
 });

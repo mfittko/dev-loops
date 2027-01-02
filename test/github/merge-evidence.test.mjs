@@ -136,6 +136,7 @@ const TABLE = [
   ["no valid copy: inconsistent, then below the floor", { main: INCONSISTENT, worktree: BELOW_FLOOR }, refused(...INCONSISTENT_REFUSALS)],
   ["fails only the base unit floor, then valid", { config: "grouped", main: BASE_UNIT_FLOOR_ONLY, worktree: BASE_UNIT_FLOOR_VALID }, ok],
   ["valid, then fails only the base unit floor", { config: "grouped", main: BASE_UNIT_FLOOR_VALID, worktree: BASE_UNIT_FLOOR_ONLY }, ok],
+  ["the only copy fails only the base per-angle rule", { main: BASE_PER_ANGLE_ONLY }, refused(BASE_PER_ANGLE)],
   ["fails only the base per-angle rule, then valid", { main: BASE_PER_ANGLE_ONLY, worktree: VALID }, ok],
   ["valid, then fails only the base per-angle rule", { main: VALID, worktree: BASE_PER_ANGLE_ONLY }, ok],
   ["several failures in their order", { config: "grouped", main: SEVERAL }, refused(FLOOR, BASE_UNITS,
