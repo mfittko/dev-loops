@@ -600,7 +600,7 @@ const NO_EVIDENCE_ONLY_RATIONALE_TEXT = "the judge recorded no rationale text fo
 // marker the judge disposed `act` with remedyKind evidence_only never reaches the fixer (isOpenActItem),
 // so this pass replies and resolves it with no stamp and no filing.
 async function runEvidenceOnlyClosePass({ repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, allowedRefs = [] }: PassArgs, gh: Gh) {
-  const { closed, dispositionFailures } = await runActClosePass(
+  return runActClosePass(
     { label: "evidence-only act", repo, pr, threads, snapshot, login, allowedRefs },
     gh,
     (thread, marker) => resolveThreadDisposition("act", { fp: marker.fp, threadBody: thread.body, findings, repo, pr, gate, headSha, tmpRoot, repoRoot }),
@@ -609,7 +609,6 @@ async function runEvidenceOnlyClosePass({ repo, pr, gate, headSha, round, thread
       return `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary()}" was accepted by the judge with an evidence-only remedy, so no file change applies — ${rationale}.`;
     },
   );
-  return { closed, dispositionFailures };
 }
 
 // Fixed act close (GATE-EXEC-THREAD-DISPOSITION): the full-phase fix pass posts no reply and resolves no thread, so a
@@ -663,8 +662,8 @@ async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, s
     if (e.carriedFromHead === undefined) reviewHeads.set(e.angle, headSha);
     else if (!reviewHeads.has(e.angle) && e.carriedVerdict === "clean" && typeof e.carriedFromHead === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(e.carriedFromHead)) reviewHeads.set(e.angle, e.carriedFromHead);
   }
-  const { closed, dispositionFailures } = await runActClosePass(
-    { label: "fixed act", repo, pr, threads, snapshot, login, allowedRefs },
+  return runActClosePass(
+    { label: "fixed act",repo, pr, threads, snapshot, login, allowedRefs },
     gh,
     inline ? selectInline : async (thread, marker) => {
       const primaryHead = reviewHeads.get(marker.angle);
@@ -683,7 +682,6 @@ async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, s
     },
     (marker, summary, outcome) => `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary()}" was accepted by the judge in an earlier round, the head moved, and ${outcome}`,
   );
-  return { closed, dispositionFailures };
 }
 
 // Low-only draft exit close (GATE-EXEC-THREAD-DISPOSITION, GATE-EXEC-NO-DEAD-END): once the draft_gate comment at the ledger head is converged to a
@@ -700,8 +698,8 @@ async function runConvergedActClosePass({ repo, pr, gate, headSha, round, thread
     return !operatorClosed.has(fp) && matches.length > 0 && matches.every((f) => isOpenActItem(f) && !isDeltaBodyItem(f) && isLowOnlyActItem(f));
   };
   let delivery: ReturnType<typeof loadDraftFixDelivery> | null = null;
-  const { closed, dispositionFailures } = await runActClosePass(
-    { label: "converged act", repo, pr, threads, snapshot, login, allowedRefs },
+  return runActClosePass(
+    { label: "converged act",repo, pr, threads, snapshot, login, allowedRefs },
     gh,
     async (thread, marker) => {
       const members = fixedActThreadMembers(thread.body, marker);
@@ -712,7 +710,6 @@ async function runConvergedActClosePass({ repo, pr, gate, headSha, round, thread
     },
     (marker, summary) => `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary()}" was accepted by the judge as a low or nit finding, and the fixer delivered a fix at head ${fixed}. No reviewer checked this fix yet; pre_approval_gate reviews the fixed head.`,
   );
-  return { closed, dispositionFailures };
 }
 
 // The gate context sits in the reviewed worktree while the ledger sits in the main checkout. repoRoot is the reviewed worktree, so
@@ -742,8 +739,8 @@ async function runPrBodyActClosePass({ repo, pr, gate, headSha, round, threads, 
   let liveDigest: string | undefined;
   let liveNeutralDigest: string | undefined;
   let liveFailure: string | null = null; // A failed live read is cached once per run and recorded for each candidate.
-  const { closed, dispositionFailures } = await runActClosePass(
-    { label: "PR-body act", repo, pr, threads, snapshot, login, allowedRefs },
+  return runActClosePass(
+    { label: "PR-body act",repo, pr, threads, snapshot, login, allowedRefs },
     gh,
     (thread, marker) => resolveThreadDisposition("act", { fp: marker.fp, threadBody: thread.body, remedyKind: "pr_body", findings, repo, pr, gate, headSha, tmpRoot, repoRoot, currentBodySha256 }),
     async (marker, summary, judgement, thread) => {
@@ -773,7 +770,6 @@ async function runPrBodyActClosePass({ repo, pr, gate, headSha, round, threads, 
       return `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary()}" was accepted by the judge with a PR-body remedy, and the PR body changed after the verdict (digest ${was} to ${liveDigest.slice(0, 12)}), so no file change applies.`;
     },
   );
-  return { closed, dispositionFailures };
 }
 
 const NO_JUDGE_RATIONALE_TEXT = "the judge rejected this finding on its merits; no rationale text is recorded for it";
@@ -799,8 +795,8 @@ function rejectCloseMessage({ fp, severity, angle, round, rationale, summary }: 
 // per-candidate failure is recorded in dispositionFailures rather than
 // deadlocking the batch, mirroring runDispositionPass.
 async function runRejectClosePass({ repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, allowedRefs = [] }: PassArgs, gh: Gh) {
-  const { closed, dispositionFailures } = await runActClosePass(
-    { label: "judge-rejected", repo, pr, threads, snapshot, login, allowedRefs },
+  return runActClosePass(
+    { label: "judge-rejected",repo, pr, threads, snapshot, login, allowedRefs },
     gh,
     async (thread, marker) => {
       if (marker.severity !== "question" && !isRejectClosableSeverity(marker.severity)) return null;
@@ -809,7 +805,6 @@ async function runRejectClosePass({ repo, pr, gate, headSha, round, threads, sna
     },
     (marker, summary, judgement) => rejectCloseMessage({ fp: marker.fp, severity: marker.severity, angle: marker.angle, round, rationale: judgement.rationale, summary }),
   );
-  return { closed, dispositionFailures };
 }
 
 // ---------------------------------------------------------------------------
@@ -846,8 +841,9 @@ function selectFoldedFileableEntries({ findings, floor }: { findings: Json[]; fl
 type CloseContext = Parameters<typeof runDispositionPass>[0] & Parameters<typeof runFixedActClosePass>[0] & Parameters<typeof runPrBodyActClosePass>[0];
 type KindResult = { closed: number; dispositionFailures: Failure[]; foldedFiled?: number; followUpIssueNumber?: number; closingRelationship?: unknown };
 
-// One row per way to close a thread, in the order of the passes, which is the order of the failures and of the result keys.
-// Every pass runs over every thread: two passes can close the same thread (GATE-EXEC-THREAD-DISPOSITION).
+// One row per way to close a thread, in the order of the passes, which is the order of the failures and of the result keys,
+// except `convergedActClosed`: it is printed after `foldedFiled` and only above 0.
+// Every pass runs over every thread: two passes can close the same thread.
 const CLOSE_KINDS = [
   { field: "deferredResolved", pass: runDispositionPass },
   { field: "rejectClosed", pass: runRejectClosePass },
