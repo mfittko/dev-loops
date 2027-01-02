@@ -237,7 +237,7 @@ test("issue-intake flow carries the resolved repo slug through later GitHub issu
   const skillContent = await readIssueIntakeSurface();
 
   assert.match(skillContent, /Carry that resolved repo slug through every later GitHub issue\/PR command/i);
-  assert.match(skillContent, /issue create --repo <resolved-repo> --title <title> --body-file <path> --assignee @me/);
+  assert.match(skillContent, /issue create --repo <resolved-repo> --basis epic --draft <path> --draft <path>/);
   assert.match(skillContent, /node <dev-loops-package-root>\/cli\/index\.mjs issue edit --repo <resolved-repo> --issue <number> --body-file <updated-body-file>/);
   assert.match(skillContent, /node <resolved-skill-scripts>\/github\/manage-sub-issues\.mjs add/);
   const claudeIntake = await readRepo(".claude/skills/docs/issue-intake-procedure.md");

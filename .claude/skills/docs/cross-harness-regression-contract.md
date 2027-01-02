@@ -147,7 +147,7 @@ The PostToolUse ask hook posts the Copilot body-disposition `operator` marker fr
 
 ### Start and filing questions on Pi and Codex
 
-The PostToolUse ask hook records an exact `Yes` to the start and filing questions of `ARTIFACT-TRIAGE-START-ORDER` in [artifact authority](artifact-authority-contract.md#triage-and-start-order), and only Claude Code runs it. Under Pi and Codex `issue triage --confirm` reads the operator answer file instead, and under Claude Code an answer file alone is refused. The confirmation comment and `loop startup` are harness-agnostic. `test/github/triage-issue.test.mjs` and `test/loop/resolve-dev-loop-startup.test.mjs` cover all three harnesses.
+The PostToolUse ask hook records an exact `Yes` to the start and filing questions of `ARTIFACT-TRIAGE-START-ORDER` in [artifact authority](artifact-authority-contract.md#triage-and-start-order), and only Claude Code runs it. Under Pi and Codex `issue triage --confirm` reads the operator answer file instead, and under Claude Code an answer file alone is refused. The confirmation comment and `loop startup` are harness-agnostic. `test/github/triage-issue.test.mjs` and `test/loop/resolve-dev-loop-startup.test.mjs` cover all three harnesses. `issue create` reads the yes to a filing the same way, and `test/github/create-issue.test.mjs` covers all three harnesses.
 
 ### Claude-edge Bash-gate rules outside the shared module
 

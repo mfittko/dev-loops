@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { test } from "bun:test";
 import { initGitFixture, runNode } from "../_helpers.mjs";
 import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, filterTemplateSections, pullReceiptPath, pullWorkOrder, renderTemplatePullRead } from "../../scripts/github/_work-order-protocol.mjs";
-import { RULE_REFERENCES } from "../../packages/core/src/loop/coordinator-work-order.mjs";
+import { RULE_REFERENCES, buildFreshCoordinatorWorkOrder } from "../../packages/core/src/loop/coordinator-work-order.mjs";
 import { buildCoordinatorDispatchPayload, renderCoordinatorWorkOrder } from "../../scripts/loop/emit-coordinator-work-order.mjs";
 import { workOrderDigest } from "../../packages/core/src/loop/work-order-digest.mjs";
 import { resolveAuthoritativeStartupResumeBundle } from "../../packages/core/src/loop/public-dev-loop-routing.mjs";
@@ -259,6 +259,89 @@ test("4225: --ux-refine applies only to --entry fresh", async () => {
     const result = await runNode(script, ["--input", ctx.input, "--repo", "o/r", "--harness", "claude", "--entry", "direct", "--ux-refine", "--tmp-root", ctx.tmp], { cwd: ctx.dir });
     assert.equal(result.code, 1);
     assert.match(JSON.parse(result.stdout).error, /--ux-refine.*apply only to --entry fresh/);
+  });
+});
+
+test("4871: a draft start carries the absolute draft path, keys its unit by that path and pulls", async () => {
+  await withDirs(async ({ dir, tmp }) => {
+    for (const harness of ["claude", "pi", "codex"]) {
+      const result = await runNode(script, ["--entry", "fresh", "--harness", harness, "--repo", "o/r", "--triage-draft", "d.json", "--tmp-root", tmp], { cwd: dir });
+      assert.equal(result.code, 0, result.stdout + result.stderr);
+      const out = JSON.parse(result.stdout);
+      const { workOrder } = JSON.parse(await readFile(out.planPath, "utf8"));
+      const draft = path.join(await realpath(dir), "d.json");
+      assert.deepEqual([workOrder.target, workOrder.startup], [{ repo: "o/r" }, { triageDraft: draft }]);
+      const key = createHash("sha256").update(draft).digest("hex").slice(0, 16);
+      assert.match(out.workOrderRef, new RegExp(`^coordinator:o/r#draft-${key}:fresh:[0-9a-f]{12}$`));
+      const pull = await runNode(path.resolve("scripts/github/pull-work-order.mjs"), [out.executionIdentity, "--tmp-root", tmp], { cwd: dir });
+      assert.equal(pull.code, 0, pull.stdout + pull.stderr);
+    }
+  });
+});
+
+test("4871: a draft start refuses every other start or route flag, and a resumed entry, before any write", async () => {
+  await withDirs(async ({ dir, tmp, input }) => {
+    const refused = async (args) => {
+      const result = await runNode(script, [...args, "--repo", "o/r", "--harness", "claude", "--triage-draft", "d.json", "--tmp-root", tmp], { cwd: dir });
+      assert.equal(result.code, 1, args.join(" "));
+      return JSON.parse(result.stdout);
+    };
+    for (const extra of [["--issue", "7"], ["--pr", "7"], ["--spike", "a.md"], ["--plan-file", "p.md"], ["--lightweight"], ["--lightweight-text", "t"], ["--auto"], ["--review"], ["--ui-review"], ["--ux-refine"]]) {
+      const refusal = await refused(["--entry", "fresh", ...extra]);
+      assert.match(refusal.error, /--triage-draft takes --repo alone/);
+      assert.match(refusal.recovery, /--triage-draft <path>/);
+    }
+    assert.match((await refused(["--input", input, "--entry", "direct"])).error, /--triage-draft apply only to --entry fresh/);
+    assert.equal(existsSync(path.join(tmp, "coordinator-work-orders")), false);
+  });
+});
+
+// The literals come from the code before the draft start (fc34eb5eb).
+test("4871: the draft start leaves the work order, digest and unit key of every other fresh start unchanged", async () => {
+  const ruleReferences = {
+    operationalRules: [
+      "skills/docs/worktree-guidance.md#WORKTREE-SCRIPT-LAUNCHER-CWD",
+      "skills/docs/worktree-guidance.md#WORKTREE-NONINTERACTIVE-FILE-OPS",
+      "skills/docs/copilot-loop-operations.md#OPS-NO-INLINE-INTERPRETER",
+      "skills/docs/validation-policy.md#VALIDATE-TARGETED-FIRST",
+      "skills/docs/pre-pr-review-contract.md#PRE-PR-BEFORE-FIRST-PUSH",
+    ],
+    stateDerivation: ["skills/docs/main-agent-contract.md#COORDINATOR-ROUND-BOUNDARY-HANDBACK"],
+    guardFailure: { onFailure: "stop_and_report", rules: ["skills/docs/worktree-guidance.md#WORKTREE-COMMIT-MSG-GUARD", "skills/docs/worktree-guidance.md#WORKTREE-DEFAULT-BRANCH-GUARD", "skills/docs/worktree-guidance.md#WORKTREE-WRONG-CHECKOUT-GUARD"] },
+  };
+  const starts = [
+    ["issue", { issue: 7 }, ["--issue", "7"]],
+    ["issue lightweight", { issue: 7, startup: { lightweight: true } }, ["--issue", "7", "--lightweight"]],
+    ["issue uxRefine", { issue: 7, startup: { uxRefine: true } }, ["--issue", "7", "--ux-refine"]],
+    ["pr", { pr: 9 }, ["--pr", "9"]],
+    ["pr review", { pr: 9, startup: { review: true } }, ["--pr", "9", "--review"]],
+    ["pr uiReview", { pr: 9, startup: { uiReview: true } }, ["--pr", "9", "--ui-review"]],
+    ["spike", { startup: { spike: "/fixed/spike.md" } }, ["--spike", "/fixed/spike.md"]],
+    ["planFile", { startup: { planFile: "/fixed/plan.md" } }, ["--plan-file", "/fixed/plan.md"]],
+    ["issue-less lightweight", { startup: { lightweight: true, lightweightText: "tidy the docs" } }, ["--lightweight", "--lightweight-text", "tidy the docs"]],
+  ];
+  const order = (target, startup) => ({ role: "coordinator", operation: "coordinate", entry: "fresh", target: { repo: "o/r", ...target }, ...(startup ? { startup } : {}), ruleReferences });
+  const expected = {
+    issue: [order({ issue: 7 }), "sha256:81cb057036ecf17683d756caf11686b28521f945d058de3e0cec1e3009f0cbe4", "7"],
+    "issue lightweight": [order({ issue: 7 }, { lightweight: true }), "sha256:a0b547159a56d23691d3c370e457cc9759b697f4b0ca8f4e5834d3b94cc07043", "7"],
+    "issue uxRefine": [order({ issue: 7 }, { uxRefine: true }), "sha256:0c51e3478651df84f5d113b4020eb58529ca38f6d88aa39577b8845d49bec63f", "ux-7"],
+    pr: [order({ pr: 9 }), "sha256:bc6192cc2efba58826977edfc44ea38b0e09aec2ca405245e25904d210032b38", "9"],
+    "pr review": [order({ pr: 9 }, { review: true }), "sha256:e161a82c89917768caf07a6424d5b3bc1678702b10f11d6e752755653486a902", "9"],
+    "pr uiReview": [order({ pr: 9 }, { uiReview: true }), "sha256:3e22c0173f001c54e7e44cc4d16d3546503efcdb2ae283338a310b310b564c65", "9"],
+    // The digest drops absolute paths, so these two are equal and the unit key tells them apart.
+    spike: [order({}, { spike: "/fixed/spike.md" }), "sha256:56eba95e7fc24921f7da2a08b4dcc235fd22daea2da73aea77226df5f4eca561", "spike-4ec69a08681ff3ca"],
+    planFile: [order({}, { planFile: "/fixed/plan.md" }), "sha256:56eba95e7fc24921f7da2a08b4dcc235fd22daea2da73aea77226df5f4eca561", "plan-0de0858057cff276"],
+    "issue-less lightweight": [order({}, { lightweight: true, lightweightText: "tidy the docs", lightweightKey: "light-a9073e7daf75068b" }), "sha256:32d9484683dc784091c50caa2e53549147f5cba112046e15c6dc13e14b4b4623", "light-a9073e7daf75068b"],
+  };
+  await withDirs(async ({ dir, tmp }) => {
+    const actual = {};
+    for (const [name, input, args] of starts) {
+      const built = buildFreshCoordinatorWorkOrder({ repo: "o/r", ...input });
+      const result = await runNode(script, ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", ...args, "--tmp-root", tmp], { cwd: dir });
+      assert.equal(result.code, 0, result.stdout + result.stderr);
+      actual[name] = [built.workOrder, built.workOrderDigest, JSON.parse(result.stdout).workOrderRef.split("#")[1].split(":")[0]];
+    }
+    assert.deepStrictEqual(actual, expected);
   });
 });
 

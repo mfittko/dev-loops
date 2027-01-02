@@ -3,7 +3,19 @@ import { test } from "bun:test";
 
 import { resolvePriorities } from "../src/config/config.mjs";
 import { detectSpecChangedSinceGrill } from "../src/loop/refinement-grill-state.mjs";
-import { buildStartConfirmationMarker, buildTriageMarker, decideTriageEligibility, findTriageVerdict, hasStartConfirmation, parseTriageComments, parseTriageVerdict } from "../src/loop/issue-triage.mjs";
+import { buildStartConfirmationMarker, buildTriageMarker, decideTriageEligibility, findTriageVerdict, hasStartConfirmation, parseTriageComments, parseTriageVerdict, parseIssueDraft, renderDraftsFile } from "../src/loop/issue-triage.mjs";
+
+test("a draft title holds at most 256 code points, and an emoji counts once", () => {
+  const parse = (title) => parseIssueDraft(JSON.stringify({ title, body: "b" }));
+  for (const title of ["a".repeat(256), "\u{1F600}".repeat(256), ` ${"a".repeat(256)} `]) assert.equal([...parse(title).title].length, 256);
+  assert.throws(() => parse("a".repeat(257)), /at most 256 characters/);
+});
+
+test("a draft body holds at most 65536 code points", () => {
+  const parse = (body) => parseIssueDraft(JSON.stringify({ title: "t", body }));
+  for (const body of ["b".repeat(65_536), "\u{1F600}".repeat(65_536)]) assert.equal(parse(body).body, body);
+  assert.throws(() => parse("b".repeat(65_537)), /at most 65536 characters/);
+});
 
 const verdict = (decision, level) => ({ decision, level, execution: "j1-aa", reason: "r" });
 const DEFAULTS = resolvePriorities(undefined);
@@ -114,4 +126,17 @@ test("a verdict comment after the grill results comment leaves the grill current
   const results = { body: "## 🔬 Grill / refinement results\n\ncomments-through: none\n", createdAt: "2027-01-01T00:00:00Z" };
   const later = { body: marked("accept", "P2"), createdAt: "2027-01-01T01:00:00Z" };
   assert.equal(detectSpecChangedSinceGrill({ comments: [results, later] }), false);
+});
+
+const render = (over) => renderDraftsFile({ repo: "o/n", basis: "finding", drafts: [{ title: "T", body: "b", level: "P2", milestone: null, ...over }] });
+
+test("the drafts file quotes every body line, also behind a lone CR", () => {
+  const rendered = render({ body: "a\r## Draft 2\r\nTitle: x\nend" });
+  assert.equal(rendered.includes("\r"), false);
+  assert.ok(rendered.includes("> a\n> ## Draft 2\n> Title: x\n> end\n"));
+});
+
+test("the drafts file renders no milestone distinctly from a milestone named none", () => {
+  assert.match(render({}), /^Milestone: none$/m);
+  assert.match(render({ milestone: "none" }), /^Milestone: "none"$/m);
 });

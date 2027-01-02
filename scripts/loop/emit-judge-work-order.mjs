@@ -35,7 +35,7 @@ import { ANY_SCOPE } from "@dev-loops/core/loop/gate-round-retirement";
 import { OUT_OF_BAND_WRITE, readSealed } from "../github/_gate-artifact-seal.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { extractSection } from "@dev-loops/core/loop/markdown-sections";
-import { findTriageVerdict, readTriageComments } from "@dev-loops/core/loop/issue-triage";
+import { draftDigest, duplicateCandidates, findTriageVerdict, parseIssueDraft, readTriageComments, searchFiledIssues } from "@dev-loops/core/loop/issue-triage";
 import { SLICE_LINKAGE_SENTENCE, sliceLinkageIssues } from "./_slice-linkage.mjs";
 import { isThreadsCapture } from "./_fixer-admission.mjs";
 import { OperatorFocusRefusal, deferredFingerprints, operatorFocusDigestEntry, readOperatorFocusFile, rejectedFingerprints, renderOperatorFocusSection } from "./_operator-focus.mjs";
@@ -49,6 +49,8 @@ const USAGE = `Usage: emit-judge-work-order.mjs --repo <owner/name> --pr <n> --g
 Thread mode (--threads-file, EXTERNAL-REVIEW-JUDGE-BEFORE-FIX) judges the external threads of a capture-review-threads --unresolved --bodies file before the fixer: every thread whose root comment carries no dev-loops:finding marker. It writes the order under <tmp-root>/gate-judge/<repo-slug>/pr-<N>/external_threads-<headSha>/ with one verdict outputRef, and takes no --gate, --findings-file, --prior-verdict or --round. With no such thread it writes nothing and prints { ok, judgeSkipped: true }. apply-thread-judge.mjs applies the verdict.
    or: emit-judge-work-order.mjs --repo <owner/name> --triage-issue <n> [--harness <claude|pi|codex>] [--tmp-root <path>]
 Triage mode (--triage-issue, ARTIFACT-TRIAGE-START-ORDER) asks the judge for the verdict of one issue. The order pins the title, the body and the level definitions, leaves out the labels and the milestone, and writes under <tmp-root>/gate-judge/<repo-slug>/issue-<n>/issue_triage-<checkout head>/. An issue with a verdict refuses with verdict_exists. \`issue triage --record\` posts the verdict.
+   or: emit-judge-work-order.mjs --repo <owner/name> --triage-draft <draft.json> [--harness <claude|pi|codex>] [--tmp-root <path>]
+Draft triage (--triage-draft) runs the duplicate search for one draft {title, body, milestone?} before it is filed. The order also pins the candidates, carries the number 0 and the draft digest, and writes under <tmp-root>/gate-judge/<repo-slug>/issue-0/issue_triage-<digest>/. A failed search refuses with search_failed. \`issue create\` reads the verdict.
 Derives the judge's work order from the round's authoritative inputs: the consolidated
 ledger (consolidate-fanin --ledger-out), the structured spec and identity stamp
 (spec-context.mjs --spec-out/--identity-out), the gate-context evidence and pr-body reads and the
@@ -85,7 +87,9 @@ const LEVELS_DOC = "skills/docs/artifact-authority-contract.md";
 // The directory of a judge order that gates nothing: a PR's threads, or one issue.
 function threadJudgeDir({ repo, pr, headSha, tmpRoot = "tmp", gate = THREAD_JUDGE_GATE }) {
   const [flag, kind] = gate === TRIAGE_JUDGE_GATE ? ["--triage-issue", "issue"] : ["--pr", "pr"];
-  if (!/^[1-9]\d*$/.test(String(pr))) throw new Error(`${flag} ${JSON.stringify(pr)} is not a positive integer`);
+  // The number 0 names the triage order of a draft, which carries the draft digest in place of the checkout head.
+  const draftOrder = gate === TRIAGE_JUDGE_GATE && String(pr) === "0" && /^[0-9a-f]{64}$/.test(headSha);
+  if (!draftOrder && !/^[1-9]\d*$/.test(String(pr))) throw new Error(`${flag} ${JSON.stringify(pr)} is not a positive integer`);
   return path.join(tmpRoot, "gate-judge", repoSlugFor(repo), `${kind}-${pr}`, `${gate}-${headSha}`);
 }
 
@@ -475,8 +479,6 @@ export async function emitTriageJudgeWorkOrder({ repo, issue, harness, env = pro
   const checkoutRoot = resolveRepoRoot(cwd);
   const headSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: checkoutRoot, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000 }).trim();
   harness = checkHeadAndHarness(headSha, harness, env);
-  tmpRoot ??= path.join(checkoutRoot, "tmp");
-  const dir = path.resolve(threadJudgeDir({ repo, pr: issue, headSha, tmpRoot, gate: TRIAGE_JUDGE_GATE }));
   let facts;
   try {
     facts = await fetchIssue({ repo, issue: Number(issue) });
@@ -484,28 +486,81 @@ export async function emitTriageJudgeWorkOrder({ repo, issue, harness, env = pro
     throw new Refusal(`issue #${issue} could not be read (${error.message}), so no triage order was written`, "issue_unreadable", "re-run the same emit-judge-work-order.mjs command once GitHub is reachable");
   }
   if (findTriageVerdict(facts.comments, issue)) throw new Refusal(`issue #${issue} already has a triage verdict, and an issue gets one verdict`, "verdict_exists", `re-run \`loop startup --issue ${issue}\`: it reads the existing verdict`);
+  return publishTriageOrder({
+    repo, number: Number(issue), headSha, harness, checkoutRoot, tmpRoot, roundId,
+    target: { repo, issue: Number(issue) },
+    // Labels and milestone are left out on purpose: the level is the judge's own.
+    pinned: { issue: { title: facts.title, body: facts.body }, leftOut: "the labels and the milestone of the issue" },
+    schema: "{ decision: \"accept\"|\"refuse\"|\"duplicate\", level: \"P0\"|\"P1\"|\"P2\"|\"P3\"|\"none\", reason: string, evidence: string[] } (Triage mode of the judge role template; accept needs a level)",
+  });
+}
+
+/**
+ * Emit the triage order of one draft (The order of filing, step 2). It runs the duplicate search and pins the
+ * candidates. The order carries the number 0 and the draft digest in place of the checkout head.
+ */
+export async function emitDraftTriageJudgeWorkOrder({ repo, draftPath, harness, env = process.env, cwd = process.cwd(), tmpRoot, run, roundId = `j${Date.now()}-${randomBytes(4).toString("hex")}` }) {
+  const checkoutRoot = resolveRepoRoot(cwd);
+  let draft;
+  try {
+    draft = parseIssueDraft(await readFile(path.resolve(cwd, draftPath), "utf8"));
+  } catch (error) {
+    throw new Refusal(`--triage-draft ${draftPath} is no usable draft: ${error.message}`, "invalid_draft", "write the draft as a JSON file {title, body, milestone?}, then re-run the same emit-judge-work-order.mjs command");
+  }
+  const headSha = draftDigest(draft);
+  harness = checkHeadAndHarness(headSha, harness, env);
+  let issues;
+  try {
+    issues = await searchFiledIssues({ repo }, { env, ...(run ? { run } : {}) });
+  } catch (error) {
+    throw new Refusal(`the duplicate search failed (${error.message}), so no triage order was written`, "search_failed", "re-run the same emit-judge-work-order.mjs command once GitHub is reachable");
+  }
+  const candidates = duplicateCandidates(draft.title, issues);
+  return publishTriageOrder({
+    repo, number: 0, headSha, harness, checkoutRoot, tmpRoot, roundId,
+    target: { repo, issue: 0, draft: headSha },
+    pinned: { issue: { title: draft.title, body: draft.body }, candidates, leftOut: "the milestone of the draft" },
+    schema: "{ decision: \"accept\"|\"refuse\"|\"duplicate\", level: \"P0\"|\"P1\"|\"P2\"|\"P3\"|\"none\", reason: string, evidence: string[], candidates: [{ number, answer: string }] } (Triage mode of the judge role template; accept needs a level, and every pinned candidate needs an answer)",
+  });
+}
+
+async function publishTriageOrder({ repo, number, headSha, harness, checkoutRoot, tmpRoot, roundId, target, pinned, schema }) {
+  tmpRoot ??= path.join(checkoutRoot, "tmp");
+  const dir = path.resolve(threadJudgeDir({ repo, pr: number, headSha, tmpRoot, gate: TRIAGE_JUDGE_GATE }));
   const workOrder = {
     role: "judge",
     roleTemplate: await pinRoleTemplate({ role: "judge", tmpRoot, keys: ["claude", "pi"].includes(harness) ? [] : ["harness:codex"] }),
-    target: { repo, issue: Number(issue) },
+    target,
     operation: "judge",
     triageMode: true,
     roundIdentity: { gate: TRIAGE_JUDGE_GATE, headSha },
     headSha,
     harness,
     checkoutRoot,
-    // Labels and milestone are left out on purpose: the level is the judge's own.
-    issue: { title: facts.title, body: facts.body },
-    leftOut: "the labels and the milestone of the issue",
+    ...pinned,
     levelDefinitions: await priorityLevelDefinitions(),
     contracts: await pinnedContracts(),
     requiredReads: [],
     outputRefs: [path.join(dir, roundId, "judge-verdict.json")],
-    outputSchemas: { "judge-verdict.json": "{ decision: \"accept\"|\"refuse\"|\"duplicate\", level: \"P0\"|\"P1\"|\"P2\"|\"P3\"|\"none\", reason: string, evidence: string[] } (Triage mode of the judge role template; accept needs a level)" },
+    outputSchemas: { "judge-verdict.json": schema },
     suggestedReads: [],
     executionRules: { contract: fileURLToPath(new URL("agents/judge.agent.md", PACKAGE_ROOT)) },
   };
-  return publishJudgePlan({ workOrder, dir, tmpRoot, checkoutRoot, repo, pr: Number(issue), gate: TRIAGE_JUDGE_GATE, headSha, roundId });
+  return publishJudgePlan({ workOrder, dir, tmpRoot, checkoutRoot, repo, pr: number, gate: TRIAGE_JUDGE_GATE, headSha, roundId });
+}
+
+/** The plan of the newest triage order of a draft digest across `tmpRoots`, as `{ plan, planPath }`, or null. */
+export async function findDraftTriagePlan({ repo, digest, tmpRoots }) {
+  let found = null;
+  for (const tmpRoot of tmpRoots) {
+    const planPath = path.join(threadJudgeDir({ repo, pr: 0, headSha: digest, tmpRoot, gate: TRIAGE_JUDGE_GATE }), "judge-emit-plan.json");
+    const plan = await readJson(planPath).catch((error) => {
+      if (!(error instanceof SyntaxError)) throw error;
+      return null;
+    });
+    if (plan && (!found || isNewer(plan, found.plan))) found = { plan, planPath };
+  }
+  return found;
 }
 
 // Judge adapter. The newest emission for the PR and gate, at ANY head and across
@@ -529,7 +584,8 @@ export async function locateJudgeUnit({ ref, tmpRoots }) {
   let newest = null;
   let newestPlanPath = null;
   let own = null;
-  const headDirRe = new RegExp(`^${gate}-(?:[0-9a-f]{40}|[0-9a-f]{64})$`);
+  // The number 0 holds the orders of all drafts: only an order of the same draft digest supersedes one.
+  const headDirRe = new RegExp(pr === "0" ? `^${gate}-${headSha}$` : `^${gate}-(?:[0-9a-f]{40}|[0-9a-f]{64})$`);
   for (const tmpRoot of tmpRoots) {
     const prDir = path.dirname(judgeDir({ repo, pr, gate, headSha, tmpRoot }));
     for (const name of (await readdir(prDir).catch(() => [])).filter((entry) => headDirRe.test(entry))) {
@@ -594,7 +650,7 @@ registerWorkOrderRole("judge", {
 const CLI_OPTIONS = {
   repo: { type: "string" }, pr: { type: "string" }, gate: { type: "string" }, "head-sha": { type: "string" },
   "findings-file": { type: "string" }, "spec-file": { type: "string" }, "identity-file": { type: "string" },
-  "threads-file": { type: "string" }, "triage-issue": { type: "string" },"prior-verdict": { type: "string", multiple: true }, round: { type: "string" }, "operator-focus-file": { type: "string" }, harness: { type: "string" }, "tmp-root": { type: "string" }, help: { type: "boolean", short: "h" },
+  "threads-file": { type: "string" }, "triage-issue": { type: "string" }, "triage-draft": { type: "string" }, "prior-verdict": { type: "string", multiple: true }, round: { type: "string" }, "operator-focus-file": { type: "string" }, harness: { type: "string" }, "tmp-root": { type: "string" }, help: { type: "boolean", short: "h" },
   ...JQ_OUTPUT_PARSE_OPTIONS,
 };
 
@@ -611,21 +667,24 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
   }
   const threadMode = values["threads-file"] !== undefined;
   const triageIssue = values["triage-issue"];
-  if (triageIssue !== undefined) {
+  const triageDraft = values["triage-draft"];
+  const triage = triageIssue !== undefined || triageDraft !== undefined;
+  if (triage) {
     const clash = ["pr", "gate", "head-sha", "findings-file", "spec-file", "identity-file", "threads-file", "prior-verdict", "round", "operator-focus-file"].filter((key) => values[key] !== undefined);
-    if (clash.length > 0 || !values.repo || !/^[1-9]\d*$/.test(triageIssue)) {
-      process.stderr.write(`--triage-issue takes a positive issue number with --repo, and no --${clash.join(", --") || "gate input"}\n${USAGE}\n`);
+    const badTarget = triageIssue !== undefined ? triageDraft !== undefined || !/^[1-9]\d*$/.test(triageIssue) : triageDraft === "";
+    if (clash.length > 0 || !values.repo || badTarget) {
+      process.stderr.write(`--triage-issue takes a positive issue number and --triage-draft takes a draft file, each alone with --repo, and no --${clash.join(", --") || "gate input"}\n${USAGE}\n`);
       return 2;
     }
   }
-  if (threadMode && triageIssue === undefined) {
+  if (threadMode && !triage) {
     const clash = ["gate", "findings-file", "prior-verdict", "round"].filter((key) => values[key] !== undefined);
     if (clash.length > 0) {
       process.stderr.write(`--threads-file takes no --${clash.join(", --")}\n${USAGE}\n`);
       return 2;
     }
   }
-  const required = triageIssue !== undefined ? [] : ["repo", "pr", ...(threadMode ? ["threads-file"] : ["gate", "findings-file"]), "head-sha", "spec-file", "identity-file"].filter((key) => !values[key]);
+  const required = triage ? [] : ["repo", "pr", ...(threadMode ? ["threads-file"] : ["gate", "findings-file"]), "head-sha", "spec-file", "identity-file"].filter((key) => !values[key]);
   if (required.length > 0) {
     process.stderr.write(`missing --${required.join(", --")}\n${USAGE}\n`);
     return 2;
@@ -647,10 +706,9 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
     }
   }
   try {
-    if (triageIssue !== undefined) {
-      const plan = await emitTriageJudgeWorkOrder({
-        repo: values.repo, issue: triageIssue, harness: values.harness, cwd, ...(tmpRoot ? { tmpRoot } : {}), ...(roundId ? { roundId } : {}),
-      });
+    if (triage) {
+      const options = { repo: values.repo, harness: values.harness, cwd, ...(tmpRoot ? { tmpRoot } : {}), ...(roundId ? { roundId } : {}) };
+      const plan = triageDraft !== undefined ? await emitDraftTriageJudgeWorkOrder({ ...options, draftPath: triageDraft }) : await emitTriageJudgeWorkOrder({ ...options, issue: triageIssue });
       const { workOrderRef, workOrderDigest: digest, executionIdentity, dispatchPrompt, planPath } = plan;
       return emit({ ok: true, workOrderRef, workOrderDigest: digest, executionIdentity, dispatchPrompt, planPath });
     }

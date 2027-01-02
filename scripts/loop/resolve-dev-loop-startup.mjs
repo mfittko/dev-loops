@@ -62,6 +62,7 @@ import { evaluateSpikeIntakeState } from "@dev-loops/core/loop/spike-intake-cont
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { buildTriageCommentsGhArgs, decideTriageEligibility, findTriageVerdict, hasStartConfirmation, parseTriageComments, startConfirmationRecovery } from "@dev-loops/core/loop/issue-triage";
 import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
+import { buildStartQuestion } from "@dev-loops/core/github/ask-merge-approval";
 import { loadCommentTrustConfig } from "../github/_comment-trust-config.mjs";
 import {
   GRILL_STATE,
@@ -557,7 +558,7 @@ function triageStartRefusal({ repo, issue, repoRoot, env }) {
   }
   if (answer === "eligible") return null;
   const confirm = startConfirmationRecovery({
-    harness: resolveRuntimeHarness(env), repo, issue,
+    harness: resolveRuntimeHarness(env), question: buildStartQuestion({ repo, issue }),
     command: `${cliLauncher(shellWord(repoRoot), env)} issue triage --confirm --repo ${repo} --issue ${issue}`,
   });
   let detail;

@@ -2,16 +2,16 @@
 // ============================================================================
 // Debt remediation loop command
 //
-// Single CLI entrypoint: --input → cluster → score → shape → issue → report
+// Single CLI entrypoint: --input → cluster → score → shape → draft → report
 //
 // Usage:
 //   debt-remediate.mjs --input <path> [--repo <owner/name>] [--dry-run]
 //
 // Takes a JSON array of debt_signal objects, runs the full remediation pipeline,
-// and creates GitHub issues for each remediation_item outcome.
+// and writes one issue draft for each remediation_item outcome. It files nothing.
 // ============================================================================
 
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
@@ -21,7 +21,10 @@ import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug"
 import { DebtSignalSchema } from "@dev-loops/core/debt/signal";
 import { clusterSignalsEnriched } from "@dev-loops/core/debt/cluster";
 import { shapeFindings } from "@dev-loops/core/debt/shape";
-import { createRemediationIssue } from "@dev-loops/core/debt/remediation-to-issue";
+import { remediationToIssuePayload } from "@dev-loops/core/debt/remediation-to-issue";
+import { draftDigest, parseIssueDraft } from "@dev-loops/core/loop/issue-triage";
+import { renderCliText } from "@dev-loops/core/loop/cli-command";
+import { resolveGateArtifactTmpRoot } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage:
@@ -29,24 +32,25 @@ const USAGE = `Usage:
   debt-remediate.mjs --input <path> --repo <owner/name>
   debt-remediate.mjs --input <path> --dry-run
 
-Run the debt pipeline: cluster signals → score → shape → create
-GitHub issues for remediation_items.
+Run the debt pipeline: cluster signals → score → shape → write one
+issue draft for each remediation_item. It files nothing: \`issue create\` files
+a draft after the judge verdict and the operator yes.
 
 Required:
   --input <path>          Path to a JSON file with array of debt_signal objects
 
 Optional:
   --repo <owner/name>     Target repository (default: detected from git remote)
-  --dry-run               Validate and report without creating issues
+  --dry-run               Validate and report without writing drafts
 
 Output (stdout, JSON):
-  { "ok": true, "signals": N, "findings": N, "remediationItems": N, "issues": [...], "summary": "..." }
+  { "ok": true, "signals": N, "findings": N, "remediationItems": N, "drafts": [{ "findingId", "title", "draftPath", "error" }], "summary": "...", "nextStep"? }
 
 ${JQ_OUTPUT_USAGE}
 
 Exit codes:
-  0  Success (all remediation issue creations succeeded)
-  1  Argument error, input validation failure, or issue creation failure
+  0  Success (all remediation drafts were written)
+  1  Argument error, input validation failure, or draft write failure
   2  Invalid --jq filter`.trim();
 
 const parseError = buildParseError(USAGE);
@@ -83,8 +87,18 @@ function validateSignals(signals) {
 }
 
 // ============================================================================
-// Detect repo from git remote
+// Draft file
 // ============================================================================
+
+// Named by the draft digest in the main checkout, so the same item writes the same file.
+async function writeDraft(artifact, cwd) {
+  const { title, body } = remediationToIssuePayload(artifact);
+  const text = `${JSON.stringify({ title: title.replace(/\s+/g, " ").trim(), body }, null, 2)}\n`;
+  const draftPath = path.join(resolveGateArtifactTmpRoot(cwd), "issue-drafts", `${draftDigest(parseIssueDraft(text))}.json`);
+  await mkdir(path.dirname(draftPath), { recursive: true });
+  await writeFile(draftPath, text, "utf8");
+  return draftPath;
+}
 
 // ============================================================================
 // Build summary report
@@ -97,12 +111,12 @@ function buildReport(signalsCount, findingsCount, results) {
   const watches = results.filter(r => r.outcome === "watch");
   const dismisses = results.filter(r => r.outcome === "dismiss");
 
-  const issuesCreated = remediationItems.filter(r => r.issueCreated);
-  const issuesFailed = remediationItems.filter(r => !r.issueCreated && r.issueError);
+  const written = remediationItems.filter(r => r.draftPath);
+  const failed = remediationItems.filter(r => r.draftError);
 
   const summary = [
     `${signalsCount} signals → ${findingsCount} findings`,
-    `${remediationItems.length} remediation items (${issuesCreated.length} issues created, ${issuesFailed.length} failed)`,
+    `${remediationItems.length} remediation items (${written.length} drafts written, ${failed.length} failed)`,
     `${epics.length} debt epics`,
     `${defers.length} deferred`,
     `${watches.length} watching`,
@@ -117,13 +131,11 @@ function buildReport(signalsCount, findingsCount, results) {
     deferred: defers.length,
     watching: watches.length,
     dismissed: dismisses.length,
-    issues: remediationItems.map(r => ({
+    drafts: remediationItems.map(r => ({
       findingId: r.findingId,
       title: r.artifact?.title,
-      created: r.issueCreated || false,
-      issueNumber: r.issueNumber || null,
-      issueUrl: r.issueUrl || null,
-      error: r.issueError || null,
+      draftPath: r.draftPath || null,
+      error: r.draftError || null,
     })),
     summary,
   };
@@ -241,58 +253,30 @@ export async function runCli(argv) {
   const findings = clusterSignalsEnriched(signals);
   const shaped = shapeFindings(findings);
 
-  // Create issues for remediation_items (skip in dry-run mode)
+  // Write one draft for each remediation_item (skip in dry-run mode)
   const results = [];
-  let anyIssueFailed = false;
+  let anyDraftFailed = false;
   for (const { outcome, artifact, findingId } of shaped) {
-    if (outcome === "remediation_item" && artifact && !options.dryRun) {
-      try {
-        const issueResult = await createRemediationIssue(artifact, repo);
-        if (!issueResult.ok) {
-          anyIssueFailed = true;
-        }
-        results.push({
-          outcome,
-          findingId,
-          artifact,
-          issueCreated: issueResult.ok,
-          issueNumber: issueResult.issueNumber || null,
-          issueUrl: issueResult.issueUrl || null,
-          issueError: issueResult.ok ? null : issueResult.error,
-        });
-      } catch (err) {
-        anyIssueFailed = true;
-        results.push({
-          outcome,
-          findingId,
-          artifact,
-          issueCreated: false,
-          issueNumber: null,
-          issueUrl: null,
-          issueError: err.message || "Unknown error creating issue",
-        });
-      }
-    } else if (outcome === "remediation_item" && artifact && options.dryRun) {
-      results.push({
-        outcome,
-        findingId,
-        artifact,
-        issueCreated: false,
-        issueNumber: null,
-        issueUrl: null,
-        issueError: null,
-        dryRun: true,
-      });
-    } else {
+    if (outcome !== "remediation_item" || !artifact || options.dryRun) {
       results.push({ outcome, findingId, artifact });
+      continue;
+    }
+    try {
+      results.push({ outcome, findingId, artifact, draftPath: await writeDraft(artifact, process.cwd()) });
+    } catch (err) {
+      anyDraftFailed = true;
+      results.push({ outcome, findingId, artifact, draftError: err.message });
     }
   }
 
   // Build report
   const report = buildReport(signals.length, findings.length, results);
-  report.ok = !anyIssueFailed;
+  report.ok = !anyDraftFailed;
   report.dryRun = options.dryRun;
   report.repo = `${repo.owner}/${repo.name}`;
+  if (report.drafts.some((draft) => draft.draftPath)) {
+    report.nextStep = renderCliText(`node <dev-loops-package-root>/cli/index.mjs issue create --repo ${report.repo} --draft <draftPath>`);
+  }
 
   const outputTarget = report.ok ? process.stdout : process.stderr;
   return {

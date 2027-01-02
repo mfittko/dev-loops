@@ -721,7 +721,7 @@ const WorkflowConfig = z.strictObject({
   requireRetrospective: z.boolean().describe("Require the retrospective checkpoint to be discharged before the next merge. Startup reports pendingRetrospectives without blocking; merge-pr refuses while one is pending."),
   requireDraftFirst: z.boolean().describe("Open pull requests as drafts and promote via the draft gate."),
   devModeDefault: z.boolean().describe("Default new loops to dev mode."),
-  labelAllowlist: z.array(z.string().trim().min(1)).describe("Label names that agent-run wrappers may add to an issue or create (edit-issue --add-label, create-issue --label, create-label --name). A value replaces the default list.").optional(),
+  labelAllowlist: z.array(z.string().trim().min(1)).describe("Label names that agent-run wrappers may add to an issue or create (edit-issue --add-label, the level label of issue create, create-label --name). A value replaces the default list.").optional(),
   // Agent-level stall detection: a child with no turn progress for
   // thresholdMinutes and no pending request triggers a fresh-context recovery
   // dispatch. enabled:false restores the old wait behavior.

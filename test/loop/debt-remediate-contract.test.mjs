@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -146,9 +146,9 @@ test("debt-remediate report JSON shape is stable", async () => {
     assert.ok(topKeys.includes("deferred"));
     assert.ok(topKeys.includes("watching"));
     assert.ok(topKeys.includes("dismissed"));
-    assert.ok(topKeys.includes("issues"));
+    assert.ok(topKeys.includes("drafts"));
     assert.ok(topKeys.includes("summary"));
-    assert.ok(Array.isArray(report.issues));
+    assert.ok(Array.isArray(report.drafts));
   });
 });
 
@@ -168,7 +168,7 @@ test("debt-remediate high-scoring same-file signals produce remediation_item", a
   });
 });
 
-test("debt-remediate multiple distinct findings produce multiple issues in report", async () => {
+test("debt-remediate multiple distinct findings produce multiple drafts in report", async () => {
   const signals = [
     buildSignal({ id: uuid(1), location: { filePath: "src/auth/login.mjs" }, severityHint: "critical" }),
     buildSignal({ id: uuid(2), location: { filePath: "src/auth/login.mjs" }, severityHint: "critical" }),
@@ -184,21 +184,68 @@ test("debt-remediate multiple distinct findings produce multiple issues in repor
 
     const report = JSON.parse(result.stdout);
     assert.ok(report.remediationItems >= 1, `Expected at least 1 remediation item, got ${report.remediationItems}`);
-    assert.ok(Array.isArray(report.issues));
-    // Issues array entries only exist for remediation_item outcomes
-    assert.equal(report.issues.length, report.remediationItems);
-    // Verify each issue entry has the contract shape
-    for (const issue of report.issues) {
-      assert.ok(typeof issue.findingId === "string");
-      assert.ok(typeof issue.created === "boolean");
-      if (report.dryRun) {
-        assert.equal(issue.created, false);
-      }
+    // Draft entries only exist for remediation_item outcomes, and a dry run writes none.
+    assert.equal(report.drafts.length, report.remediationItems);
+    for (const draft of report.drafts) {
+      assert.ok(typeof draft.findingId === "string");
+      assert.equal(draft.draftPath, null);
     }
+    assert.equal(report.nextStep, undefined);
   });
 });
 
-test("debt-remediate non-actionable outcomes produce zero issue entries", async () => {
+test("debt-remediate writes one draft for each of two items, the same files on a rerun, and files nothing", async () => {
+  const fixture = await realpath(await mkdtemp(path.join(os.tmpdir(), "debt-remediate-drafts-")));
+  try {
+    initGitFixture(fixture, { commit: null });
+    const signals = ["src/auth/login.mjs", "src/db/query.mjs"].flatMap((filePath, i) => [
+      buildSignal({ id: uuid(2 * i + 1), location: { filePath }, severityHint: "critical" }),
+      buildSignal({ id: uuid(2 * i + 2), location: { filePath }, severityHint: "critical" }),
+    ]);
+    // A gh that fails proves that the run reads and writes nothing on GitHub.
+    await writeFile(path.join(fixture, "gh"), "#!/bin/sh\nexit 97\n", { mode: 0o755 });
+    await withInputFile(signals, async (inputPath) => {
+      const run = () => spawnSync((Bun.which("node") ?? "node"), [cliPath, "--input", inputPath, "--repo", "o/n"], {
+        cwd: fixture,
+        env: { ...process.env, PATH: `${fixture}${path.delimiter}${process.env.PATH}` },
+        encoding: "utf8",
+      });
+      const first = run();
+      assert.equal(first.status, 0, first.stderr);
+      const report = JSON.parse(first.stdout);
+      assert.equal(report.drafts.length, 2);
+      assert.match(report.nextStep, /issue create --repo o\/n --draft <draftPath>/);
+      for (const { draftPath } of report.drafts) {
+        assert.equal(path.dirname(draftPath), path.join(fixture, "tmp", "issue-drafts"));
+        assert.deepEqual(Object.keys(JSON.parse(await readFile(draftPath, "utf8"))), ["title", "body"]);
+      }
+      assert.deepEqual(JSON.parse(run().stdout).drafts, report.drafts);
+      assert.equal((await readdir(path.join(fixture, "tmp", "issue-drafts"))).length, 2);
+    });
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+});
+
+test("debt-remediate exits 1 and names the error when a draft cannot be written", async () => {
+  const fixture = await realpath(await mkdtemp(path.join(os.tmpdir(), "debt-remediate-unwritable-")));
+  try {
+    initGitFixture(fixture, { commit: null });
+    await writeFile(path.join(fixture, "tmp"), "");
+    const signals = [1, 2].map((n) => buildSignal({ id: uuid(n), location: { filePath: "src/auth/login.mjs" }, severityHint: "critical" }));
+    await withInputFile(signals, async (inputPath) => {
+      const result = spawnSync((Bun.which("node") ?? "node"), [cliPath, "--input", inputPath, "--repo", "o/n"], { cwd: fixture, encoding: "utf8" });
+      assert.equal(result.status, 1, result.stdout);
+      const report = JSON.parse(result.stderr);
+      assert.equal(report.ok, false);
+      assert.ok(report.drafts[0].error);
+    });
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+});
+
+test("debt-remediate non-actionable outcomes produce zero draft entries", async () => {
   // Low-severity signals with info severityHint → score should stay below ITEM_THRESHOLD
   const signals = [
     buildSignal({ id: uuid(1), location: { filePath: "src/misc/notes.txt" }, severityHint: "info" }),
@@ -213,7 +260,7 @@ test("debt-remediate non-actionable outcomes produce zero issue entries", async 
     assert.equal(report.ok, true);
     // With low-severity info signals on a non-source file, expect 0 remediation items
     assert.equal(report.remediationItems, 0, `Expected 0 remediation items, got ${report.remediationItems}`);
-    assert.equal(report.issues.length, 0);
+    assert.equal(report.drafts.length, 0);
     // Non-actionable outcomes should appear in their respective buckets
     const totalNonActionable = report.deferred + report.watching + report.dismissed + report.debtEpics;
     assert.ok(totalNonActionable >= 1, `Expected some non-actionable outcome, got none`);

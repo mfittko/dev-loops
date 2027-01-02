@@ -1,11 +1,10 @@
 // ============================================================================
-// Remediation item → GitHub issue bridge
+// Remediation item → issue draft
 //
-// Converts a shaped remediation_item into a GitHub issue via `gh issue create`
-// so the debt pipeline can feed into the existing dev-loop execution path.
+// Converts a shaped remediation_item into the title and body of an issue draft.
+// `issue create` files the draft (ARTIFACT-TRIAGE-START-ORDER).
 // ============================================================================
 
-import { createIssue } from "../github/issue-ops.mjs";
 import { RemediationItemSchema } from "./debt-finding.mjs";
 
 // ============================================================================
@@ -47,31 +46,4 @@ export function remediationToIssuePayload(remediationItem) {
     body,
     labels: ["workflow"],
   };
-}
-
-// ============================================================================
-// GitHub issue creation
-// ============================================================================
-
-/**
- * Create a GitHub issue from a remediation_item artifact.
- *
- * Creates the issue through core `createIssue`, assigned to @me.
- *
- * @param {object} remediationItem — RemediationItemSchema-valid artifact
- * @param {{ owner: string, name: string }} repo — parsed repository identifier
- * @param {Function} [run] — `runChild`-shaped `gh` runner; defaults to the live runner
- * @returns {Promise<{ ok: true, issueNumber: number, issueUrl: string } | { ok: false, error: string }>}
- */
-export async function createRemediationIssue(remediationItem, repo, run) {
-  const { title, body, labels } = remediationToIssuePayload(remediationItem);
-  try {
-    const { issueNumber, url } = await createIssue(
-      { repo: `${repo.owner}/${repo.name}`, title, body, labels, assignees: ["@me"] },
-      run ? { run } : {},
-    );
-    return { ok: true, issueNumber, issueUrl: url };
-  } catch (err) {
-    return { ok: false, error: err.message };
-  }
 }

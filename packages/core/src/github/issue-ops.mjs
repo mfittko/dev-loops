@@ -1,5 +1,3 @@
-import { readFile } from "node:fs/promises";
-import { statSync } from "node:fs";
 import { assertGhSuccess, resolveBodyOrFile, runChild as defaultRunChild } from "../cli/primitives.mjs";
 import { parseJsonText } from "./review-threads.mjs";
 import { parseRepoSlug, repoSlugEquals } from "./repo-slug.mjs";
@@ -7,6 +5,8 @@ import { guardCommentBodyNoIssuePrIds } from "./comment-id-guard.mjs";
 import { extractLoneRefsIssue } from "./closing-ref-guard.mjs";
 import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mjs";
 import { classifyOwnership, ownershipNeedsViewerLogin, OWNERSHIP_STATE } from "./ownership-helpers.mjs";
+// Not loop/cli-command.mjs: release scripts load this file before any install, and it reaches yaml and zod.
+import { isClaudeHarness } from "../loop/run-context.mjs";
 
 /**
  * Core `gh issue` operations, extracted from the thin CLI wrappers under
@@ -91,15 +91,9 @@ export async function viewIssue(options, { env = process.env, ghCommand = "gh", 
 
 // ── create-issue ────────────────────────────────────────────────────────
 
-// Build the `gh issue create` args. A --body-file path is forwarded straight
-// to gh so large bodies avoid command-length limits.
+// Build the `gh issue create` args.
 export function buildCreateArgs(options) {
-  const args = ["issue", "create", "--repo", options.repo, "--title", options.title];
-  if (options.body !== undefined) {
-    args.push("--body", options.body);
-  } else {
-    args.push("--body-file", options.bodyFile);
-  }
+  const args = ["issue", "create", "--repo", options.repo, "--title", options.title, "--body", options.body];
   if (options.milestone !== undefined) {
     args.push("--milestone", options.milestone);
   }
@@ -112,38 +106,21 @@ export function buildCreateArgs(options) {
   return args;
 }
 
-// Reject a --body-file path that does not RESOLVE (following symlinks) to a
-// regular file. The CLI layer's literal-string rejections (`-`, `/dev/stdin`,
-// `/dev/fd/N`, ...) only catch known stdin-device spellings; a symlink to one
-// of those devices (or to /dev/null, a FIFO, etc.) dodges that regex yet still
-// reads as empty/non-file when `gh` re-reads the same path with stdin ignored.
-// `statSync` follows symlinks, so this closes that gap regardless of path shape.
-function assertRegularFilePath(path) {
-  if (!statSync(path).isFile()) {
-    throw new Error(`--body-file must be a regular file: ${path}`);
-  }
-}
-
-// Read (for validation only — the actual gh call still forwards the path, see
-// buildCreateArgs) and reject a --body-file that isn't a regular file or whose
-// content is empty/whitespace-only. This is the real guard behind the CLI's
-// stdin-device rejection: `gh` is spawned with stdin ignored, so it re-reads
-// the same path fresh — this validates what gh will actually see, not just the
-// path's literal spelling.
-export async function resolveCreateBody(options) {
-  if (options.bodyFile === undefined) return options.body;
-  assertRegularFilePath(options.bodyFile);
-  return await readFile(options.bodyFile, "utf8");
-}
+/** The bases of a filing (ARTIFACT-TRIAGE-START-ORDER). Only `issue create` passes one, after the checks of that basis. */
+export const FILING_BASES = Object.freeze(["finding", "operator", "epic", "recurring"]);
 
 export async function createIssue(options, { env = process.env, ghCommand = "gh", run = defaultRunChild } = {}) {
-  assertGithubWriteStubbedInTestMode(run, "issue create", { env });
-  const body = await resolveCreateBody(options);
-  if (typeof body !== "string" || body.trim().length === 0) {
-    const source = options.bodyFile !== undefined ? `--body-file ${options.bodyFile}` : "--body";
-    throw new Error(`issue body resolved empty from ${source} — refusing to create a bodyless issue`);
+  if (!FILING_BASES.includes(options.basis)) {
+    const launcher = isClaudeHarness(env) ? "dev-loops-run --repo-root <checkout> " : "node <dev-loops-package-root>/";
+    const command = `${launcher}cli/index.mjs issue create --repo <owner/name> --draft <path>`;
+    throw Object.assign(new Error(`an issue is filed only through the filing command (ARTIFACT-TRIAGE-START-ORDER): \`${command}\``), { recovery: `save the draft as JSON {title, body, milestone?}, then run \`${command}\`` });
   }
-  assertWritableBody(body, options.bodyFile !== undefined ? `--body-file ${options.bodyFile}` : "--body", false, NO_OVERRIDE_BODY_REMEDY);
+  assertGithubWriteStubbedInTestMode(run, "issue create", { env });
+  const { body } = options;
+  if (typeof body !== "string" || body.trim().length === 0) {
+    throw new Error("issue body resolved empty from --body — refusing to create a bodyless issue");
+  }
+  assertWritableBody(body, "--body", false, NO_OVERRIDE_BODY_REMEDY);
   const args = buildCreateArgs(options);
   const result = await run(ghCommand, args, env);
   assertGhSuccess(result, "gh issue create");
@@ -327,7 +304,7 @@ export async function listIssues(options, { env = process.env, ghCommand = "gh",
     "--limit",
     String(options.limit ?? 30),
     "--json",
-    "number,title,state,labels",
+    options.closedAt ? "number,title,state,labels,closedAt" : "number,title,state,labels",
   ];
   for (const label of options.labels ?? []) {
     args.push("--label", label);
@@ -345,7 +322,11 @@ export async function listIssues(options, { env = process.env, ghCommand = "gh",
   if (!Array.isArray(payload)) {
     throw new Error("gh issue list did not return a JSON array");
   }
-  return { ok: true, issues: payload.map(normalizeIssue).filter((issue) => issue !== null) };
+  const issues = payload.map(normalizeIssue).filter((issue) => issue !== null);
+  if (!options.closedAt) return { ok: true, issues };
+  // `returned` is the raw row count: a caller that needs a complete list compares it with its limit and with `issues`.
+  const closedAt = new Map(payload.map((raw) => [raw?.number, raw?.closedAt]));
+  return { ok: true, returned: payload.length, issues: issues.map((issue) => ({ ...issue, closedAt: closedAt.get(issue.number) ?? null })) };
 }
 
 // ── detect-linked-issue-pr ──────────────────────────────────────────────

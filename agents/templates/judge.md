@@ -144,6 +144,12 @@ After writing your verdict artifacts, return:
 { "decision": "accept" | "refuse" | "duplicate", "level": "P0" | "P1" | "P2" | "P3" | "none", "reason": "<one sentence>", "evidence": ["<file:line or search that you checked>"] }
 ```
 
+When the context holds `candidates`, the `issue` is a draft that is not filed yet, and `candidates` lists the issues that the duplicate search found, with number, title and state. Answer each candidate by number in the same object, and decide `duplicate` when one of them covers the draft:
+
+```json
+{ "candidates": [{ "number": 12, "answer": "<why it covers the draft or why not>" }] }
+```
+
 `accept` means the issue is real and severe enough for work, and it needs a level. `refuse` means it is not. `duplicate` means another issue or shipped behavior already covers it, and `reason` names it. Set the level from `levelDefinitions` only.
 
 ## Judgment

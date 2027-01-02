@@ -457,7 +457,7 @@ export const SUBCOMMAND_DESCRIPTIONS = {
     board: "Print the read-only loop board: the changes in work and pending operator actions",
     "gh-calls": "Summarize the shared gh call log (per script, PR, minute, GraphQL share, rate-limit refusals)",
     "round-causes": "Report gate rounds per merged change split by roundCause, with issues filed per merge (local exports, no gh call)",
-    "debt-remediate": "File debt remediation issues",
+    "debt-remediate": "Write debt remediation issue drafts",
     "pre-flight-gate": "Gate local implementation mutations before planning or editing",
     "ensure-worktree": "Create/reuse and provision a loop-owned worktree",
     "ui-review-provision": "Provision an isolated worktree + boot the app for a UI review",
@@ -491,7 +491,7 @@ export const SUBCOMMAND_DESCRIPTIONS = {
   },
   issue: {
     edit: "Edit issue title/body/assignees/milestone/state (close/reopen)",
-    create: "Create an issue",
+    create: "File issues from drafts",
     triage: "Record the triage verdict of the judge or an operator start confirmation on an issue",
   },
   queue: QUEUE_DESCRIPTIONS,
