@@ -113,7 +113,7 @@ test("COORDINATOR-HANDBACK-ONE-REPORT limits pauses during a join", async () => 
   const text = await rule(ONE);
   assert.match(text, /pause with a child in flight is allowed only to receive a gate coordinator's completion notification, or the notification of a worker that writes no hand-back file \(docs\), or after the bound of `COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK`/);
   assert.match(text, /does not end a join: the coordinator answers and continues the join in the same turn/);
-  assert.match(text, /or after the third consecutive `timeout` of a `--judge-plan` join that the dev-loop coordinator runs itself \(the `--review` route and thread mode; the pause names the judge by agent id and `joinRef`\)/);
+  assert.match(text, /or after the third consecutive `timeout` of a `--judge-plan` join that the dev-loop coordinator runs itself \(the `--review` route, thread mode and issue triage; the pause names the judge by agent id and `joinRef`\)/);
   assert.match(await readRepo(GATE), /When the judge still runs after the third consecutive `timeout`, the dev-loop coordinator makes no hand-back\. It pauses in plain text under `COORDINATOR-HANDBACK-ONE-REPORT` and names the judge by agent id and `joinRef`\./);
   for (const file of ["skills/docs/anti-patterns.md", "skills/dev-loop/SKILL.md"]) {
     assert.match(await readRepo(file), /`--judge-plan` join that the dev-loop coordinator runs itself \(`GATE-EXEC-HARNESS-JOIN`\)/, file);

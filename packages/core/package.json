@@ -60,6 +60,7 @@
     "./loop/markdown-sections": "./src/loop/markdown-sections.mjs",
     "./loop/merge-approval": "./src/loop/merge-approval.mjs",
     "./loop/issue-refinement-artifact": "./src/loop/issue-refinement-artifact.mjs",
+    "./loop/issue-triage": "./src/loop/issue-triage.mjs",
     "./loop/phase-files": "./src/loop/phase-files.mjs",
     "./loop/policy-constants": "./src/loop/policy-constants.mjs",
     "./loop/plan-file-intake-contract": "./src/loop/plan-file-intake-contract.mjs",

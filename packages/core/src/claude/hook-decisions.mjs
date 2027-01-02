@@ -827,11 +827,11 @@ const isDispatchPointer = (prompt, role) =>
 
 // The standalone `review` gate runs no gate-coordinator judge phase: the dev-loop agent itself dispatches that
 // gate's judge (skills/review/SKILL.md Phase 3.5), and it also dispatches the thread-mode judge outside any gate round
-// (EXTERNAL-REVIEW-JUDGE-BEFORE-FIX). Only an exact emitted judge pointer whose work-order ref names `review` or `external_threads`
-// is exempt; the short pointer carries no ref, so the caller resolves it through the execution index (ADR 0267,
+// (EXTERNAL-REVIEW-JUDGE-BEFORE-FIX) and the triage judge of an issue (ARTIFACT-TRIAGE-START-ORDER). Only an exact emitted judge
+// pointer whose work-order ref names `review`, `external_threads` or `issue_triage` is exempt; the short pointer carries no ref, so the caller resolves it through the execution index (ADR 0267,
 // amends ADR 0179) and passes it as `judgeWorkOrderRef`. Lifecycle-gate and unresolved judge dispatches stay denied.
 const isStandaloneReviewJudgePointer = (prompt, judgeWorkOrderRef) =>
-  isDispatchPointer(prompt, "judge") && typeof judgeWorkOrderRef === "string" && /^judge:[^ ]+#\d+:(?:review|external_threads):/.test(judgeWorkOrderRef);
+  isDispatchPointer(prompt, "judge") && typeof judgeWorkOrderRef === "string" && /^judge:[^ ]+#\d+:(?:review|external_threads|issue_triage):/.test(judgeWorkOrderRef);
 
 // Deny-reason diagnostic: which check failed, never more than 120 prompt characters (JSON-escaped).
 const dispatchDiagnostic = (prompt, role, judgeWorkOrderRef) => {
@@ -847,7 +847,7 @@ const dispatchDiagnostic = (prompt, role, judgeWorkOrderRef) => {
 
 /**
  * Decide whether a PreToolUse Agent/Task dispatch must be denied (GATE-EXEC-GATE-COORDINATOR,
- * ADRs 0112, 0116 and 3876). The dev-loop coordinator dispatches no `judge` agent except the emitted standalone review-gate or thread-mode (`external_threads`) judge pointer, and never
+ * ADRs 0112, 0116 and 3876). The dev-loop coordinator dispatches no `judge` agent except the emitted standalone review-gate, thread-mode (`external_threads`) or triage-mode (`issue_triage`) judge pointer, and never
  * dispatches a `review` agent whose prompt carries a `pull-work-order` invocation with a work-order ref or execution identity, in any flag order or wrapping; its prose-briefed pre-PR
  * `review` dispatches are allowed. The `gate-coordinator` agent dispatches only
  * `review` and `judge`, each with the emitted `dispatchPrompt` byte for byte. The main session
