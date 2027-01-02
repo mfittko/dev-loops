@@ -1114,6 +1114,10 @@ test("agent-guard hook resolves a short judge pointer through the execution inde
     assert.equal(decide(id(3)), "deny", "identity with no index entry");
     seed(id(6), `judge:o/r#7:external_threads:${"a".repeat(40)}:${id(6)}`);
     assert.equal(decide(id(6)), "allow", "thread-mode ref resolved through the index");
+    seed(id(7), `judge:o/r#7:issue_triage:${"a".repeat(40)}:${id(7)}`);
+    assert.equal(decide(id(7)), "allow", "triage-mode ref resolved through the index");
+    seed(id(8), `judge:o/r#7:draft_gate:${"a".repeat(40)}:${id(8)}`);
+    assert.equal(decide(id(8)), "deny", "draft_gate ref");
     // The guard refuses what the pull refuses: conflicting entries across checkouts, and a malformed entry.
     const wt = path.join(root, "wt");
     const added = gitFixture(["worktree", "add", "-q", "-b", "wt", wt], root);

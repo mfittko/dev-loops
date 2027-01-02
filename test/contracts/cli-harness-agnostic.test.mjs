@@ -103,6 +103,8 @@ test("Pi packaging is preserved in package.json (dual-harness)", async () => {
 const PI_ADAPTER = path.join("packages", "core", "src", "harness", "pi-adapter.mts");
 const PI_ADAPTER_TEST = path.join("packages", "core", "test", "harness.test.mjs");
 const COMMENT_ISSUE_TEST = path.join("test", "github", "comment-issue.test.mjs");
+// Supervised-lane emitter test sets the Pi runtime marker in a child env.
+const COORDINATOR_WORK_ORDER_TEST = path.join("test", "loop", "emit-coordinator-work-order.test.mjs");
 const RUN_CONTEXT = path.join("packages", "core", "src", "loop", "run-context.mjs");
 const RUN_CONTEXT_TEST = path.join("packages", "core", "test", "run-context.test.mjs");
 const ASYNC_START = path.join("packages", "core", "src", "loop", "async-start-contract.mts");
@@ -155,7 +157,7 @@ const HARNESS_RUNTIME_ENV = new Map([
   ["PI_SESSION_FILE", [RUN_CONTEXT, RUN_CONTEXT_TEST, RUN_CONTEXT_GENERATED]],
   ["PI_SESSION", [PI_ADAPTER, PI_ADAPTER_TEST]], // inside-Pi detection
   ["PI_INTERACTIVE", [PI_ADAPTER, PI_ADAPTER_TEST]], // interactivity override
-  ["PI_CODING_AGENT", [PI_ADAPTER, PI_ADAPTER_TEST, COMMENT_ISSUE_TEST]], // inside-Pi detection
+  ["PI_CODING_AGENT", [PI_ADAPTER, PI_ADAPTER_TEST, COMMENT_ISSUE_TEST, COORDINATOR_WORK_ORDER_TEST]], // inside-Pi detection
   ["PI_SUBAGENT_MAX_DEPTH", [path.join("extension", "index.ts"), path.join("test", "extension-agent-set-preflight.test.mjs")]],
   ["PI_CODING_AGENT_DIR", [path.join("extension", "index.ts"), path.join("test", "extension-agent-set-preflight.test.mjs")]],
 ]);

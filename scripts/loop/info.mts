@@ -18,6 +18,8 @@ import { resolveMainWorktreeRoot } from "./_repo-root-resolver.mts";
 import { classifyBenignGateEvidenceUnstable, normalizeStatusCheckRollupStatus, partitionEntriesByCheckName } from "@dev-loops/core/loop/copilot-ci-status";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { createPiAdapter } from "@dev-loops/core/harness";
+import { runCli as runStartup } from "./resolve-dev-loop-startup.mts";
 
 // A script of the toolchain, by its path under scripts/.
 const toolScript = (name: string) => fileURLToPath(new URL(`../${name}`, import.meta.url));
@@ -115,6 +117,7 @@ interface Startup {
   routeKind?: string;
   nextAction?: string;
   error?: string;
+  triage?: { answer?: string; message: string; recovery?: string };
 }
 
 interface LinkedPr extends PrData {
@@ -430,15 +433,18 @@ export function formatIssueSummary(issueData: IssueData, startupBundle: Startup 
   }
   
   const bundle: Startup | null | undefined = startupBundle?.bundle || startupBundle;
-  if (bundle) {
+  if (startupBundle?.error) {
+    lines.push(`  Startup: unavailable (${startupBundle.error})`);
+  } else if (bundle) {
     if (bundle.loopState) lines.push(`  Loop state: ${bundle.loopState}`);
     if (bundle.selectedStrategy) lines.push(`  Strategy: ${bundle.selectedStrategy}`);
     if (bundle.routeKind) lines.push(`  Route: ${bundle.routeKind}`);
     if (bundle.nextAction) lines.push(`  Next: ${bundle.nextAction}`);
-  } else if (startupBundle?.error) {
-    lines.push(`  Startup: unavailable (${startupBundle.error})`);
   }
-  
+  if (startupBundle?.triage) {
+    lines.push(`  Triage: ${startupBundle.triage.message.replace(/\s+/g, " ")}`);
+  }
+
   if (issueData.body) {
     const artifact = detectIssueRefinementArtifact({ body: issueData.body });
     lines.push(`  Acceptance criteria: ${artifact.acItems.length > 0 || artifact.matrix.found ? "present" : "missing"}`);
@@ -506,27 +512,37 @@ function detectLinkage(issueNumber: number, repo: string, cwd: string) {
   }
 }
 
-function buildIssueInfo(issueNumber: number, repo: string, cwd: string, linkage: ReturnType<typeof detectLinkage>) {
-  const issueData = ghJson(["issue", "view", String(issueNumber), "--repo", repo, "--json", "number,title,body,state,labels,assignees,milestone,url"], cwd);
-  
-  // Run startup resolver with a synthetic neutral run id to avoid
-  // async-start contract rejection for GitHub-first issue routes.
-  let startupBundle: Startup | null = null;
+// Resolves the startup state in process, so a triage refusal is reported beside the state instead of replacing it.
+// It never starts or claims anything, so it opts out of the ownership gate: the preview would otherwise fail
+// closed for any issue the viewer has not claimed. The run id is a neutral placeholder for the async-start contract.
+async function previewStartup(issueNumber: number, cwd: string): Promise<Startup> {
+  const env = { ...process.env, ...runContextEnv("info-readonly-placeholder"), DEVLOOPS_OWNERSHIP_BYPASS: "1" };
+  let out = "";
+  let err = "";
+  let triage: Startup["triage"];
+  const exitCode = process.exitCode;
   try {
-    const startupScript = toolScript("loop/resolve-dev-loop-startup.mts");
-    // info.mjs only previews routing (read-only); it never starts or claims
-    // anything, so it opts out of the single-contributor ownership gate —
-    // otherwise this preview would fail closed for any issue the
-    // viewer hasn't claimed yet.
-    const env = { ...process.env, ...runContextEnv("info-readonly-placeholder"), DEVLOOPS_OWNERSHIP_BYPASS: "1" };
-    const raw = execFileSync(process.execPath, [startupScript, "--issue", String(issueNumber)], {
-      cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env,
+    await runStartup(["--issue", String(issueNumber), "--no-reconcile"], {
+      env,
+      adapter: createPiAdapter({ cwd, env }),
+      stdout: { write: (text: string) => { out += text; return true; } },
+      stderr: { write: (text: string) => { err += text; return true; } },
+      onTriageRefusal: (error) => { triage = { answer: error.reason, message: error.message, recovery: error.recovery }; },
     });
-    startupBundle = JSON.parse(raw);
-  } catch (err) {
-    startupBundle = { error: err instanceof Error ? err.message : String(err) };
+    const result = out ? JSON.parse(out) : { error: err.trim() };
+    return triage ? { ...result, triage } : result;
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error), ...(triage ? { triage } : {}) };
+  } finally {
+    process.exitCode = exitCode ?? 0;
   }
-  
+}
+
+async function buildIssueInfo(issueNumber: number, repo: string, cwd: string, linkage: ReturnType<typeof detectLinkage>) {
+  const issueData = ghJson(["issue", "view", String(issueNumber), "--repo", repo, "--json", "number,title,body,state,labels,assignees,milestone,url"], cwd);
+
+  const startupBundle = await previewStartup(issueNumber, cwd);
+
   let linkedPrInfo: LinkedPr | null = null;
   try {
     if (linkage?.hasOpenLinkedPr && linkage.prNumber) {
@@ -614,7 +630,7 @@ async function operate(opts: Options, { gh = ghSync, readback = runReadback }: C
     // The lane is read before any handoff readback: that readback can refresh the claim it reports.
     const linkage = detectLinkage(opts.issue, repo, cwd);
     const lane = await buildLaneInfo({ kind: "issue", number: opts.issue, repo, prNumber: linkage?.hasOpenLinkedPr ? linkage.prNumber ?? null : null, cwd });
-    const { issueData, startupBundle, linkedPrInfo } = buildIssueInfo(opts.issue, repo, cwd, linkage);
+    const { issueData, startupBundle, linkedPrInfo } = await buildIssueInfo(opts.issue, repo, cwd, linkage);
     return { ok: true, kind: "issue" as const, issue: issueData, startup: startupBundle, linkedPr: linkedPrInfo, lane };
   }
   // cast: the parser requires one of --issue and --pr.

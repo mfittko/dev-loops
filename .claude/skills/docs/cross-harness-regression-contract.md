@@ -145,6 +145,10 @@ This section covers both operator grants: the light-track grant (`GATE-EXEC-PROP
 
 The PostToolUse ask hook posts the Copilot body-disposition `operator` marker from an exact `Yes` to the Copilot disposition question (ADR 3300), and only Claude Code runs it. Pi and Codex have no ask hook. Under them the operator posts the marker line by hand, taking it from `copilotBodyDispositionRequired.markerLine`. The marker reader (`resolveCopilotBodyDisposition`) is harness-agnostic and reads both the hook-posted and the hand-posted comment. `test/github/copilot-body-disposition-node-id.test.mjs` covers the reader and `test/github/ask-merge-approval.test.mjs` covers the hook.
 
+### Start and filing questions on Pi and Codex
+
+The PostToolUse ask hook records an exact `Yes` to the start and filing questions of `ARTIFACT-TRIAGE-START-ORDER` in [artifact authority](artifact-authority-contract.md#triage-and-start-order), and only Claude Code runs it. Under Pi and Codex `issue triage --confirm` reads the operator answer file instead, and under Claude Code an answer file alone is refused. The confirmation comment and `loop startup` are harness-agnostic. `test/github/triage-issue.test.mjs` and `test/loop/resolve-dev-loop-startup.test.mjs` cover all three harnesses.
+
 ### Claude-edge Bash-gate rules outside the shared module
 
 The Claude PreToolUse seam keeps two Bash-gate rules the shared module does not own, because they key on Claude role machinery with no equivalent outside that seam:

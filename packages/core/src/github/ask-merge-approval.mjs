@@ -17,6 +17,7 @@
  * Each reader accepts only a record whose signed question parses as its own template.
  * A fourth question, the Copilot body disposition (ADR 3300), posts a marker comment and writes no record.
  * A fifth question approves the hook diff of a PR (HOOK-DIFF-ASK-APPROVAL, `readHookDiffGrant`) and writes the fourth record kind.
+ * A sixth and a seventh question confirm a start or a filing (ARTIFACT-TRIAGE-START-ORDER, `readOperatorYes`) and write the fifth record kind.
  * The question texts and the merge-owner grant have their own files, re-exported here. Only node: imports and those files,
  * which the hook bundle vendors next to this file.
  */
@@ -175,6 +176,36 @@ export function parseHookDiffQuestion(text) {
 // A question that opens like the hook diff question in any wording; it only triggers feedback, never a record.
 const namesHookDiff = (text) => typeof text === "string" && /^Approve\b/u.test(text) && /\bhook[ -]diff\b/iu.test(text);
 
+/** The two operator-yes questions (ARTIFACT-TRIAGE-START-ORDER) as the docs and refusals print them, and their fixed options. */
+export const START_QUESTION_TEMPLATE = "Approve start of <owner/name> issue #<n>?";
+export const FILING_QUESTION_TEMPLATE = "Approve filing for <owner/name> of tmp/issue-drafts/<64-hex>.md?";
+export const OPERATOR_YES_OPTIONS = [{ label: "Yes", description: "Approve this action" }, { label: "No", description: "Do not approve" }];
+export const OPERATOR_YES_OPTIONS_TEXT = "the options `Yes` (description `Approve this action`) and `No` (description `Do not approve`), single select, with no other option field";
+
+/** The drafts file of a filing, below the main checkout and named by the sha256 of its bytes. */
+export const issueDraftsPath = (digest) => `tmp/issue-drafts/${digest}.md`;
+
+export const buildStartQuestion = ({ repo, issue }) => `Approve start of ${repo} issue #${issue}?`;
+export const buildFilingQuestion = ({ repo, digest }) => `Approve filing for ${repo} of ${issueDraftsPath(digest)}?`;
+
+/** Parse the bound facts out of a start or filing question. Null unless the text is exactly one of the two. A filing has no number, so its `pr` is null. */
+export function parseOperatorQuestion(text) {
+  if (typeof text !== "string") return null;
+  const start = /^Approve start of ([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+) issue #(\d+)\?$/u.exec(text);
+  const filing = /^Approve filing for ([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+) of tmp\/issue-drafts\/([0-9a-f]{64})\.md\?$/u.exec(text);
+  const repo = (start ?? filing)?.[1];
+  if (!repo || repo.split("/").some((s) => s === "." || s === "..")) return null;
+  if (filing) return { kind: "filing", repo, digest: filing[2], pr: null, headSha: null, patchId: null };
+  const pr = Number(start[2]);
+  // The rebuilt text must equal the input: a leading zero or any other spelling of a number records nothing.
+  if (!Number.isSafeInteger(pr) || pr <= 0 || text !== buildStartQuestion({ repo, issue: pr })) return null;
+  return { kind: "start", repo, pr, headSha: null, patchId: null };
+}
+
+// A question that opens like one of the two and names an issue, a number or a repo; it only triggers feedback, never a record.
+const namesOperatorQuestion = (text) => typeof text === "string" && /^Approve (?:the )?(?:start|filing)\b/iu.test(text) && /\bissue|#\d+|\b(?:of|for) [A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/iu.test(text);
+const OPERATOR_DESCRIPTIONS = Object.fromEntries(OPERATOR_YES_OPTIONS.map((o) => [o.label, o.description]));
+
 /** The comment the hook posts on the PR: the visible line, then the `operator` marker the resolver reads. */
 export function buildCopilotDispositionComment({ reviewId, headSha }) {
   return `Operator disposition for Copilot review ${reviewId} at head ${headSha}, answered Yes in the ask dialog.\n<!-- dev-loops:copilot-body-disposition review=${reviewId} head=${headSha} operator -->`;
@@ -193,6 +224,7 @@ export const ASK_KINDS = Object.freeze([
   { id: "lightTrack", parse: parseLightTrackQuestion, names: namesLightTrack, descriptions: LIGHT_TRACK_OPTION_DESCRIPTIONS },
   { id: "disposition", parse: parseCopilotDispositionQuestion, names: namesCopilotDisposition, descriptions: COPILOT_OPTION_DESCRIPTIONS },
   { id: "approval", parse: parseApprovalQuestion, names: namesMergeApproval, descriptions: OPTION_DESCRIPTIONS },
+  { id: "operator", parse: parseOperatorQuestion, names: namesOperatorQuestion, descriptions: OPERATOR_DESCRIPTIONS },
 ].map((kind) => Object.freeze(kind)));
 
 const askKind = (id) => ASK_KINDS.find((kind) => kind.id === id);
@@ -410,6 +442,17 @@ function readAskGrant(id, want, env) {
     return facts !== null && Object.entries(expected).every(([key, value]) => String(key === "repo" ? facts.repo.toLowerCase() : facts[key]) === String(value))
       && (!("headSha" in expected) || record.headSha === expected.headSha);
   });
+}
+
+/**
+ * Whether this machine holds a signed `Yes` to exactly this start or filing question (ARTIFACT-TRIAGE-START-ORDER). The one reader
+ * of both kinds: the signed question must equal the filled question. Keyless and unusable-key outcomes are those of `readRoundGrant`.
+ * @returns {{ granted: boolean, keyProblem: string|null }}
+ */
+export function readOperatorYes(question, env = process.env) {
+  const facts = parseOperatorQuestion(question);
+  if (!facts) return { granted: false, keyProblem: null };
+  return readSignedGrant(facts, env, (record) => record.question === question);
 }
 
 /** The shared directory reader: a verified, exact-`Yes` `<id>.json` record that `accepts` grants. */
