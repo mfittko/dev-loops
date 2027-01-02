@@ -961,6 +961,11 @@ export async function writeGhStub(tempDir, entries = [], {
   };
 }
 
+// The environment of a spawned command that reads a PR with no labels from the fake GitHub.
+export async function labellessGhEnv(tempDir) {
+  return (await writeGhStub(tempDir, [{ stdout: '{"labels":[]}' }], { repeatLastOnOverflow: true })).env;
+}
+
 // pr create needs a pre-PR review record for the --head branch head. This helper writes a real one in
 // the run's cwd. A run without a cwd gets a throwaway git fixture (the repo's own branches would
 // shadow the test's --head names); a non-git tmp cwd is initialized first.
