@@ -58,7 +58,7 @@ test("readFullLabel and defaultReadCi pass their time limit to the read", async 
   AbortSignal.timeout = (ms) => (ms === 30_000 || ms === 10_000 ? AbortSignal.abort(new Error(`limit ${ms}`)) : timeout.call(AbortSignal, ms));
   try {
     assert.equal((await readFullLabel({ repo: "o/n", pr: 88 })).error?.message, "limit 30000");
-    await assert.rejects(defaultReadCi({ repo: "o/n", pr: 88 }), /limit 10000/);
+    await assert.rejects(defaultReadCi({ repo: "o/n", pr: 88, headSha: "abc123" }), /limit 10000/);
   } finally {
     AbortSignal.timeout = timeout;
   }

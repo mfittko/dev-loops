@@ -427,6 +427,7 @@ Success output fields:
 - `sameHeadCleanConverged` is `true` when the current head has clean convergence (a submitted Copilot review, zero unresolved and actionable threads, and CI not blocked), suppressing automatic same-head re-request
 - `loopDisposition` is the high-level refreshed classification: `pending`, `unresolved_feedback`, `clean_converged`, `blocked`, `action_required`, or `done`
 - `terminal` is `true` only for clean-converged, blocked, or done states; watcher timeout/idle must be treated as non-terminal until a refreshed detector output proves `terminal=true`
+- A failed or malformed second rollup read counts as pending and does not change the exit code ([Replaced workflow runs](../skills/docs/copilot-ci-status-contract.md#replaced-workflow-runs))
 
 Key behavioral guarantees:
 - When `unresolvedThreadCount > 0`, the state is always in the fix/reply-resolve family — never `waiting_for_copilot_review` or any wait state
@@ -524,6 +525,7 @@ Failure behavior:
 - malformed arguments emit `{ "ok": false, "error": "...", "usage": "..." }` on stderr and exit non-zero
 - `gh` failures and malformed `gh` JSON emit `{ "ok": false, "error": "..." }` on stderr and exit non-zero
 - exception to the `gh` failure rule above: an unusable compare answer prints one plain-text line on stderr, before any JSON error, and does not change the exit code
+- exception to the same rule: a failed or malformed second rollup read counts as pending and does not change the exit code ([Replaced workflow runs](../skills/docs/copilot-ci-status-contract.md#replaced-workflow-runs))
 - `toolchain_head_mismatch` (issue 3139) refuses with a non-zero exit when the toolchain root is a dev-loops git checkout whose origin equals `--repo`, the PR is open, changes a path under `scripts/`, `packages/` or `cli/`, and the toolchain checkout that runs the helper does not contain the PR head. The message names the concrete worktree path, as a `dev-loops-run --repo-root <worktree> scripts/loop/detect-pr-gate-coordination-state.mjs --repo <owner/name> --pr <n>` command, only when exactly one linked worktree holds the PR head. Otherwise it prints a `<worktree>` placeholder and names `git fetch origin` and the worktree path rule (see Self-hosting gates in the gate-review sub-loop contract)
 
 ### `scripts/github/detect-checkpoint-evidence.mjs`

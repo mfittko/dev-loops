@@ -6,6 +6,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { runMain, runNode as runNodeHelper, useGhBridge } from "../_helpers.mjs";
 import { githubPreloadEnv } from "../_github-fake-preload.mjs";
+import { REPLACED_CHECK_RUNS, REPLACED_RUNS, workflowRun } from "./_replaced-run-fixture.mjs";
 
 import { exitCodeForWaitResult, parseWaitPrChecksCliArgs, runCli as entry } from "../../scripts/github/wait-pr-checks.mts";
 import { claimRunnerOwnership, ensureAsyncRunnerOwnership, handoffRunnerOwnership, loadRunnerCoordinationState } from "../../scripts/loop/_pr-runner-coordination.mts";
@@ -44,6 +45,8 @@ async function withGhStub(routes, fn) {
       'for (const r of routes) {',
       '  if (match(r.match)) { process.stdout.write(r.stdout); process.exit(r.exitCode ?? 0); }',
       '}',
+      // A head without workflow runs, unless a route above says otherwise.
+      `if (argv.includes("/actions/runs?head_sha=")) { process.stdout.write('{"workflow_runs":[]}'); process.exit(0); }`,
       'process.stderr.write(`unexpected gh args: ${argv}\\n`); process.exit(97);',
       "",
     ].join("\n");
@@ -72,6 +75,7 @@ async function withPollingGh(routes, fn) {
   const responses = new Map(args.map((argv, i) => [JSON.stringify(argv), routes[i]]));
   return fn(useGhBridge(async (command, argv) => {
     assert.equal(command, "gh", "unexpected executable");
+    if (argv.at(-1) === `repos/owner/repo/actions/runs?head_sha=${sha}&per_page=100`) return { code: 0, stdout: '{"workflow_runs":[]}', stderr: "" };
     const route = responses.get(JSON.stringify(argv));
     assert.ok(route, `unexpected gh args: ${JSON.stringify(argv)}`);
     return { code: route.exitCode ?? 0, stdout: route.stdout, stderr: "" };
@@ -80,6 +84,32 @@ async function withPollingGh(routes, fn) {
 
 // headsNeverCheckless is pinned off so the repo's own `.devloops` opt-in does not leak into these tests.
 const fastDeps = (env) => ({ env, ghCommand: "gh", delayImpl: async () => {}, now: () => 1_000, headsNeverCheckless: false });
+
+for (const [label, runs, checks, exit] of [
+  ["a cancelled run that a later green run replaced exits green", REPLACED_RUNS, REPLACED_CHECK_RUNS, 0],
+  ["a green old run beside an unfinished run without checks stays unsettled", [workflowRun({ conclusion: "success" }), workflowRun({ id: 2, run_number: 2, status: "in_progress", conclusion: null })], [{ status: "completed", conclusion: "success", name: "verify" }], 2],
+]) {
+  test(`wait-pr-checks: ${label}`, async () => {
+    await withGhStub([
+      { match: ["pr", "view"], stdout: prView("sha-a", ["verify"]) },
+      { match: ["/actions/runs?head_sha=sha-a"], stdout: JSON.stringify({ workflow_runs: runs }) },
+      { match: ["commits/sha-a/check-runs"], stdout: checkRuns(checks) },
+      { match: ["commits/sha-a/status"], stdout: statuses([]) },
+    ], async (env) => {
+      const { code } = await runNode(["--repo", "owner/repo", "--pr", "7", "--timeout", "0"], { env });
+      assert.equal(code, exit);
+    });
+  });
+}
+
+test("the help of both watchers and both contracts state the replaced-run rule", async () => {
+  const probe = await runNodeHelper(path.resolve("scripts/github/probe-ci-status.mts"), ["--help"]);
+  const wait = await runNode(["--help"]);
+  for (const text of [probe.stdout, wait.stdout, await readFile("skills/docs/copilot-ci-status-contract.md", "utf8")]) {
+    assert.match(text, /A check of a replaced workflow run does not count/);
+  }
+  assert.match(await readFile("skills/docs/merge-preconditions.md", "utf8"), /copilot-ci-status-contract\.md#replaced-workflow-runs/);
+});
 
 test("wait-pr-checks reports mixed check state on the current head without settling a green aggregate", async () => {
   const completed_at = "2026-11-20T12:00:00Z";
@@ -227,6 +257,7 @@ test("wait-pr-checks scopes mixed-state diagnostics to the refreshed head after 
       views += 1;
       return { code: 0, stdout: prView(views === 1 ? "sha-a" : "sha-b", ["new-build"]), stderr: "" };
     }
+    if (argv.includes("/actions/runs?head_sha=sha-b")) return { code: 0, stdout: '{"workflow_runs":[]}', stderr: "" };
     assert.ok(argv.includes("commits/sha-b/"), argv);
     return { code: 0, stderr: "", stdout: argv.includes("check-runs")
       ? checkRuns([{ name: "new-build", status: "in_progress", conclusion: "success", completed_at: "2026-11-20T12:00:00Z" }])
@@ -578,6 +609,7 @@ function rateLimitedRunChild(resetEpochSeconds, { noChecks = false } = {}) {
       return { code: 0, stdout: checkRuns(noChecks ? [] : [{ status: "completed", conclusion: "success", name: "build" }]), stderr: "" };
     }
     if (argv.includes("/status")) return { code: 0, stdout: statuses([]), stderr: "" };
+    if (argv.includes("/actions/runs?head_sha=")) return { code: 0, stdout: '{"workflow_runs":[]}', stderr: "" };
     return { code: 97, stdout: "", stderr: `unexpected gh args: ${argv}` };
   };
   return { runChild: useGhBridge(runChild), calls };
@@ -792,6 +824,7 @@ function secondaryLimitedRunChild({ failures = 1, message = "GraphQL: You have e
     }
     if (argv.includes("check-runs")) return { code: 0, stdout: checkRuns([{ status: "completed", conclusion: "success", name: "build" }]), stderr: "" };
     if (argv.includes("/status")) return { code: 0, stdout: statuses([]), stderr: "" };
+    if (argv.includes("/actions/runs?head_sha=")) return { code: 0, stdout: '{"workflow_runs":[]}', stderr: "" };
     return { code: 97, stdout: "", stderr: `unexpected gh args: ${argv}` };
   };
   return useGhBridge(runChild);
@@ -1005,6 +1038,7 @@ for (const [watcher, main, script] of [["watch-ci", probeEntry, "probe-ci-status
       const argv = args.join(" ");
       const ok = (stdout) => ({ code: 0, stdout, stderr: "" });
       if (argv === "api rate_limit") return ok(JSON.stringify({ resources: { graphql: { remaining: 0, reset: clock / 1000 + 100 } } }));
+      if (argv.includes("/actions/runs?head_sha=")) return ok('{"workflow_runs":[]}');
       if (argv.startsWith("pr view")) {
         views += 1;
         if (views === 2) return { code: 1, stdout: "", stderr: "GraphQL: API rate limit exceeded for user ID 1." };
@@ -1044,7 +1078,7 @@ for (const [watcher, main, script] of [["watch-ci", probeEntry, "probe-ci-status
       const claim = await claimRunnerOwnership({ repo: "owner/repo", pr: 7, runId: "lane", cwd, now: "2020-01-01T00:00:00.000Z" });
       const runChild = useGhBridge(async (_command, args) => {
         const argv = args.join(" ");
-        const stdout = argv.startsWith("pr view") ? prView("sha-a", ["build"]) : argv.includes("check-runs") ? checkRuns([{ status: "completed", conclusion: "success", name: "build" }]) : statuses([]);
+        const stdout = argv.startsWith("pr view") ? prView("sha-a", ["build"]) : argv.includes("/actions/runs?head_sha=") ? '{"workflow_runs":[]}' : argv.includes("check-runs") ? checkRuns([{ status: "completed", conclusion: "success", name: "build" }]) : statuses([]);
         return { code: 0, stdout, stderr: "" };
       });
       const wait = () => runMain(main, ["--repo", "owner/repo", "--pr", "7", "--timeout", "60"], { env: { DEVLOOPS_RUN_ID: "lane" }, runChild, headsNeverCheckless: false });
@@ -1076,7 +1110,7 @@ async function withExpiredClaim(status, fn) {
     const claim = await claimRunnerOwnership({ repo: "owner/repo", pr: 7, runId: "lane", cwd, now: "2020-01-01T00:00:00.000Z" });
     const runChild = useGhBridge(async (_command, args) => {
       const argv = args.join(" ");
-      const stdout = argv.startsWith("pr view") ? prView("sha-a", ["build"]) : argv.includes("check-runs") ? checkRuns([{ status, conclusion: status === "completed" ? "success" : null, name: "build" }]) : statuses([]);
+      const stdout = argv.startsWith("pr view") ? prView("sha-a", ["build"]) : argv.includes("/actions/runs?head_sha=") ? '{"workflow_runs":[]}' : argv.includes("check-runs") ? checkRuns([{ status, conclusion: status === "completed" ? "success" : null, name: "build" }]) : statuses([]);
       return { code: 0, stdout, stderr: "" };
     });
     await fn({ cwd, claim, runChild, env: { DEVLOOPS_RUN_ID: "lane" } });

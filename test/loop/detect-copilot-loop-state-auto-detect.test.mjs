@@ -16,6 +16,7 @@ import {
   runNode,
   writeAutoDetectGhStub,
 } from "./detect-copilot-loop-state-test-helpers.mjs";
+import { CANCELLED_RUN_ID, CI_SCENARIOS, REPLACED_RUNS, scenarioStub } from "../github/_replaced-run-fixture.mjs";
 
 const COPILOT = { login: "copilot-pull-request-reviewer[bot]" };
 const green = (name) => ({ status: "COMPLETED", conclusion: "SUCCESS", name });
@@ -35,6 +36,45 @@ const detect = async (stubOptions) => {
   assert.equal(result.code, 0, `stderr: ${result.stderr}`);
   return { result, output: JSON.parse(result.stdout) };
 };
+
+for (const [name, ciStatus] of [["replaced", "success"], ["unfinished", "pending"], ["failed", "failure"], ["unreadable", "pending"], ["moved", "pending"]]) {
+  test(`detect-copilot-loop-state auto-detect reports ciStatus ${ciStatus} for the ${name} CI case`, async () => {
+    const scenario = CI_SCENARIOS[name];
+    const { env } = await writeAutoDetectGhStub({ pr: 17, prView: { statusCheckRollup: scenario.rollup } });
+    const base = env[GH_RUNNER];
+    env[GH_RUNNER] = useGhBridge(async (cmd, args, ...rest) => scenarioStub(args, "abc123", scenario) ?? base(cmd, args, ...rest));
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
+    assert.equal(result.code, 0, `stderr: ${result.stderr}`);
+    assert.equal(JSON.parse(result.stdout).snapshot.ciStatus, ciStatus);
+  });
+}
+
+test("detect-copilot-loop-state auto-detect reports ciStatus pending when the second rollup read exits 1", async () => {
+  const { env } = await writeAutoDetectGhStub({ pr: 17, prView: { statusCheckRollup: [green("ci")] } });
+  const base = env[GH_RUNNER];
+  env[GH_RUNNER] = useGhBridge(async (cmd, args, ...rest) => args.at(-1) === "headRefOid,statusCheckRollup"
+    ? { code: 1, stdout: "", stderr: "HTTP 502" }
+    : base(cmd, args, ...rest));
+  const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
+  assert.equal(result.code, 0, `stderr: ${result.stderr}`);
+  assert.equal(JSON.parse(result.stdout).snapshot.ciStatus, "pending");
+});
+
+test("detect-copilot-loop-state head refresh keeps a check name that only the first rollup holds", async () => {
+  // The counted rollup drops the passed check of the replaced run; its name stays PR-visible.
+  const replacedOnly = { ...green("old-only"), detailsUrl: `https://github.com/owner/repo/actions/runs/${CANCELLED_RUN_ID}/job/1` };
+  const scenario = { rollup: [green("ci"), replacedOnly], runs: REPLACED_RUNS };
+  const { env } = await writeAutoDetectGhStub({
+    pr: 17,
+    prView: { headRefOid: "newsha", reviews: [oldHeadChangesRequested], statusCheckRollup: scenario.rollup },
+    extraEntries: headCiEntries({ checkRuns: [green("ci"), failed("old-only")] }),
+  });
+  const base = env[GH_RUNNER];
+  env[GH_RUNNER] = useGhBridge(async (cmd, args, ...rest) => scenarioStub(args, "newsha", scenario) ?? base(cmd, args, ...rest));
+  const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
+  assert.equal(result.code, 0, `stderr: ${result.stderr}`);
+  assert.deepEqual(JSON.parse(result.stdout).snapshot.ciStatus, "failure");
+});
 
 test("detect-copilot-loop-state auto-detect returns waiting_for_ci for open PR with no review when checks have not materialized", async () => {
   const { result, output } = await detect({ prView: { headRefOid: undefined } });

@@ -3,7 +3,7 @@ import { test } from "bun:test";
 import { createGitHubClient } from "@dev-loops/gh-wire";
 
 import { FAKE_GITHUB_ENV, fakeGitHubFetch, githubAnswer } from "../../../test/_github-fake.mjs";
-import { listCommitRuns, readHeadCheckSuites, readHeadCi, readPrChecks, readPrHead } from "../src/github/ci-reads.mts";
+import { listCommitRuns, readHeadCheckSuites, readHeadCi, readHeadWorkflowRuns, readPrChecks, readPrHead } from "../src/github/ci-reads.mts";
 
 const COMMIT = "GET /repos/o/r/commits/abc";
 const EMPTY = { [`${COMMIT}/check-runs`]: { check_runs: [] }, [`${COMMIT}/status`]: { statuses: [] } };
@@ -37,6 +37,7 @@ test("readHeadCi and readHeadCheckSuites return null for a refused read, a page 
 test("readHeadCi returns null for a list with fewer rows than its total_count", async () => {
   assert.deepEqual(await head({ [`${COMMIT}/check-runs`]: { total_count: 2, check_runs: [{ id: 1 }] } }), { checkRuns: null, statuses: [] });
   assert.deepEqual(await head({ [`${COMMIT}/status`]: { total_count: 1, statuses: [] } }), { checkRuns: [], statuses: null });
+  assert.equal(await readHeadWorkflowRuns({ repo: "o/r", headSha: "abc" }, await runtime({ "GET /repos/o/r/actions/runs": { total_count: 2, workflow_runs: [{ name: "ci", status: "completed", conclusion: "success" }] } })), null);
 });
 
 test("readPrHead refuses a rollup page without pageInfo", async () => {

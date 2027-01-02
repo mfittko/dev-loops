@@ -60,6 +60,7 @@ async function repost({ gate, draft, markers, ledgerGate = gate, ledgerHead = HE
       if (hooked) return hooked;
       if (cmd === "git") return { code: 0, stdout: "", stderr: "" };
       if (a.includes("api user")) return { code: 0, stdout: '{"login":"gate-bot"}\n', stderr: "" };
+      if (a.includes("/actions/runs?head_sha=")) return { code: 0, stdout: '[{"workflow_runs":[]}]\n', stderr: "" };
       if (a.includes("resolveReviewThread")) {
         const id = args.find((arg) => arg.startsWith("threadId=")).slice("threadId=".length);
         nodes.find((n) => n.id === id).isResolved = true;

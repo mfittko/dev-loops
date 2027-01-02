@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.4.1
+
+### Changed
+
+- A `Slice` cell of the issue matrix can name several slices, separated by commas; each named slice PR renders that row (#4639)
+
+### Fixed
+
+- A gate round that stops early no longer blocks later rounds: a retired findings log of the prior head now leads to a full fresh review (#4726)
+- A clean inline gate round now closes the earlier act threads that it recorded as addressed (#4802)
+- `gates` prints the `requireCi` value that the pre-approval gate uses instead of `true (always enforced)` (#4808)
+- A head without a usable CI result now names one wait, then the choice of the operator and the four settings (#4808)
+- The merge refusal for a head without checks names `merge.requireCi: false` and `validation.mode: local` (#4818)
+- The body-only rerun now starts beside operator-deferred or rejected act items; gate coordination, the verdict poster and the fixer order emitter count it the same way (#4819)
+- `loop gate-coordination` keeps asking for a pending operator decision until the spec it used has changed, also when the PR links an issue with another spec (#4832)
+
 ## 1.4.0
 
 ### Added

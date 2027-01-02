@@ -4680,6 +4680,14 @@ test("operatorClosedGateThreadsOnly in already_fixed_needs_reply_resolve keeps t
   assert.equal(evaluatePrGateCoordination(staleRoundInput({ ...input, sameHeadCleanConverged: false, copilotReviewOnCurrentHead: false })).nextAction, PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW);
 });
 
+for (const [ciStatus, nextAction] of [["success", PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE], ["pending", PR_CHECKPOINT_ACTION.WAIT_FOR_CI], ["failure", PR_CHECKPOINT_ACTION.REPORT_BLOCKED]]) {
+  test(`stale gate threads in already_fixed_needs_reply_resolve with maxCopilotRounds 0 and ${ciStatus} CI return ${nextAction}`, () => {
+    const result = evaluatePrGateCoordination(staleRoundInput({ lifecycleState: STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE, staleGateRoundThreadsOnly: true, ciStatus, maxCopilotRounds: 0, copilotReviewRoundCount: 0, copilotReviewOnCurrentHead: false }));
+    assert.equal(result.nextAction, nextAction, result.reason);
+    if (nextAction === PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE) assert.match(result.reason, /judge-act thread from a gate round at an earlier head/);
+  });
+}
+
 test("3651: a ready PR whose every open pre_approval_gate act item is declined names the clean-verdict poster; open threads or no list do not", () => {
   const head = "ab".repeat(20);
   const verdict = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };

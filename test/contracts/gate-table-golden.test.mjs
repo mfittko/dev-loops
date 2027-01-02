@@ -124,6 +124,7 @@ async function postedVerdict(cwd, gate, extraArgs) {
       return ok('{"id":101,"html_url":"https://github.com/o/r/pull/17#pullrequestreview-101"}');
     }
     if (line.includes("requested_reviewers")) return ok('{"users":[],"teams":[]}');
+    if (line.includes("/actions/runs?head_sha=")) return ok('[{"workflow_runs":[]}]');
     if (line === "api user") return ok('{"login":"gate-bot"}');
     if (line.includes("graphql")) return ok('{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}');
     // A ready PR needs a clean draft_gate comment before pre_approval_gate can start.
