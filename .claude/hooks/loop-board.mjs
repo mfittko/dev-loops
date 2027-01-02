@@ -124,7 +124,7 @@ function releaseLine(release) {
 
 /** What the pane shows for one board. `agents` is null when the agent list cannot be read. */
 function boardModel({ board, agents, seen, now }) {
-  if (typeof board.silentAfterMinutes !== "number" || board.units.some((unit) => !unit.state)) return null;
+  if (typeof board.silentAfterMinutes !== "number" || !board.generatedAt || board.units.some((unit) => !unit.state)) return null;
   const drawn = board.units.filter((unit) => unit.where === "here" || unit.decision);
   const { byUnit, others } = assignAgents(board.units, drawn, agents ?? []);
   const changes = drawn.map((unit) => {
@@ -294,10 +294,10 @@ async function readAgents($, state) {
   return agents !== null;
 }
 
-// The engine forbids a probe of `$.agent`, so a failed first read starts no agent timer.
+// The engine forbids a probe of `$.agent`, so a failed first read starts no agent timer; the 120 s timer retries.
 async function watchAgents($, state) {
   const own = state.timer;
-  if (!(await readAgents($, state)) || own !== state.timer) return;
+  if (!(await readAgents($, state)) || own !== state.timer || state.poll) return;
   state.poll = $.clock.every(AGENT_PERIOD_MS, () => void readAgents($, state));
 }
 
@@ -394,7 +394,10 @@ export function register(on) {
     // Cancel after the await: a rejected open keeps the old timers, overlapping runs leave one of each.
     stop(state);
     reset(state);
-    state.timer = $.clock.every(PERIOD_MS, () => void refresh($, state));
+    state.timer = $.clock.every(PERIOD_MS, () => {
+      void refresh($, state);
+      if (!state.poll) void watchAgents($, state);
+    });
     void watchAgents($, state);
     show($, state, "Loading the loop board...");
     void refresh($, state); // not awaited: a refresh can take TIMEOUT_MS

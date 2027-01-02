@@ -172,6 +172,8 @@ for (const [state, board, agents, expected, colored = [], options = {}] of [
   ["a silent change", boardOf([silent(1, 34), unit(2)]), undefined, ["Change 1 is silent for 34 min", "[c: Ask Claude to check]".replace(/^/, "Silent for 34 min | ")]],
   ["two silent changes", boardOf([silent(1, 40), silent(2, 25)]), undefined,
     ["Change 1 is silent for 40 min and 1 more", "Silent for 40 min | [c: Ask Claude to check]", "Silent for 25 min | [Ask Claude to check]"]],
+  ["a stopped agent", boardOf([silent(1, 34)]), () => [coordinator("c", "PR 1", { status: "completed" })],
+    ["Change 1 is silent for 34 min", "Silent for 34 min | [c: Ask Claude to check]"]],
   ["ready to merge", boardOf([unit(1, { state: "ready_to_merge", stateText: "Ready to merge", step: "merge" })]), undefined, ["Ready to merge", "<Merge 4 of 4>"]],
   ["a base wait", boardOf([unit(1, { state: "waits_base", stateText: "Waits for an update from main" })]), undefined, ["Waits for an update from main"]],
   ["a live agent on a base wait", boardOf([unit(1, { state: "waits_base", stateText: "Waits for an update from main", stateReadAt: ago(9) })]), LIVE_ON_1,
@@ -325,6 +327,34 @@ test("a missing or failing agent list draws the board without activity and start
   }
 });
 
+test("a failed first agent read is retried by the 120 s timer", async () => {
+  let reads = 0;
+  const { session, mod } = await open(boardOf([unit(1)]), {
+    agents: () => {
+      if ((reads += 1) === 1) throw new Error("no list yet");
+      return [coordinator("c", "PR 1")];
+    },
+  });
+  assert.deepEqual(changeLines(mod), ["Change 1 | final review | Work runs"]);
+  for (let i = 0; i < 2; i += 1) {
+    session.timers[0].fn();
+    await flush();
+  }
+  assert.deepEqual(changeLines(mod), ["Change 1 | final review | Coordinator waits"]);
+  assert.deepEqual(session.timers.map((timer) => timer.ms), [120000, 5000]);
+});
+
+test("two pending first agent reads start one agent timer", async () => {
+  const settle = [];
+  const { session } = await open(boardOf([]), { agents: () => new Promise((resolve) => settle.push(resolve)) });
+  session.timers[0].fn();
+  await flush();
+  assert.equal(settle.length, 2);
+  for (const resolve of settle) resolve([]);
+  await flush();
+  assert.deepEqual(session.timers.map((timer) => timer.ms), [120000, 5000]);
+});
+
 test("/loop-board off during the first agent read starts no agent timer", async () => {
   let settle;
   const { session, mod } = await open(boardOf([]), { agents: () => new Promise((resolve) => (settle = resolve)) });
@@ -356,6 +386,13 @@ test("a PR elsewhere without an author counts for an unknown author", async () =
 
 test("a board of an older command shows one line", async () => {
   const { mod } = await open({ ok: true, units: [{ pr: 1 }], operatorActions: [] });
+  const line = ["The loop board command is older than this plugin. Update dev-loops."];
+  assert.deepEqual(mod.pane(), line);
+  assert.deepEqual(mod.plain(), line);
+});
+
+test("a board without generatedAt counts as an older command", async () => {
+  const { mod } = await open(boardOf([silent(1, 34)], { generatedAt: undefined }));
   const line = ["The loop board command is older than this plugin. Update dev-loops."];
   assert.deepEqual(mod.pane(), line);
   assert.deepEqual(mod.plain(), line);
