@@ -42,18 +42,20 @@ Output: { ok, repo, issue, posted, commentUrl? }
 A refusal writes nothing and prints { ok: false, refusal, error, recovery }, and for --confirm also { question, options }.
 Exit codes: 0 recorded or confirmed, 1 refused or a failed GitHub read or write, 2 usage error, 3 refused comment-trust config load.`;
 
-class Refusal extends Error {
+export class Refusal extends Error {
   constructor(refusal, message, recovery) { super(message); this.refusal = refusal; this.recovery = recovery; }
 }
 
 const LEVEL_RE = /^(P[0-3]|none)$/;
 
-function checkVerdict(verdict) {
+function checkVerdict(verdict, candidates = []) {
   const text = (value) => typeof value === "string" && value.trim() !== "";
   if (!TRIAGE_DECISIONS.includes(verdict?.decision)) return `needs a decision of ${TRIAGE_DECISIONS.join(", ")}`;
   if (typeof verdict.level !== "string" || !LEVEL_RE.test(verdict.level) || (verdict.decision === "accept" && verdict.level === "none")) return "needs a level P0, P1, P2 or P3 (or none on refuse and duplicate)";
   if (!text(verdict.reason)) return "needs a reason";
-  return Array.isArray(verdict.evidence) && verdict.evidence.length > 0 && verdict.evidence.every(text) ? null : "needs the evidence that it checked";
+  if (!(Array.isArray(verdict.evidence) && verdict.evidence.length > 0 && verdict.evidence.every(text))) return "needs the evidence that it checked";
+  const unanswered = candidates.filter(({ number }) => !(Array.isArray(verdict.candidates) && verdict.candidates.some((entry) => entry?.number === number && text(entry.answer))));
+  return unanswered.length === 0 ? null : `needs an answer for the candidate(s) ${unanswered.map(({ number }) => `#${number}`).join(", ")}`;
 }
 
 // The judge writes this text after reading an untrusted issue: one line each, no live reference and no operator phrase.
@@ -76,18 +78,27 @@ async function addLevelLabel({ repo, issue, level, labels, repoRoot, env, run, r
   }
 }
 
-export async function recordTriageVerdict({ planPath, cwd = process.cwd(), env = process.env, run = runChild, receiptTmpRoot }) {
-  const repoRoot = resolveRepoRoot(cwd);
-  receiptTmpRoot ??= resolveGateArtifactTmpRoot(repoRoot);
-  const plan = await readFile(path.resolve(cwd, planPath), "utf8").then(JSON.parse).catch(() => null);
-  const order = plan?.workOrder;
-  const repo = order?.target?.repo;
-  const issue = order?.target?.issue;
-  const verdictPath = order?.outputRefs?.[0];
-  const reemit = renderCliText(`node <dev-loops-package-root>/scripts/loop/emit-judge-work-order.mjs --repo ${repo ?? "<owner/name>"} --triage-issue ${issue ?? "<n>"}`, { env });
-  if (order?.role !== "judge" || order.triageMode !== true || typeof verdictPath !== "string" || typeof plan.executionIdentity !== "string") throw new Refusal("invalid_plan", `--plan ${planPath} is not a readable triage-mode judge emit plan`, `pass the planPath that this command printed: ${reemit}`);
-  const redispatch = `re-dispatch the judge with the same work order (${plan.dispatchPrompt}), then re-run the record command with the same --plan`;
+/** The verdict comment of `issue`: the marker in the first line, then the escaped text of the judge. */
+export function buildVerdictCommentBody({ issue, decision, level, execution, verdict }) {
+  return [
+    buildTriageMarker({ issue, decision, level, execution }),
+    "## Triage verdict", "",
+    `Decision: ${decision}`,
+    `Level: ${level ?? "none"}`,
+    `Reason: ${prose(verdict.reason)}`,
+    "Evidence:",
+    ...verdict.evidence.map((item) => `- ${prose(item)}`),
+  ].join("\n");
+}
 
+/**
+ * The verdict of a triage-mode judge plan. It counts only with the pull receipt of exactly that work order, from the
+ * newest emission, with a valid shape and an answer for every pinned duplicate candidate.
+ */
+export async function readTriageDelivery({ plan, planPath, repoRoot, receiptTmpRoot, reemit, rerun }) {
+  const order = plan.workOrder;
+  const verdictPath = order.outputRefs[0];
+  const redispatch = `re-dispatch the judge with the same work order (${plan.dispatchPrompt}), then ${rerun}`;
   const current = await locateJudgeUnit({ ref: plan.workOrderRef, tmpRoots: resolveLedgerCheckouts(repoRoot).map((root) => path.join(root, "tmp")) });
   if (current?.newestPlanPath) throw new Refusal("plan_superseded", current.stale, `dispatch and record the newest emission: --plan ${shellQuote(current.newestPlanPath)}`);
   const delivery = await verifyPulledResult({ resultPath: verdictPath, receiptTmpRoot, role: "judge", workOrderRef: plan.workOrderRef, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity });
@@ -97,8 +108,21 @@ export async function recordTriageVerdict({ planPath, cwd = process.cwd(), env =
     throw new Refusal("plan_integrity", `--plan ${planPath} does not reproduce the work order execution ${plan.executionIdentity} pulled`, reemit);
   }
   const verdict = await readFile(verdictPath, "utf8").then(JSON.parse).catch(() => null);
-  const invalid = checkVerdict(verdict);
+  const invalid = checkVerdict(verdict, order.candidates);
   if (invalid) throw new Refusal("invalid_verdict", `judge verdict ${verdictPath} ${invalid}`, `command rm -f ${shellQuote(verdictPath)}, then ${redispatch}`);
+  return verdict;
+}
+
+export async function recordTriageVerdict({ planPath, cwd = process.cwd(), env = process.env, run = runChild, receiptTmpRoot }) {
+  const repoRoot = resolveRepoRoot(cwd);
+  receiptTmpRoot ??= resolveGateArtifactTmpRoot(repoRoot);
+  const plan = await readFile(path.resolve(cwd, planPath), "utf8").then(JSON.parse).catch(() => null);
+  const order = plan?.workOrder;
+  const repo = order?.target?.repo;
+  const issue = order?.target?.issue;
+  const reemit = renderCliText(`node <dev-loops-package-root>/scripts/loop/emit-judge-work-order.mjs --repo ${repo ?? "<owner/name>"} --triage-issue ${issue || "<n>"}`, { env });
+  if (order?.role !== "judge" || order.triageMode !== true || order.target.draft !== undefined || typeof order.outputRefs?.[0] !== "string" || typeof plan.executionIdentity !== "string") throw new Refusal("invalid_plan", `--plan ${planPath} is not a readable triage-mode judge emit plan of an issue (\`issue create\` reads the verdict of a draft)`, `pass the planPath that this command printed: ${reemit}`);
+  const verdict = await readTriageDelivery({ plan, planPath, repoRoot, receiptTmpRoot, reemit, rerun: "re-run the record command with the same --plan" });
 
   const { issue: live } = await viewIssue({ repo, issue, fields: "title,body,labels" }, { env, run });
   const existing = findTriageVerdict(await readTriageComments({ repo, issue }, { env, run }), issue);
@@ -109,15 +133,7 @@ export async function recordTriageVerdict({ planPath, cwd = process.cwd(), env =
   let commentUrl;
   if (!recorded) {
     if (live.title !== order.issue.title || live.body !== order.issue.body) throw new Refusal("issue_text_changed", `the title or body of issue #${issue} changed since the judge read it`, reemit);
-    const body = [
-      buildTriageMarker({ issue, decision, level, execution: plan.executionIdentity }),
-      "## Triage verdict", "",
-      `Decision: ${decision}`,
-      `Level: ${level ?? "none"}`,
-      `Reason: ${prose(verdict.reason)}`,
-      "Evidence:",
-      ...verdict.evidence.map((item) => `- ${prose(item)}`),
-    ].join("\n");
+    const body = buildVerdictCommentBody({ issue, decision, level, execution: plan.executionIdentity, verdict });
     ({ commentUrl } = await commentIssue({ repo, issue, body }, { env, run }));
   }
   const rerun = `node <dev-loops-package-root>/cli/index.mjs issue triage --record --plan ${shellQuote(path.resolve(cwd, planPath))}`;
@@ -131,13 +147,23 @@ export async function recordTriageVerdict({ planPath, cwd = process.cwd(), env =
  */
 export async function confirmStart({ repo, issue, answerFile, cwd = process.cwd(), env = process.env, run = runChild }) {
   if (hasStartConfirmation(await readTriageComments({ repo, issue }, { env, run }), issue)) return { ok: true, repo, issue, posted: false };
-  const question = buildStartQuestion({ repo, issue });
-  const harness = resolveRuntimeHarness(env);
   const command = renderCliText(`node <dev-loops-package-root>/cli/index.mjs issue triage --confirm --repo ${repo} --issue ${issue}`, { env });
+  await requireOperatorYes({ question: buildStartQuestion({ repo, issue }), command, answerFile, cwd, env });
+  const body = `${buildStartConfirmationMarker(issue)}\nOperator confirmation to start this issue.`;
+  const { commentUrl } = await commentIssue({ repo, issue, body }, { env, run });
+  return { ok: true, repo, issue, posted: true, commentUrl };
+}
+
+/**
+ * Refuse unless the operator said `Yes` to `question`. Claude Code reads the signed record of the ask hook, Pi and
+ * Codex the operator answer file. `command` is the rendered call that reads the yes; `extra` joins the refusal output.
+ */
+export async function requireOperatorYes({ question, command, answerFile, cwd = process.cwd(), env = process.env, extra = {} }) {
+  const harness = resolveRuntimeHarness(env);
   const refuse = (refusal, message, recovery) => {
-    throw Object.assign(new Refusal(refusal, message, recovery), { extra: { question, options: OPERATOR_YES_OPTIONS } });
+    throw Object.assign(new Refusal(refusal, message, recovery), { extra: { question, options: OPERATOR_YES_OPTIONS, ...extra } });
   };
-  const recovery = startConfirmationRecovery({ harness, repo, issue, command });
+  const recovery = startConfirmationRecovery({ harness, question, command });
   if (harness === "claude") {
     const { granted, keyProblem } = readOperatorYes(question, env);
     if (keyProblem) refuse("approval_key_unusable", `the signed record of \`${question}\` cannot be checked: ${keyProblem}`, `${ASK_APPROVAL_KEY_RECOVERY} For this question, do not ask the merge approval question. ${recovery}`);
@@ -155,9 +181,6 @@ export async function confirmStart({ repo, issue, answerFile, cwd = process.cwd(
     }
     if (answer?.question !== question || answer.option !== "Yes") refuse("confirmation_missing", `no answer file records a \`Yes\` to \`${question}\`: ${problem}`, recovery);
   }
-  const body = `${buildStartConfirmationMarker(issue)}\nOperator confirmation to start this issue.`;
-  const { commentUrl } = await commentIssue({ repo, issue, body }, { env, run });
-  return { ok: true, repo, issue, posted: true, commentUrl };
 }
 
 const CLI_OPTIONS = {

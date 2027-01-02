@@ -1,0 +1,3 @@
+- Breaking: file issues with `issue create --repo <owner/name> --draft <path>...`; `--title`, `--body`, `--body-file`, `--milestone`, `--label` and `--assignee` are removed (#4871)
+- Breaking: a finding is filed only after a judge verdict on its draft and the operator's yes; core `createIssue` refuses a call without a filing basis (#4871)
+- Breaking: `loop debt-remediate` writes issue drafts and files nothing; its report key `issues` is now `drafts` (#4871)

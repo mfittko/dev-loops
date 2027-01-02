@@ -228,7 +228,18 @@ A failed read refuses with `triage_read_failed`, and a retry is the recovery. Th
 
 An operator instruction to start an eligible issue needs no question. When the issue has no verdict, or its level is P3, the start question replaces the judge, and the `Yes` is enough. Inside a queue run that the operator authorized, an eligible P2 issue needs no question and follows the order above.
 
-The filing steps 1 to 3 and the P0 merge stop of step 5 are agent duties: no command checks them yet. The triage order for a draft comes with the slice `filing`. Until then the operator question of `MAIN-AGENT-FILING-BLOCKER-ONLY` in the [main-agent contract](main-agent-contract.md) decides whether an issue is filed, and the triage of the filed issue sets its level before its first automatic start. Steps 5 to 7 order the eligible issues. The command check of this order comes with the slice `order-check`, and until then the order is an agent duty: a pickup from `Next Up` follows the board position (`QUEUE-NEXTUP-SOURCE` and `QUEUE-LIVE-PICKUP-SOURCE` in the [projects queue contract](projects-queue-contract.md#queue-pickup-ordering)), and steps 5 to 7 govern which issues the orchestrator promotes to `Next Up`.
+**The filing.** Two commands check the filing steps 1 to 3: `emit-judge-work-order.mjs --repo <owner/name> --triage-draft <path>` and `issue create --repo <owner/name> --draft <path>... [--basis <finding|operator|epic|recurring>] [--operator-answer-file <path>]`. A draft is a JSON file with `title`, `body` and an optional `milestone`. The search reads all open issues and the issues closed in the last 90 days, and a failed or incomplete search refuses. `createIssue` refuses a call without a basis, and `issue create` is the only caller that passes one. The basis counts for every draft of the call, and a call without one counts as a finding.
+
+| Basis | Judge | Operator yes |
+|---|---|---|
+| `finding`: a finding of a review, a grill, a runner, a retro or the debt tool | before the yes | yes |
+| `operator`: an issue that the operator asked for | before the first automatic start | yes |
+| `epic`: children of an epic that the operator approved | before the first automatic start | one yes for the file with all children |
+| `recurring`: only the five issues of `RELEASE-POST-RELEASE-RECURRING-STEPS` in the [release runbook](release-runbook.md) | before the first automatic start | standing authorization |
+
+For a finding, the judge order pins the draft and the duplicate candidates of the search, and the verdict answers each candidate. The verdict counts only with the pull receipt of that order, and the newest order of a draft counts. A draft gets a second judge order only when the search finds a new candidate or the verdict file is invalid. For the other bases, an issue with an equal title that does not hold the draft refuses, and a similar title is only listed. The yes names `tmp/issue-drafts/<sha256>.md` of the main checkout, which holds the basis and each draft with its level. The command creates each issue with the label of its level, assigns it to `@me` and posts the verdict, with the yes line below the marker, as a comment. Without a verdict, the first line of the comment is `Operator confirmation to file this issue.` The comment confirms no start. A rerun files nothing twice and posts a missing comment.
+
+The P0 merge stop of step 5 is an agent duty: no command checks it yet. Steps 5 to 7 order the eligible issues. The command check of this order comes with the slice `order-check`, and until then the order is an agent duty: a pickup from `Next Up` follows the board position (`QUEUE-NEXTUP-SOURCE` and `QUEUE-LIVE-PICKUP-SOURCE` in the [projects queue contract](projects-queue-contract.md#queue-pickup-ordering)), and steps 5 to 7 govern which issues the orchestrator promotes to `Next Up`.
 
 ## Local-first plan-file flow
 

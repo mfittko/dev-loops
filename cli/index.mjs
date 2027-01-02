@@ -491,7 +491,7 @@ export const SUBCOMMAND_DESCRIPTIONS = {
   },
   issue: {
     edit: "Edit issue title/body/assignees/milestone/state (close/reopen)",
-    create: "Create an issue",
+    create: "File issues from drafts",
     triage: "Record the triage verdict of the judge or an operator start confirmation on an issue",
   },
   queue: QUEUE_DESCRIPTIONS,

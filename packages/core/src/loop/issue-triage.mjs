@@ -1,10 +1,12 @@
-// ARTIFACT-TRIAGE-START-ORDER: the verdict and start-confirmation comments of an issue and the one answer whether it may start automatically.
+// ARTIFACT-TRIAGE-START-ORDER: the verdict and start-confirmation comments of an issue, the one answer whether it may start automatically, and the drafts of a filing.
+import { createHash } from "node:crypto";
 import { PRIORITY_LEVELS, labelToLevel } from "../config/config.mjs";
-import { buildStartQuestion, OPERATOR_YES_OPTIONS_TEXT } from "../github/ask-merge-approval.mjs";
+import { OPERATOR_YES_OPTIONS_TEXT } from "../github/ask-merge-approval.mjs";
 import { isTrustedGraphqlComment } from "../github/comment-trust.mjs";
 import { assertGhSuccess, runChild } from "../cli/primitives.mjs";
 import { parseRepoSlug } from "../github/repo-slug.mjs";
 import { parseJsonText } from "../github/review-threads.mjs";
+import { listIssues } from "../github/issue-ops.mjs";
 
 export const TRIAGE_DECISIONS = Object.freeze(["accept", "refuse", "duplicate"]);
 
@@ -66,9 +68,9 @@ export function hasStartConfirmation(comments, issue) {
   return (comments ?? []).some((comment) => isTrustedGraphqlComment(comment) && String(comment.body ?? "").split(/\r?\n/, 1)[0] === marker);
 }
 
-/** The recovery of a start that needs the operator yes. `command` is the rendered `issue triage --confirm` call of this issue. */
-export function startConfirmationRecovery({ harness, repo, issue, command }) {
-  const ask = `Ask the operator \`${buildStartQuestion({ repo, issue })}\` with ${OPERATOR_YES_OPTIONS_TEXT}, as the only question of its call.`;
+/** The recovery of a step that needs the operator yes to `question`. `command` is the rendered call that reads the yes. */
+export function startConfirmationRecovery({ harness, question, command }) {
+  const ask = `Ask the operator \`${question}\` with ${OPERATOR_YES_OPTIONS_TEXT}, as the only question of its call.`;
   return harness === "claude"
     ? `${ask} Ask it in an interactive session, then run \`${command}\`. When the operator already answered \`Yes\` and the hook reported nothing, update the main checkout or the plugin before you ask once more.`
     : `${ask} Then write the answer file ({"question", "option": "Yes", "answer"}) and run \`${command} --operator-answer-file <path>\`.`;
@@ -87,4 +89,97 @@ export function decideTriageEligibility({ labels = [], verdict = null, prioritie
       : !verdict ? "triage_needed"
         : verdict.decision !== "accept" ? "triage_refused" : "eligible";
   return { answer, labelLevel };
+}
+
+// ── filing (The order of filing) ────────────────────────────────────────
+
+/** The first line of the comment of a filing without a verdict, and the yes line below a verdict marker. */
+export const FILING_CONFIRMATION_LINE = "Operator confirmation to file this issue.";
+
+const DRAFT_KEYS = ["title", "body", "milestone"];
+const SEARCH_LIMIT = 20_000;
+const SEARCH_TIMEOUT_MS = 60_000;
+const CLOSED_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;
+
+/** `{ title, body, milestone }` of a draft file. An unknown key or an unusable value throws. */
+export function parseIssueDraft(text) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error("the draft is not valid JSON");
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("the draft is not a JSON object");
+  const unknown = Object.keys(data).filter((key) => !DRAFT_KEYS.includes(key));
+  if (unknown.length > 0) throw new Error(`the draft has the unknown key(s) ${unknown.join(", ")}; the allowed keys are ${DRAFT_KEYS.join(", ")}`);
+  const filled = (value) => typeof value === "string" && value.trim() !== "";
+  const line = (value) => filled(value) && !/[\r\n]/u.test(value);
+  if (!line(data.title)) throw new Error('the draft needs a one-line, non-empty string "title"');
+  if (!filled(data.body) || data.body.trim() === "null") throw new Error('the draft needs a non-empty string "body"');
+  if (data.milestone !== undefined && !line(data.milestone)) throw new Error('the draft "milestone" is a one-line, non-empty string or is left out');
+  return { title: data.title.trim(), body: data.body, milestone: data.milestone?.trim() ?? null };
+}
+
+export const draftDigest = ({ title, body, milestone }) => createHash("sha256").update(JSON.stringify([title, body, milestone ?? null])).digest("hex");
+
+/** True when an issue holds the title and the body of a draft. GitHub may change line ends and trailing space. */
+export const sameIssueText = (issue, draft) => {
+  const norm = (text) => String(text ?? "").replace(/\r\n/gu, "\n").trimEnd();
+  return String(issue.title).trim() === draft.title && norm(issue.body) === norm(draft.body);
+};
+
+/**
+ * Every open issue and every issue closed in the last 90 days. It throws when the read fails, takes more than 60
+ * seconds, reaches the limit or holds an unusable row, because an incomplete list can hide a duplicate.
+ */
+export async function searchFiledIssues({ repo }, { env = process.env, run = runChild, now = Date.now() } = {}) {
+  const deadline = Date.now() + SEARCH_TIMEOUT_MS;
+  const bounded = async (command, args, childEnv) => {
+    const result = await run(command, args, childEnv, undefined, { remainingMs: () => deadline - Date.now() });
+    if (result.timedOut) throw new Error(`gh issue list timed out after ${SEARCH_TIMEOUT_MS / 1000}s`);
+    return result;
+  };
+  const { issues, returned } = await listIssues({ repo, state: "all", limit: SEARCH_LIMIT, closedAt: true }, { env, run: bounded });
+  if (returned >= SEARCH_LIMIT) throw new Error(`gh issue list returned ${returned} issues, which reaches the limit of the search`);
+  if (issues.length !== returned) throw new Error("gh issue list returned an unusable row");
+  return issues.filter((issue) => issue.state === "open" || !(Date.parse(issue.closedAt) < now - CLOSED_WINDOW_MS));
+}
+
+function titleTokens(title) {
+  const subject = title.toLowerCase().trim().replace(/^[a-z]+(?:\([^)]*\))?!?:/, "");
+  return new Set(subject.split(/[^a-z0-9]+/).filter((token) => token.length >= 4 && /[a-z]/.test(token)));
+}
+
+/** Issues with an equal title, or whose title tokens overlap the draft title (Jaccard >= 0.5). Best match first. */
+export function duplicateCandidates(title, issues) {
+  const wanted = titleTokens(title);
+  return issues
+    .map((issue) => {
+      const tokens = titleTokens(issue.title);
+      const shared = [...wanted].filter((token) => tokens.has(token)).length;
+      const equalTitle = issue.title.trim().toLowerCase() === title.trim().toLowerCase();
+      const overlap = equalTitle ? 2 : shared === 0 ? 0 : shared / (wanted.size + tokens.size - shared);
+      return { number: issue.number, title: issue.title, state: issue.state, equalTitle, overlap };
+    })
+    .filter((candidate) => candidate.overlap >= 0.5)
+    .sort((a, b) => b.overlap - a.overlap || a.number - b.number)
+    .map(({ overlap, ...candidate }) => candidate);
+}
+
+/**
+ * The drafts file of one filing. Its sha256 is its name, so the operator yes binds the content and the level of each
+ * draft. Every body line is quoted, so a body cannot pose as another draft.
+ */
+export function renderDraftsFile({ repo, basis, drafts }) {
+  return [
+    `# Issue drafts for ${repo}`, "", `Basis: ${basis}`,
+    ...drafts.flatMap((draft, index) => [
+      "", `## Draft ${index + 1}`, "",
+      `Title: ${draft.title}`,
+      `Level: ${draft.level ?? "none"}`,
+      `Milestone: ${draft.milestone ?? "none"}`,
+      "", ...draft.body.split("\n").map((line) => `> ${line}`),
+    ]),
+    "",
+  ].join("\n");
 }

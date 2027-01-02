@@ -7,6 +7,7 @@ import { guardCommentBodyNoIssuePrIds } from "./comment-id-guard.mjs";
 import { extractLoneRefsIssue } from "./closing-ref-guard.mjs";
 import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mjs";
 import { classifyOwnership, ownershipNeedsViewerLogin, OWNERSHIP_STATE } from "./ownership-helpers.mjs";
+import { renderCliText } from "../loop/cli-command.mjs";
 
 /**
  * Core `gh issue` operations, extracted from the thin CLI wrappers under
@@ -136,7 +137,14 @@ export async function resolveCreateBody(options) {
   return await readFile(options.bodyFile, "utf8");
 }
 
+/** The bases of a filing (ARTIFACT-TRIAGE-START-ORDER). Only `issue create` passes one, after the checks of that basis. */
+export const FILING_BASES = Object.freeze(["finding", "operator", "epic", "recurring"]);
+
 export async function createIssue(options, { env = process.env, ghCommand = "gh", run = defaultRunChild } = {}) {
+  if (!FILING_BASES.includes(options.basis)) {
+    const command = renderCliText("node <dev-loops-package-root>/cli/index.mjs issue create --repo <owner/name> --draft <path>", { env });
+    throw Object.assign(new Error(`an issue is filed only through the filing command (ARTIFACT-TRIAGE-START-ORDER): \`${command}\``), { recovery: `save the draft as JSON {title, body, milestone?}, then run \`${command}\`` });
+  }
   assertGithubWriteStubbedInTestMode(run, "issue create", { env });
   const body = await resolveCreateBody(options);
   if (typeof body !== "string" || body.trim().length === 0) {
@@ -327,7 +335,7 @@ export async function listIssues(options, { env = process.env, ghCommand = "gh",
     "--limit",
     String(options.limit ?? 30),
     "--json",
-    "number,title,state,labels",
+    options.closedAt ? "number,title,state,labels,closedAt" : "number,title,state,labels",
   ];
   for (const label of options.labels ?? []) {
     args.push("--label", label);
@@ -345,7 +353,11 @@ export async function listIssues(options, { env = process.env, ghCommand = "gh",
   if (!Array.isArray(payload)) {
     throw new Error("gh issue list did not return a JSON array");
   }
-  return { ok: true, issues: payload.map(normalizeIssue).filter((issue) => issue !== null) };
+  const issues = payload.map(normalizeIssue).filter((issue) => issue !== null);
+  if (!options.closedAt) return { ok: true, issues };
+  // `returned` is the raw row count: a caller that needs a complete list compares it with its limit and with `issues`.
+  const closedAt = new Map(payload.map((raw) => [raw?.number, raw?.closedAt]));
+  return { ok: true, returned: payload.length, issues: issues.map((issue) => ({ ...issue, closedAt: closedAt.get(issue.number) ?? null })) };
 }
 
 // ── detect-linked-issue-pr ──────────────────────────────────────────────

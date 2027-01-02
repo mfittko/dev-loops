@@ -361,7 +361,7 @@ test("skill docs enforce self-assignment and draft-first rules for create comman
 
   // copilot-pr-followup routes PR creation through the canonical create-pr wrapper
   assert.match(copilotFollowupSkill, /`node <resolved-skill-scripts>\/github\/create-pr\.mjs/i);
-  assert.match(copilotFollowupSkill, /issue create --repo <resolved-repo> --title <title> --body-file <path> --assignee @me/i);
+  assert.match(copilotFollowupSkill, /issue create --repo <resolved-repo> --basis epic --draft <path> --draft <path>/i);
   assert.match(copilotFollowupSkill, /node <resolved-skill-scripts>\/github\/create-pr\.mjs --repo <owner\/name> --assignee @me --base <base> --head <head> --title/i);
   assert.doesNotMatch(copilotFollowupSkill, /gh pr create --draft --repo <owner\/name> --assignee @me --base <base> --head <head> --title/i);
   assertRuleOwned("OPS-DRAFT-FIRST-PR", "skills/docs/copilot-loop-operations.md");
@@ -379,7 +379,7 @@ test("skill docs enforce self-assignment and draft-first rules for create comman
   assert.match(finalApprovalSkill, /redirect/i);
   assert.match(finalApprovalSkill, /Human approval checkpoint/i);
   assert.match(finalApprovalSkill, /Do not restate merge-ready preconditions/i);
-  assert.match(await readRepo("skills/docs/main-agent-contract.md"), /When creating GitHub issues via `dev-loops-run --repo-root <checkout> scripts\/github\/create-issue\.mjs`, always include `--assignee @me`/i);
+  assert.match(await readRepo("skills/docs/main-agent-contract.md"), /File GitHub issues only with `dev-loops-run --repo-root <checkout> scripts\/github\/create-issue\.mjs --repo <owner\/name> --draft <path>`\. It assigns each issue to `@me`/i);
   assert.match(agents, /dev-loops-run --repo-root <checkout> cli\/index\.mjs pr create \.\.\./i);
   assert.doesNotMatch(agents, /gh issue create` or `gh pr create`/i);
   // Workflow handoff template is now a derivation contract, not a prose dispatch template.

@@ -81,7 +81,7 @@ test("guard passes with a process-boundary gh-stub attestation", () => {
 // must still fire even though `env` says nothing about test mode.
 test("fail-open closed: sparse caller env without NODE_ENV still guards (createIssue)", async () => {
   await assert.rejects(
-    () => createIssue({ repo: "owner/repo", title: "t", body: "b" }, { env: { GH_TOKEN: "x" } }),
+    () => createIssue({ repo: "owner/repo", title: "t", body: "b", basis: "operator" }, { env: { GH_TOKEN: "x" } }),
     (err) => err.code === "GH_WRITE_UNSTUBBED_IN_TEST",
   );
 });
@@ -100,7 +100,7 @@ test("isLiveExecutor treats the live runChild and null/undefined as live", () =>
 
 test("AC1/AC3 createIssue throws unstubbed in test mode, before any run", async () => {
   await assert.rejects(
-    () => createIssue({ repo: "owner/repo", title: "t", body: "b" }),
+    () => createIssue({ repo: "owner/repo", title: "t", body: "b", basis: "operator" }),
     (err) => err.code === "GH_WRITE_UNSTUBBED_IN_TEST",
   );
 });
@@ -129,7 +129,7 @@ test("AC1/AC3 commentIssue throws unstubbed in test mode", async () => {
 // ── AC2: a properly-stubbed call runs unaffected ─────────────────────────────
 
 test("AC2 createIssue with an injected run stub runs normally", async () => {
-  const result = await createIssue({ repo: "owner/repo", title: "t", body: "b" }, { run: okIssueCreate });
+  const result = await createIssue({ repo: "owner/repo", title: "t", body: "b", basis: "operator" }, { run: okIssueCreate });
   assert.equal(result.ok, true);
   assert.equal(result.issueNumber, 7);
 });
@@ -148,13 +148,13 @@ test("AC2 commentIssue with an injected run stub runs normally", async () => {
 test("AC3 an unstubbed createIssue throws the guard error, and an injected run stub passes the guard", async () => {
   // Default (live) run + test mode → the guard throws.
   await assert.rejects(
-    () => createIssue({ repo: "owner/repo", title: "t", body: "b" }),
+    () => createIssue({ repo: "owner/repo", title: "t", body: "b", basis: "operator" }),
     (err) => err.code === "GH_WRITE_UNSTUBBED_IN_TEST" && err.message.includes("live GitHub write path"),
   );
   // And when the sentinel IS injected it is a valid (non-live) stub, so the
   // guard passes and the sentinel runs (throwing its own distinct error).
   await assert.rejects(
-    () => createIssue({ repo: "owner/repo", title: "t", body: "b" }, { run: failIfCalled }),
+    () => createIssue({ repo: "owner/repo", title: "t", body: "b", basis: "operator" }, { run: failIfCalled }),
     (err) => err.message === "run seam should not be invoked",
   );
 });

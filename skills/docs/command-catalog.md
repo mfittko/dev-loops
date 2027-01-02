@@ -42,7 +42,7 @@ Output filtering:
 - `scripts/github/comment-issue.mjs`: ` Usage: comment-issue.mjs --repo <owner/name> --issue <number> (--body <text> | --body-file <path>) `
 - `scripts/github/compose-reviewer-prompt.mjs`: ` Usage: compose-reviewer-prompt.mjs [--help] `
 - `scripts/github/convert-to-draft.mjs` (`pr convert-to-draft`: Convert a ready PR to draft (idempotent)): ` Usage: convert-to-draft.mjs --repo <owner/name> --pr <number> `
-- `scripts/github/create-issue.mjs` (`issue create`: Create an issue): ` Usage: create-issue.mjs --repo <owner/name> --title <t> (--body <b> | --body-file <path>) [--milestone <m>] [--label <l>...] [--assignee <u>...] `
+- `scripts/github/create-issue.mjs` (`issue create`: File issues from drafts): ` Usage: create-issue.mjs --repo <owner/name> --draft <path>... [--basis <finding|operator|epic|recurring>] [--operator-answer-file <path>] `
 - `scripts/github/create-label.mjs`: ` Usage: create-label.mjs --repo <owner/name> --name <label> [--color <hex>] [--description <text>] [--force] `
 - `scripts/github/create-pr.mjs` (`pr create`: Create PR (always draft, self-assigned by default)): ` Usage: create-pr.mjs [gh pr create args...] `
 - `scripts/github/detect-checkpoint-evidence.mjs` (`gate detect-evidence`: Check merge preconditions): ` Usage: detect-checkpoint-evidence.mjs --repo <owner/name> --pr <number> `

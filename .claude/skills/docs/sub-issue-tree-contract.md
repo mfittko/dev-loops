@@ -40,7 +40,7 @@ When refining an umbrella issue into executable slices:
    parent issue body.
 2. **Define bounded child slices** — each slice must be independently closable and
    independently verifiable.
-3. **Create child issues** with `dev-loops-run cli/index.mjs issue create --repo <resolved-repo> --title <title> --body-file <path> --assignee @me` (or reuse existing issues).
+3. **Create child issues** from one draft file `{title, body, milestone?}` per child, all in one call: `dev-loops-run cli/index.mjs issue create --repo <resolved-repo> --basis epic --draft <path> --draft <path>` (or reuse existing issues). The basis `epic` is for the children of an epic that the operator approved: the call needs one operator `Yes` for the drafts file of all children (`ARTIFACT-TRIAGE-START-ORDER` in [artifact authority](./artifact-authority-contract.md#triage-and-start-order)). It assigns each issue to `@me`.
 4. **Attach children as real sub-issues** using `manage-sub-issues.mjs add`.
 5. **Set execution order** using `manage-sub-issues.mjs reorder` — first in the list is
    highest priority.

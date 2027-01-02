@@ -174,7 +174,7 @@ When issue refinement would benefit from structural/slop discovery and the likel
 
 When an umbrella/epic issue must be decomposed into bounded, independently closable child slices, use **real GitHub sub-issue trees** as the default durable output. Prefer real sub-issue linkage over parent-body checklists. The parent issue body should stay lean: keep scope, acceptance criteria and non-goals there, under `SUBISSUE-LEAN-BODY-NO-DUPLICATE`.
 
-Follow the "Default decomposition flow" in [Sub-Issue Tree Contract](./sub-issue-tree-contract.md), which owns the full `manage-sub-issues.mjs` contract and `SUBISSUE-NO-ADHOC-BYPASS`. Create each child with `dev-loops-run cli/index.mjs issue create --repo <resolved-repo> --title <title> --body-file <path> --assignee @me`, then:
+Follow the "Default decomposition flow" in [Sub-Issue Tree Contract](./sub-issue-tree-contract.md), which owns the full `manage-sub-issues.mjs` contract and `SUBISSUE-NO-ADHOC-BYPASS`. Create the children of an epic that the operator approved with one call, `dev-loops-run cli/index.mjs issue create --repo <resolved-repo> --basis epic --draft <path> --draft <path>`, one draft file `{title, body, milestone?}` per child. One operator `Yes` covers the drafts file of all children (`ARTIFACT-TRIAGE-START-ORDER` in [artifact authority](./artifact-authority-contract.md#triage-and-start-order)). An issue that the operator asked for uses `--basis operator`, and a finding uses the default basis. Then:
 
 ```sh
 dev-loops-run scripts/github/manage-sub-issues.mjs add \

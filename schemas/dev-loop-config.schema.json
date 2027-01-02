@@ -1538,7 +1538,7 @@
             "type": "string",
             "minLength": 1
           },
-          "description": "Label names that agent-run wrappers may add to an issue or create (edit-issue --add-label, create-issue --label, create-label --name). A value replaces the default list."
+          "description": "Label names that agent-run wrappers may add to an issue or create (edit-issue --add-label, create-label --name). A value replaces the default list."
         },
         "stallDetection": {
           "type": "object",

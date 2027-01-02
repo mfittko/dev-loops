@@ -382,7 +382,7 @@ test("loop/checkpoint-contract.mjs and projects/sync-item-status.mjs: --fields p
 // A mutation wrapper must reject a bad --jq or --fields before its first gh call,
 // so a late output error cannot make a caller retry a post that already happened.
 const MUTATION_WRAPPERS = [
-  ["github/create-issue.mjs", () => ["--repo", "o/n", "--title", "t", "--body", "b"]],
+  ["github/create-issue.mjs", () => ["--repo", "o/n", "--draft", "draft.json", "--basis", "recurring"]],
   ["github/comment-issue.mjs", () => ["--repo", "o/n", "--issue", "1", "--body", "b"]],
   ["github/reply-resolve-review-thread.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--comment-id", "1", "--thread-id", "T", "--body-file", path.join(dir, "body.md"), "--disposition", "rejected"]],
   ["github/reply-resolve-review-threads.mjs", () => ["--repo", "o/n", "--pr", "1", "--message", "m", "--disposition", "rejected"]],
@@ -425,9 +425,9 @@ const MUTATION_WRAPPERS = [
   ["projects/sync-item-status.mjs", () => ["--repo", "o/n", "--item", "1", "--to-column", "Done"]],
   ["loop/copilot-pr-handoff.mjs", () => ["--pr", "1", "--repo", "o/n"]],
   // Needs --repo (the fixture cwd is not a git checkout, so repo detection
-  // fails before the signal reaches createRemediationIssue/gh) and a
+  // fails before the signal reaches the draft write) and a
   // DebtSignalSchema-valid signal shaped into a remediation_item (score >=
-  // ITEM_THRESHOLD with a file path) so the pipeline reaches gh issue create.
+  // ITEM_THRESHOLD with a file path) so the pipeline reaches the draft write.
   ["loop/debt-remediate.mjs", (dir) => ["--input", path.join(dir, "debt-signals.json"), "--repo", "o/n"]],
   // judge-pass.mjs's main() runs preflightFieldsSpec/preflightJqFilter before judgePassCli is
   // ever called, and --judge-plan is enforced only inside judgePassCli (verifyJudgeDelivery), so
@@ -454,7 +454,7 @@ for (const [relPath, buildArgs] of MUTATION_WRAPPERS) {
         // DebtSignalSchema-valid, single critical signal with a file path:
         // score (20*0.35 + 100*0.40 + 75*0.25 = 65.75 -> 66) >= ITEM_THRESHOLD
         // and signalCount (1) <= EPIC_SIGNAL_COUNT_THRESHOLD, so it shapes to a
-        // remediation_item and debt-remediate.mjs reaches gh issue create.
+        // remediation_item and debt-remediate.mjs reaches the draft write.
         await writeFile(path.join(fixtureDir, "debt-signals.json"), JSON.stringify([{
           id: "550e8400-e29b-41d4-a716-446655440000",
           sourceType: "repo_audit",
