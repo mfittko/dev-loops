@@ -82,9 +82,10 @@ Inputs:
                                judgeDisposition === "act", never an evidence-only
                                remedy or a finding marked pendingHumanDecision;
                                counts.act and actCount exclude those too) to this path as JSON.
-  --ledger-out <path>          Write the enriched { overallVerdict?, overallVerdictBasis?, findings, scopeDrift, judgeExecution }
+  --ledger-out <path>          Write the enriched { faninVerdict?, overallVerdict?, overallVerdictBasis?, findings, scopeDrift, judgeExecution }
                                to this path as JSON, with a sha256 seal at <path>.seal; judgeExecution is the judge
-                               verdict's execution directory id (null outside one). For a valid fan-in verdict,
+                               verdict's execution directory id (null outside one). faninVerdict preserves the normalized
+                               input verdict for the findings log's --verdict check. For a valid fan-in verdict,
                                overallVerdictBasis is "judged" for open acts (findings_present) or a fully judged
                                round without one (clean), "severity" otherwise (including blocked). The stdout result
                                carries overridden ({ index, judged, applied, reason })
@@ -746,6 +747,7 @@ export async function judgePassCli(
     // Bare arrays have no verdict. Preserve unknown words for the log to refuse.
     const composed = inputVerdict ? composeRoundVerdict(inputVerdict, result.enriched) : null;
     const ledgerRecord = {
+      faninVerdict: inputVerdict ?? undefined,
       overallVerdict: composed?.verdict ?? ledgerVerdict, overallVerdictBasis: composed?.basis,
       findings: result.enriched, scopeDrift: result.scopeDrift, judgeExecution,
     };

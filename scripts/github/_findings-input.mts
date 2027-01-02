@@ -51,10 +51,18 @@ export async function resolveFindingsInput(options: { findings?: string; finding
   }
   let parsed;
   let flagLabel;
+  let sealed = false;
   if (options.findingsFile !== undefined) {
     let raw;
     try {
-      raw = await readSealed(options.findingsFile);
+      try {
+        raw = await readSealed(options.findingsFile, { requireSeal: true });
+        sealed = true;
+      } catch (error: any) {
+        // Legacy files still supply findings, but cannot attest the original fan-in verdict.
+        if (error?.code !== "ENOENT") throw error;
+        raw = await readSealed(options.findingsFile);
+      }
     } catch (err: any) {
       if (err?.code === OUT_OF_BAND_WRITE) throw Object.assign(err, { recovery: "regenerate the file with the step that wrote it, then rerun the write" });
       throw parseError(`Cannot read --findings-file "${options.findingsFile}": ${err instanceof Error ? err.message : String(err)}`);
@@ -76,5 +84,5 @@ export async function resolveFindingsInput(options: { findings?: string; finding
     flagLabel = "--findings";
   }
   const { findings: payload, ...passThrough } = unwrapFindingsPayload(parsed);
-  return { findings: validate(payload, flagLabel), ...passThrough };
+  return { findings: validate(payload, flagLabel), ...passThrough, faninVerdict: sealed ? parsed?.faninVerdict : undefined };
 }

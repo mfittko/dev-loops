@@ -126,8 +126,9 @@ Optional:
                                  (overallVerdictBasis: judged). Otherwise it keeps the input (basis: severity), including blocked.
                                  A log without overallVerdict omits the basis. A non-review write without this flag refuses judge_verdict_required when a
                                  j<id>/judge-verdict.json exists for the round, or a fanout_fanin round has a judge plan with
-                                 no verdict yet. An explicit --verdict may equal the keyed fan-in verdict (or the wrapper's
-                                 overallVerdict without a keyed ledger) or the composed verdict.
+                                 no verdict yet. An explicit --verdict may equal the composed verdict or the fan-in verdict.
+                                 The keyed ledger wins; otherwise use faninVerdict from this judge execution's sealed
+                                 --ledger-out, falling back to the wrapper's overallVerdict.
   --tmp-root <path>              Root tmp directory. Default: the MAIN worktree's tmp/
                                  — the ledger is anchored at the primary git
                                  worktree so the merge (running from the main checkout)
@@ -918,7 +919,7 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
   if (options.tmpRoot) assertTmpRootOutsideLinkedWorktree(path.resolve(repoRoot, options.tmpRoot), repoRoot);
   // A `provenance` field of the findings input is never read: the keyed fan-in ledger is its only source.
   let ledgerProvenance;
-  let { findings: rawFindings, overallVerdict, verifiedItems: rawVerifiedItems, artifactDigests, priorItems: rawPriorItems, followUpFromHead, judgeExecution: inputJudgeExecution } = await resolveFindings(options);
+  let { findings: rawFindings, overallVerdict, verifiedItems: rawVerifiedItems, artifactDigests, priorItems: rawPriorItems, followUpFromHead, judgeExecution: inputJudgeExecution, faninVerdict } = await resolveFindings(options);
   // Default the ledger tmp root to the MAIN worktree: a coordinator
   // runs the gate inside an ephemeral linked worktree, but the orchestrator's
   // merge reads this ledger from the main checkout. Anchoring at the primary
@@ -1180,9 +1181,13 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
     );
   }
   const composed = composeRoundVerdict(inputVerdict, findings);
-  if (callerVerdict !== null && callerVerdict !== inputVerdict && callerVerdict !== composed.verdict) {
+  // Only a sealed ledger from this judge execution can stand in for the missing keyed verdict.
+  const original = faninLedger === undefined && roundIdentity.judgeExecution && inputJudgeExecution === roundIdentity.judgeExecution
+    ? normalizeVerdict(faninVerdict) : null;
+  if (callerVerdict !== null && callerVerdict !== (original ?? inputVerdict) && callerVerdict !== composed.verdict) {
+    const source = original ? `the fan-in verdict "${original}"` : `the wrapper's "overallVerdict" "${inputVerdict}"`;
     throw parseError(
-      `--verdict ${JSON.stringify(callerVerdict)} contradicts the wrapper's "overallVerdict" ${JSON.stringify(inputVerdict)} (GATE-COMMENT-VERDICT-VALUES; skills/docs/gate-review-comment-contract.md) — pass the consolidator's computed round verdict or the composed ${JSON.stringify(composed.verdict)} the log persists (ADR 4624)`,
+      `--verdict ${JSON.stringify(callerVerdict)} contradicts ${source} (GATE-COMMENT-VERDICT-VALUES; skills/docs/gate-review-comment-contract.md) — pass the consolidator's computed round verdict or the composed ${JSON.stringify(composed.verdict)} the log persists (ADR 4624)`,
     );
   }
   // Resolve + validate the fan-in ledger's provenance JSON STRING: resolve this

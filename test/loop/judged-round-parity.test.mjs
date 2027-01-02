@@ -160,6 +160,32 @@ for (const [name, item, disposition, input, expected, basis] of [
   });
 }
 
+test("round verdict: judge-pass --ledger-out preserves the fan-in verdict for the log's explicit check", async () => {
+  const scenario = { findings: [finding()], dispositions: [disposed({ disposition: "reject" })] };
+  const fromJudge = (verdict, prepare) => run({ ...scenario, prepare, logInput: { findingsFile: "enriched.json", verdict } });
+  for (const verdict of ["findings_present", "clean"]) {
+    const { judge, log } = await fromJudge(verdict);
+    assert.equal(log.error, undefined);
+    assert.equal(judge.value.faninVerdict, "findings_present");
+    assert.deepEqual([judge.value.overallVerdict, judge.value.overallVerdictBasis], ["clean", "judged"]);
+    assert.deepEqual([log.value.verdict, log.value.overallVerdict, log.value.overallVerdictBasis], ["clean", "clean", "judged"]);
+  }
+  assert.match((await fromJudge("blocked")).log.error, /contradicts .*pass the consolidator's computed round verdict or the composed "clean"/);
+  const keyed = await fromJudge("findings_present", async (dir) => {
+    const file = path.join(dir, buildGateFaninLedgerPath({ repo: REPO, pr: PR, gate: "pre_approval_gate", headSha: HEAD, tmpRoot: "tmp" }));
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify({ overallVerdict: "clean" }));
+  });
+  assert.match(keyed.log.error, /contradicts the wrapper's "overallVerdict" "clean"/);
+  const unsealed = await run({
+    ...scenario, logInput: { findingsFile: "copy.json" },
+    beforeRun: (plan, dir) => writeFile(path.join(dir, "copy.json"), JSON.stringify({
+      findings: scenario.findings, overallVerdict: "clean", faninVerdict: "findings_present", judgeExecution: plan.executionIdentity,
+    })),
+  });
+  assert.match(unsealed.log.error, /contradicts the wrapper's "overallVerdict" "clean"/);
+});
+
 test("round verdict: without a judge the log keeps the severity verdict", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "unjudged-round-"));
   try {
@@ -312,22 +338,20 @@ test("a closing-reference removal that conflicts with the spec: the two commands
   assert.match(diff["0.judgeReason"][1], /^finding_conflicts/);
 });
 
-test("a compliant remedy: only judge-pass copies the remedy scope", async () => {
-  const findings = [finding()];
-  assert.deepEqual(differences(await run({ findings, dispositions: [disposed()], decisions: [compliant()] })), {
-    ...stamp(0, findings[0]),
-    "0.authorizedRemediation": ["x", undefined],
-    "0.defectClass": ["c", undefined],
-    "0.defectKind": ["other", undefined],
-    "0.siteQuery": ["q", undefined],
-  });
-});
-
-test("a compliant remedy without a remedy kind: judge-pass removes the kind of the input, the log keeps it", async () => {
-  const findings = [finding({ remedyKind: "evidence_only" })];
-  const diff = differences(await run({ findings, dispositions: [disposed()], decisions: [compliant()] }));
-  assert.deepEqual(diff["0.remedyKind"], [undefined, "evidence_only"]);
-  assert.deepEqual(diff.overallVerdict, ["findings_present", "clean"]);
+test("a compliant site remedy clears inherited evidence_only in both ledgers; only judge-pass copies the scope", async () => {
+  for (const item of [finding(), finding({ remedyKind: "evidence_only" })]) {
+    const result = await run({ findings: [item], dispositions: [disposed()], decisions: [compliant()] });
+    assert.deepEqual(differences(result), {
+      ...stamp(0, item),
+      "0.authorizedRemediation": ["x", undefined],
+      "0.defectClass": ["c", undefined],
+      "0.defectKind": ["other", undefined],
+      "0.siteQuery": ["q", undefined],
+    });
+    assert.equal(result.log.value.findings[0].remedyKind, undefined);
+    assert.equal(result.log.value.overallVerdict, "findings_present");
+    assert.equal(result.log.value.overallVerdictBasis, "judged");
+  }
 });
 
 test("a rejected remedy: only judge-pass marks it", async () => {
@@ -390,7 +414,7 @@ test("a blocking evidence_only act of a clean ledger with a compliant remedy wit
     dispositions: [disposed()], decisions: [compliant()],
   });
   assert.match(judge.error, /clean verdict is invalid/);
-  assert.equal(log.value.verdict, "clean");
+  assert.equal(log.value.verdict, "findings_present");
 });
 
 test("criterion ids: judge-pass wants the criteria of the spec file, the log those of the identity file", async () => {

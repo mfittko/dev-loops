@@ -446,11 +446,12 @@ Enforcement at write time and post time:
   have `overallVerdictBasis: "judged"`. All other rounds, including blocked and empty rounds, keep the
   input verdict with basis `severity`. A ledger without `overallVerdict` carries no basis. Earlier ledgers
   need no basis to post. `judge-pass` still refuses a clean fan-in verdict over a blocking act in the reviewer input.
-- `write-gate-findings-log.mjs` refuses a `--verdict` that contradicts the `overallVerdict` it
-  resolves before any ledger is written. With the keyed fan-in ledger present, that is the ledger's
-  `overallVerdict` (the wrapper's value is ignored and `--verdict` is optional); otherwise it is the
-  `--findings`/`--findings-file` wrapper's `overallVerdict`. The check accepts either that input or
-  the composed verdict. The log persists the composed value in `verdict` and, when present, `overallVerdict`.
+- `write-gate-findings-log.mjs` accepts an explicit `--verdict` matching the fan-in verdict or the
+  composed verdict and refuses any other value before writing. The keyed fan-in ledger's `overallVerdict`
+  wins when present and makes `--verdict` optional. Without that ledger, the check uses `faninVerdict`,
+  the normalized input verdict saved in this judge execution's sealed `judge-pass --ledger-out` file.
+  Otherwise it falls back to the `--findings`/`--findings-file` wrapper's `overallVerdict`.
+  The log persists the composed value in `verdict` and, when present, `overallVerdict`.
   A non-review write without `--judge-verdict` refuses `judge_verdict_required`
   while a `j<id>/judge-verdict.json` exists for the round (a judge emitted before the round's
   fan-out emit plan, or one emitted at or before a judge execution that a live or retained same-head ledger
