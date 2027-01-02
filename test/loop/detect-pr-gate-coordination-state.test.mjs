@@ -14,7 +14,7 @@ import { claimRunnerOwnership, loadRunnerCoordinationState } from "../../scripts
 
 import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
-import { detectPrGateCoordinationState, onlyStaleGateRoundThreadsOpen, resolveFixerDispositionInput, loadPrGateCoordinationContext, parseDetectPrGateCoordinationCliArgs, fetchPrFactsWithSettledMergeable, parseGitStatusConflictFiles, extractChangedFiles, deriveUiE2ePassed, deriveUiDesignerReviewExempt, loadRecordedDesignerEvidence, loadRefinementArtifact, resolveRoundCapCleanFallback, fetchCopilotEverFormallyRequested, buildGateCoordinationEvaluatorInput, countPrChangedLines, resolveBodyOnlyRetire, resolveCapBrakes, resolveDraftOpenActList, TERMINAL_RUNNER_RELEASE_ACTIONS, writePrGateCoordinationSnapshot, deletePrGateCoordinationSnapshot, loadPrGateCoordinationContextReusingSnapshot,PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
+import { main, detectPrGateCoordinationState, onlyStaleGateRoundThreadsOpen,resolveFixerDispositionInput, loadPrGateCoordinationContext, parseDetectPrGateCoordinationCliArgs, fetchPrFactsWithSettledMergeable, parseGitStatusConflictFiles, extractChangedFiles, deriveUiE2ePassed, deriveUiDesignerReviewExempt, loadRecordedDesignerEvidence, loadRefinementArtifact, resolveRoundCapCleanFallback, fetchCopilotEverFormallyRequested, buildGateCoordinationEvaluatorInput, countPrChangedLines, resolveBodyOnlyRetire, resolveCapBrakes, resolveDraftOpenActList, TERMINAL_RUNNER_RELEASE_ACTIONS, writePrGateCoordinationSnapshot, deletePrGateCoordinationSnapshot, loadPrGateCoordinationContextReusingSnapshot,PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mjs";
 import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mjs";
 import { detectPostConvergenceSignificantChange } from "../../scripts/loop/_post-convergence-change.mjs";
@@ -7093,3 +7093,65 @@ describe("stale gate threads with a Copilot review on an earlier head", () => {
     });
   }
 });
+
+// The gate state record of `loop board`: written by main, read by no gate.
+async function runRecordingMain(root, { head = "def56789abcdef", args = [], recordIo } = {}) {
+  const env = await writeGhStub(root, [
+    { stdout: jsonLine({ number: 266, state: "OPEN", isDraft: false, headRefOid: head, mergeStateStatus: "CLEAN", statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }], reviews: [] }) },
+    { stdout: jsonLine({ users: [], teams: [] }) },
+    { stdout: jsonLine({ data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } } }) },
+    { stdout: jsonLine({ headRefOid: head }) },
+    { stdout: jsonLine([[]]) },
+    { stdout: "\n" },
+  ]);
+  let out = "";
+  let err = "";
+  const priorExitCode = process.exitCode;
+  process.exitCode = 0;
+  await main(["--repo", "owner/repo", "--pr", "266", ...args], {
+    stdout: { write: (chunk) => { out += String(chunk); return true; } },
+    stderr: { write: (chunk) => { err += String(chunk); return true; } },
+    runtime: buildMockRuntime(env, { repoRoot: capFixtureRepoRoot, coordinationSnapshotRoot: root, recordIo }),
+  });
+  const code = process.exitCode;
+  process.exitCode = priorExitCode ?? 0;
+  assert.equal(err, "");
+  return { code, out };
+}
+const withRecordRoot = async (fn) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "dev-loops-gate-record-"));
+  try {
+    await fn(root, path.join(root, "gate-coordination", "owner-repo", "pr-266", "result.json"));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+};
+const readRecord = async (file) => JSON.parse(await readFile(file, "utf8"));
+
+test("gate state record: main records its result", () => withRecordRoot(async (root, file) => {
+  const result = JSON.parse((await runRecordingMain(root)).out);
+  const record = await readRecord(file);
+  assert.ok(Date.parse(record.readAt));
+  assert.deepEqual(record, { headSha: "def56789abcdef", readAt: record.readAt, lifecycleState: result.lifecycleState, nextAction: result.nextAction, reason: result.reason, blockedOn: result.blockedOn ?? null, mergeStateStatus: "CLEAN" });
+}));
+
+test("gate state record: --read-only records nothing", () => withRecordRoot(async (root, file) => {
+  assert.equal((await runRecordingMain(root, { args: ["--read-only"] })).code, 0);
+  await assert.rejects(access(file), { code: "ENOENT" });
+}));
+
+test("gate state record: a failed write removes the old record and changes neither output nor exit code", () => withRecordRoot(async (root, file) => {
+  const written = await runRecordingMain(root);
+  const failed = await runRecordingMain(root, { recordIo: { write: async () => { throw new Error("disk full"); } } });
+  await assert.rejects(access(file), { code: "ENOENT" });
+  assert.deepEqual(failed, written);
+}));
+
+test("gate state record: a later evaluation at the same or a new head replaces the record", () => withRecordRoot(async (root, file) => {
+  await runRecordingMain(root);
+  await writeFile(file, JSON.stringify({ headSha: "def56789abcdef", readAt: "2020-01-01T00:00:00.000Z" }));
+  await runRecordingMain(root);
+  assert.notEqual((await readRecord(file)).readAt, "2020-01-01T00:00:00.000Z");
+  await runRecordingMain(root, { head: "0123456789abcd" });
+  assert.equal((await readRecord(file)).headSha, "0123456789abcd");
+}));

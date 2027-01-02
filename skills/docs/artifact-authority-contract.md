@@ -165,6 +165,7 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/loop/conductor-monitor.mjs` | Not a gate decision: read-only monitor report; a config load error falls back to the default refinement settings in the report |
 | `scripts/loop/detect-agent-stall.mjs` | Not a gate decision: stall detection setting |
 | `scripts/loop/inspect-run-viewer/server.mjs` | Not a gate decision: read-only viewer |
+| `scripts/loop/loop-board.mjs` | Not a gate decision: display only; a config that does not load counts as `humanMergeOnly=true`, so the board shows the merge approval as the operator's decision |
 | `scripts/loop/print-gates.mjs` | Not a gate decision: prints gate settings |
 | `scripts/loop/round-causes.mjs` | Fail closed: `config_load_failed`, loaded with `loadDevLoopConfigStrict` from the repository root; not a gate decision, the checklist angle set only splits the retrospective report |
 | `scripts/loop/run-post-merge-actions.mjs` | Not a gate decision: post-merge actions run after the merge |
