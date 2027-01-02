@@ -177,8 +177,9 @@ export function renderDraftsFile({ repo, basis, drafts }) {
       "", `## Draft ${index + 1}`, "",
       `Title: ${draft.title}`,
       `Level: ${draft.level ?? "none"}`,
-      `Milestone: ${draft.milestone ?? "none"}`,
-      "", ...draft.body.split("\n").map((line) => `> ${line}`),
+      // A named milestone is quoted, so a milestone named "none" differs from no milestone.
+      `Milestone: ${draft.milestone ? JSON.stringify(draft.milestone) : "none"}`,
+      "", ...draft.body.split(/\r\n|\r|\n/u).map((line) => `> ${line}`),
     ]),
     "",
   ].join("\n");

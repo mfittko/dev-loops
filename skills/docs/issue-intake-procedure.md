@@ -26,7 +26,7 @@ For **all new ideas** that are not already anchored to an existing issue (includ
 - after approval, run a second async mutation pass (dispatched via the procedure) instead of mutating directly from inherited context
 - verify post-mutation artifact state and record what actually changed
 
-**Quick-capture exemption:** the board quick-capture enqueue freeform path (`/dev-loops:loop-enqueue`, or `/loop-enqueue` in the dev-loops repo itself) MAY defer the up-front proposal artifact, the async classification pass, the async fan-out/fan-in proposal generation, and the second async mutation pass. Its inline human-approved confirm→create→grill steps stand in for them. The human-gated-mutation and create-new-only safeties still apply: it always creates a new issue and never repurposes/overwrites an existing one.
+**Quick-capture exemption:** the board quick-capture enqueue freeform path (`/dev-loops:loop-enqueue`, or `/loop-enqueue` in the dev-loops repo itself) MAY defer the up-front proposal artifact, the async classification pass, the async fan-out/fan-in proposal generation, and the second async mutation pass. Its inline human-approved confirm→create→grill steps stand in for them. The human-gated-mutation and create-new-only safeties still apply: it creates a new issue or refuses, and never repurposes/overwrites an existing one.
 
 Deterministic intake + mutation-gate state machine:
 

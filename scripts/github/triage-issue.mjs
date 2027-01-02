@@ -99,7 +99,10 @@ export async function readTriageDelivery({ plan, planPath, repoRoot, receiptTmpR
   const order = plan.workOrder;
   const verdictPath = order.outputRefs[0];
   const redispatch = `re-dispatch the judge with the same work order (${plan.dispatchPrompt}), then ${rerun}`;
-  const current = await locateJudgeUnit({ ref: plan.workOrderRef, tmpRoots: resolveLedgerCheckouts(repoRoot).map((root) => path.join(root, "tmp")) });
+  const current = await locateJudgeUnit({ ref: plan.workOrderRef, tmpRoots: resolveLedgerCheckouts(repoRoot).map((root) => path.join(root, "tmp")) }).catch((error) => {
+    if (error instanceof WorkOrderRefusal) error.recovery ??= `remove the corrupt or conflicting judge-emit-plan.json that the message names, then re-emit: ${reemit}`;
+    throw error;
+  });
   if (current?.newestPlanPath) throw new Refusal("plan_superseded", current.stale, `dispatch and record the newest emission: --plan ${shellQuote(current.newestPlanPath)}`);
   const delivery = await verifyPulledResult({ resultPath: verdictPath, receiptTmpRoot, role: "judge", workOrderRef: plan.workOrderRef, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity });
   if (!delivery.ok) throw new Refusal(delivery.reason, `judge delivery evidence failed (${delivery.reason}) for ${verdictPath}: a verdict counts only after a matching pull of ${plan.workOrderRef}`, delivery.recovery ?? redispatch);

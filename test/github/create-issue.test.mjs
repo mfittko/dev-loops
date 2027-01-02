@@ -1,10 +1,10 @@
 // `issue create` and core `createIssue` (ARTIFACT-TRIAGE-START-ORDER). Every GitHub call goes to a fake `run`.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { existsSync, readdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmod, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { test } from "bun:test";
 
 import { buildFilingQuestion, parseOperatorQuestion, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
@@ -84,7 +84,7 @@ test("createIssue: throws when gh fails or prints no issue URL", async () => {
 // ── issue create ─────────────────────────────────────────────────────────
 
 function fakeGitHub() {
-  const state = { issues: [], writes: [], calls: [], nextNumber: 100, list: null, failComment: 0, missingLabel: false };
+  const state = { issues: [], writes: [], calls: [], nextNumber: 100, list: null, failComment: 0, labels: ["prio:0", "prio:1", "prio:2", "prio:3"], milestones: ["v1"] };
   const add = (over) => {
     const issue = { number: state.nextNumber++, title: "T", body: "B", state: "OPEN", closedAt: null, labels: [], comments: [], ...over };
     state.issues.push(issue);
@@ -103,7 +103,6 @@ function fakeGitHub() {
       return ok(JSON.stringify({ title, body, assignees: [] }));
     }
     if (args[0] === "issue" && args[1] === "create") {
-      if (state.missingLabel) return { code: 1, stdout: "", stderr: `could not add label: '${flag("--label")}' not found` };
       state.writes.push("create");
       const issue = add({ title: flag("--title"), body: flag("--body"), labels: args.flatMap((arg, i) => (arg === "--label" ? [args[i + 1]] : [])), milestone: flag("--milestone"), assignee: flag("--assignee") });
       return ok(`https://github.com/o/n/issues/${issue.number}\n`);
@@ -113,6 +112,10 @@ function fakeGitHub() {
       state.writes.push("comment");
       find(args[2]).comments.push({ body: flag("--body"), createdAt: "2027-01-02T00:00:00Z", viewerDidAuthor: true, author: { login: "me" } });
       return ok(`https://github.com/o/n/issues/${args[2]}#issuecomment-1\n`);
+    }
+    if (args[0] === "api" && args.at(-1).startsWith(`repos/${REPO}/`)) {
+      const [key, names] = args.at(-1).includes("/labels?") ? ["name", state.labels] : ["title", state.milestones];
+      return names ? ok(JSON.stringify([names.map((name) => ({ [key]: name }))])) : { code: 1, stdout: "", stderr: "down" };
     }
     if (args[1] === "graphql") {
       const number = args.find((arg) => arg.startsWith("number=")).slice("number=".length);
@@ -273,13 +276,133 @@ test("an unmapped level files nothing", async () => {
   }, { devloops: "version: 1\npriorities:\n  P0: urgent\n" });
 });
 
-test("a missing label names the label command and files nothing", async () => {
-  await withRepo(async ({ judged, refused, yes, github }) => {
-    const draft = await judged("alpha");
-    const answerFile = await yes(await refused("confirmation_missing", [draft]));
-    github.missingLabel = true;
-    assert.match((await refused("label_missing", [draft], { answerFile })).recovery, /create-label\.mjs --repo o\/n --name prio:2`/);
+test("a missing label of the second draft names the label command before the question and files nothing", async () => {
+  await withRepo(async ({ judged, refused, github, root }) => {
+    const drafts = [await judged("alpha"), await judged("beta", { level: "P1" })];
+    github.labels = ["PRIO:2"];
+    assert.match((await refused("label_missing", drafts)).recovery, /create-label\.mjs --repo o\/n --name prio:1`/);
+    assert.equal(existsSync(join(root, "tmp", "issue-drafts")), false);
+    github.labels = null;
+    await refused("repo_read_failed", drafts);
   });
+});
+
+test("a level label outside workflow.labelAllowlist files nothing", async () => {
+  await withRepo(async ({ judged, refused }) => {
+    const error = await refused("label_not_allowed", [await judged("alpha")]);
+    assert.match(error.recovery, /workflow\.labelAllowlist/);
+  }, { devloops: "version: 1\nworkflow:\n  labelAllowlist: [bug]\n" });
+});
+
+test("a milestone that is not open refuses before the question and any write, for every basis", async () => {
+  await withRepo(async ({ draft, judged, refused, confirmed, github, root }) => {
+    const first = await draft("alpha");
+    const lost = await draft("beta", { milestone: "v9" });
+    for (const basis of ["operator", "epic", "recurring"]) {
+      assert.match((await refused("milestone_missing", [first, lost], { basis })).recovery, /milestone\.mjs create --repo o\/n --title v9`/);
+    }
+    await refused("milestone_missing", [await judged("gamma", {}, { milestone: "v9" })]);
+    assert.equal(existsSync(join(root, "tmp", "issue-drafts")), false);
+    github.milestones = null;
+    await refused("repo_read_failed", [lost], { basis: "operator" });
+    github.milestones = ["V9"];
+    await confirmed([lost], { basis: "operator" });
+    github.milestones = [];
+    // A filed draft needs no open milestone, so a rerun still works after the milestone closed.
+    await confirmed([lost], { basis: "operator" });
+  });
+});
+
+const daysAgo = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+
+test("a finding sees an issue closed 89 days ago as a new candidate, and one closed 91 days ago not", async () => {
+  await withRepo(async ({ add, judged, refused }) => {
+    const draft = await judged("alpha");
+    const closed = add({ title: "Fix the alpha reader", state: "CLOSED", closedAt: daysAgo(89) });
+    await refused("new_candidate", [draft]);
+    closed.closedAt = daysAgo(91);
+    await refused("confirmation_missing", [draft]);
+  });
+});
+
+test("a corrupt or conflicting stored plan refuses with a recovery", async () => {
+  await withRepo(async ({ draft, emit, deliver, refused, root }) => {
+    const path = await draft("alpha");
+    const plan = await emit(path);
+    await deliver(plan);
+    const original = await readFile(plan.planPath, "utf8");
+    execFileSync("git", ["worktree", "add", "-q", "--detach", "wt"], { cwd: root });
+    const copy = join(root, "wt", relative(root, await realpath(plan.planPath)));
+    await mkdir(join(copy, ".."), { recursive: true });
+    await writeFile(copy, JSON.stringify({ ...JSON.parse(original), workOrderDigest: "0".repeat(64) }));
+    assert.match((await refused("local_materialization_integrity_failure", [path])).recovery, /judge-emit-plan\.json.*--triage-draft/);
+    await writeFile(copy, "{");
+    assert.match((await refused("local_materialization_integrity_failure", [path])).recovery, /judge-emit-plan\.json/);
+    await rm(copy);
+    await writeFile(plan.planPath, "{");
+    assert.match((await refused("verdict_missing", [path])).recovery, /--triage-draft/);
+  });
+});
+
+test("a plan of an order for another repository is refused", async () => {
+  await withRepo(async ({ draft, emit, deliver, refused, env, root, run }) => {
+    const path = await draft("alpha");
+    const own = await emit(path);
+    const other = await emitDraftTriageJudgeWorkOrder({
+      repo: "o/other", draftPath: path, harness: "claude", env, cwd: root,
+      run: (gh, args, ...rest) => run(gh, args, ...rest),
+    });
+    await deliver(other);
+    await writeFile(own.planPath, await readFile(other.planPath, "utf8"));
+    await refused("plan_integrity", [path]);
+  });
+});
+
+test("an invalid priorities key refuses with a recovery", async () => {
+  await withRepo(async ({ draft, refused }) => {
+    assert.match((await refused("config_invalid", [await draft("alpha")], { basis: "operator" })).recovery, /priorities key/);
+  }, { devloops: "version: 1\npriorities:\n  P9: urgent\n" });
+});
+
+test("a drafts file that cannot be written refuses with a recovery (EACCES, ENOTDIR)", async () => {
+  await withRepo(async ({ draft, refused, root }) => {
+    const path = await draft("alpha");
+    const dir = join(root, "tmp", "issue-drafts");
+    await mkdir(dir, { recursive: true });
+    await chmod(dir, 0o500);
+    assert.match((await refused("drafts_file_unwritable", [path], { basis: "recurring" })).message, /EACCES/);
+    await rm(join(root, "tmp"), { recursive: true });
+    await writeFile(join(root, "tmp"), "");
+    assert.match((await refused("drafts_file_unwritable", [path], { basis: "recurring" })).message, /ENOTDIR/);
+  });
+});
+
+test("a rerun adds the filed issue to the configured board in Backlog", async () => {
+  await withRepo(async ({ draft, refused, yes, file, run }) => {
+    const path = await draft("alpha");
+    const answerFile = await yes(await refused("confirmation_missing", [path], { basis: "operator" }));
+    const page = { hasNextPage: false, endCursor: null };
+    const responses = [
+      { user: { id: "U_1" } },
+      { user: { projectsV2: { pageInfo: page, nodes: [{ id: "PVT_1", number: 7, title: "Q", url: "u" }] } } },
+      { node: { fields: { pageInfo: page, nodes: [{ id: "PVTSSF_1", name: "Status", options: [{ id: "o1", name: "Backlog" }] }] } } },
+      { repository: { issueOrPullRequest: { projectItems: { pageInfo: page, nodes: [] } } } },
+      { repository: { issueOrPullRequest: { id: "I_1", __typename: "Issue" } } },
+      { addProjectV2ItemById: { item: { id: "PVTI_1" } } },
+      { updateProjectV2ItemFieldValue: { projectV2Item: { id: "PVTI_1" } } },
+    ];
+    const boardCalls = [];
+    const withBoard = async (gh, args, ...rest) => {
+      if (args[1] !== "graphql" || args.join(" ").includes("TriageComments")) return run(gh, args, ...rest);
+      boardCalls.push(args.join(" "));
+      return { code: 0, stdout: JSON.stringify({ data: responses.shift() }), stderr: "" };
+    };
+    await file([path], { basis: "operator", answerFile });
+    const rerun = await file([path], { basis: "operator", answerFile, run: withBoard });
+    assert.equal(rerun.issues[0].created, false);
+    assert.deepEqual([rerun.issues[0].board.enqueued, rerun.issues[0].board.status], [true, "Backlog"]);
+    assert.equal(boardCalls.filter((call) => call.includes("addProjectV2ItemById")).length, 1);
+  }, { devloops: "version: 1\ntracker:\n  board:\n    number: 7\n" });
 });
 
 test("a failed, timed-out, truncated or partly unusable search files nothing, for every basis", async () => {
@@ -298,7 +421,6 @@ test("a failed, timed-out, truncated or partly unusable search files nothing, fo
 });
 
 test("without a judge, an equal title refuses when the issue is open or closed within 90 days", async () => {
-  const daysAgo = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
   await withRepo(async ({ add, draft, refused, file }) => {
     const closed = add({ title: "fix the ALPHA reader", state: "CLOSED", closedAt: daysAgo(89) });
     const path = await draft("alpha");

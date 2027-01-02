@@ -8,12 +8,13 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
-import { resolvePriorities } from "@dev-loops/core/config";
+import { assertGhSuccess, rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
+import { assertLabelsAllowed, loadLabelAllowlist, resolvePriorities } from "@dev-loops/core/config";
 import { buildFilingQuestion, issueDraftsPath } from "@dev-loops/core/github/ask-merge-approval";
 import { isTrustedGraphqlComment } from "@dev-loops/core/github/comment-trust";
 import { createIssue, FILING_BASES, viewIssue } from "@dev-loops/core/github/issue-ops";
 import { detectRepoSlug, parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
+import { parseJsonText } from "@dev-loops/core/github/review-threads";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { draftDigest, duplicateCandidates, FILING_CONFIRMATION_LINE, findTriageVerdict, parseIssueDraft, readTriageComments, renderDraftsFile, sameIssueText, searchFiledIssues } from "@dev-loops/core/loop/issue-triage";
 import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
@@ -43,6 +44,8 @@ hook. Pi and Codex read --operator-answer-file { question, option, answer }.
 A rerun files nothing twice: it finds a filed draft by title and body, repeats the board add and posts a missing comment.
 The options --title, --body, --body-file, --milestone, --label and --assignee are removed: a call with one files
 nothing and names this form.
+Before the question and any write, each draft to create needs its level label in workflow.labelAllowlist and in the
+repository, and its milestone among the open milestones.
 Output: { ok, repo, basis, draftsPath, issues: [{ issueNumber, url, title, level, created, commented, candidates, board }] }
 A refusal creates nothing and prints { ok: false, refusal, error, recovery }, and for a missing yes also
 { question, options, draftsPath, drafts, candidates }.
@@ -91,7 +94,7 @@ async function readDraftVerdict({ repo, draft, repoRoot, env }) {
   if (!found) throw new Refusal("verdict_missing", `draft ${draft.file} has no judge order, and a finding needs a judge verdict before it is filed`, reemit);
   const { plan, planPath } = found;
   const order = plan.workOrder;
-  if (order?.target?.draft !== draft.digest || !order.issue || !sameIssueText(order.issue, draft) || !Array.isArray(order.candidates) || typeof order.outputRefs?.[0] !== "string") {
+  if (order?.target?.draft !== draft.digest || !repoSlugEquals(order.target.repo, repo) ||!order.issue || !sameIssueText(order.issue, draft) || !Array.isArray(order.candidates) || typeof order.outputRefs?.[0] !== "string") {
     throw new Refusal("plan_integrity", `${planPath} is no judge order of draft ${draft.file}`, reemit);
   }
   const verdict = await readTriageDelivery({ plan, planPath, repoRoot, receiptTmpRoot: resolveGateArtifactTmpRoot(repoRoot), reemit, rerun: "re-run the same issue create command" });
@@ -113,11 +116,55 @@ function checkFinding({ draft, verdict, pinned, reemit, candidates, priorities }
 async function writeDraftsFile(repoRoot, content) {
   const digest = createHash("sha256").update(content).digest("hex");
   const draftsPath = path.join(path.dirname(resolveGateArtifactTmpRoot(repoRoot)), issueDraftsPath(digest));
-  await mkdir(path.dirname(draftsPath), { recursive: true });
-  const temp = `${draftsPath}.tmp-${process.pid}`;
-  await writeFile(temp, content, "utf8");
-  await rename(temp, draftsPath);
+  try {
+    await mkdir(path.dirname(draftsPath), { recursive: true });
+    const temp = `${draftsPath}.tmp-${process.pid}`;
+    await writeFile(temp, content, "utf8");
+    await rename(temp, draftsPath);
+  } catch (error) {
+    throw new Refusal("drafts_file_unwritable", `the drafts file ${draftsPath} cannot be written: ${error.message}`, `make ${path.dirname(draftsPath)} a writable directory, then re-run the same issue create command`);
+  }
   return { digest, draftsPath };
+}
+
+// Every row of one repository list, as lower-case names: GitHub matches label and milestone names case-insensitively.
+async function readRepoNames(repo, list, key, { env, run }) {
+  try {
+    const result = await run("gh", ["api", "--paginate", "--slurp", `repos/${repo}/${list}`], env, undefined, { timeoutMs: 60_000 });
+    assertGhSuccess(result, "gh api");
+    return new Set(parseJsonText(result.stdout, { label: "gh api" }).flat().map((row) => row[key].toLowerCase()));
+  } catch (error) {
+    throw new Refusal("repo_read_failed", `the read of repos/${repo}/${list} failed (${error.message}), so nothing was filed`, "re-run the same issue create command once GitHub is reachable");
+  }
+}
+
+// The labels and milestones of every draft that is not filed yet, checked before the question and any write.
+async function checkCreatable({ repo, drafts, priorities, repoRoot, env, io }) {
+  const unfiled = drafts.filter((draft) => draft.filed === null);
+  const labels = [...new Set(unfiled.filter((draft) => draft.level).map((draft) => priorities[draft.level]))];
+  if (labels.length > 0) {
+    try {
+      // docs/decisions/3796-label-allowlist.md.
+      assertLabelsAllowed(labels, await loadLabelAllowlist({ repoRoot }));
+    } catch (error) {
+      throw new Refusal(error.code === "config_load_failed" ? "config_invalid" : "label_not_allowed", error.message, `${error.recovery}, then re-run the same issue create command`);
+    }
+    const known = await readRepoNames(repo, "labels?per_page=100", "name", io);
+    const missing = labels.filter((label) => !known.has(label.toLowerCase()));
+    if (missing.length > 0) {
+      const create = missing.map((label) => `\`node <dev-loops-package-root>/scripts/github/create-label.mjs --repo ${repo} --name ${shellQuote(label)}\``).join(" and ");
+      throw new Refusal("label_missing", `the repository has no label ${missing.join(", ")}`, renderCliText(`create the label with ${create}, then re-run the same issue create command`, { env }));
+    }
+  }
+  const dated = unfiled.filter((draft) => draft.milestone !== null);
+  if (dated.length === 0) return;
+  const open = await readRepoNames(repo, "milestones?state=open&per_page=100", "title", io);
+  const lost = dated.find((draft) => !open.has(draft.milestone.toLowerCase()));
+  if (lost) {
+    const script = `node <dev-loops-package-root>/scripts/github/milestone.mjs`;
+    throw new Refusal("milestone_missing", `the repository has no open milestone "${lost.milestone}" (draft ${lost.file})`,
+      renderCliText(`create it with \`${script} create --repo ${repo} --title ${shellQuote(lost.milestone)}\`, or reopen a closed one with \`${script} edit --repo ${repo} --milestone <number> --state open\`, then re-run the same issue create command; a changed milestone in the draft needs a new verdict and yes`, { env }));
+  }
 }
 
 const hasFilingComment = (comments, issue) => findTriageVerdict(comments, issue) !== null
@@ -129,7 +176,12 @@ export async function fileIssues({ repo, draftPaths, basis = "finding", answerFi
   const drafts = await readDrafts(draftPaths, cwd);
   const settings = readDevloopsSettings(repoRoot);
   if (settings.error) throw new Refusal("config_invalid", settings.error, "fix .devloops, then re-run the same issue create command");
-  const priorities = resolvePriorities(settings.priorities);
+  let priorities;
+  try {
+    priorities = resolvePriorities(settings.priorities);
+  } catch (error) {
+    throw new Refusal("config_invalid", error.message, "fix the priorities key of .devloops, then re-run the same issue create command");
+  }
 
   let issues;
   try {
@@ -155,6 +207,8 @@ export async function fileIssues({ repo, draftPaths, basis = "finding", answerFi
     Object.assign(draft, { verdict: read.verdict, execution: read.execution, level: read.verdict.level === "none" ? null : read.verdict.level });
   }
 
+  await checkCreatable({ repo, drafts, priorities, repoRoot, env, io });
+
   const { digest, draftsPath } = await writeDraftsFile(repoRoot, renderDraftsFile({ repo, basis, drafts }));
   if (basis !== "recurring") {
     const command = renderCliText(`node <dev-loops-package-root>/cli/index.mjs issue create --repo ${repo} --basis ${basis} ${drafts.map((draft) => `--draft ${shellQuote(draft.file)}`).join(" ")}`, { env });
@@ -178,12 +232,7 @@ export async function fileIssues({ repo, draftPaths, basis = "finding", answerFi
     let url = `https://github.com/${repo}/issues/${issueNumber}`;
     if (created) {
       const label = draft.level ? priorities[draft.level] : null;
-      try {
-        ({ issueNumber, url } = await createIssue({ repo, basis, title: draft.title, body: draft.body, ...(draft.milestone ? { milestone: draft.milestone } : {}), labels: label ? [label] : [], assignees: ["@me"] }, io));
-      } catch (error) {
-        if (!label || !error.message.includes(`'${label}' not found`)) throw error;
-        throw new Refusal("label_missing", error.message, renderCliText(`create the label with \`node <dev-loops-package-root>/scripts/github/create-label.mjs --repo ${repo} --name ${shellQuote(label)}\`, then re-run the same issue create command`, { env }));
-      }
+      ({ issueNumber, url } = await createIssue({ repo, basis, title: draft.title, body: draft.body, ...(draft.milestone ? { milestone: draft.milestone } : {}), labels: label ? [label] : [], assignees: ["@me"] }, io));
     }
     // QUEUE-BOARD-LINKED: idempotent and fail-open, so a board outage never blocks a filing.
     const board = crossRepo ? { enqueued: false, reason: "cross-repo" } : await enqueueBoardItem({ repo, itemNumber: issueNumber, column: "Backlog", cwd, env, runChild: run });
