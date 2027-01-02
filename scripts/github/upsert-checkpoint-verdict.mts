@@ -1479,6 +1479,7 @@ export function buildCoordinationEvaluatorInput({
     gateFullInvalidated: NOT_READ,
     changedFiles: NOT_READ,
     uiE2ePassed: NOT_READ,
+    uiE2ePolicy: NOT_READ,
     designerReviewEvidence: NOT_READ,
     designerReviewExempt: NOT_READ,
     adrTripwire: NOT_READ,

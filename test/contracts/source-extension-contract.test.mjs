@@ -6,8 +6,8 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { RISK_PATH_DENYLIST_DEFAULT, touchesRiskPath } from "@dev-loops/core/loop/gate-dispatch-policy";
-import { readValidationPaths } from "@dev-loops/core/config";
-import { classifyRenderedArtifactPath, REGISTERED_ARTIFACT_PATHS, VIEWER_SOURCE_PATHS } from "../../packages/core/src/loop/ui-e2e-scoping.mts";
+import { readDevloopsFile, readValidationPaths } from "@dev-loops/core/config";
+import { evaluateUiE2eScoping } from "../../packages/core/src/loop/ui-e2e-scoping.mts";
 import { classifyInspectRunViewerCiChanges, INSPECT_RUN_VIEWER_RELEVANT_EXACT_PATHS, INSPECT_RUN_VIEWER_RELEVANT_PREFIXES } from "../../scripts/loop/inspect-run-viewer-ci-changes.mts";
 import { classifyRenderedArtifactCiChanges, COMMON_EXACT_PATHS, COMMON_PREFIXES, GH_WIRE_EXACT_PATHS } from "../../scripts/loop/rendered-artifact-ci-changes.mts";
 
@@ -31,8 +31,7 @@ test("each literal path of the risk, browser-test and .devloops lists has a file
     GH_WIRE_EXACT_PATHS,
     INSPECT_RUN_VIEWER_RELEVANT_EXACT_PATHS,
     INSPECT_RUN_VIEWER_RELEVANT_PREFIXES,
-    VIEWER_SOURCE_PATHS,
-    REGISTERED_ARTIFACT_PATHS,
+    ".devloops uiE2e.pages": readDevloopsFile(REPO).uiE2e.pages,
     ".devloops validation.paths match": readValidationPaths(REPO).flatMap((rule) => [rule.match].flat()),
   }), []);
 });
@@ -51,7 +50,7 @@ test("each browser-test list selects a moved file under both extensions", () => 
     const rendered = classifyRenderedArtifactCiChanges([`scripts/loop/ui-review-capture.${ext}`, `scripts/run-bun-test.${ext}`]);
     assert.deepEqual([rendered.presentations, rendered.ghWire], [true, true], ext);
     assert.equal(classifyInspectRunViewerCiChanges([`scripts/loop/usability-driver.${ext}`]).shouldRun, true, ext);
-    assert.equal(classifyRenderedArtifactPath(`scripts/loop/inspect-run-viewer.${ext}`)?.kind, "viewer", ext);
+    assert.equal(evaluateUiE2eScoping([`scripts/loop/inspect-run-viewer.${ext}`], { policy: readDevloopsFile(REPO).uiE2e }).required, true, ext);
   }
 });
 

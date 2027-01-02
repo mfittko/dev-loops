@@ -1,167 +1,34 @@
-// UI e2e auto-scoping (issue #976).
-//
-// Deterministic, path-triggered criterion: a PR that adds or modifies a
-// *rendered* HTML artifact (a presentation deck, an article page, or the
-// inspect-run viewer's served page/component) requires shared UI e2e assertions
-// (mobile + desktop) and suite registration.
-// Inclusion is path-triggered, never a human annotation on the PR.
-//
-// This module is the testable core of that criterion: classify changed paths
-// → rendered-artifact set → check each is registered → fail closed if a
-// rendered artifact changed with no registered/passing coverage.
+// Path-triggered browser test requirement: a changed path that matches
+// `uiE2e.pages` needs a passed browser test for the head. The repository owns
+// the policy in `.devloops`; without it nothing is required.
 
 import { matchesGlob } from "../analysis/diff-analyzer.mts";
 
-// Explicit path globs for rendered artifacts. Kept conservative and explicit
-// (issue #976 scope discipline): only artifacts that render to a page/component.
-export const RENDERED_ARTIFACT_GLOBS = Object.freeze([
-  "docs/articles/*.html",
-  "docs/presentations/*.html",
-  "docs/articles/assets/simulator-model.mjs",
-  "docs/articles/assets/simulator-overview-model.mjs",
-  "docs/articles/assets/simulator-shared.mjs",
-]);
-
-// The inspect-run viewer is served from a component, not a static .html file,
-// so its trigger is the served-page source (matches the existing
-// inspect-run-viewer-ci-changes.mjs trigger seam).
-export const VIEWER_SOURCE_PATHS = Object.freeze([
-  // `x.m*s` names a source file under both extensions.
-  "scripts/loop/inspect-run-viewer.m*s",
-]);
-
-// Registered artifacts — keyed by FULL repo-relative path (not basename), so
-// docs/articles/X.html and docs/presentations/X.html (which share basenames,
-// e.g. introducing-dev-loops.html) are DISTINCT and can never alias onto each
-// other. Mirrors the registries' actual on-disk locations:
-//   decks   → DECK_REGISTRY served from docs/presentations/<deck>
-//   articles→ ARTICLE_REGISTRY served from docs/articles/<file>
-// Kept explicit here instead of importing the harness, which pulls
-// @playwright/test into core.
-export const REGISTERED_ARTIFACT_SUITES = Object.freeze({
-  "docs/presentations/introducing-dev-loops.html": "intro-deck",
-  "docs/presentations/dev-loops-deep-dive.html": "deep-dive",
-  "docs/presentations/how-dev-loops-decided-itself.html": "how-decided-deck",
-  "docs/presentations/state-graph-surface.html": "state-graph-surface-deck",
-  "docs/presentations/finding-the-flow.html": "finding-the-flow-deck",
-  "docs/articles/introducing-dev-loops.html": "intro-article",
-  "docs/articles/dev-loops-deep-dive.html": "deep-dive-article",
-  "docs/articles/how-dev-loops-decided-itself.html": "how-decided-article",
-  "docs/articles/simulator.html": "simulator-article",
-  "docs/articles/simulator-overview.html": "simulator-overview-article",
-  // Model assets require the same browser coverage as their owning page.
-  "docs/articles/assets/simulator-model.mjs": "simulator-article",
-  "docs/articles/assets/simulator-overview-model.mjs": "simulator-overview-article",
-  // The shared module feeds both simulator pages; the .devloops rule runs both suites.
-  "docs/articles/assets/simulator-shared.mjs": "simulator-article",
-});
-export const REGISTERED_ARTIFACT_PATHS = Object.freeze(Object.keys(REGISTERED_ARTIFACT_SUITES));
-
-export const VIEWER_ARTIFACT_ID = "inspect-run-viewer";
-
-// CI check names that constitute the shared UI e2e coverage. The detect layer
-// reads these from the statusCheckRollup to set uiE2ePassed. Note: a plain
-// name match against the rollup is enough; the gate only needs to know whether
-// the suite passed for this head. Each rendered-artifact family has a stable CI
-// job whose name appears here; an absent check is unknown → fails closed.
-export const UI_E2E_CHECK_NAMES = Object.freeze(["viewer-smoke", "deck-smoke", "article-smoke"]);
-
-function normalizePath(filePath: unknown) {
-  return String(filePath ?? "").trim().replace(/^\.\/+/u, "");
-}
-
-// Classify one changed path into a rendered-artifact descriptor, or null.
-// A descriptor carries the path, a stable `id` (the deck filename or the
-// viewer id) and whether that id is registered in the e2e suite.
-export function classifyRenderedArtifactPath(filePath: unknown) {
-  const normalized = normalizePath(filePath);
-  if (normalized.length === 0) return null;
-
-  if (VIEWER_SOURCE_PATHS.some((pattern) => matchesGlob(normalized, pattern))) {
-    return { path: normalized, kind: "viewer", id: VIEWER_ARTIFACT_ID, registered: true };
-  }
-
-  for (const glob of RENDERED_ARTIFACT_GLOBS) {
-    if (matchesGlob(normalized, glob)) {
-      // Key registration on the FULL repo-relative path so an article and a
-      // deck that share a basename are distinct artifacts. id is the full path
-      // too, so the fail-closed reason names the exact file to register.
-      return {
-        path: normalized,
-        kind: normalized.startsWith("docs/articles/") ? "article" : "deck",
-        id: normalized,
-        registered: REGISTERED_ARTIFACT_PATHS.includes(normalized),
-      };
-    }
-  }
-  return null;
+/** The `uiE2e` key of `.devloops`. */
+export interface UiE2ePolicy {
+  pages: readonly string[];
+  checks: readonly string[];
 }
 
 /**
- * Deterministic UI e2e scoping check.
- *
- * @param {string[]} changedPaths - PR changed-file paths.
- * @param {{ uiE2ePassed?: boolean|null }} [coverage]
- *   uiE2ePassed: whether the shared UI e2e suite passed for this head.
- *   null/undefined means "not run / unknown" → fails closed.
- * @returns {{
- *   required: boolean,
- *   artifacts: Array<{path,kind,id,registered}>,
- *   unregistered: string[],
- *   satisfied: boolean,
- *   reason: string|null,
- * }}
+ * @param changedPaths - PR changed-file paths.
+ * @param options.policy - `uiE2e` of the base branch; absent means no requirement.
+ * @param options.uiE2ePassed - whether the policy's checks passed for this head;
+ *   null means "not run / unknown" and fails closed.
  */
-export function evaluateUiE2eScoping(changedPaths: string[] = [], { uiE2ePassed = null }: { uiE2ePassed?: boolean | null } = {}) {
-  const artifacts: NonNullable<ReturnType<typeof classifyRenderedArtifactPath>>[] = [];
-  const seen = new Set();
-  for (const p of Array.isArray(changedPaths) ? changedPaths : []) {
-    const descriptor = classifyRenderedArtifactPath(p);
-    if (descriptor && !seen.has(descriptor.path)) {
-      seen.add(descriptor.path);
-      artifacts.push(descriptor);
-    }
+export function evaluateUiE2eScoping(changedPaths: string[] = [], { uiE2ePassed = null, policy = null }: { uiE2ePassed?: boolean | null; policy?: UiE2ePolicy | null } = {}) {
+  const paths = (Array.isArray(changedPaths) ? changedPaths : []).map((p) => String(p ?? "").trim().replace(/^\.\/+/u, ""));
+  const pages = policy ? [...new Set(paths.filter((p) => p && policy.pages.some((pattern) => matchesGlob(p, pattern))))] : [];
+  if (!policy || pages.length === 0 || uiE2ePassed === true) {
+    return { required: pages.length > 0, pages, satisfied: true, reason: null };
   }
-
-  const required = artifacts.length > 0;
-  if (!required) {
-    return { required: false, artifacts, unregistered: [], satisfied: true, reason: null };
-  }
-
-  // Fail closed: any touched rendered artifact that is not registered blocks
-  // and names itself so the fix is unambiguous (register it in the suite).
-  const unregistered = artifacts.filter((a) => !a.registered).map((a) => a.id);
-  if (unregistered.length > 0) {
-    return {
-      required: true,
-      artifacts,
-      unregistered,
-      satisfied: false,
-      reason:
-        `UI e2e coverage is required: this PR changes rendered artifact(s) ` +
-        `${unregistered.join(", ")} that are not registered in the shared UI e2e suite ` +
-        `(DECK_REGISTRY or ARTICLE_REGISTRY in test/playwright/harness/deck-fit-harness.mjs, ` +
-        `or VIEWER_REGISTRY in test/playwright/harness/inspect-run-viewer-harness.mjs). ` +
-        `Register the artifact and add a spec that runs ` +
-        `the mobile + desktop assertions before this gate can pass.`,
-    };
-  }
-
-  // All touched artifacts are registered — coverage must have actually passed.
-  if (uiE2ePassed !== true) {
-    const touched = artifacts.map((a) => a.id).join(", ");
-    return {
-      required: true,
-      artifacts,
-      unregistered: [],
-      satisfied: false,
-      reason:
-        `UI e2e coverage is required: this PR changes rendered artifact(s) ${touched}, ` +
-        `but the shared UI e2e suite (mobile + desktop) has not passed for this head ` +
-        `(uiE2ePassed=${String(uiE2ePassed)}). Run the UI/mobile e2e loop and let it pass ` +
-        `before this gate can proceed.`,
-    };
-  }
-
-  return { required: true, artifacts, unregistered: [], satisfied: true, reason: null };
+  return {
+    required: true,
+    pages,
+    satisfied: false,
+    reason:
+      `UI e2e coverage is required: this PR changes page(s) ${pages.join(", ")}, but the browser test ` +
+      `check(s) ${policy.checks.join(", ")} (\`uiE2e\` in .devloops) have not passed for this head ` +
+      `(uiE2ePassed=${String(uiE2ePassed)}). Let them pass before this gate can proceed.`,
+  };
 }

@@ -1,10 +1,10 @@
 # UI validation contract under `dev-loop`
 
-This document defines what UI end-to-end (e2e) coverage asserts under `dev-loop` and walks one artifact through the gate. The earlier opt-in, annotation-driven convention (issue #97 follow-up) is **superseded**. Inclusion is **path-triggered, registry-backed, and fail-closed** (UI-e2e epic: UE1 #975, UE2 #976).
+This document defines what UI end-to-end (e2e) coverage asserts under `dev-loop` and walks one artifact through the gate. The earlier opt-in, annotation-driven convention (issue #97 follow-up) is **superseded**. Inclusion is **path-triggered and fail-closed** (UI-e2e epic: UE1 #975, UE2 #976).
 
 ## When UI e2e is required (auto-scoping, not opt-in)
 
-A PR must carry passing UI e2e coverage when its changed-file set touches a rendered artifact. An annotation in a phase doc or PR description does not opt a PR in or out. [UI e2e scoping step](./ui-e2e-scoping-step.md) owns the criterion: globs, registries, fail-closed semantics and the satisfiable CI jobs. The membership list lives in `packages/core/src/loop/ui-e2e-scoping.mts`, and the gate precondition `ui_e2e_scoping` in `packages/core/src/loop/pr-gate-coordination.mts` enforces it.
+A PR must carry passing UI e2e coverage when its changed-file set matches `uiE2e.pages` in the `.devloops` of its base branch. An annotation in a phase doc or PR description does not opt a PR in or out. [UI e2e scoping step](./ui-e2e-scoping-step.md) owns the criterion: the `uiE2e` key, fail-closed semantics and the CI jobs. The gate precondition `ui_e2e_scoping` in `packages/core/src/loop/pr-gate-coordination.mts` enforces it.
 
 ## What the shared harness asserts
 
@@ -21,10 +21,10 @@ These responsive-fit assertions subsume the standalone slide responsive-fit goal
 
 End to end for `docs/presentations/introducing-dev-loops.html`:
 
-1. **Registered.** It is `DECK_REGISTRY["intro-deck"]` in `test/playwright/harness/deck-fit-harness.mjs` (`deck: "introducing-dev-loops.html"`, section ids `hero`…`close`, mobile capture `compounding`). The thin spec `test/playwright/intro-deck.spec.mjs` reads the entry via `deckRegistryEntry("intro-deck")` and passes it to `defineDeckSuite` with an absolute `deckPath` resolved against `docs/presentations/`. Its full repo-relative path appears in `REGISTERED_ARTIFACT_PATHS`.
+1. **Registered.** It is `DECK_REGISTRY["intro-deck"]` in `test/playwright/harness/deck-fit-harness.mjs` (`deck: "introducing-dev-loops.html"`, section ids `hero`…`close`, mobile capture `compounding`). The thin spec `test/playwright/intro-deck.spec.mjs` reads the entry via `deckRegistryEntry("intro-deck")` and passes it to `defineDeckSuite` with an absolute `deckPath` resolved against `docs/presentations/`. Its full repo-relative path matches `uiE2e.pages`, and its `validation.paths` rule names `test:playwright:intro-deck`.
 2. **Assertions it runs.** `defineDeckSuite` runs the shared assertions above: section visibility, CSP-meta lock, mobile fit and the wide-element negative control.
-3. **Gate requirement.** A PR that edits the deck is auto-scoped. The `ui_e2e_scoping` precondition requires passing UI e2e coverage for the PR head. An unregistered deck fails closed with `nextAction: run_ui_e2e_suite`. A registered deck requires every counted UI e2e check to be `SUCCESS` or `SKIPPED`.
-4. **Satisfiable CI signal.** The `deck-smoke` CI job in `.github/workflows/ci.yml` runs every registered deck fit spec and is named to match `UI_E2E_CHECK_NAMES`. Its `SUCCESS` is the signal the gate reads. Locally the same suite runs via `bun run test:playwright:intro-deck`; that package script deliberately launches Playwright with Node.
+3. **Gate requirement.** A PR that edits the deck is auto-scoped. The `ui_e2e_scoping` precondition requires passing UI e2e coverage for the PR head. Without that it fails closed with `nextAction: run_ui_e2e_suite`: every counted check of `uiE2e.checks` must be `SUCCESS` or `SKIPPED`.
+4. **Satisfiable CI signal.** The `deck-smoke` CI job in `.github/workflows/ci.yml` runs every registered deck fit spec and is named in `uiE2e.checks`. Its `SUCCESS` is the signal the gate reads. Locally the same suite runs via `bun run test:playwright:intro-deck`; that package script deliberately launches Playwright with Node.
 
 The article path is identical with `ARTICLE_REGISTRY["intro-article"]` (`docs/articles/introducing-dev-loops.html`), `defineArticleSuite` and the `article-smoke` job. The same-named deck and article are distinct registrations keyed on full path.
 

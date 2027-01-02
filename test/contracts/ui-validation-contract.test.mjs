@@ -9,8 +9,8 @@ test("ui validation contract names the registry, suite and check identifiers of 
   const contract = await readRepo("skills/docs/ui-validation-contract.md");
 
   for (const token of [
-    'DECK_REGISTRY["intro-deck"]', "defineDeckSuite", "REGISTERED_ARTIFACT_PATHS", "ui_e2e_scoping",
-    "deck-smoke", "UI_E2E_CHECK_NAMES", "ui-e2e-scoping-step.md", "deck-fit-harness.mjs",
+    'DECK_REGISTRY["intro-deck"]', "defineDeckSuite", "uiE2e.pages", "ui_e2e_scoping",
+    "deck-smoke", "uiE2e.checks","ui-e2e-scoping-step.md", "deck-fit-harness.mjs",
   ]) {
     assert.ok(contract.includes(token), `contract names ${token}`);
   }

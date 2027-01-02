@@ -1083,7 +1083,7 @@ async function resolveAngleLayerConfig({ policyConfig, repoRoot, pr, headSha, he
 }
 
 // With a base ref name the policy config comes from origin/<base>, so a PR head cannot relax its own merge. Never falls back to disk.
-async function loadPolicyConfig(repoRoot: string, baseRefName: string | null | undefined): Promise<Config> {
+export async function loadPolicyConfig(repoRoot: string, baseRefName: string | null | undefined): Promise<Config> {
   if (!baseRefName) return (await loadDevLoopConfigStrict({ repoRoot })).config;
   const ref = `origin/${baseRefName}`;
   const source = readHeadDevloopsSource(repoRoot, ref);
@@ -1099,7 +1099,7 @@ async function loadPolicyConfig(repoRoot: string, baseRefName: string | null | u
   const failure = configLoadFailure(loaded)!;
   throw new ConfigLoadFailedError(
     { ...failure, errors: [`base config at ${ref}: ${failure.errors.join("; ")}`] },
-    `run \`git fetch origin ${baseRefName}\` or fix the base .devloops or .pi/dev-loop/defaults, then call merge-pr again`,
+    `run \`git fetch origin ${baseRefName}\` or fix the base .devloops or .pi/dev-loop/defaults, then run the command again`,
   );
 }
 

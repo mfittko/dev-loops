@@ -3860,7 +3860,7 @@ async function withFloorRepo({ base, head, invoking, baseDefaults }, run) {
 const missesSec = (result) => result.failures.some((f) => f.includes("missing mandatory angle(s): sec;"));
 const baseRefused = (ref) => (error) => error.code === "config_load_failed"
   && error.message.includes(`origin/${ref}`)
-  && error.recovery === `run \`git fetch origin ${ref}\` or fix the base .devloops or .pi/dev-loop/defaults, then call merge-pr again`
+  && error.recovery === `run \`git fetch origin ${ref}\` or fix the base .devloops or .pi/dev-loop/defaults, then run the command again`
   && error.message.endsWith(error.recovery);
 
 test("base floor: a head that disables a base mandatory angle fails coverage", async () => {
