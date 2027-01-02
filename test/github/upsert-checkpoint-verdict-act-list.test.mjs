@@ -701,7 +701,7 @@ async function postCleanOverDeclinedAct(tempDir, { root = "gate-bot", repliedAt 
     id: "PRRT_1", isResolved: resolved, isOutdated: false, path: "src/db.mjs", line: 1,
     comments: { nodes: [
       { id: "C1", databaseId: 1, body: buildFindingMarker({ fp: fingerprintFinding(act), severity: "medium", angle: "correctness", round: 1 }), author: root === null ? null : { login: root, __typename: "User" } },
-      { id: "C2", databaseId: 2, body: "Not changed: does not reproduce.", createdAt: repliedAt, author: { login: "gate-bot", __typename: "User" } },
+      { id: "C2", databaseId: 2, body: "<!-- dev-loops:declined -->\nNot changed: does not reproduce.", createdAt: repliedAt, author: { login: "gate-bot", __typename: "User" } },
     ] },
   };
   const args = [
@@ -774,7 +774,7 @@ const declinedThread = (act, i, repliedAt) => ({
   id: `PRRT_${i}`, isResolved: true, isOutdated: false, path: "src/db.mjs", line: 1,
   comments: { nodes: [
     { id: `C${i}a`, databaseId: 10 + i, body: buildFindingMarker({ fp: fingerprintFinding(act), severity: act.severity, angle: "correctness", round: 1 }), author: bot },
-    { id: `C${i}b`, databaseId: 20 + i, body: "Not changed: does not reproduce.", createdAt: repliedAt, author: bot },
+    { id: `C${i}b`, databaseId: 20 + i, body: "<!-- dev-loops:declined -->\nNot changed: does not reproduce.", createdAt: repliedAt, author: bot },
   ] },
 });
 

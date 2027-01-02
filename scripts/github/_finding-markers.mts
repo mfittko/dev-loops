@@ -96,10 +96,14 @@ export function isDeferredGateThread(body: string, deferredFps: { has(fp: unknow
   return [...fps].every((fp) => deferredFps.has(fp));
 }
 
+/** First line of a `rejected` reply; the only reply that declines a finding. */
+export const DECLINE_MARKER = "<!-- dev-loops:declined -->";
+
 /**
  * The resolved gate-authored threads of a raw review-threads payload, kept slim for the decline-closed set:
  * { fps, repliedAt } per thread whose root comment author is the authenticated gate login and whose root carries a finding marker.
- * `repliedAt` holds the creation time (ms) of each later comment authored by that login; a reply by another login closes nothing. A missing login yields none (GATE-REVIEW-COMMENT-TRUST).
+ * `repliedAt` holds the creation time (ms) of each later comment authored by that login that starts with DECLINE_MARKER; any other reply
+ * closes nothing. A missing login yields none (GATE-REVIEW-COMMENT-TRUST).
  */
 export function resolvedGateThreadsOf(threadsPayload: unknown, login: string | null | undefined) {
   if (!login || !Array.isArray(threadsPayload)) return [];
@@ -111,7 +115,7 @@ export function resolvedGateThreadsOf(threadsPayload: unknown, login: string | n
     const fps = new Set([marker.fp]);
     collectFingerprints(root!.body, fps);
     const unreadable = unreadableFindingMarkers(root!.body).map((m) => m.fp);
-    return [{ fps: [...fps], ...(unreadable.length > 0 ? { unreadable } : {}), repliedAt: replies.filter((r) => r?.author?.login === login).map((r) => Date.parse(r?.createdAt!)).filter(Number.isFinite) }];
+    return [{ fps: [...fps], ...(unreadable.length > 0 ? { unreadable } : {}), repliedAt: replies.filter((r) => r?.author?.login === login && r.body?.startsWith(DECLINE_MARKER)).map((r) => Date.parse(r?.createdAt!)).filter(Number.isFinite) }];
   });
 }
 

@@ -4988,11 +4988,11 @@ test("3056: a pre_approval_gate list with a declined decidable item and a pendin
 });
 
 // A resolved gate thread of the fixture ledger's round (logged 2026-11-16); `repliedAt` is the resolving reply's time, `root` the root comment author.
-const declinedThread = (finding, { root = "dev-loops-gate[bot]", repliedAt = "2026-11-17T00:00:00.000Z", isResolved = true, replier = "dev-loops-gate[bot]" } = {}) => ({
+const declinedThread = (finding, { root = "dev-loops-gate[bot]", repliedAt = "2026-11-17T00:00:00.000Z", isResolved = true, replier = "dev-loops-gate[bot]", body = "<!-- dev-loops:declined -->\nNot changed: does not reproduce." } = {}) => ({
   id: "PRRT_d", isResolved, isOutdated: false, path: "src/x.mjs", line: 3,
   comments: { nodes: [
     { id: "PRRC_d1", databaseId: 8001, body: buildFindingMarker({ fp: fingerprintFinding(finding), severity: "medium", angle: "correctness", round: 1 }), author: root === null ? null : { login: root, __typename: "Bot" } },
-    { id: "PRRC_d2", databaseId: 8002, body: "Not changed: does not reproduce.", createdAt: repliedAt, author: { login: replier, __typename: "Bot" } },
+    { id: "PRRC_d2", databaseId: 8002, body, createdAt: repliedAt, author: { login: replier, __typename: "Bot" } },
   ] },
 });
 
@@ -7264,6 +7264,13 @@ for (const [label, opts] of [
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, result.reason);
   });
 }
+
+test("a resolved thread with a fixed reply does not decline its medium, so the next draft round runs", async () => {
+  const medium = { ...LOW_ACT, summary: "fixed medium", severity: "medium" };
+  const fixedThread = declinedThread(medium, { body: `Fixed in ${"f1".repeat(20)}.` });
+  const { result } = await detectLowOnly({ findings: [LOW_ACT, medium], resolvedThreads: [fixedThread] });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, result.reason);
+});
 
 test("a low-only round with a declined medium names the converged post", async () => {
   const medium = { ...LOW_ACT, summary: "declined medium", severity: "medium" };

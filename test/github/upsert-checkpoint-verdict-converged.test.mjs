@@ -773,7 +773,7 @@ test("low-only: a medium the coordinator declined on its thread is not accepted"
     const medium = finding("medium", 2);
     const threadNodes = [{ id: "PRRT_d", isResolved: true, isOutdated: false, path: "f2.mjs", line: 2, comments: { nodes: [
       { id: "PRRC_d1", databaseId: 8001, authorAssociation: "OWNER", body:buildFindingMarker({ fp: fingerprintFinding(medium), severity: "medium", angle: "correctness", round: 1 }), author: { login: "gate-bot", __typename: "Bot" } },
-      { id: "PRRC_d2", databaseId: 8002, authorAssociation: "OWNER",body: "Not changed: does not reproduce.", createdAt: "2026-10-21T00:00:00.000Z", author: { login: "gate-bot", __typename: "Bot" } },
+      { id: "PRRC_d2", databaseId: 8002, authorAssociation: "OWNER",body: "<!-- dev-loops:declined -->\nNot changed: does not reproduce.", createdAt: "2026-10-21T00:00:00.000Z", author: { login: "gate-bot", __typename: "Bot" } },
     ] } }];
     // The canonical ledger: its loggedAt dates the round the decline reply must follow.
     const dir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-17");

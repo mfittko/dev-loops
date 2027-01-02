@@ -8,6 +8,7 @@ import {
   captureParsedReviewThreads,
   assertFixedReplyShas,
   assertReplyDisposition,
+  markDeclinedReply,
   REPLY_DISPOSITIONS,
   replyAndMaybeResolve,
   validateResolutionMessage,
@@ -378,7 +379,10 @@ async function operate(options: BatchOptions, { env, ghCommand, stdin = process.
       ? messageMap[threadId]
       : { body: message ?? "", disposition: options.disposition }
   );
-  const resolveBodyForThread = (threadId: string) => resolveEntryForThread(threadId).body;
+  const resolveBodyForThread = (threadId: string) => {
+    const { body, disposition } = resolveEntryForThread(threadId);
+    return markDeclinedReply(body, disposition);
+  };
   await assertFixedReplyShas(
     matchedTargets
       .map((target) => resolveEntryForThread(target.threadId))

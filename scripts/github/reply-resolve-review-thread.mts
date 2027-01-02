@@ -7,6 +7,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { NO_OVERRIDE_BODY_REMEDY, assertWritableBody } from "@dev-loops/core/github/issue-ops";
 import {
   assertFixedReplyShas,
+  markDeclinedReply,
   REPLY_DISPOSITIONS,
   replyAndMaybeResolve,
   validateResolutionMessage,
@@ -94,7 +95,7 @@ async function operate(parsed: ReplyOptions, { env, ghCommand }: CommandContext)
   }
 
   const result = await replyAndMaybeResolve(
-    { repo: repoSlug, pr, commentId, threadId, body: rawBody, resolve: true, allowedRefs },
+    { repo: repoSlug, pr, commentId, threadId, body: markDeclinedReply(rawBody, disposition), resolve: true, allowedRefs },
     { env, ghCommand },
   );
 
