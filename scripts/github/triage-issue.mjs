@@ -169,8 +169,8 @@ const CLI_OPTIONS = {
 // One mode per call, with its own flags only. The repo and number must form a start question the hook can read.
 function usageProblem({ record, plan, confirm, repo, issue, "operator-answer-file": answerFile }) {
   if (record && confirm) return "triage takes --record or --confirm, not both";
-  if (confirm) return plan === undefined && parseOperatorQuestion(buildStartQuestion({ repo, issue }))?.kind === "start" ? null : "triage --confirm needs --repo <owner/name> and --issue <n>";
-  return record && plan && repo === undefined && issue === undefined && answerFile === undefined ? null : "triage needs --record and --plan <planPath>";
+  if (confirm) return plan === undefined && parseOperatorQuestion(buildStartQuestion({ repo, issue }))?.kind === "start" ? null : "triage --confirm needs --repo <owner/name> and --issue <n>, and takes no --plan";
+  return record && plan && repo === undefined && issue === undefined && answerFile === undefined ? null : "triage needs --record and --plan <planPath>, and takes no --repo, --issue or --operator-answer-file";
 }
 
 export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), env = process.env, run, receiptTmpRoot } = {}) {

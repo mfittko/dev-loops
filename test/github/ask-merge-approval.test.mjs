@@ -1654,11 +1654,35 @@ test("filing: a changed or missing drafts file records nothing", () => {
 });
 
 test("a question about an unrelated start or filing gets no hook output", () => {
-  const f = draftsFixture();
-  const r = runHook(POST_HOOK, operatorPayload("Approve start of the database migration?"), f.env);
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout, "");
-  assert.deepEqual(recordFiles(f), []);
+  for (const text of ["Approve start of the database migration?", ""]) {
+    const f = draftsFixture();
+    const r = runHook(POST_HOOK, operatorPayload(text), f.env);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, "", text);
+    assert.deepEqual(recordFiles(f), []);
+  }
+});
+
+test("a near miss that names an issue by number, slug or word gets the templates and no record", () => {
+  for (const text of ["Approve start of o/r 7?", "Approve start of o/r #7?", "Approve filing for o/r of tmp/drafts/x.md?", "Approve the start of issue 7?"]) {
+    const f = draftsFixture();
+    const out = hookText(runHook(POST_HOOK, operatorPayload(text), f.env));
+    assert.match(out, /does not equal the start or filing template/, text);
+    assert.ok(out.includes(START_QUESTION_TEMPLATE), text);
+    assert.deepEqual(recordFiles(f), []);
+  }
+});
+
+test("a start near miss yields to the light-track and merge outcomes, and an exact start question does not", () => {
+  for (const [text, expected] of [
+    ["Approve start of the light track for o/r issue 7?", /GATE-EXEC-PROPORTIONALITY: light track not recorded/],
+    ["Approve start of the merge of PR #7 for issue 7?", /MERGE-ASK-APPROVAL: no approval recorded/],
+    [startQuestion({ repo: "o/light-track" }), /ARTIFACT-TRIAGE-START-ORDER: nothing recorded/],
+  ]) {
+    const f = draftsFixture();
+    assert.match(hookText(runHook(POST_HOOK, operatorPayload(text, "No"), f.env)), expected, text);
+    assert.deepEqual(recordFiles(f), []);
+  }
 });
 
 test("a signed record counts for its own question only, and every other reader refuses it", () => {
