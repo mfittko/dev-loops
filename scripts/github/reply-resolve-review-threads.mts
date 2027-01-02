@@ -32,7 +32,6 @@ Optional:
                         with --message-map.
   --disposition <d>     fixed, deferred or rejected. Required with --message or stdin (one disposition
                         for every matched thread); refused with --message-map.
-                        Only a rejected reply gets the hidden decline marker.
   --message-map <path>  JSON file mapping threadId -> { "message": <reply body>, "disposition": fixed|deferred|rejected }. Every
                         matched thread must have an entry here, or the run fails closed (listing
                         the unmapped thread ids) before any reply or resolve mutation is sent.

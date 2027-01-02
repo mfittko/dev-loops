@@ -28,8 +28,7 @@ Required:
   --thread-id <id>         GraphQL node ID of the review thread
   --body-file <path>       Path to file containing the reply body text
   --disposition <d>        fixed, deferred or rejected. A fixed reply must contain the full
-                           40-character SHA of the fixing commit, contained in the PR head.
-                           Only a rejected reply gets the hidden decline marker
+                           40-character SHA of the fixing commit, contained in the PR head
 
 Optional:
   --allowed-refs <csv>     Explicit allowlist of issue/PR ids a deliberate cross-ref
