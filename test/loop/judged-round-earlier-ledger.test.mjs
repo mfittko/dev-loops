@@ -1,5 +1,3 @@
-// The findings log reads a `judge-pass --ledger-out` of the earlier commit and writes the same ledger as that commit did.
-//
 // test/fixtures/judged-round-6222ee758/ was written at commit f4dcca687, whose production code equals 6222ee758.
 // A driver called the exported, unchanged functions judgePassCli and writeGateFindingsLog in process (no shell CLI),
 // with hand-written inputs and a stubbed gh. ledger-out.json and its .seal are what judgePassCli wrote,
@@ -23,7 +21,7 @@ const optional = (...names) => names.map((name) => `      - { name: ${name}, ena
 const FANOUT = `version: 1\ngates:\n  preApproval:\n    angles:\n${optional("pr-checklist", "holistic")}`;
 const json = async (file) => JSON.parse(await readFile(file, "utf8"));
 
-test("a judge-pass ledger of the earlier commit gives the findings log of that commit", async () => {
+test("replaying the earlier judge-pass ledger adds only the judged basis to its findings log", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "judged-round-earlier-"));
   try {
     await writeFile(path.join(dir, ".devloops"), FANOUT);
@@ -46,7 +44,7 @@ test("a judge-pass ledger of the earlier commit gives the findings log of that c
     // `loggedAt` is the write time, and `prBodySha256` comes from a gate context that this case does not seed.
     const { loggedAt: _then, prBodySha256: _digest, ...earlier } = await json(path.join(FIXTURES, "findings-log.json"));
     const { loggedAt: _now, ...written } = log;
-    assert.deepEqual(written, earlier);
+    assert.deepEqual(written, { ...earlier, overallVerdictBasis: "judged" });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
