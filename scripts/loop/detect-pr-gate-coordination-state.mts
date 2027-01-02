@@ -27,6 +27,7 @@ import { applyFormalRequestGuard, applyStaleBase, buildAdrTripwireField, buildSi
 import { consumerFiles } from "./_internal-only.mts";
 import { PLAN_FILE_PROMOTION_DOC_PATH_PATTERN } from "@dev-loops/core/loop/plan-file-promote-contract";
 import type { UiE2ePolicy } from "@dev-loops/core/loop/ui-e2e-scoping";
+import { writeRecord, type RecordIo } from "@dev-loops/core/loop/loop-board";
 import { repoSlugFor } from "../github/_gate-artifact-paths.mts";
 import { gatePolicyKey } from "@dev-loops/core/loop/gates";
 import { OUT_OF_BAND_WRITE, readSealed, writeSealed } from "../github/_gate-artifact-seal.mts";
@@ -105,8 +106,11 @@ Optional:
                   yet recorded reports at its earlier head), write no Copilot
                   body judge file and no coordination snapshot, read no local
                   conflict files, skip the stale or exited runner claim
-                  refusal and release no runner claim. The base ref fetch is
-                  unchanged.
+                  refusal, release no runner claim and write no gate state
+                  record. The base ref fetch is unchanged.
+                  Without it, the result is also recorded for \`loop board\` in
+                  tmp/gate-coordination/<repo-slug>/pr-<n>/result.json of the
+                  main checkout; no gate reads that record.
   --operator-focus-file <path>
                   Operator decision file (GATE-EXEC-OPERATOR-FOCUS, items with
                   fingerprint and decision): a decision on every act item of
@@ -297,6 +301,7 @@ interface DetectRuntime {
   checkBaseFreshness?: typeof checkBaseFreshness;
   evaluateSize?: typeof evaluatePrSizeBudget;
   releaseAsyncRunnerOwnershipImpl?: (args: Parameters<typeof releaseAsyncRunnerOwnership>[0]) => Promise<{ status?: string }>;
+  recordIo?: RecordIo;
 }
 
 export function parseDetectPrGateCoordinationCliArgs(argv: string[]) {
@@ -1407,7 +1412,7 @@ export async function loadPrGateCoordinationContext(options: DetectTarget, baseR
       && snapshot.copilotReviewPresent) {
     snapshot.agentFixStatus = "applied";
   }
-  // A readOnly reader (the loop board) reads many PRs from one checkout, so its unmerged files belong to none of them.
+  // A readOnly reader may read many PRs from one checkout, so its unmerged files belong to none of them.
   const conflictFiles = runtime.readOnly ? [] : await fetchLocalConflictFiles(runtime);
   let resolvedGateThreadsUnread = false;
   if (gateEvidence.currentHeadSha !== currentHeadSha) {
@@ -2200,6 +2205,23 @@ export async function detectPrGateCoordinationState(options: DetectTarget, baseR
   }
   return result;
 }
+/**
+ * The gate state record that `loop board` displays. No gate, merge or claim reads it, and a failed
+ * write changes neither the output nor the exit code.
+ */
+export async function recordGateState(options: DetectTarget & { readOnly?: boolean }, result: Json, runtime: DetectRuntime = {}, readAtMs = Date.now()) {
+  if (options.readOnly) return;
+  // An injected runChild without a snapshot root writes nothing.
+  if (!runtime.coordinationSnapshotRoot && runtime.runChild !== undefined && runtime.runChild !== defaultRunChild) return;
+  try {
+    // The board reads the directory of the lower-case slug.
+    const snapshot = coordinationSnapshotPath({ ...options, repo: options.repo.toLowerCase() }, runtime);
+    const { currentHeadSha: headSha, lifecycleState, nextAction, reason, blockedOn = null, mergeStateStatus } = result;
+    const record = { headSha, readAt: new Date(readAtMs).toISOString(), lifecycleState, nextAction, reason, blockedOn, mergeStateStatus };
+    await writeRecord(path.join(path.dirname(snapshot), "result.json"), record, runtime.recordIo);
+  } catch { /* display only */ }
+}
+
 export async function main(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, ...runtime }: DetectRuntime & { stdout?: Sink; stderr?: Sink } = {}) {
   let options;
   try {
@@ -2214,7 +2236,9 @@ export async function main(argv = process.argv.slice(2), { stdout = process.stdo
     return;
   }
   try {
+    const readAtMs = Date.now();
     const result = await detectPrGateCoordinationState(options, runtime);
+    await recordGateState(options as DetectTarget & { readOnly?: boolean }, result, runtime, readAtMs);
     // Auto-release the runner claim at gate-coordination terminal stop boundaries — see
     // TERMINAL_RUNNER_RELEASE_ACTIONS. Only the command releases; a direct call keeps the claim.
     // `as Set<string>` widens the element type, so `has` accepts any action string.

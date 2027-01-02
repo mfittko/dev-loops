@@ -171,6 +171,7 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/loop/conductor-monitor.mjs` | Report read (`loadSettingsForReport`): read-only monitor report |
 | `scripts/loop/detect-agent-stall.mjs` | Report read (`loadSettingsForReport`): stall detection setting |
 | `scripts/loop/inspect-run-viewer/server.mjs` | Report read (`loadSettingsForReport`): read-only viewer |
+| `scripts/loop/loop-board.mjs` | Not a gate decision: display only; a config that does not load counts as `humanMergeOnly=true`, so the board shows the merge approval as the operator's decision |
 | `scripts/loop/print-gates.mjs` | Report read (`loadSettingsForReport`): prints gate settings |
 | `scripts/loop/round-causes.mjs` | Fail closed: `config_load_failed`, loaded with `loadDevLoopConfigStrict` from the repository root; not a gate decision, the checklist angle set only splits the retrospective report |
 | `scripts/loop/run-post-merge-actions.mjs` | Fail closed: `config_load_failed`, no action runs |
@@ -220,7 +221,42 @@ The loader, the queue reader, startup and `readValidationPaths` choose one setti
 - P2: a normal defect or feature.
 - P3: nice to have. It is a candidate for closing at triage.
 
-Both P0 and P1 outrank feature work. A level does not decide milestone membership; the milestone rules `RELEASE-MILESTONE-SAVINGS-FIRST` and, for the 1.x line, `RELEASE-PATCH-LINE-SCOPE` in the [release runbook](release-runbook.md) own it. The top-level `.devloops` `priorities` key maps each level to a GitHub label name (default `prio:0` to `prio:3`). Readers resolve a label to a level only through `labelToLevel` with `resolvePriorities` in `packages/core/src/config/config.mts`; the model never infers a level. The filer sets the level, and the grill checks that the issue text supports it.
+Both P0 and P1 outrank feature work, within the order of `ARTIFACT-TRIAGE-START-ORDER`. A level does not decide milestone membership; the milestone rules `RELEASE-MILESTONE-SAVINGS-FIRST` and, for the 1.x line, `RELEASE-PATCH-LINE-SCOPE` in the [release runbook](release-runbook.md) own it. The top-level `.devloops` `priorities` key maps each level to a GitHub label name (default `prio:0` to `prio:3`). Readers resolve a label to a level only through `labelToLevel` with `resolvePriorities` in `packages/core/src/config/config.mts`; the model never infers a level. An independent judge sets the level in the triage verdict of `ARTIFACT-TRIAGE-START-ORDER`. A label that already exists stays, and the grill checks that the issue text supports its level.
+
+## Triage and start order
+
+<!-- rule: ARTIFACT-TRIAGE-START-ORDER -->
+`ARTIFACT-TRIAGE-START-ORDER`: Work follows one order, from the filing of an issue to its start (operator, 2027-01-01). This section owns the order, and other contracts link it.
+
+1. Check whether an issue exists.
+2. When none exists, a judge decides whether the finding is severe enough to file.
+3. A filed issue has a priority level, and an independent judge sets it. An issue that the operator asks for is filed at once, and the judge sets its level before the first automatic start.
+4. No P3 issue starts automatically.
+5. P0 is first. It takes the next free lane, gets one additional lane when none is free (`MAIN-AGENT-LANE-LIMIT`) and stops the merges of all other lanes. The reserved P1 lane of `RELEASE-MILESTONE-SAVINGS-FIRST` stays.
+6. Then the earlier milestone goes first. Open milestones are ordered by their due date, milestones without a date follow and are equal to each other, and issues without a milestone come last.
+7. Inside the same milestone, or between equal ones, the higher level goes first. Issues of the same rank follow the order on the board.
+
+**The start check.** `loop startup --issue <n>` refuses an issue without an open closing PR before it writes anything, unless the issue may start. A `Refs` slice PR is no closing PR. A start by `--pr` continues existing work and `--ux-refine` is read-only, so neither is checked. The first matching row counts:
+
+| Facts | Answer | Recovery |
+|---|---|---|
+| A start confirmation of the operator exists | eligible | none |
+| A priority label or the verdict says P3 | `priority_p3` | Ask the start question and run `issue triage --confirm`. Without a `Yes` the issue waits in `Backlog`. |
+| No verdict | `triage_needed` | Triage the issue. No operator step is needed. |
+| The verdict says `refuse` or `duplicate` | `triage_refused` | Ask the start question and run `issue triage --confirm`. Without a `Yes` the issue waits in `Backlog`. |
+| Every other case | eligible | none |
+
+A failed read refuses with `triage_read_failed`, and a retry is the recovery. The offline `phase-docs` start warns instead. The conductor moves a `Next Up` card that is refused with `priority_p3` or `triage_refused` to `Backlog`.
+
+**The verdict.** `emit-judge-work-order.mjs --triage-issue <n>` emits the judge order. It pins the title, the body and the level definitions, and leaves out the labels and the milestone. `issue triage --record --plan <planPath>` posts the verdict as one comment whose first line is its marker, and adds the label of the level to an issue without a priority label. An issue gets one verdict, and the oldest verdict of a trusted author (`GATE-REVIEW-COMMENT-TRUST`) counts. A later body edit does not void it. Triage an issue before its grill reads the comments, or after the grill posts its results comment. The checks prevent mistakes. They are no authentication.
+
+**The operator yes.** Exactly two questions exist: `Approve start of <owner/name> issue #<n>?` and `Approve filing for <owner/name> of tmp/issue-drafts/<64-hex>.md?`. Each is single select with exactly the options `Yes` (description `Approve this action`) and `No` (description `Do not approve`) and no other option field. Ask one question in each call of the ask tool. On Claude Code the ask hook writes a signed record from an exact `Yes` and posts nothing. It records the filing question only while the named file of the main checkout hashes to its name. When the operator answered `Yes` and the hook reported nothing, update the main checkout or the plugin. Do not ask a question a second time before the ask hook is current. On Pi and Codex the session that received the answer writes the answer file `{ question, option, answer }` with the filled question, the option `Yes` and the operator's words. The words come from the question, or from a message that names the action and the issue. A session that cannot ask hands the printed question back, and a coordinator uses an `openQuestions` entry with the scope `operator_owned_line`.
+
+**The start confirmation.** `issue triage --confirm --repo <owner/name> --issue <n> [--operator-answer-file <path>]` posts one comment whose first line is `<!-- dev-loops:operator-confirmation target=issue-<n> action=start -->`. On Claude Code it reads the signed record, and an answer file alone is refused. On Pi and Codex it reads the answer file. Only a comment of a trusted author (`GATE-REVIEW-COMMENT-TRUST`) counts. The confirmation stays valid for its issue, also beside a later verdict or P3 label, and covers the refill and the grill of that issue. Never write a confirmation marker by hand.
+
+An operator instruction to start an eligible issue needs no question. When the issue has no verdict, or its level is P3, the start question replaces the judge, and the `Yes` is enough. Inside a queue run that the operator authorized, an eligible P2 issue needs no question and follows the order above.
+
+The filing steps 1 to 3 and the P0 merge stop of step 5 are agent duties: no command checks them yet. The triage order for a draft comes with the slice `filing`. Until then the operator question of `MAIN-AGENT-FILING-BLOCKER-ONLY` in the [main-agent contract](main-agent-contract.md) decides whether an issue is filed, and the triage of the filed issue sets its level before its first automatic start. Steps 5 to 7 order the eligible issues. The command check of this order comes with the slice `order-check`, and until then the order is an agent duty: a pickup from `Next Up` follows the board position (`QUEUE-NEXTUP-SOURCE` and `QUEUE-LIVE-PICKUP-SOURCE` in the [projects queue contract](projects-queue-contract.md#queue-pickup-ordering)), and steps 5 to 7 govern which issues the orchestrator promotes to `Next Up`.
 
 ## Local-first plan-file flow
 

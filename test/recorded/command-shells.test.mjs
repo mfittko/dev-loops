@@ -199,7 +199,11 @@ const HELP_CHANGES = {
   "scripts/github/edit-comment.mjs": (help) => selectorExit(help).replace("1  Argument error or gh failure", "1  Argument error, unreadable body file, refused body (empty, `null`, issue/PR id or operator-owned line) or gh failure"),
   "scripts/github/restore-ready.mjs": (help) => selectorExit(help).replace("Argument error, gh failure, or", "Argument error, config load failure, gh or git failure, or"),
   "scripts/github/resolve-handoff-candidates.mjs": (help) => selectorExit(help).replace("1  Argument error", "1  Argument error, config load failure or a failed operation"),
-  "scripts/loop/validate-coordinator-handback.mjs": (help) => help.replace("or {ok:false, error} for a usage error", "or {ok:false, error[, recovery on an unknown option or argument]} for a usage error"),
+  // The base added the supervised lane cap (#4883) and the board hand-back record (#4882).
+  "scripts/loop/validate-coordinator-handback.mjs": (help) => help.replace("or {ok:false, error} for a usage error", "or {ok:false, error[, recovery on an unknown option or argument]} for a usage error")
+    .replace("refuses as execution_required.", "refuses an otherwise accepted packet as execution_required (a routine packet below the default cap of 3 stays routine_boundary).")
+    .replace("below 3 routine boundaries.", "below the cap: supervised.routineBoundaryCap of the work order, else 3 routine boundaries; while no order is verified, the refusal names the cap in those words.")
+    .replace("packet=<path>`.\n", "packet=<path>`.\nEvery accepted packet is also recorded for `loop board` and the coordinator emitter (which reads its pr to join an issue and its pull request) as board-handback.json beside the current.json of its work order, unless that record is of a later emission; no gate, merge or claim reads it, and a failed write changes neither stdout nor the exit code.\n"),
   "scripts/loop/info.mjs": (help) => help.replace("(--jq/--silent only apply together with --json; the default text output is unaffected.)", "(A valid filter and --silent change only the --json output. A wrong --jq or --fields exits 2 with or without --json.)"),
   "scripts/github/probe-copilot-review.mjs": (help) => help.replace("\n  3  Comment trust", "\n  2  Invalid --jq filter\n  3  Comment trust"),
   // The request command also has the status for internal-only files (issue 4625).
@@ -210,7 +214,10 @@ const HELP_CHANGES = {
   "scripts/github/withdraw-copilot-review-request.mjs": (help) => help.replace("On success\nthis also writes", "Before the\nremoval this writes")
     .replace("invalidates the marker.", "invalidates the marker. When the request is still\nthere afterwards, the marker is deleted. When it is not readable, the marker\nstays."),
   "scripts/loop/emit-coordinator-work-order.mjs": (help) => help.replace("A failure ignores --fields and --jq.", "A malformed or conflicting --fields/--jq selector exits 2 before the command runs. A failure ignores a well-formed selector.")
-    .replace("usage on success output.", "usage (before the command runs, or on success output)."),
+    .replace("usage on success output.", "usage (before the command runs, or on success output).")
+    // The base supervises a lane that Claude Code hands to Pi (#4883).
+    .replace("Codex emits {", "Supervision (MAIN-AGENT-PI-LANE-HANDOFF): an order that Claude Code emits with --harness pi holds supervised.routineBoundaryCap (1 when the newest order of the unit is supervised, else 3).\nOutside Claude Code a unit whose newest order is supervised refuses with supervised_lane before any write.\nCodex emits {")
+    .replace("invalid_entry or pr_not_open for", "invalid_entry, pr_not_open or supervised_lane for"),
   "scripts/github/comment-issue.mjs": (help) => help.replace("ownership refusal or gh failure", "ownership refusal, config load failure of a grill results comment or gh failure"),
   // The tripwire also scans the bare Pi defaults file (issue 4626).
   "scripts/loop/check-adr-tripwire.mjs": (help) => help.replace(".pi/dev-loop/defaults.{yaml,yml,json}", ".pi/dev-loop/defaults{,.yaml,.yml,.json}"),
@@ -272,6 +279,11 @@ const HELP_DIFFERENCES = {
     ["or non-origin remote ref).", "or non-origin remote ref). --branch exits nonzero with remote_ahead, or with remote_branch_missing and a recovery when origin has no such branch."],
   ],
   "scripts/loop/resolve-dev-loop-startup.mjs": [
+    // The base refuses an untriaged or P3 issue at startup (#4877, #4885).
+    [
+      "(open_design_spike), except with --ux-refine.",
+      "(open_design_spike), except with --ux-refine.\n                 Without an open closing PR and without --ux-refine, the start needs an accepting triage verdict or a start confirmation of the operator: without one it refuses with priority_p3, triage_needed, triage_refused or triage_read_failed, each with a recovery, before any write (ARTIFACT-TRIAGE-START-ORDER). The offline phase-docs start warns on a failed read.",
+    ],
     [
       "                 assign the current user (the only GitHub write of --claim itself; open targets only; it also writes the local run-context file), then start. The board claim",
       "                 start and assign the current user (the only GitHub write of --claim itself; open targets only; it also writes the local run-context file). The assignee is written last, after every refusal and the PR runner claim: a refused start writes none, and a failed write releases the runner claim. The board claim",

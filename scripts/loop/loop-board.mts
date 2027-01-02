@@ -1,31 +1,32 @@
 #!/usr/bin/env node
-import { readdir } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { detectRepoSlug, normalizeRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { createGitHubClient, listPullRequests } from "@dev-loops/core/github/rest-reads";
-import { buildLoopBoard } from "@dev-loops/core/loop/loop-board";
-import { ASYNC_CONTEXT_ENV_MARKERS } from "@dev-loops/core/loop/run-context";
+import { loadDevLoopConfig, resolveHumanMergeOnly } from "@dev-loops/core/config";
+import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { buildLoopBoard, emittedAt, type WorkRecords } from "@dev-loops/core/loop/loop-board";
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
-import { parseCommandArgs, runChild } from "../_cli-primitives.mts";
+import { assertGhSuccess, parseCommandArgs, runChild as liveRunChild } from "../_cli-primitives.mts";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
+import { repoSlugFor } from "../github/_gate-artifact-paths.mts";
 import { loadCommentTrustConfig, TRUST_REFUSAL } from "../github/_comment-trust-config.mts";
 import { countCompletedRounds } from "../github/_gate-rounds.mts";
 import { defaultRunnerCoordinationFilePathForTarget, loadRunnerCoordinationState, resolveRepoCoordinationRoot } from "./_pr-runner-coordination.mts";
-import { resolveRepoRoot } from "./_repo-root-resolver.mts";
-import { detectPrGateCoordinationState } from "./detect-pr-gate-coordination-state.mts";
+import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "./_repo-root-resolver.mts";
 import { buildLaneInfo } from "./info.mts";
-import { checkBaseFreshness } from "./pre-write-remote-freshness-guard.mts";
 
 const USAGE = `Usage:
   dev-loops loop board [--repo <owner/name>] [--json]
-Read-only board of every open PR with an active runner claim or a coordination history entry in the
-last 24 hours, plus the pending operator actions. Units with nextAction report_done are omitted.
-It lists at most 1000 open PRs. A claim of a PR that is not open is not read further.
-It writes nothing to GitHub. Prints JSON.
-It runs no git fetch. A board read does not record a base-only carried verdict, so it can show a
-gate as needed. The base check uses the last fetched origin ref, so approve merge can show for a
-head that is behind its base. An old origin ref can also show a false size growth stop as unblock.
+Read-only board of the changes in work, plus the pending operator actions. A change is an open PR, or
+an issue without one that has a coordinator work order. Each unit is "here" (a claim, a claim history
+entry or a work order in the last 24 hours, or an open question) or "elsewhere". A GitHub refresh makes two
+gh calls: the open PR list (at most 1000) and one GraphQL query for the open milestones, the last 50
+merged PRs and the issues without a PR. A failed query keeps the changes and gives release null.
+Gate state, hand-back and work order come from local records under the main checkout's tmp/; no gate
+is evaluated. It writes nothing. Prints JSON.
+Each unit holds state (decision, silent, waits_ci, waits_base, ready_to_merge, running, hands_over or
+unknown), stateText, decision, step, stateReadAt, stateOfOldHead and lastEventAt; the board also holds
+silentAfterMinutes.
 Optional:
   --repo <slug>  Repository slug (auto-detected from git remote when omitted)
   --json         Accepted for symmetry; the output is always JSON
@@ -34,12 +35,13 @@ Optional:
 ${JQ_OUTPUT_USAGE}
 
 Exit codes:
-  0  Success (a unit that cannot be read carries an error field)
+  0  Success (a unit whose claim or lane cannot be read carries an error field)
   1  Runtime failure, including a list of open PRs that cannot be read
   2  Argument error or invalid --jq filter
   3  Comment trust config refused`;
 
 const OPTIONS: Record<string, OptionSpec> = { ...COMMAND_OPTIONS, repo: { type: "string" }, json: { type: "boolean" } };
+const PR_FIELDS = "number,title,body,url,author,isDraft,headRefOid,baseRefName,mergeStateStatus,statusCheckRollup,closingIssuesReferences";
 
 interface Options extends OutputOptions {
   repo?: string;
@@ -47,9 +49,9 @@ interface Options extends OutputOptions {
 
 interface Seams {
   cwd?: string;
-  detect?: typeof detectPrGateCoordinationState;
   laneInfo?: typeof buildLaneInfo;
   countRounds?: typeof countCompletedRounds;
+  runChild?: typeof liveRunChild;
 }
 
 type Board = Awaited<ReturnType<typeof buildLoopBoard>>;
@@ -68,16 +70,27 @@ function parseCliArgs(argv: string[]) {
 }
 
 // shortcut: one list of at most 1000 open PRs, raise the limit when a repo holds more.
-async function readOpenPrs(repo: string, env: NodeJS.ProcessEnv): Promise<number[]> {
-  try {
-    const { owner, name } = parseRepoSlug(repo);
-    // The signal is the deadline of the whole read.
-    const client = await createGitHubClient({ env, signal: AbortSignal.timeout(60_000) });
-    const rows = await listPullRequests(client, { owner, repo: name, fields: ["number"], limit: 1000 });
-    return rows.map((row) => row.number as number);
-  } catch (error) {
-    throw new Error(`Listing the open PRs failed: ${error instanceof Error ? error.message : String(error)}`);
-  }
+async function readOpenPrs(run: typeof liveRunChild, repo: string, env: NodeJS.ProcessEnv, cwd: string) {
+  const result = await run("gh", ["pr", "list", "--repo", repo, "--state", "open", "--limit", "1000", "--json", PR_FIELDS], env, undefined, { cwd });
+  assertGhSuccess(result, "gh pr list");
+  return JSON.parse(result.stdout);
+}
+
+const githubQuery = (issueNumbers: number[]) => `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){
+milestones(states:OPEN,first:50){nodes{title dueOn issues(states:OPEN,first:100){totalCount nodes{number title}}}}
+pullRequests(states:MERGED,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{body mergedAt closingIssuesReferences(first:10){nodes{number repository{name owner{login}}}}}}
+${issueNumbers.map((n) => `i${n}:issueOrPullRequest(number:${n}){__typename ... on Issue{state title url author{login}}}`).join("\n")}
+}}`;
+
+async function readGithub(run: typeof liveRunChild, repo: string, issueNumbers: number[], env: NodeJS.ProcessEnv, cwd: string) {
+  const [owner, name] = repo.split("/");
+  const result = await run("gh", ["api", "graphql", "-f", `query=${githubQuery(issueNumbers)}`, "-f", `owner=${owner}`, "-f", `name=${name}`], env, undefined, { cwd });
+  let repository;
+  // gh exits 1 on a partial error (one unknown number) and still prints the data.
+  try { repository = JSON.parse(result.stdout)?.data?.repository; } catch { /* not JSON: the gh error below */ }
+  if (!repository) assertGhSuccess(result, "gh api graphql");
+  if (!repository) throw new Error("gh api graphql returned no repository");
+  return repository;
 }
 
 async function readStates(repo: string, cwd: string) {
@@ -98,34 +111,76 @@ async function readStates(repo: string, cwd: string) {
   }));
 }
 
+// Parsed JSON, or null for an absent or damaged record.
+const readJson = (file: string): Promise<any> => readFile(file, "utf8").then(JSON.parse).catch(() => null);
+const isTime = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value));
+
+const orderTime = (order: WorkRecords["workOrders"][number]) => emittedAt(order.executionIdentity) ?? order.fileAt;
+
+/** The work order and hand-back records under `<tmp>/coordinator-work-orders/`, keyed by issue or PR number. */
+async function readWorkRecords(tmpRoot: string, repo: string): Promise<WorkRecords> {
+  const root = path.join(tmpRoot, "coordinator-work-orders");
+  const slug = repoSlugFor(repo);
+  const workOrders: WorkRecords["workOrders"] = {};
+  const handbacks: WorkRecords["handbacks"] = {};
+  // The emitter keeps the case of the slug it was given.
+  for (const name of (await readdir(root).catch(() => [])).filter((entry) => entry.toLowerCase() === slug)) {
+    for (const unit of await readdir(path.join(root, name)).catch(() => [])) {
+      // `ux-<n>` is the unit of a --ux-refine start of issue n.
+      const match = /^(?:ux-)?([1-9]\d*)$/.exec(unit)?.[1];
+      if (!match) continue;
+      const n = Number(match);
+      const currentFile = path.join(root, name, unit, "current.json");
+      const fileAt = await stat(currentFile).then((stats) => stats.mtimeMs, () => null);
+      if (fileAt === null) continue;
+      // A damaged record, or one without an execution identity, keeps only its file time.
+      const identity = (await readJson(currentFile))?.executionIdentity;
+      const order = { executionIdentity: emittedAt(identity) === null ? null : identity, fileAt };
+      // Two slug or unit directories can hold one number: the newest record wins, not the last one read.
+      if (!workOrders[n] || orderTime(order) > orderTime(workOrders[n])) workOrders[n] = order;
+      const record = await readJson(path.join(root, name, unit, "board-handback.json"));
+      const handbackTime = emittedAt(record?.executionIdentity);
+      if (handbackTime !== null && isTime(record.at) && !((emittedAt(handbacks[n]?.executionIdentity) ?? 0) > handbackTime)) {
+        const questions = Array.isArray(record.openQuestions) ? record.openQuestions.filter((q: any) => typeof q?.question === "string") : [];
+        handbacks[n] = { ...record, pr: Number.isInteger(record.pr) ? record.pr : null, openQuestions: questions };
+      }
+    }
+  }
+  return { workOrders, handbacks };
+}
+
+async function readGateState(tmpRoot: string, repo: string, pr: number) {
+  const record = await readJson(path.join(tmpRoot, "gate-coordination", repoSlugFor(repo), `pr-${pr}`, "result.json"));
+  return typeof record?.headSha === "string" && isTime(record.readAt) ? record : null;
+}
+
+/** `autonomy.humanMergeOnly`; a config that does not load counts as true, so a merge is never taken as the agent's. */
+async function readHumanMergeOnly(repoRoot: string) {
+  const loaded = await loadDevLoopConfig({ repoRoot }).catch(() => null);
+  return !loaded || loaded.errors?.length > 0 || resolveHumanMergeOnly(loaded.config);
+}
+
 async function operate(opts: Options, {
   cwd = process.cwd(),
   env,
-  detect = detectPrGateCoordinationState,
   laneInfo = buildLaneInfo,
   countRounds = countCompletedRounds,
+  runChild = liveRunChild,
 }: CommandContext & Seams) {
   // Bounds each child.
-  const boundedRunChild: typeof runChild = (command, args, childEnv, stdinText, options) => runChild(command, args, childEnv, stdinText, { timeoutMs: 60_000, ...options });
+  const boundedRunChild: typeof liveRunChild = (command, args, childEnv, stdinText, options) => runChild(command, args, childEnv, stdinText, { timeoutMs: 60_000, ...options });
   const repo = opts.repo ?? normalizeRepoSlug(detectRepoSlug(cwd), { errorMessage: "Repo auto-detection failed. Set origin remote or use --repo." });
   const repoRoot = resolveRepoRoot(cwd);
   const mainRoot = resolveRepoCoordinationRoot(cwd);
-  // No run identity: a board read must neither refresh, release nor be refused by any runner claim.
-  const runtime = {
-    repoRoot,
-    cwd: mainRoot,
-    env: Object.fromEntries(Object.entries(env).filter(([key]) => !ASYNC_CONTEXT_ENV_MARKERS.includes(key))),
-    runChild: boundedRunChild,
-    // Skips the detector's carried-verdict comment, its local judge-file write, its local conflict-file read and its stale or exited runner claim refusal.
-    readOnly: true,
-    // The base check runs without a fetch: a board read runs no git fetch.
-    checkBaseFreshness: (args: Parameters<typeof checkBaseFreshness>[0]) => checkBaseFreshness({ ...args, fetch: false }),
-    releaseAsyncRunnerOwnershipImpl: async () => ({}),
-  };
+  const tmpRoot = resolveGateArtifactTmpRoot(cwd);
   return buildLoopBoard({
-    readOpenPrs: () => readOpenPrs(repo, runtime.env),
+    repo,
+    humanMergeOnly: await readHumanMergeOnly(repoRoot),
+    readOpenPrs: () => readOpenPrs(boundedRunChild, repo, env, mainRoot),
     readCoordinationStates: () => readStates(repo, cwd),
-    readGateCoordination: (pr) => detect({ repo, pr, lightweight: false, spike: false }, runtime),
+    readWorkRecords: () => readWorkRecords(tmpRoot, repo),
+    readGateState: (pr) => readGateState(tmpRoot, repo, pr),
+    readGithub: (issueNumbers) => readGithub(boundedRunChild, repo, issueNumbers, env, mainRoot),
     // buildLaneInfo infers `prNumber` from its null default, so the number needs the cast.
     readLaneInfo: (pr) => laneInfo({ kind: "pr", number: pr, repo, prNumber: pr, cwd } as unknown as Parameters<typeof buildLaneInfo>[0]),
     countRounds: async (pr, gate, headSha) => await countRounds({ repo, pr, gate, headSha }, { repoRoot, includeLiveCurrentHead: true }) - 1,

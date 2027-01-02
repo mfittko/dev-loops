@@ -84,6 +84,10 @@
       "id": "ARTIFACT-TRACKER-ISSUE-REFINEMENT-FLOOR"
     },
     {
+      "id": "ARTIFACT-TRIAGE-START-ORDER",
+      "enforcement": "runtime"
+    },
+    {
       "id": "ARTIFACT-TWO-TIER-EXCLUSIVE"
     },
     {

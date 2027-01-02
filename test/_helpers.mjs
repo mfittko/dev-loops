@@ -812,6 +812,12 @@ function buildGhStubScript() {
     'const fail = (code, message) => { process.stderr.write(`${message}\\n`); process.exit(code); };',
     // The same default as makeGhMock: no workflow runs, unless a fixture scripts the read.
     'if (String(actual.at(-1)).includes("/actions/runs?head_sha=") && !entries.some((e) => [...(e.assertArgs ?? []), ...(e.assertArgContains ?? [])].some((a) => a.includes("/actions/runs")))) { process.stdout.write("[{\\"workflow_runs\\":[]}]"); process.exit(0); }',
+    // Same for the start check of `loop startup --issue`: no labels and an accepted P2 triage verdict, unless a fixture scripts the read.
+    'if (actual[0] === "issue" && actual[1] === "view" && actual.at(-1) === "labels" && !entries.some((e) => (e.assertArgs ?? []).includes("labels"))) { process.stdout.write(JSON.stringify({ labels: [] })); process.exit(0); }',
+    // The triage comment read answers only from an entry that names its query, so a plain `api graphql` entry never claims it.
+    'const isTriageRead = actual.some((a) => a.includes("query TriageComments"));',
+    'const readsTriage = (e) => (e.assertArgContains ?? []).includes("query TriageComments");',
+    'if (isTriageRead && !entries.some(readsTriage)) { const issue = actual.find((a) => a.startsWith("number=")).slice(7); process.stdout.write(JSON.stringify([{ data: { repository: { issue: { comments: { pageInfo: { hasNextPage: false }, nodes: [{ body: `<!-- dev-loops:triage-verdict issue=${issue} decision=accept level=P2 execution=j1-fixture -->`, createdAt: "2027-01-01T00:00:00Z", authorAssociation: "OWNER", author: { login: "fixture" } }] } } } } }])); process.exit(0); }',
     // The same second-rollup-read default as makeGhMock, kept on disk because each gh call is a process.
     'const viewPath = `${sequencePath}.view`;',
     'if (actual[1] === "view" && actual.at(-1) === "headRefOid,statusCheckRollup" && !entries.some((e) => e.assertArgs?.includes("headRefOid,statusCheckRollup"))) {',
@@ -824,6 +830,7 @@ function buildGhStubScript() {
     '  for (let index = 0; index < entries.length; index += 1) {',
     '    const candidate = entries[index];',
     '    const expectedArgs = Array.isArray(candidate.assertArgs) ? candidate.assertArgs : [];',
+    '    if (readsTriage(candidate) !== isTriageRead) continue;',
     '    if (!expectedArgs.every((expected) => actual.includes(expected))) continue;',
     '    try {',
     '      mkdirSync(path.join(claimsDir, String(index)));',

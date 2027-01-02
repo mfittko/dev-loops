@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -252,4 +252,207 @@ test("coordinator help names Codex and malformed paired arguments retain failure
     assert.equal(result.code, 1);
     assert.match(JSON.parse(result.stdout).error, /go together|entry must/);
   }
+});
+
+// Supervision of a lane that Claude Code hands to Pi (ADR 4883). Every case sets the harness marker itself.
+const EMITTER = path.resolve("scripts/loop/emit-coordinator-work-order.mjs");
+const PULL = path.resolve("scripts/github/pull-work-order.mjs");
+const HANDBACK = path.resolve("scripts/loop/validate-coordinator-handback.mjs");
+const RECOVERY = "In a lane that Claude Code handed over, start no work and send one stop report to the orchestrator. In every other case, run the same command in a Claude Code session on this host and account.";
+
+async function withLane(fn) {
+  await withTempDir(async (dir) => {
+    initGitFixture(dir, { branch: "main" });
+    // A gh that fails on every call: the emitter must make no GitHub read.
+    const gh = await writeGhStub(dir, [], { logCalls: true });
+    const base = { ...gh.env };
+    for (const key of Object.keys(base)) if (key === "CLAUDECODE" || key.startsWith("CODEX_") || key.startsWith("PI_")) delete base[key];
+    const envs = { claude: { ...base, CLAUDECODE: "1" }, pi: { ...base, PI_CODING_AGENT: "true" }, codex: { ...base, CODEX_THREAD_ID: "thread" }, terminal: base };
+    const tmp = path.join(dir, "tmp");
+    const emit = async (runtime, harness, target = ["--issue", "42"]) => {
+      const result = await runNodeHelper(EMITTER, ["--entry", "fresh", "--harness", harness, "--repo", "o/r", ...target], { cwd: dir, env: envs[runtime] });
+      return { ...result, out: JSON.parse(result.stdout) };
+    };
+    const order = async (runtime, harness, target) => {
+      const { code, out, stderr } = await emit(runtime, harness, target);
+      assert.equal(code, 0, stderr);
+      return { ...out, workOrder: JSON.parse(await readFile(out.planPath, "utf8")).workOrder };
+    };
+    const handedBack = async (execution, pr) => {
+      const { recordCoordinatorHandback } = await import("../../scripts/loop/emit-coordinator-work-order.mjs");
+      await recordCoordinatorHandback({ execution, tmpRoots: [tmp], packet: { pr, status: "gate_round_end", nextAction: "report_done" } });
+    };
+    await fn({ dir, tmp, envs, emit, order, handedBack, ghLog: gh.ghLogPath });
+  });
+}
+const cap = (unit) => unit.workOrder.supervised?.routineBoundaryCap;
+const snapshot = async (root) => {
+  const names = (await readdir(root, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name)).sort();
+  return Promise.all(names.map(async (name) => `${name}\n${await readFile(name, "utf8")}`));
+};
+
+test("4883 AC1: two orders for one pull request hold the caps 3 and 1", async () => {
+  await withLane(async ({ order }) => {
+    const first = await order("claude", "pi", ["--pr", "7"]);
+    const second = await order("claude", "pi", ["--pr", "7"]);
+    assert.deepEqual([cap(first), cap(second)], [3, 1]);
+    assert.notEqual(second.workOrderDigest, first.workOrderDigest);
+  });
+});
+
+test("4883 AC1: the pull request order that an issue hand-back names holds the cap 1", async () => {
+  await withLane(async ({ order, handedBack }) => {
+    const issue = await order("claude", "pi");
+    await handedBack(issue.executionIdentity, 7);
+    assert.equal(cap(await order("claude", "pi", ["--pr", "7"])), 1);
+  });
+});
+
+test("4883 AC1: another harness and another runtime hold no mark", async () => {
+  await withLane(async ({ order }) => {
+    let issue = 0;
+    for (const [runtime, harness] of [["claude", "claude"], ["claude", "codex"], ["pi", "pi"], ["codex", "pi"], ["codex", "codex"], ["terminal", "pi"]]) {
+      issue += 1;
+      const unit = await order(runtime, harness, ["--issue", String(issue)]);
+      assert.equal(unit.workOrder.supervised, undefined, `${runtime} ${harness}`);
+    }
+  });
+});
+
+for (const [runtime, harness] of [["pi", "pi"], ["codex", "codex"], ["terminal", "claude"]]) {
+  test(`4883 AC2: a ${runtime} runtime refuses a supervised unit before any write`, async () => {
+    await withLane(async ({ tmp, emit, order, handedBack }) => {
+      const issue = await order("claude", "pi");
+      await handedBack(issue.executionIdentity, 7);
+      const before = await snapshot(tmp);
+      for (const target of [["--issue", "42"], ["--pr", "7"]]) {
+        const refused = await emit(runtime, harness, target);
+        assert.equal(refused.code, 1);
+        assert.equal(refused.out.refusal, "supervised_lane");
+        assert.equal(refused.out.recovery, RECOVERY);
+      }
+      assert.deepEqual(await snapshot(tmp), before);
+    });
+  });
+}
+
+test("4883 AC2: the issue of a supervised pull request order is refused through the hand-back join", async () => {
+  await withLane(async ({ emit, order, handedBack }) => {
+    const issue = await order("claude", "claude");
+    await handedBack(issue.executionIdentity, 7);
+    await order("claude", "pi", ["--pr", "7"]);
+    assert.equal((await emit("pi", "pi")).out.refusal, "supervised_lane");
+  });
+});
+
+test("4883 AC2: a replacement entry (--input) from Pi refuses a supervised unit before any write", async () => {
+  await withLane(async ({ dir, tmp, envs, order }) => {
+    await order("claude", "pi");
+    const input = path.join(dir, "resolver.json");
+    await writeFile(input, JSON.stringify(resolverOutput));
+    const before = await snapshot(tmp);
+    const refused = await runNodeHelper(EMITTER, ["--input", input, "--repo", "o/r", "--harness", "pi", "--entry", "queue"], { cwd: dir, env: envs.pi });
+    assert.equal(refused.code, 1, refused.stderr);
+    const out = JSON.parse(refused.stdout);
+    assert.deepEqual([out.refusal, out.recovery], ["supervised_lane", RECOVERY]);
+    assert.deepEqual(await snapshot(tmp), before);
+  });
+});
+
+test("4883 AC3: a supervised sibling issue that names the same pull request does not refuse the other issue", async () => {
+  await withLane(async ({ order, handedBack }) => {
+    const first = await order("claude", "claude");
+    await handedBack(first.executionIdentity, 7);
+    const sibling = await order("claude", "pi", ["--issue", "43"]);
+    await handedBack(sibling.executionIdentity, 7);
+    await order("pi", "pi");
+  });
+});
+
+test("4883 AC3: another unit is never refused and the emitter makes no GitHub call", async () => {
+  await withLane(async ({ order, ghLog }) => {
+    await order("claude", "pi");
+    for (const runtime of ["pi", "codex"]) {
+      await order(runtime, runtime, ["--issue", "43"]);
+      await order(runtime, runtime, ["--pr", "8"]);
+    }
+    assert.equal(await readFile(ghLog, "utf8"), "");
+  });
+});
+
+test("4883 AC3: a newest order for claude ends the supervision", async () => {
+  await withLane(async ({ order }) => {
+    await order("claude", "pi");
+    await order("claude", "claude");
+    await order("pi", "pi");
+  });
+});
+
+test("4883 AC3: an unreadable current.json counts as not supervised", async () => {
+  await withLane(async ({ order }) => {
+    const unit = await order("claude", "pi");
+    await writeFile(path.join(path.dirname(path.dirname(unit.planPath)), "current.json"), "{");
+    await order("pi", "pi");
+  });
+});
+
+test("4883 AC3: without the hand-back record of its issue the pull request order is not joined", async () => {
+  await withLane(async ({ order }) => {
+    await order("claude", "pi");
+    await order("pi", "pi", ["--pr", "7"]);
+    assert.equal(cap(await order("claude", "pi", ["--pr", "9"])), 3);
+  });
+});
+
+test("4883 AC3: a --ux-refine order from Pi is not refused by the supervision of its issue", async () => {
+  await withLane(async ({ order }) => {
+    await order("claude", "pi");
+    await order("pi", "pi", ["--issue", "42", "--ux-refine"]);
+  });
+});
+
+test("4883 AC4 AC6: the pulled order prints the supervised section and its hand-back uses the cap 1", async () => {
+  await withLane(async ({ dir, envs, order }) => {
+    const plain = await order("claude", "claude", ["--issue", "43"]);
+    await order("claude", "pi");
+    const unit = await order("claude", "pi");
+    const pull = (id, ...role) => runNodeHelper(PULL, [...role, id], { cwd: dir, env: envs.pi });
+    const templates = [];
+    for (const { executionIdentity } of [unit, plain]) {
+      assert.equal((await pull(executionIdentity)).code, 0);
+      templates.push((await pull(executionIdentity, "--role", "coordinator")).stdout);
+    }
+    assert.equal(templates[0].includes("## Supervised lane"), true);
+    assert.equal(templates[1].includes("## Supervised lane"), false);
+    const packet = path.join(dir, "packet.json");
+    for (const [count, refusal] of [[0, "routine_boundary"], [1, undefined]]) {
+      await writeFile(packet, JSON.stringify({ pr: 7, head: "0".repeat(40), nextAction: "run_draft_gate", workerRunning: false, status: "gate_round_end", routineBoundaries: count }));
+      const result = await runNodeHelper(HANDBACK, ["--packet", packet, "--execution", unit.executionIdentity], { cwd: dir, env: envs.pi });
+      assert.equal(JSON.parse(result.stdout).refusal, refusal, result.stdout);
+    }
+  });
+});
+
+test("4883 AC4: without a verified order routine_boundary names no number, and a given --execution with no receipts refuses a count of 1 or 2", async () => {
+  await withLane(async ({ dir, envs, order }) => {
+    const unit = await order("claude", "pi");
+    const packet = path.join(dir, "packet.json");
+    const refusalAt = async (count, ...execution) => {
+      await writeFile(packet, JSON.stringify({ pr: 7, head: "0".repeat(40), nextAction: "run_draft_gate", workerRunning: false, status: "gate_round_end", routineBoundaries: count }));
+      const result = await runNodeHelper(HANDBACK, ["--packet", packet, ...execution], { cwd: dir, env: envs.pi });
+      return JSON.parse(result.stdout);
+    };
+    // The order was never pulled, so both receipts are missing.
+    const execution = ["--execution", unit.executionIdentity];
+    const capName = /at supervised\.routineBoundaryCap of the work order, else 3 routine boundaries/;
+    for (const count of [1, 2]) assert.equal((await refusalAt(count, ...execution)).refusal, "receipt_missing");
+    for (const [count, args] of [[0, execution], [0, []], [1, []], [2, []]]) {
+      const out = await refusalAt(count, ...args);
+      assert.equal(out.refusal, "routine_boundary", `count ${count}`);
+      assert.match(out.message, new RegExp(`crossed ${count} of supervised\\.routineBoundaryCap of the work order, else 3 routine boundaries`));
+      assert.match(out.recovery, capName);
+      assert.equal(/run this check again with --execution[^.]*\. [^.]*named none continues until 3 routine boundaries/.test(out.recovery), args.length === 0, out.recovery);
+    }
+    assert.equal((await refusalAt(3)).refusal, "execution_required");
+  });
 });

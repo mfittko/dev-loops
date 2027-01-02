@@ -29,6 +29,11 @@ import {
 } from "../../scripts/loop/resolve-dev-loop-startup.mts";
 import { inspectNewerMergeSinceCheckpoint } from "../../scripts/loop/_retrospective-checkpoint.mts";
 import { runGhStub } from "../_github-fake-preload.mjs";
+import { emitTriageJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mts";
+import { pullWorkOrder } from "../../scripts/github/_work-order-protocol.mts";
+import { confirmStart, recordTriageVerdict } from "../../scripts/github/triage-issue.mts";
+import { buildStartQuestion, parseOperatorQuestion, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
+import { writeVerdictAfterPull } from "./_judge-delivery-fixture.mjs";
 import { buildDevLoopHandoffEnvelope, validateHandoffEnvelope } from "@dev-loops/core/loop/handoff-envelope";
 import { resolveWorktreePath } from "@dev-loops/core/loop/worktree-path";
 import { DEV_LOOP_STRATEGY_TRAITS } from "@dev-loops/core/loop/public-dev-loop-routing-contract";
@@ -89,6 +94,14 @@ const runNode = async (args = [], options = {}) => {
   }
 };
 
+// The default-branch ref that the comment-trust config load of an --issue start reads; HEAD stays as it is.
+function seedDefaultBranchRef(cwd) {
+  const tree = execFileSync("git", ["mktree"], { cwd, input: "", encoding: "utf8" }).trim();
+  const commit = execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", "-m", "base", tree], { cwd, encoding: "utf8" }).trim();
+  execFileSync("git", ["update-ref", "refs/remotes/origin/main", commit], { cwd });
+  execFileSync("git", ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], { cwd });
+}
+
 // Build a throwaway git repo carrying the standard origin remote ONCE, then
 // stamp per-test copies by cloning the .git dir on disk (no git subprocess per
 // test). buildAutoResolvedInput still shells out to git to read the remote, so
@@ -100,6 +113,7 @@ function stampRepoWithOrigin() {
     const template = mkdtempSync(path.join(os.tmpdir(), "dev-loop-origin-template-"));
     execFileSync("git", ["init"], { cwd: template, stdio: "ignore" });
     execFileSync("git", ["remote", "add", "origin", "git@github.com:mfittko/dev-loops.git"], { cwd: template, stdio: "ignore" });
+    seedDefaultBranchRef(template);
     originRepoTemplate = template;
   }
   const tmp = mkdtempSync(path.join(os.tmpdir(), "dev-loop-511-"));
@@ -1585,8 +1599,7 @@ test("runCli --issue uses config inputSource=phase-docs to choose phase-doc loca
 for (const strategyValue of ["tracker-first", "github-first"]) {
   test(`runCli --issue recognizes strategy: ${strategyValue} as the tracker-first posture (#1408)`, async () => {
     await withTempDir(async (tempDir) => {
-      execFileSync("git", ["init"], { cwd: tempDir, stdio: "ignore" });
-      execFileSync("git", ["remote", "add", "origin", "git@github.com:mfittko/dev-loops.git"], { cwd: tempDir, stdio: "ignore" });
+      await initRepoWithOrigin(tempDir);
       await writeFile(
         path.join(tempDir, ".devloops"),
         `version: 1\nstrategy: ${strategyValue}\ninputSource: phase-docs\n`,
@@ -1619,8 +1632,7 @@ for (const strategyValue of ["tracker-first", "github-first"]) {
 // rehearses that packaged-layout shape directly against runCli.
 test("runCli --issue resolves linked-PR detection module-relative even when the target repoRoot ships no scripts/ tree", async () => {
   await withTempDir(async (tempDir) => {
-    execFileSync("git", ["init"], { cwd: tempDir, stdio: "ignore" });
-    execFileSync("git", ["remote", "add", "origin", "git@github.com:mfittko/dev-loops.git"], { cwd: tempDir, stdio: "ignore" });
+    await initRepoWithOrigin(tempDir);
 
     const ghStub = await writeGhStubHelper(tempDir, [
       noLinkedPrGraphqlEntry(),
@@ -2466,6 +2478,7 @@ test("buildAutoResolvedInput detects external_human authorship from linked PR au
 async function initRepoWithOrigin(tempDir) {
   execFileSync("git", ["init"], { cwd: tempDir, stdio: "ignore" });
   execFileSync("git", ["remote", "add", "origin", "git@github.com:mfittko/dev-loops.git"], { cwd: tempDir, stdio: "ignore" });
+  seedDefaultBranchRef(tempDir);
 }
 
 // The stalled Git probe consumes 10 seconds before the remaining real checkout comparisons.
@@ -2474,6 +2487,7 @@ test("--issue resumes a committed worker at pre-PR review without writing lane s
     initGitFixture(tempDir, { branch: "main", remote: "git@github.com:mfittko/dev-loops.git" });
     const git = (args, cwd = tempDir) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
     git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
     const lane = resolveWorktreePath({ repoRoot: realpathSync(tempDir), kind: "issue", number: 3891 });
     const codex = { CODEX_THREAD_ID: "worker", CLAUDECODE: undefined };
     const startup = (cwd = tempDir, listing, harness = codex) => withTempDir(async (stubDir) => {
@@ -2542,6 +2556,10 @@ exec "${realGit}" "$@"
     assert.deepEqual(await startup(lane), resumed);
     assert.deepEqual(readdirSync(tmp, { recursive: true }).sort(), before);
 
+    // The triage check still needs a readable default branch for the comment-trust config.
+    git(["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
+    git(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"]);
+    writeFileSync(path.join(tempDir, ".devloops"), "version: 1\nworkflow:\n  baseBranch: main\n");
     git(["update-ref", "-d", "refs/remotes/origin/main"]);
     const { warnings, ...failedRead } = await startup();
     assert.deepEqual(failedRead, noWorktree);
@@ -6060,6 +6078,7 @@ test("issue Base branch line: Codex counts lane commits against that base", asyn
     initGitFixture(tempDir, { branch: "main", remote: "git@github.com:mfittko/dev-loops.git" });
     const git = (args, cwd = tempDir) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
     git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
     git(["update-ref", "refs/remotes/origin/integration/v2", git(["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "integration"])]);
     const lane = resolveWorktreePath({ repoRoot: realpathSync(tempDir), kind: "issue", number: 735 });
     git(["worktree", "add", "--quiet", "--no-track", "-b", "issue-735", lane, "refs/remotes/origin/integration/v2"]);
@@ -6272,3 +6291,224 @@ for (const [flag, number, entries] of [
     }, { prefix: "resolve-dev-loop-claude-version-" });
   }, 60000);
 }
+
+// ARTIFACT-TRIAGE-START-ORDER: the start check of --issue. The fixtures of the other tests rely on the default accepted verdict of the gh stub.
+const triageVerdict = (decision, level) => ({
+  body: `<!-- dev-loops:triage-verdict issue=735 decision=${decision} level=${level} execution=j1-aa -->\n## Triage verdict\n\nReason: not worth it`,
+  createdAt: "2027-01-01T00:00:00Z", authorAssociation: "OWNER", author: { login: "o" },
+});
+const commentPages = (nodes, hasNextPage = false) => JSON.stringify([{ data: { repository: { issue: { comments: { pageInfo: { hasNextPage }, nodes } } } } }]);
+const triageEntry = ({ labels = [], comments = [] } = {}) => [
+  { assertArgs: ["issue", "view", "--json", "labels"], stdout: JSON.stringify({ labels: labels.map((name) => ({ name })) }) },
+  { assertArgContains: ["query TriageComments"], stdout: commentPages(comments) },
+];
+const failedTriageRead = [{ assertArgs: ["issue", "view", "--json", "labels"], exitCode: 1, stderr: "gh: offline\n" }];
+const NO_WRITE = /"edit"|"comment"|mutation|"item-add"|--add-assignee/u;
+
+const HARNESS_ENV = {
+  claude: { CLAUDECODE: "1", CODEX_THREAD_ID: "" },
+  pi: { CLAUDECODE: "", CODEX_THREAD_ID: "" },
+  codex: { CLAUDECODE: "", CODEX_THREAD_ID: "fixture-thread" },
+};
+
+async function triageStart(entry, { linkedPr = false, uxRefine = false, phaseDocs = false, claim = true, defaultRef = true, devloops, harness = "claude" } = {}) {
+  return withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    if (!defaultRef) execFileSync("git", ["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"], { cwd: tempDir });
+    if (devloops !== undefined) writeFileSync(path.join(tempDir, ".devloops"), devloops);
+    const prData = { author: { login: "test-viewer" }, state: "OPEN", isDraft: true, assignees: [{ login: "test-viewer" }], closingIssuesReferences: [{ number: 735 }] };
+    const stub = await writeGhStubHelper(tempDir, [
+      ...(linkedPr ? [...linkedPrEntries(), { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(prData) }] : [noLinkedPrGraphqlEntry(), grillGraphqlEntry(grilledFacts()), bodyEntry()]),
+      ...entry,
+      { assertArgs: ["issue", "view", "735", "assignees"], stdout: OWN },
+      { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
+      parentEntry(735),
+    ], { matchMode: "claims", logCalls: true });
+    const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }), ...HARNESS_ENV[harness] };
+    let result;
+    let error;
+    try {
+      result = await buildAutoResolvedInput({ issue: 735, cwd: tempDir, claim, uxRefine, env, ...(phaseDocs ? { targetPreference: "prefer_local", inputSource: "phase-docs" } : {}) });
+    } catch (thrown) {
+      error = thrown;
+    }
+    return { result, error, log: await readFile(stub.ghLogPath, "utf8") };
+  }, { prefix: "resolve-dev-loop-triage-" });
+}
+
+const START_QUESTION_RE = /`Approve start of mfittko\/dev-loops issue #735\?` with the options `Yes` \(description `Approve this action`\) and `No` \(description `Do not approve`\).*issue triage --confirm --repo mfittko\/dev-loops --issue 735/u;
+
+for (const [reason, facts, recovery] of [
+  ["triage_needed", { labels: ["prio:1"] }, /^The dev-loop coordinator runs .*emit-judge-work-order\.mjs'? --repo mfittko\/dev-loops --triage-issue 735.*issue triage --record --plan <planPath>.*No operator step is needed/u],
+  ["priority_p3", { labels: ["prio:3"], comments: [triageVerdict("accept", "P1")] }, START_QUESTION_RE],
+  ["triage_refused", { comments: [triageVerdict("refuse", "none")] }, START_QUESTION_RE],
+]) {
+  test(`--issue refuses ${reason} with its recovery and no write`, async () => {
+    for (const phaseDocs of [false, true]) {
+      const { error, log } = await triageStart(triageEntry(facts), { phaseDocs });
+      assert.equal(error?.reason, reason, error?.message);
+      assert.match(error.recovery, recovery);
+      assert.match(error.message, /ARTIFACT-TRIAGE-START-ORDER/u);
+      assert.doesNotMatch(log, NO_WRITE);
+    }
+  });
+}
+
+test("a refused start names the recovery of the harness", async () => {
+  for (const [harness, expected] of [
+    ["claude", /issue triage --confirm --repo mfittko\/dev-loops --issue 735`.*update the main checkout or the plugin/u],
+    ["pi", /write the answer file.*--operator-answer-file <path>/u],
+    ["codex", /write the answer file.*--operator-answer-file <path>/u],
+  ]) {
+    const { error } = await triageStart(triageEntry({ labels: ["prio:3"] }), { harness });
+    assert.match(error.recovery, expected, harness);
+  }
+});
+
+for (const harness of Object.keys(HARNESS_ENV)) {
+  test(`a confirmed P3 start passes the start check on ${harness}`, async () => {
+    await withTempDir(async (dir) => {
+      const comments = [];
+      const run = async (_gh, args) => {
+        if (args[1] === "graphql") return { code: 0, stdout: commentPages(comments), stderr: "" };
+        comments.push({ body: args[args.indexOf("--body") + 1], createdAt: "2027-01-02T00:00:00Z", viewerDidAuthor: true, author: { login: "me" } });
+        return { code: 0, stdout: "https://github.com/mfittko/dev-loops/issues/735#issuecomment-1\n", stderr: "" };
+      };
+      useGhBridge(run);
+      const repo = "mfittko/dev-loops";
+      const question = buildStartQuestion({ repo, issue: 735 });
+      const env = { DEV_LOOPS_GH_STUB: "1", ...HARNESS_ENV[harness], DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(dir, "approvals") };
+      let answerFile;
+      if (harness === "claude") {
+        writeApprovalRecord({ approval: { ...parseOperatorQuestion(question), question, answer: "Yes" } }, env);
+      } else {
+        answerFile = path.join(dir, "answer.json");
+        writeFileSync(answerFile, JSON.stringify({ question, option: "Yes", answer: "start it" }));
+      }
+      assert.equal((await confirmStart({ repo, issue: 735, answerFile, cwd: dir, env, run })).posted, true);
+      const refused = triageEntry({ labels: ["prio:3"], comments: [triageVerdict("refuse", "P3")] });
+      assert.equal((await triageStart(refused, { harness })).error?.reason, "priority_p3");
+      // The confirmation outlives a later verdict and a P3 label, and needs no local file.
+      const confirmed = triageEntry({ labels: ["prio:3"], comments: [...comments, triageVerdict("refuse", "P3")] });
+      const { error } = await triageStart(confirmed, { harness });
+      assert.equal(error, undefined, error?.message);
+    }, { prefix: "resolve-dev-loop-confirm-" });
+  });
+}
+
+test("a start confirmation of an untrusted author starts nothing", async () => {
+  const untrusted = { body: "<!-- dev-loops:operator-confirmation target=issue-735 action=start -->\n", createdAt: "2027-01-02T00:00:00Z", authorAssociation: "NONE", viewerDidAuthor: false, author: { login: "stranger" } };
+  assert.equal((await triageStart(triageEntry({ comments: [untrusted] }))).error?.reason, "triage_needed");
+});
+
+test("the triage refusals name both levels and the answer of the judge", async () => {
+  const p3 = await triageStart(triageEntry({ labels: ["prio:3"], comments: [triageVerdict("accept", "P1")] }));
+  assert.match(p3.error.message, /label level: P3, verdict level: P1/u);
+  const refused = await triageStart(triageEntry({ comments: [triageVerdict("duplicate", "none")] }));
+  assert.match(refused.error.message, /`duplicate` for issue #735: not worth it/u);
+});
+
+test("a failed triage read refuses with a retry and no write", async () => {
+  const { error, log } = await triageStart(failedTriageRead);
+  assert.equal(error?.reason, "triage_read_failed", error?.message);
+  assert.match(error.recovery, /Rerun .*loop startup --issue 735/u);
+  assert.doesNotMatch(log, NO_WRITE);
+});
+
+test("an open closing PR and --ux-refine read no triage facts and continue", async () => {
+  for (const options of [{ linkedPr: true, claim: false }, { uxRefine: true, claim: false }]) {
+    const { result, error, log } = await triageStart(failedTriageRead, options);
+    assert.equal(error, undefined, error?.message);
+    assert.ok(result);
+    assert.doesNotMatch(log, /"labels"|TriageComments/u);
+  }
+});
+
+test("another account starts an issue that github-actions accepted", async () => {
+  const verdict = { ...triageVerdict("accept", "P2"), authorAssociation: "NONE", viewerDidAuthor: false, author: { login: "github-actions", __typename: "Bot" } };
+  assert.equal((await triageStart(triageEntry({ comments: [verdict] }))).error, undefined);
+});
+
+test("an incomplete comment read refuses with triage_read_failed", async () => {
+  const [labels] = triageEntry();
+  const { error } = await triageStart([labels, { assertArgContains: ["query TriageComments"], stdout: commentPages([triageVerdict("accept", "P2")], true) }]);
+  assert.equal(error?.reason, "triage_read_failed", error?.message);
+  assert.match(error.message, /incomplete read of the issue comments/u);
+});
+
+test("the phase-docs start warns on a failed triage read and continues with an open closing PR", async () => {
+  const offline = await triageStart(failedTriageRead, { phaseDocs: true });
+  assert.equal(offline.error, undefined, offline.error?.message);
+  assert.match(offline.result.warnings.join("\n"), /triage: triage_read_failed/u);
+  const linked = await triageStart(triageEntry({ labels: ["prio:3"] }), { phaseDocs: true, linkedPr: true });
+  assert.equal(linked.error, undefined, linked.error?.message);
+  assert.equal(linked.result.loopState, "implementation_pending");
+});
+
+test("without origin/HEAD an unlinked --issue start refuses with the remedy", async () => {
+  const { error, log } = await triageStart(triageEntry(), { defaultRef: false });
+  assert.equal(error?.reason, "triage_read_failed", error?.message);
+  assert.match(error.message, /git remote set-head origin --auto/u);
+  assert.doesNotMatch(log, NO_WRITE);
+});
+
+test("without origin/HEAD an open closing PR, --ux-refine and phase-docs continue", async () => {
+  for (const options of [{ linkedPr: true, claim: false }, { uxRefine: true, claim: false }, { phaseDocs: true }, { phaseDocs: true, linkedPr: true }]) {
+    const { result, error } = await triageStart(triageEntry(), { ...options, defaultRef: false });
+    assert.equal(error, undefined, error?.message);
+    assert.ok(result);
+  }
+});
+
+test("an unreadable .devloops refuses the start with triage_read_failed", async () => {
+  const { error, log } = await triageStart(triageEntry({ comments: [triageVerdict("accept", "P2")] }), { devloops: "[]\n" });
+  assert.equal(error?.reason, "triage_read_failed", error?.message);
+  assert.match(error.message, /must be an object/u);
+  assert.doesNotMatch(log, NO_WRITE);
+});
+
+test("a P3 label added after an accepted verdict stops the next start", async () => {
+  const accepted = { comments: [triageVerdict("accept", "P2")] };
+  assert.equal((await triageStart(triageEntry(accepted))).error, undefined);
+  assert.equal((await triageStart(triageEntry({ ...accepted, labels: ["prio:3"] }))).error?.reason, "priority_p3");
+});
+
+test("a labeled issue without a verdict is refused, records one and then starts, also without tmp files", async () => {
+  await withTempDir(async (dir) => {
+    const tempDir = realpathSync(dir);
+    initGitFixture(tempDir, { remote: "git@github.com:mfittko/dev-loops.git" });
+    seedDefaultBranchRef(tempDir);
+    const repo = "mfittko/dev-loops";
+    const comments = [];
+    const start = async () => {
+      const stubDir = mkdtempSync(path.join(os.tmpdir(), "dev-loop-triage-stub-"));
+      try {
+        const stub = await writeGhStubHelper(stubDir, [
+          noLinkedPrGraphqlEntry(), grillGraphqlEntry(grilledFacts()), ...triageEntry({ labels: ["prio:1"], comments }),
+          { assertArgs: ["issue", "view", "735", "assignees"], stdout: OWN }, parentEntry(735),
+        ], { matchMode: "claims" });
+        return await buildAutoResolvedInput({ issue: 735, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } });
+      } finally {
+        rmSync(stubDir, { recursive: true, force: true });
+      }
+    };
+    await assert.rejects(start(), { reason: "triage_needed" });
+    const tmp = path.join(tempDir, "tmp");
+    const plan = await emitTriageJudgeWorkOrder({ repo, issue: "735", harness: "claude", cwd: tempDir, fetchIssue: async () => ({ title: "T", body: "B", comments: [] }) });
+    const pull = { ref: plan.workOrderRef, digest: plan.workOrderDigest, execution: plan.executionIdentity, cwd: tempDir, tmpRoots: [tmp], receiptTmpRoot: tmp };
+    await pullWorkOrder(pull);
+    await pullWorkOrder({ ...pull, templateRole: "judge" });
+    await writeVerdictAfterPull(plan.workOrder.outputRefs[0], JSON.stringify({ decision: "accept", level: "P1", reason: "r", evidence: ["e"] }));
+    const run = async (_gh, args) => {
+      if (args[1] === "view") return { code: 0, stdout: JSON.stringify({ title: "T", body: "B", labels: [{ name: "prio:1" }] }), stderr: "" };
+      if (args[1] === "graphql") return { code: 0, stdout: commentPages(comments), stderr: "" };
+      comments.push({ body: args[args.indexOf("--body") + 1], createdAt: "2027-01-02T00:00:00Z", viewerDidAuthor: true, author: { login: "me" } });
+      return { code: 0, stdout: `https://github.com/${repo}/issues/735#issuecomment-1\n`, stderr: "" };
+    };
+    useGhBridge(run);
+    const recorded = await recordTriageVerdict({ planPath: plan.planPath, cwd: tempDir, env: { DEV_LOOPS_GH_STUB: "1" }, run, receiptTmpRoot: tmp });
+    assert.equal(recorded.posted, true);
+    rmSync(tmp, { recursive: true, force: true });
+    assert.equal((await start()).currentState.target.issue, 735);
+  }, { prefix: "resolve-dev-loop-triage-flow-" });
+});

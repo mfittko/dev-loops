@@ -326,7 +326,7 @@ async function pullPinnedTemplate({ pin, ref, digest, execution, role, receiptTm
 
 export type ReceiptQuery = { receiptTmpRoot: string; workOrderRef: string; workOrderDigest: string; executionIdentity: string; role: string; requireTemplate?: boolean; onUnread?: () => void };
 /** The verdict of a receipt check; `receipt` is parsed JSON, and a refusal carries `reason`. */
-export type ReceiptCheck = { ok: boolean; receipt?: any; reason?: string; recovery?: string; target?: any; lightweightText?: string };
+export type ReceiptCheck = { ok: boolean; receipt?: any; reason?: string; recovery?: string; target?: any; lightweightText?: string; supervised?: any };
 
 /**
  * Receipt-verification seam for every result consumer (gate fan-in first).
@@ -383,10 +383,12 @@ export async function verifyExecutionReceipts({ execution, cwd, tmpRoots, receip
       return { ok: false, reason: "materialization_mismatch", recovery: REEMIT_RECOVERY };
     }
   }
+  // The digest check above covers `supervised`, the cap of a supervised coordinator order (ADR 4883).
+  const verified = unit.workOrder?.supervised ? { ...check, supervised: unit.workOrder.supervised } : check;
   if (role === "coordinator" && unit.workOrder.entry === "fresh" && unit.workOrder.startup?.lightweight) {
-    return { ...check, target: unit.workOrder.target, lightweightText: unit.workOrder.startup.lightweightText };
+    return { ...verified, target: unit.workOrder.target, lightweightText: unit.workOrder.startup.lightweightText };
   }
-  return unit.workOrder?.target ? { ...check, target: unit.workOrder.target } : check;
+  return unit.workOrder?.target ? { ...verified, target: unit.workOrder.target } : verified;
 }
 
 /**

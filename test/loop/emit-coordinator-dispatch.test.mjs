@@ -36,7 +36,8 @@ async function withDirs(fn) {
 // Each execution of a unit has its own order file: the bound template pull line names its identity (ADR 2482).
 const orderFile = ({ planPath, executionIdentity }) => path.join(path.dirname(planPath), `order-${executionIdentity}.md`);
 const emit = async ({ input, tmp, dir }, harness, entry, extra = []) => {
-  const result = await runNode(script, ["--input", input, "--repo", "o/r", "--harness", harness, "--entry", entry, "--tmp-root", tmp, ...extra], { cwd: dir });
+  // No Claude Code marker: an order from another runtime holds no supervision mark (ADR 4883), so a resume keeps its ref.
+  const result = await runNode(script, ["--input", input, "--repo", "o/r", "--harness", harness, "--entry", entry, "--tmp-root", tmp, ...extra], { cwd: dir, env: { ...process.env, CLAUDECODE: "" } });
   return { result, out: JSON.parse(result.stdout) };
 };
 
@@ -119,7 +120,7 @@ for (const harness of ["claude", "pi", "codex"]) {
             ? { agent: "dev-loop", task: out.dispatchPrompt }
             : harness === "codex"
               ? { task_name: `coordinator_${out.executionIdentity.replaceAll("-", "_")}`, message: out.dispatchPrompt, fork_turns: "none" }
-              : { subagent_type: "dev-loops:dev-loop", description: "coordinator work order", prompt: out.dispatchPrompt });
+              : { subagent_type: "dev-loops:dev-loop", description: "coordinator issue 42", prompt: out.dispatchPrompt });
         }
         assert.match(first.workOrderRef, new RegExp(`^coordinator:o/r#42:${entry}:[0-9a-f]{12}$`));
         assert.match(first.executionIdentity, /^c\d+-[0-9a-f]{8}$/);
@@ -332,7 +333,7 @@ async function isolateToolchain(toolchain) {
   for (const name of await readdir("scripts/github")) {
     await (name === "_coordinator-work-order.mts" ? copyFile : symlink)(path.resolve("scripts/github", name), path.join(github, name));
   }
-  for (const relative of ["scripts/_core-helpers.mts", "scripts/lib", "scripts/loop/_repo-root-resolver.mts", "scripts/loop/_operator-focus.mts", "scripts/loop/build-handoff-envelope.mts", "node_modules"]) {
+  for (const relative of ["scripts/_core-helpers.mts", "scripts/lib", "scripts/loop/_repo-root-resolver.mts", "scripts/loop/_operator-focus.mts", "scripts/loop/_coordinator-handback.mts", "scripts/loop/build-handoff-envelope.mts", "node_modules"]) {
     await symlink(path.resolve(relative), path.join(toolchain, relative));
   }
   return isolatedScript;
@@ -420,9 +421,20 @@ test("source-checkout Claude payload and Pi bytes stay exact with no Codex boots
   assert.deepEqual(buildCoordinatorDispatchPayload({ harness: "pi", dispatchPrompt: pointer }), { agent: "dev-loop", task: pointer });
 });
 
-test("2890: the Claude coordinator description names the target PR; an issue entry keeps `coordinator work order`", async () => {
+test("a current.json without an execution identity still lets its unit pull", async () => {
+  await withDirs(async (ctx) => {
+    const { out } = await emit(ctx, "claude", "direct");
+    const current = path.join(path.dirname(path.dirname(out.planPath)), "current.json");
+    assert.equal(JSON.parse(await readFile(current, "utf8")).executionIdentity, out.executionIdentity);
+    await writeFile(current, JSON.stringify({ workOrderRef: out.workOrderRef }));
+    const pulled = await runNode(path.resolve("scripts/github/pull-work-order.mjs"), [out.executionIdentity, "--tmp-root", ctx.tmp], { cwd: ctx.dir });
+    assert.equal(pulled.code, 0, pulled.stdout + pulled.stderr);
+  });
+});
+
+test("2890: the Claude coordinator description names the target PR, or the issue of a start without one", async () => {
   await withDirs(async ({ dir, tmp }) => {
-    for (const [target, description] of [["--pr", "coordinator PR 7"], ["--issue", "coordinator work order"]]) {
+    for (const [target, description] of [["--pr", "coordinator PR 7"], ["--issue", "coordinator issue 7"]]) {
       const result = await runNode(script, ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", target, "7", "--tmp-root", tmp], { cwd: dir });
       assert.equal(result.code, 0, result.stderr);
       assert.equal(JSON.parse(result.stdout).dispatchPayload.description, description, target);

@@ -7,7 +7,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { buildCoordinatorWorkOrder, buildFreshCoordinatorWorkOrder } from "@dev-loops/core/loop/coordinator-work-order";
@@ -15,10 +15,13 @@ import { assertConfigLoaded, loadDevLoopConfig } from "@dev-loops/core/config";
 import { resolveConductorDispatch, resolveRoleModel } from "@dev-loops/core/config/role-routing";
 import { workOrderDigest as digestWorkOrder } from "@dev-loops/core/loop/work-order-digest";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
+import { emittedAt, writeRecord, type RecordIo } from "@dev-loops/core/loop/loop-board";
+import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
-import { WorkOrderRefusal, assertDispatchAdapter, buildDispatchPayload, materializationHash, publishExecution } from "../github/_work-order-protocol.mts";
-import { TOOLCHAIN_ROOT, currentPath, orderPath,renderCoordinatorWorkOrder, unitDir } from "../github/_coordinator-work-order.mts";
+import { WorkOrderRefusal, assertDispatchAdapter, buildDispatchPayload, executionIndexPath, materializationHash, publishExecution } from "../github/_work-order-protocol.mts";
+import { COORDINATOR_REF_RE, TOOLCHAIN_ROOT, currentPath, orderPath, renderCoordinatorWorkOrder, unitDir } from "../github/_coordinator-work-order.mts";
+import { ROUTINE_BOUNDARY_CAP } from "./_coordinator-handback.mts";
 import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mts";
 import { repoSlugFor } from "../github/_gate-artifact-paths.mts";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mts";
@@ -35,6 +38,8 @@ With --harness and --entry it also materializes the order under <tmp-root>/coord
 (default: the main checkout's tmp/) and prints {ok,workOrderRef,workOrderDigest,executionIdentity,
 dispatchPrompt,dispatchPayload,planPath}. Dispatch dispatchPayload unchanged. A changed order has a new
 digest and ref; a resume re-emits the same ref under a fresh execution identity. Any other harness refuses.
+Supervision (MAIN-AGENT-PI-LANE-HANDOFF): an order that Claude Code emits with --harness pi holds supervised.routineBoundaryCap (1 when the newest order of the unit is supervised, else 3).
+Outside Claude Code a unit whose newest order is supervised refuses with supervised_lane before any write.
 Codex emits {task_name,message,fork_turns:"none"} plus non-null native model/reasoning_effort
 from models.harnesses.codex.conductor. The claude and pi payloads add the config-resolved dev-loop role
 model when it is non-null. Config errors stop before materialization for codex, claude and pi; native rejection
@@ -42,13 +47,14 @@ must stop dispatch without dropping overrides or launching an inherited replacem
 After the exact pull, verify/read codexBootstrap
 contracts from the emitting toolchain before scoped work. Native dispatch has no cwd argument.
 ${JQ_OUTPUT_USAGE}
-Stdout: {ok:true,workOrder,workOrderDigest} on success, {ok:false,refusal?,error,detail?,recovery?} on failure (refusal is unsupported_adapter, invalid_entry or pr_not_open for a refused emit) (nothing under --silent).
+Stdout: {ok:true,workOrder,workOrderDigest} on success, {ok:false,refusal?,error,detail?,recovery?} on failure (refusal is unsupported_adapter, invalid_entry, pr_not_open or supervised_lane for a refused emit) (nothing under --silent).
 A malformed or conflicting --fields/--jq selector exits 2 before the command runs. A failure ignores a well-formed selector.
 Exit codes: 0 emitted, 1 refused or runtime failure, 2 invalid --jq/--fields usage (before the command runs, or on success output).`;
 
 const ENTRIES = ["queue", "direct", "fresh"];
 const FRESH_ONLY_OPTIONS = ["issue", "pr", "spike", "plan-file", "review", "ui-review", "ux-refine", "lightweight", "lightweight-text", "auto"] as const;
 const HELP_RECOVERY = "run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --help` and re-run the emitter with one of its forms";
+const SUPERVISED_LANE_RECOVERY = "In a lane that Claude Code handed over, start no work and send one stop report to the orchestrator. In every other case, run the same command in a Claude Code session on this host and account.";
 
 type Startup = { uxRefine?: boolean; lightweightKey?: string; spike?: string; planFile?: string };
 
@@ -62,6 +68,7 @@ type CoordinatorOrder = {
   roleTemplate?: Awaited<ReturnType<typeof pinRoleTemplate>>;
   operatorFocus?: OperatorFocus & { path: string };
   operatorFocusDigest?: string;
+  supervised?: { routineBoundaryCap: number };
 };
 
 /** The unit key of a work order: its issue or PR number, or, for a start with neither, `startup.lightweightKey` or a hash of the spike path or the plan-file path (never a number, always filesystem-safe). */
@@ -73,8 +80,8 @@ function unitKey({ target, startup = {} }: { target: { issue?: number; pr?: numb
   return `${kind}-${materializationHash(value).slice("sha256:".length, "sha256:".length + 16)}`;
 }
 
-export function buildCoordinatorDispatchPayload({ harness, dispatchPrompt, cwd, executionIdentity, nativeOverrides = {}, model = null, pr = null }: { harness?: string; dispatchPrompt: string; cwd?: string; executionIdentity?: string; nativeOverrides?: object; model?: string | null; pr?: number | null }) {
-  const payload = buildDispatchPayload({ role: "coordinator", harness, prompt: dispatchPrompt, cwd, executionIdentity, model, unit: pr ? `PR ${pr}` : null });
+export function buildCoordinatorDispatchPayload({ harness, dispatchPrompt, cwd, executionIdentity, nativeOverrides = {}, model = null, pr = null, issue = null }: { harness?: string; dispatchPrompt: string; cwd?: string; executionIdentity?: string; nativeOverrides?: object; model?: string | null; pr?: number | null; issue?: number | null }) {
+  const payload = buildDispatchPayload({ role: "coordinator", harness, prompt: dispatchPrompt, cwd, executionIdentity, model, unit: pr ? `PR ${pr}` : issue ? `issue ${issue}` : null });
   return harness === "codex" ? { ...payload, ...nativeOverrides } : payload;
 }
 
@@ -130,8 +137,66 @@ export async function materializeCoordinatorWorkOrder({ workOrder, workOrderDige
   await writeAtomic(planPath, `${JSON.stringify({ workOrderRef: identity.workOrderRef, workOrderDigest, workOrder }, null, 2)}\n`);
   const dispatchPrompt = await publishExecution({ tmpRoot, identity });
   // The record follows a successful publish, so a failed publish supersedes nothing. The runner checks only selector syntax and conflicts before the operation: an unknown or non-scalar field name is refused only at the output, after the record is replaced.
-  await writeAtomic(currentPath(tmpRoot, repo, n), `${JSON.stringify({ workOrderRef: identity.workOrderRef })}\n`);
+  // The identity holds the emission time, which `loop board` compares with the hand-back and gate state records.
+  await writeAtomic(currentPath(tmpRoot, repo, n), `${JSON.stringify({ workOrderRef: identity.workOrderRef, executionIdentity })}\n`);
   return { ...identity, dispatchPrompt, planPath };
+}
+
+/**
+ * True when the newest order of the unit is supervised (ADR 4883). A unit is its own folder. A pull request order also
+ * belongs to each issue unit whose `board-handback.json` names that pull request; sibling issues never join each other. The copy that wins is the latest emission in any
+ * `current.json` of the unit over all checkouts. Local files only; a missing or unreadable record counts as not supervised.
+ */
+async function newestOrderIsSupervised(tmpRoots: readonly string[], workOrder: CoordinatorOrder) {
+  const { target, startup } = workOrder;
+  const key = unitKey(workOrder);
+  // A --ux-refine unit is its own folder and joins nothing.
+  const own = startup?.uxRefine ? [key] : [key, target.issue, target.pr].filter(Boolean).map(String);
+  const repoDir = (tmpRoot: string) => path.dirname(path.dirname(currentPath(tmpRoot, target.repo, key)));
+  const readJson = (file: string) => readFile(file, "utf8").then(JSON.parse).catch(() => null);
+  const joins: [string, string][] = []; // [issue folder, pull request folder] of each hand-back record
+  for (const tmpRoot of tmpRoots) {
+    for (const n of await readdir(repoDir(tmpRoot)).catch(() => [])) {
+      if (!/^\d+$/.test(n)) continue; // only issue and pull request folders join
+      const pr = (await readJson(path.join(repoDir(tmpRoot), n, "board-handback.json")))?.pr;
+      if (pr && String(pr) !== n) joins.push([n, String(pr)]);
+    }
+  }
+  // One hop only: following a pull request back to its other issues would join siblings.
+  const unit = new Set([...own, ...joins.flatMap(([n, pr]) => (own.includes(n) ? [pr] : own.includes(pr) ? [n] : []))]);
+  let newest: { at: number; planPath: string } | null = null;
+  for (const tmpRoot of tmpRoots) {
+    for (const n of unit) {
+      const current = await readJson(currentPath(tmpRoot, target.repo, n));
+      const match = COORDINATOR_REF_RE.exec(current?.workOrderRef ?? "");
+      if (!match) continue;
+      const at = emittedAt(current.executionIdentity) ?? 0;
+      if (newest && at < newest.at) continue;
+      // cast: a match holds all four groups.
+      const [, repo, unitN, entry, hex] = match as unknown as string[];
+      newest = { at, planPath: path.join(unitDir(tmpRoot, repo!, unitN!, entry!, hex!), "plan.json") };
+    }
+  }
+  return newest !== null && Boolean((await readJson(newest.planPath))?.workOrder?.supervised);
+}
+
+/**
+ * Record an accepted hand-back beside the `current.json` of its work order, for `loop board` and the
+ * unit join of this emitter (ADR 4883): no gate, merge or claim reads it. The tmp root that indexes the execution holds the record.
+ */
+export async function recordCoordinatorHandback({ execution, tmpRoots, packet, recordIo }: { execution: string; tmpRoots: readonly string[]; packet: any; recordIo?: RecordIo }) {
+  for (const tmpRoot of tmpRoots) {
+    const indexed = await readFile(executionIndexPath(tmpRoot, execution), "utf8").then(JSON.parse).catch(() => null);
+    const match = COORDINATOR_REF_RE.exec(indexed?.workOrderRef ?? "");
+    if (!match) continue;
+    const { pr = null, status, nextAction, openQuestions = [] } = packet;
+    // A coordinator may keep its own packet as handback.json in this directory.
+    const file = path.join(path.dirname(currentPath(tmpRoot, match[1]!, match[2]!)), "board-handback.json");
+    const recorded = await readFile(file, "utf8").then(JSON.parse).catch(() => null);
+    if ((emittedAt(recorded?.executionIdentity) ?? 0) > (emittedAt(execution) ?? 0)) return;
+    await writeRecord(file, { executionIdentity: execution, at: new Date().toISOString(), pr, status, nextAction, openQuestions }, recordIo);
+    return;
+  }
 }
 
 const parseValues = (argv: string[]) => parseArgs({ args: argv, options: {
@@ -167,7 +232,7 @@ function parseCliArgs(argv: string[]): Options {
   }
 }
 
-async function emitOrder(options: Options, { cwd = process.cwd(), stderr, templateKeys = [] }: CommandContext & Seams): Promise<Result> {
+async function emitOrder(options: Options, { cwd = process.cwd(), env, stderr, templateKeys = [] }: CommandContext & Seams): Promise<Result> {
   const fail = (error: string, stderrText: string, refusal?: string, detail?: unknown, recovery?: string): Result => {
     stderr.write(`${stderrText}\n`);
     return { ok: false, ...(refusal ? { refusal } : {}), error, ...(detail ? { detail } : {}), recovery };
@@ -220,8 +285,15 @@ async function emitOrder(options: Options, { cwd = process.cwd(), stderr, templa
         const allowed = resolveLedgerCheckouts(cwd).map((root) => realpathNearestExisting(path.join(root, "tmp")));
         if (!allowed.includes(realpathNearestExisting(tmpRoot))) throw new WorkOrderRefusal("invalid_tmp_root",`--tmp-root ${tmpRoot} is not a checkout's tmp root (${allowed.join(", ")}); the pull cannot find an order elsewhere, so omit --tmp-root or pass one of these`, false, "operator: rerun the emitter without --tmp-root, or with the tmp directory of one listed checkout");
       }
+      // Supervision of a lane that Claude Code hands to Pi (ADR 4883). The check runs before the first write.
+      const claude = resolveRuntimeHarness(env) === "claude";
+      const supervised = claude && values.harness !== "pi" ? false
+        : await newestOrderIsSupervised([...new Set([tmpRoot, ...resolveLedgerCheckouts(cwd).map((root) => path.join(root, "tmp"))])], workOrder);
+      if (!claude && supervised) throw new WorkOrderRefusal("supervised_lane", "the newest coordinator work order of this unit is supervised: only a Claude Code session creates the next one", false, SUPERVISED_LANE_RECOVERY);
+      const marked = claude && values.harness === "pi";
+      if (marked) workOrder = { ...workOrder, supervised: { routineBoundaryCap: supervised ? 1 : ROUTINE_BOUNDARY_CAP } };
       // The context pins its stored role template, so its digest covers the template digest (ADR 2482).
-      const keys = [...(fresh ? ["entry:fresh"] : []), `harness:${values.harness}`, ...templateKeys];
+      const keys = [...(fresh ? ["entry:fresh"] : []), `harness:${values.harness}`, ...(marked ? ["supervised"] : []), ...templateKeys];
       workOrder = { ...workOrder, suggestedReads: [], roleTemplate: await pinRoleTemplate({ role: "coordinator", tmpRoot, keys }) };
       // The normalized copy is named by its own bytes, so the path never depends on the digest that pins `round` and `items`.
       if (focus) {
@@ -238,7 +310,7 @@ async function emitOrder(options: Options, { cwd = process.cwd(), stderr, templa
       // cast: the check above refuses --harness without --entry.
       const unit = await materializeCoordinatorWorkOrder({ workOrder, workOrderDigest, entry: values.entry!, tmpRoot });
       const { workOrderRef, executionIdentity, dispatchPrompt, planPath } = unit;
-      return { ok: true, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, dispatchPayload: buildCoordinatorDispatchPayload({ harness: values.harness, dispatchPrompt, cwd, executionIdentity, nativeOverrides, model, pr: workOrder.target.pr }), planPath };
+      return { ok: true, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, dispatchPayload: buildCoordinatorDispatchPayload({ harness: values.harness, dispatchPrompt, cwd, executionIdentity, nativeOverrides, model, pr: workOrder.target.pr, issue: workOrder.target.issue }), planPath };
     }
     return out;
   } catch (err: any) {

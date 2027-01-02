@@ -77,7 +77,7 @@ const ROWS = {
     "runner-coordination": ["scripts/loop/pr-runner-coordination.mjs", "One-runner-per-PR claim helper (status, claim, assert, release, takeover, handoff)"],
     "linked-issue-pr": ["scripts/github/detect-linked-issue-pr.mjs", "Detect linked issue ↔ PR"],
     "info": ["scripts/loop/info.mjs", "Show read-only issue/PR state summary"],
-    "board": ["scripts/loop/loop-board.mjs", "Print the read-only loop board: live or recent open PR units and pending operator actions"],
+    "board": ["scripts/loop/loop-board.mjs", "Print the read-only loop board: the changes in work and pending operator actions"],
     "gh-calls": ["scripts/loop/gh-calls.mjs", "Summarize the shared gh call log (per script, PR, minute, GraphQL share, rate-limit refusals)"],
     "round-causes": ["scripts/loop/round-causes.mjs", "Report gate rounds per merged change split by roundCause, with issues filed per merge (local exports, no gh call)"],
     "issue-refinement": ["scripts/loop/detect-issue-refinement-artifact.mjs", "Detect issue refinement artifact"],
@@ -114,6 +114,7 @@ const ROWS = {
   issue: {
     edit: ["scripts/github/edit-issue.mjs", "Edit issue title/body/assignees/milestone/state (close/reopen)"],
     create: ["scripts/github/create-issue.mjs", "Create an issue"],
+    triage: ["scripts/github/triage-issue.mjs", "Record the triage verdict of the judge or an operator start confirmation on an issue"],
   },
   queue: QUEUE_ROWS,
   project: PROJECT_ROWS,

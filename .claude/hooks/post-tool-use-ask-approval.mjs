@@ -10,6 +10,7 @@
  * A yes to the light-track question (GATE-EXEC-PROPORTIONALITY) writes the same kind of signed record for an open target and posts one `approve light-track` audit comment on it.
  * A yes to the Copilot disposition question (COPILOT-STATE-BODY-DISPOSITION-RECORD, ADR 3300) posts the `operator` marker comment and writes no record.
  * A yes to the hook diff question (HOOK-DIFF-ASK-APPROVAL) writes the same kind of signed record, only while the named diff file of the main checkout hashes to its digest, and posts nothing.
+ * A yes to the start or filing question (ARTIFACT-TRIAGE-START-ORDER) writes the same kind of signed record and posts nothing; a filing only while the named drafts file of the main checkout hashes to its digest.
  * The kinds and their order are the rows of `ASK_KINDS`; this hook holds what each kind does and says.
  * `DEVLOOPS_GH_COMMAND` replaces `gh` so tests run a stub, only when `DEVLOOPS_APPROVAL_TEST_MODE` is "1".
  */
@@ -18,7 +19,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { readHookInput } from "./_hook-io.mjs";
-import { ASK_KINDS, classifyAskOutcome, extractYesAnswer, hookDiffPath, HOOK_DIFF_OPTIONS_TEXT, HOOK_DIFF_QUESTION_TEMPLATE, writeApprovalRecord, approvalDir, buildApprovalComment, buildLightTrackComment, GRANT_OPTIONS_TEXT, GRANT_QUESTION_TEMPLATE, LIGHT_TRACK_OPTIONS_TEXT, LIGHT_TRACK_QUESTION_TEMPLATE, ASK_APPROVAL_RECOVERY, ASK_APPROVAL_KEY_RECOVERY, ASK_APPROVAL_NO_DIALOG_RECOVERY, buildCopilotDispositionComment, COPILOT_DISPOSITION_OPTIONS_TEXT, COPILOT_DISPOSITION_QUESTION_TEMPLATE } from "./_ask-merge-approval.mjs";
+import { ASK_KINDS, classifyAskOutcome, extractYesAnswer, issueDraftsPath, START_QUESTION_TEMPLATE, FILING_QUESTION_TEMPLATE, OPERATOR_YES_OPTIONS_TEXT, hookDiffPath, HOOK_DIFF_OPTIONS_TEXT, HOOK_DIFF_QUESTION_TEMPLATE, writeApprovalRecord, approvalDir, buildApprovalComment, buildLightTrackComment, GRANT_OPTIONS_TEXT, GRANT_QUESTION_TEMPLATE, LIGHT_TRACK_OPTIONS_TEXT, LIGHT_TRACK_QUESTION_TEMPLATE, ASK_APPROVAL_RECOVERY, ASK_APPROVAL_KEY_RECOVERY, ASK_APPROVAL_NO_DIALOG_RECOVERY, buildCopilotDispositionComment, COPILOT_DISPOSITION_OPTIONS_TEXT, COPILOT_DISPOSITION_QUESTION_TEMPLATE } from "./_ask-merge-approval.mjs";
 
 // A hook imports only node: modules and its own hook files; a test asserts this equals GRANT_KEY_RECOVERY_TEXT in review-round-cap.mjs.
 const GRANT_KEY_RECOVERY_TEXT = "After the key fix, ask the grant question again (not the merge approval question), and run the script that printed the refusal where it can read the approval directory.";
@@ -40,11 +41,13 @@ function assertLightTrackTarget({ repo, targetType, pr }) {
   if ((isPr === "true") !== (targetType === "PR")) throw new Error(`#${pr} in ${repo} is ${isPr === "true" ? "a PR, not an issue" : "an issue, not a PR"}`);
 }
 
-/** Throw unless the diff file of the main checkout hashes to the digest of the question: the operator read that file. */
-function assertHookDiffFile(digest) {
+const OPERATOR_ASK_AGAIN = `Ask the operator \`${START_QUESTION_TEMPLATE}\` or \`${FILING_QUESTION_TEMPLATE}\` with ${OPERATOR_YES_OPTIONS_TEXT}, the facts filled in, as the only question of its call.`;
+
+/** Throw unless the named file of the main checkout hashes to the digest of the question: the operator read that file. */
+function assertNamedFile(relative, digest) {
   const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
   const commonDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: process.env.CLAUDE_PROJECT_DIR || process.cwd(), env: gitEnv, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000, encoding: "utf8" }).trim();
-  const file = path.join(path.dirname(commonDir), hookDiffPath(digest));
+  const file = path.join(path.dirname(commonDir), relative);
   if (createHash("sha256").update(readFileSync(file)).digest("hex") !== digest) throw new Error(`${file} does not hash to the digest in its name`);
 }
 
@@ -53,7 +56,7 @@ const ON_YES = {
   hookDiff(hookDiff) {
     // HOOK-DIFF-ASK-APPROVAL: the signed record is the only record. No comment is posted and no record id is printed.
     try {
-      assertHookDiffFile(hookDiff.digest);
+      assertNamedFile(hookDiffPath(hookDiff.digest), hookDiff.digest);
       writeApprovalRecord({ approval: hookDiff, session: input?.session_id ?? null }, process.env);
       tell(`HOOK-DIFF-ASK-APPROVAL: recorded the yes answer for the hook diff of ${hookDiff.repo}#${hookDiff.pr}. Run the merge wrapper again.`);
     } catch (error) {
@@ -108,6 +111,21 @@ const ON_YES = {
       tell(`MERGE-ASK-APPROVAL: could not record or post the approval (${error?.message ?? error}). ${error?.keyProblem ? ASK_APPROVAL_KEY_RECOVERY : ASK_APPROVAL_RECOVERY}`);
     }
   },
+  operator(operator) {
+    // ARTIFACT-TRIAGE-START-ORDER: the signed record is the only record. No comment is posted and no record id is printed.
+    let fileRecovery = "";
+    try {
+      if (operator.kind === "filing") {
+        fileRecovery = "Write the drafts file again, named by the sha256 of its bytes, and ask with the new name. ";
+        assertNamedFile(issueDraftsPath(operator.digest), operator.digest);
+        fileRecovery = "";
+      }
+      writeApprovalRecord({ approval: operator, session: input?.session_id ?? null }, process.env);
+      tell(`ARTIFACT-TRIAGE-START-ORDER: recorded the yes answer to \`${operator.question}\`. ${operator.kind === "start" ? `Run \`issue triage --confirm --repo ${operator.repo} --issue ${operator.pr}\`.` : "The filing command reads it."}`);
+    } catch (error) {
+      tell(`ARTIFACT-TRIAGE-START-ORDER: nothing recorded (${error?.message ?? error}). ${error?.keyProblem ? `${ASK_APPROVAL_KEY_RECOVERY} For this question, do not ask the merge approval question. ` : fileRecovery}${OPERATOR_ASK_AGAIN}`);
+    }
+  },
 };
 
 // What a question of a kind without an exact yes is told, per kind and outcome of `classifyAskOutcome`.
@@ -142,6 +160,12 @@ const WITHOUT_YES = {
     near_miss: `MERGE-ASK-APPROVAL: no approval recorded. The question names a merge approval for a PR but does not equal the approval template, so the hook did not read the answer. If the operator declined, report the decline and do not ask again. ${ASK_APPROVAL_RECOVERY}`,
     other: `MERGE-ASK-APPROVAL: no approval recorded. The answer was not exactly "Yes" to an approval question whose options are exactly Yes and No (single select). ${ASK_APPROVAL_RECOVERY}`,
   })[outcome],
+  operator: (outcome) => `ARTIFACT-TRIAGE-START-ORDER: nothing recorded: ${{
+    declined: "the operator declined, so the action stays refused. Do not ask again; report the decline and wait for the operator",
+    unknown_shape: "the AskUserQuestion payload has no string answer for the question, so asking again cannot help",
+    near_miss: `the question does not equal the start or filing template. If the operator declined, report the decline and do not ask again. ${OPERATOR_ASK_AGAIN}`,
+    other: `the answer was not exactly "Yes" to a question whose options are exactly Yes and No (single select). If the operator declined, report the decline and do not ask again. ${OPERATOR_ASK_AGAIN}`,
+  }[outcome]}.`,
 };
 
 const input = readHookInput();
@@ -150,7 +174,10 @@ const yes = ASK_KINDS.map(({ id }) => [id, extractYesAnswer(input, id)]).find(([
 if (yes) {
   ON_YES[yes[0]](yes[1]);
 } else {
-  const asked = ASK_KINDS.map(({ id }) => [id, classifyAskOutcome(input, id)]).find(([, outcome]) => outcome !== null);
+  const outcomes = ASK_KINDS.map(({ id }) => [id, classifyAskOutcome(input, id)]).filter(([, outcome]) => outcome !== null);
+  // A start or filing outcome never takes the feedback of an existing question; only an exact one wins over an existing near miss.
+  const exactOperator = outcomes.find(([id, outcome]) => id === "operator" && outcome !== "near_miss");
+  const asked = exactOperator && outcomes.every(([id, outcome]) => id === "operator" || outcome === "near_miss") ? exactOperator : outcomes[0];
   if (asked) tell(WITHOUT_YES[asked[0]](asked[1]));
 }
 process.exitCode = 0;

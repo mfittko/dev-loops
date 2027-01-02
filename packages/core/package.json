@@ -74,6 +74,7 @@
     "./loop/markdown-sections": "./src/loop/markdown-sections.mts",
     "./loop/merge-approval": "./src/loop/merge-approval.mts",
     "./loop/issue-refinement-artifact": "./src/loop/issue-refinement-artifact.mts",
+    "./loop/issue-triage": "./src/loop/issue-triage.mts",
     "./loop/pr-body-spec": "./src/loop/pr-body-spec.mts",
     "./loop/phase-files": "./src/loop/phase-files.mts",
     "./loop/pickup-refinement-gate": "./src/loop/pickup-refinement-gate.mts",
