@@ -1416,7 +1416,7 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
     pr: options.pr,
     cwd,
   });
-  // A read-only caller (the loop board) reports the unit; it proceeds with no merge or write.
+  // A read-only caller only reports the state; it proceeds with no merge or write.
   if (!staleRunnerDetection.ok && !readOnly) {
     const error = new Error(staleRunnerDetection.message);
     error.staleRunner = staleRunnerDetection;

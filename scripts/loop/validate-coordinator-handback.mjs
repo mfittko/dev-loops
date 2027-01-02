@@ -11,7 +11,8 @@ import { isDirectCliRun } from "../_core-helpers.mjs";
 import { WorkOrderRefusal, verifyExecutionReceipts } from "../github/_work-order-protocol.mjs";
 import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { OPERATOR_QUESTION_SCOPES, validateCoordinatorHandback } from "./_coordinator-handback.mjs";
-import "./emit-coordinator-work-order.mjs"; // registers the coordinator role adapter that names the work order's target
+// The import also registers the coordinator role adapter that names the work order's target.
+import { recordCoordinatorHandback } from "./emit-coordinator-work-order.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage: validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>
@@ -24,6 +25,7 @@ Optional: openQuestions, an array of {question, scope} where scope is one of ${O
 Stdout: {ok:true}, {ok:false, refusal, message[, missing][, recovery on missing_fields, verdict_refusal_route, question_not_operator_scope, routine_boundary, execution_required, execution_target_mismatch and the receipt refusals]}, or {ok:false, error} for a usage error or unreadable packet.
 Exit codes: 0 valid, 1 refused, unreadable packet or usage error, 2 invalid --jq/--fields filter.
 Every accepted packet writes one stderr line: \`handback: accepted nextAction=<nextAction> packet=<path>\`.
+Every accepted packet is also recorded for \`loop board\` as board-handback.json beside the current.json of its work order, unless that record is of a later emission; no gate, merge or claim reads it, and a failed write changes neither stdout nor the exit code.
 Board: with queue.statusColumns.on_hold set in .devloops and a board configured, an accepted packet with nextAction await_final_human_approval or report_blocked, or with a non-empty openQuestions, moves the work-order target item from In Progress to that column (a PR target: its closing issue, else the PR). A card in another column stays. The move has a 20 s budget. A failed move writes one stderr line \`handback: board move of item <n> to "<column>" failed: <reason>\` and never changes stdout or the exit code.
 
 ${JQ_OUTPUT_USAGE}`;
@@ -88,7 +90,7 @@ async function verifyCoordinatorReceipts(execution, cwd = process.cwd()) {
   }
 }
 
-export async function runCli({ argv = process.argv.slice(2), stdout = process.stdout, stderr = process.stderr, verifyReceipts = verifyCoordinatorReceipts, cwd = process.cwd(), env = process.env, runChild, boardBudgetMs = BOARD_BUDGET_MS } = {}) {
+export async function runCli({ argv = process.argv.slice(2), stdout = process.stdout, stderr = process.stderr, verifyReceipts = verifyCoordinatorReceipts, cwd = process.cwd(), env = process.env, runChild, boardBudgetMs = BOARD_BUDGET_MS, recordIo } = {}) {
   let result;
   let values = {};
   let accepted = null;
@@ -126,6 +128,9 @@ export async function runCli({ argv = process.argv.slice(2), stdout = process.st
   if (accepted) {
     const { packet, target } = accepted;
     stderr.write(`handback: accepted nextAction=${packet.nextAction.replace(/\s+/gu, " ")} packet=${values.packet.replace(/[\r\n]+/gu, " ")}\n`);
+    try {
+      await recordCoordinatorHandback({ execution: values.execution, tmpRoots: resolveLedgerCheckouts(cwd).map((root) => path.join(root, "tmp")), packet, recordIo });
+    } catch { /* display only */ }
     if (PARK_NEXT_ACTIONS.includes(packet.nextAction) || packet.openQuestions?.length > 0) {
       await parkOnHold({ target, cwd, env, runChild, budgetMs: boardBudgetMs, stderr });
     }
