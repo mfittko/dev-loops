@@ -5,6 +5,7 @@
  * pull-work-order.mjs selects by the ref's `judge:` prefix. Serializer, envelope,
  * reader and receipt stay in _work-order-protocol.mjs.
  */
+import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
@@ -32,7 +33,9 @@ import { SECOND_MODEL_ANGLE, SECOND_MODEL_RULE, findSecondModelResult } from "..
 import { findRetirementAfter } from "../github/pull-work-order.mjs";
 import { ANY_SCOPE } from "@dev-loops/core/loop/gate-round-retirement";
 import { OUT_OF_BAND_WRITE, readSealed } from "../github/_gate-artifact-seal.mjs";
-import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
+import { extractSection } from "@dev-loops/core/loop/markdown-sections";
+import { findTriageVerdict, readTriageComments } from "@dev-loops/core/loop/issue-triage";
 import { SLICE_LINKAGE_SENTENCE, sliceLinkageIssues } from "./_slice-linkage.mjs";
 import { isThreadsCapture } from "./_fixer-admission.mjs";
 import { OperatorFocusRefusal, deferredFingerprints, operatorFocusDigestEntry, readOperatorFocusFile, rejectedFingerprints, renderOperatorFocusSection } from "./_operator-focus.mjs";
@@ -44,6 +47,8 @@ import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mj
 const USAGE = `Usage: emit-judge-work-order.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> --findings-file <ledger> --spec-file <spec> --identity-file <identity> [--prior-verdict <path>]... [--harness <claude|pi|codex>] [--round <n>] [--tmp-root <path>] [--operator-focus-file <path>]
    or: emit-judge-work-order.mjs --repo <owner/name> --pr <n> --head-sha <sha> --threads-file <capture> --spec-file <spec> --identity-file <identity> [--harness <claude|pi|codex>] [--tmp-root <path>] [--operator-focus-file <path>]
 Thread mode (--threads-file, EXTERNAL-REVIEW-JUDGE-BEFORE-FIX) judges the external threads of a capture-review-threads --unresolved --bodies file before the fixer: every thread whose root comment carries no dev-loops:finding marker. It writes the order under <tmp-root>/gate-judge/<repo-slug>/pr-<N>/external_threads-<headSha>/ with one verdict outputRef, and takes no --gate, --findings-file, --prior-verdict or --round. With no such thread it writes nothing and prints { ok, judgeSkipped: true }. apply-thread-judge.mjs applies the verdict.
+   or: emit-judge-work-order.mjs --repo <owner/name> --triage-issue <n> [--harness <claude|pi|codex>] [--tmp-root <path>]
+Triage mode (--triage-issue, ARTIFACT-TRIAGE-START-ORDER) asks the judge for the verdict of one issue. The order pins the title, the body and the level definitions, leaves out the labels and the milestone, and writes under <tmp-root>/gate-judge/<repo-slug>/issue-<n>/issue_triage-<checkout head>/. An issue with a verdict refuses with verdict_exists. \`issue triage --record\` posts the verdict.
 Derives the judge's work order from the round's authoritative inputs: the consolidated
 ledger (consolidate-fanin --ledger-out), the structured spec and identity stamp
 (spec-context.mjs --spec-out/--identity-out), the gate-context evidence and pr-body reads and the
@@ -73,10 +78,15 @@ export const JUDGE_CONTRACTS = ["agents/judge.agent.md", "skills/docs/spec-autho
 const PACKAGE_ROOT = new URL("../../", import.meta.url);
 // The gate segment of a thread-mode ref and directory. It gates nothing, so GATE_NAMES does not hold it.
 const THREAD_JUDGE_GATE = "external_threads";
+// The same for a triage-mode order. Its ref carries the issue number and the checkout head.
+const TRIAGE_JUDGE_GATE = "issue_triage";
+const LEVELS_DOC = "skills/docs/artifact-authority-contract.md";
 
-function threadJudgeDir({ repo, pr, headSha, tmpRoot = "tmp" }) {
-  if (!/^[1-9]\d*$/.test(String(pr))) throw new Error(`--pr ${JSON.stringify(pr)} is not a positive integer`);
-  return path.join(tmpRoot, "gate-judge", repoSlugFor(repo), `pr-${pr}`, `${THREAD_JUDGE_GATE}-${headSha}`);
+// The directory of a judge order that gates nothing: a PR's threads, or one issue.
+function threadJudgeDir({ repo, pr, headSha, tmpRoot = "tmp", gate = THREAD_JUDGE_GATE }) {
+  const [flag, kind] = gate === TRIAGE_JUDGE_GATE ? ["--triage-issue", "issue"] : ["--pr", "pr"];
+  if (!/^[1-9]\d*$/.test(String(pr))) throw new Error(`${flag} ${JSON.stringify(pr)} is not a positive integer`);
+  return path.join(tmpRoot, "gate-judge", repoSlugFor(repo), `${kind}-${pr}`, `${gate}-${headSha}`);
 }
 
 /**
@@ -104,8 +114,8 @@ const livePrBody = async ({ repo, pr }) => (await viewPr({ repo, pr, fields: "bo
 const liveIssueComments = async ({ repo, issue }) => (await viewIssue({ repo, issue, fields: "comments" })).issue.comments ?? [];
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const judgeDir = ({ repo, pr, gate, headSha, tmpRoot }) => (gate === THREAD_JUDGE_GATE
-  ? threadJudgeDir({ repo, pr, headSha, tmpRoot })
+const judgeDir = ({ repo, pr, gate, headSha, tmpRoot }) => (gate === THREAD_JUDGE_GATE || gate === TRIAGE_JUDGE_GATE
+  ? threadJudgeDir({ repo, pr, headSha, tmpRoot, gate })
   : buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, dir: "gate-judge" }));
 
 // The existing operator focus file carries the operator's --prior-verdict paths to the coordinator that runs the emitter.
@@ -447,6 +457,57 @@ export async function emitThreadJudgeWorkOrder({ repo, pr, headSha, threadsFile,
   return publishJudgePlan({ workOrder, dir, tmpRoot, checkoutRoot, repo, pr, gate: THREAD_JUDGE_GATE, headSha, roundId });
 }
 
+const liveIssue = async ({ repo, issue }) => ({ ...(await viewIssue({ repo, issue, fields: "title,body" })).issue, comments: await readTriageComments({ repo, issue }) });
+
+/** The four level bullets of ARTIFACT-PRIORITY-LEVELS; the label mapping text stays out of the order. */
+async function priorityLevelDefinitions() {
+  const section = extractSection(await readFile(new URL(LEVELS_DOC, PACKAGE_ROOT), "utf8"), "Priority levels") ?? "";
+  const levels = section.split("\n").filter((line) => /^- P[0-3]:/.test(line));
+  if (levels.length !== 4) throw new Refusal(`${LEVELS_DOC} does not hold the four level definitions of ARTIFACT-PRIORITY-LEVELS`, "levels_unreadable", "operator: reinstall the dev-loops package, then re-run this emit-judge-work-order.mjs command");
+  return levels;
+}
+
+/**
+ * Emit the triage order of one issue (ARTIFACT-TRIAGE-START-ORDER). It pins the title, the body and the level
+ * definitions, and leaves out the labels and the milestone. An issue with a verdict of a trusted author gets no order.
+ */
+export async function emitTriageJudgeWorkOrder({ repo, issue, harness, env = process.env, cwd = process.cwd(), tmpRoot, fetchIssue = liveIssue, roundId = `j${Date.now()}-${randomBytes(4).toString("hex")}` }) {
+  const checkoutRoot = resolveRepoRoot(cwd);
+  const headSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: checkoutRoot, env: gitEnvNoDirOverrides(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000 }).trim();
+  harness = checkHeadAndHarness(headSha, harness, env);
+  tmpRoot ??= path.join(checkoutRoot, "tmp");
+  const dir = path.resolve(threadJudgeDir({ repo, pr: issue, headSha, tmpRoot, gate: TRIAGE_JUDGE_GATE }));
+  let facts;
+  try {
+    facts = await fetchIssue({ repo, issue: Number(issue) });
+  } catch (error) {
+    throw new Refusal(`issue #${issue} could not be read (${error.message}), so no triage order was written`, "issue_unreadable", "re-run the same emit-judge-work-order.mjs command once GitHub is reachable");
+  }
+  if (findTriageVerdict(facts.comments, issue)) throw new Refusal(`issue #${issue} already has a triage verdict, and an issue gets one verdict`, "verdict_exists", `re-run \`loop startup --issue ${issue}\`: it reads the existing verdict`);
+  const workOrder = {
+    role: "judge",
+    roleTemplate: await pinRoleTemplate({ role: "judge", tmpRoot, keys: ["claude", "pi"].includes(harness) ? [] : ["harness:codex"] }),
+    target: { repo, issue: Number(issue) },
+    operation: "judge",
+    triageMode: true,
+    roundIdentity: { gate: TRIAGE_JUDGE_GATE, headSha },
+    headSha,
+    harness,
+    checkoutRoot,
+    // Labels and milestone are left out on purpose: the level is the judge's own.
+    issue: { title: facts.title, body: facts.body },
+    leftOut: "the labels and the milestone of the issue",
+    levelDefinitions: await priorityLevelDefinitions(),
+    contracts: await pinnedContracts(),
+    requiredReads: [],
+    outputRefs: [path.join(dir, roundId, "judge-verdict.json")],
+    outputSchemas: { "judge-verdict.json": "{ decision: \"accept\"|\"refuse\"|\"duplicate\", level: \"P0\"|\"P1\"|\"P2\"|\"P3\"|\"none\", reason: string, evidence: string[] } (Triage mode of the judge role template; accept needs a level)" },
+    suggestedReads: [],
+    executionRules: { contract: fileURLToPath(new URL("agents/judge.agent.md", PACKAGE_ROOT)) },
+  };
+  return publishJudgePlan({ workOrder, dir, tmpRoot, checkoutRoot, repo, pr: Number(issue), gate: TRIAGE_JUDGE_GATE, headSha, roundId });
+}
+
 // Judge adapter. The newest emission for the PR and gate, at ANY head and across
 // ALL checkouts, is current; an older ref (including an old head's) is superseded. A retired gate round, or a required
 // source whose bytes changed since emission (spec, identity, ledger), makes the unit stale.
@@ -516,6 +577,10 @@ export async function locateJudgeUnit({ ref, tmpRoots }) {
 registerWorkOrderRole("judge", {
   locate: locateJudgeUnit,
   validate: (order) => {
+    if (order.triageMode === true) {
+      return typeof order.issue?.title !== "string" || typeof order.issue?.body !== "string" || !Array.isArray(order.levelDefinitions) ? "judge work order pins no issue text or level definitions"
+        : !Array.isArray(order.outputRefs) || order.outputRefs.length !== 1 ? "judge work order names no one verdict outputRef" : null;
+    }
     const kinds = new Set((Array.isArray(order.requiredReads) ? order.requiredReads : []).map((read) => read?.kind));
     const thread = order.threadMode === true;
     const missing = (thread ? ["threads", "spec", "spec-identity"] : ["findings", "spec", "spec-identity", "evidence", "pr-body"]).filter((kind) => !kinds.has(kind));
@@ -529,7 +594,7 @@ registerWorkOrderRole("judge", {
 const CLI_OPTIONS = {
   repo: { type: "string" }, pr: { type: "string" }, gate: { type: "string" }, "head-sha": { type: "string" },
   "findings-file": { type: "string" }, "spec-file": { type: "string" }, "identity-file": { type: "string" },
-  "threads-file": { type: "string" }, "prior-verdict": { type: "string", multiple: true }, round: { type: "string" }, "operator-focus-file": { type: "string" }, harness: { type: "string" }, "tmp-root": { type: "string" }, help: { type: "boolean", short: "h" },
+  "threads-file": { type: "string" }, "triage-issue": { type: "string" },"prior-verdict": { type: "string", multiple: true }, round: { type: "string" }, "operator-focus-file": { type: "string" }, harness: { type: "string" }, "tmp-root": { type: "string" }, help: { type: "boolean", short: "h" },
   ...JQ_OUTPUT_PARSE_OPTIONS,
 };
 
@@ -545,14 +610,22 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
     return 0;
   }
   const threadMode = values["threads-file"] !== undefined;
-  if (threadMode) {
+  const triageIssue = values["triage-issue"];
+  if (triageIssue !== undefined) {
+    const clash = ["pr", "gate", "head-sha", "findings-file", "spec-file", "identity-file", "threads-file", "prior-verdict", "round", "operator-focus-file"].filter((key) => values[key] !== undefined);
+    if (clash.length > 0 || !values.repo || !/^[1-9]\d*$/.test(triageIssue)) {
+      process.stderr.write(`--triage-issue takes a positive issue number with --repo, and no --${clash.join(", --") || "gate input"}\n${USAGE}\n`);
+      return 2;
+    }
+  }
+  if (threadMode && triageIssue === undefined) {
     const clash = ["gate", "findings-file", "prior-verdict", "round"].filter((key) => values[key] !== undefined);
     if (clash.length > 0) {
       process.stderr.write(`--threads-file takes no --${clash.join(", --")}\n${USAGE}\n`);
       return 2;
     }
   }
-  const required = ["repo", "pr", ...(threadMode ? ["threads-file"] : ["gate", "findings-file"]), "head-sha", "spec-file", "identity-file"].filter((key) => !values[key]);
+  const required = triageIssue !== undefined ? [] : ["repo", "pr", ...(threadMode ? ["threads-file"] : ["gate", "findings-file"]), "head-sha", "spec-file", "identity-file"].filter((key) => !values[key]);
   if (required.length > 0) {
     process.stderr.write(`missing --${required.join(", --")}\n${USAGE}\n`);
     return 2;
@@ -574,6 +647,13 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
     }
   }
   try {
+    if (triageIssue !== undefined) {
+      const plan = await emitTriageJudgeWorkOrder({
+        repo: values.repo, issue: triageIssue, harness: values.harness, cwd, ...(tmpRoot ? { tmpRoot } : {}), ...(roundId ? { roundId } : {}),
+      });
+      const { workOrderRef, workOrderDigest: digest, executionIdentity, dispatchPrompt, planPath } = plan;
+      return emit({ ok: true, workOrderRef, workOrderDigest: digest, executionIdentity, dispatchPrompt, planPath });
+    }
     if (threadMode) {
       const plan = await emitThreadJudgeWorkOrder({
         repo: values.repo, pr: values.pr, headSha: values["head-sha"].toLowerCase(), threadsFile: values["threads-file"],

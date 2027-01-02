@@ -43,7 +43,7 @@ import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.m
 import { closingRefs } from "./_slice-linkage.mjs";
 import { stripFencedCode } from "@dev-loops/core/loop/markdown-sections";
 import { designSpikeFiles } from "@dev-loops/core/loop/usability-judge";
-import { configLoadFailure, countLightModeFiles, lightModeCapState, loadDevLoopConfig, normalizeToBareBranch, resolveBaseBranch, resolveIssuelessEnabled, resolveLightMode, resolveWorkflowConfig, touchesConfigSource } from "@dev-loops/core/config";
+import { configLoadFailure, countLightModeFiles, lightModeCapState, loadDevLoopConfig, normalizeToBareBranch, resolveBaseBranch, resolveIssuelessEnabled, resolveLightMode, resolvePriorities, resolveWorkflowConfig, touchesConfigSource } from "@dev-loops/core/config";
 import { repoLinkedDocResolver } from "./detect-issue-refinement-artifact.mjs";
 import { detectScope, detectWorkingTreeChangedFiles } from "./detect-change-scope.mjs";
 import { evaluateWorkingTreeSizeBudget } from "./check-size-budget.mjs";
@@ -60,6 +60,9 @@ import {
 } from "@dev-loops/core/loop/plan-file-intake-contract";
 import { evaluateSpikeIntakeState } from "@dev-loops/core/loop/spike-intake-contract";
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { buildTriageCommentsGhArgs, decideTriageEligibility, findTriageVerdict, parseTriageComments } from "@dev-loops/core/loop/issue-triage";
+import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
+import { loadCommentTrustConfig } from "../github/_comment-trust-config.mjs";
 import {
   GRILL_STATE,
   SPEC_CHANGED_SINCE_GRILL_REASON,
@@ -101,6 +104,7 @@ Required (exactly one):
   --issue <n>    Target an issue by number (auto-resolves all state;
                  without an open PR it needs a clean grill: a results comment, a valid AC / DoD matrix (or linked refinement doc), Non-goals, a "## Simplest design" section and a "simplicity-review:" line, else it stops and prints the grill command)
                  A \`Design spike:\` line in the issue body refuses the start (open_design_spike), except with --ux-refine.
+                 Without an open closing PR and without --ux-refine, the start needs a triage verdict: it refuses with priority_p3, triage_needed, triage_refused or triage_read_failed, each with a recovery, before any write (ARTIFACT-TRIAGE-START-ORDER). The offline phase-docs start warns on a failed read.
                  On Codex, a routed issue with committed work ahead of origin/<base> reports laneCommits and resumes at pre-PR review.
   --pr <n>       Target a PR by number (auto-resolves all state)
   --input <path>  Path to a JSON file with canonical-state payload
@@ -528,6 +532,49 @@ function readIssueBody({ repo, issue, repoRoot, env }) {
 // Printed recoveries name dev-loops-run only under Claude; other harnesses get the registered dev-loops bin.
 function cliLauncher(root, env) {
   return resolveRuntimeHarness(env) === "claude" ? `dev-loops-run --repo-root ${root} cli/index.mjs` : "dev-loops";
+}
+// ARTIFACT-TRIAGE-START-ORDER: the refusal of an issue that may not start automatically, or null. A failed read throws `triage_read_failed`.
+function triageStartRefusal({ repo, issue, repoRoot, env }) {
+  const retry = `Rerun \`${cliLauncher(shellWord(repoRoot), env)} loop startup --issue ${issue}\` once GitHub and .devloops are readable.`;
+  let answer, labelLevel, verdict;
+  try {
+    // Loaded here, not at entry: a start that reads no verdict needs no trust config.
+    loadCommentTrustConfig({ repoRoot });
+    const facts = ghJson(["issue", "view", String(issue), "--repo", repo, "--json", "labels"], repoRoot, env);
+    const comments = parseTriageComments(ghJson(buildTriageCommentsGhArgs({ repo, issue }), repoRoot, env));
+    const settings = readDevloopsSettings(repoRoot);
+    if (settings.error) throw new Error(settings.error);
+    verdict = findTriageVerdict(comments, issue);
+    ({ answer, labelLevel } = decideTriageEligibility({
+      labels: facts.labels.map((label) => label.name),
+      verdict,
+      priorities: resolvePriorities(settings.priorities),
+    }));
+  } catch (error) {
+    throw startupRefusal("triage_read_failed",
+      `the triage facts of issue #${issue} could not be read (${error?.message ?? error}), so ARTIFACT-TRIAGE-START-ORDER cannot be checked. ${retry}`, { issue }, retry);
+  }
+  if (answer === "eligible") return null;
+  const wait = `No operator confirmation for the question \`Approve start of ${repo} issue #${issue}?\` exists yet: it comes with the confirm slice. The issue waits in \`Backlog\`.`;
+  let detail;
+  let message;
+  let recovery = wait;
+  if (answer === "triage_needed") {
+    // The emitter has no CLI route, so the recovery names the script itself.
+    const emit = resolveRuntimeHarness(env) === "claude"
+      ? `dev-loops-run --repo-root ${shellWord(repoRoot)} scripts/loop/emit-judge-work-order.mjs`
+      : `node ${shellWord(fileURLToPath(new URL("./emit-judge-work-order.mjs", import.meta.url)))}`;
+    detail = { issue };
+    message = `issue #${issue} has no triage verdict`;
+    recovery = `The dev-loop coordinator runs \`${emit} --repo ${repo} --triage-issue ${issue}\`, dispatches the judge with the printed dispatchPrompt, runs \`${cliLauncher(shellWord(repoRoot), env)} issue triage --record --plan <planPath>\`, and reruns startup. No operator step is needed.`;
+  } else if (answer === "priority_p3") {
+    detail = { issue, labelLevel, verdictLevel: verdict?.level ?? null };
+    message = `issue #${issue} is P3 (label level: ${labelLevel ?? "none"}, verdict level: ${verdict?.level ?? "none"}), and a P3 issue does not start automatically`;
+  } else {
+    detail = { issue, decision: verdict.decision, reason: verdict.reason };
+    message = `the judge answered \`${verdict.decision}\` for issue #${issue}: ${verdict.reason}`;
+  }
+  return startupRefusal(answer, `${message} (ARTIFACT-TRIAGE-START-ORDER). ${recovery}`, detail, recovery);
 }
 // Adds the same-repository sub-issue parent to a target that binds an issue. Informational only: no authority.
 function attachParentIssue(target, repo, repoRoot, env) {
@@ -1000,7 +1047,21 @@ export function buildReadyStart({ repo, pr }) {
     nextAction: `PR #${pr} is an open, ready PR owned by this loop: a valid start target. Run the ready-start pre-flight \`${preflight}\` and follow its nextAction.`,
   };
 }
-export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, inputSource, uiReview = false, uxRefine = false, review = false, claim = false, expectedIssue, env = process.env }) {
+// The closing-PR linkage of an issue. Fail closed: a transient gh failure must NOT fabricate `resolved_no_open_pr`, which would
+// route an issue that HAS an open linked PR to `issue_intake`, where the router cannot catch it.
+function detectOpenLinkedPr({ repo, issue, repoRoot, env }) {
+  try {
+    return JSON.parse(execFileSync(process.execPath, [
+      DETECT_LINKED_ISSUE_PR_SCRIPT,
+      "--repo", repo, "--issue", String(issue),
+    ], { cwd: repoRoot, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 }));
+  } catch (err) {
+    throw new Error(
+      `issueLinkageResolution: linked-PR detection failed for issue #${issue} (${err instanceof Error ? err.message : String(err)}) — refusing to fabricate "resolved_no_open_pr" because a transient failure would misroute an issue that has an open linked PR. Re-run once GitHub/detect-linked-issue-pr is reachable.`,
+    );
+  }
+}
+export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, inputSource, uiReview = false, uxRefine = false, review = false, claim = false, expectedIssue, env = process.env, onTriageRefusal }) {
   // The viewer-login memo exists to dedupe gh calls WITHIN one resolution
   // (PR + linked-issue checks); reset it per invocation so a long-lived
   // process (or test) never reuses a stale login across resolutions.
@@ -1032,6 +1093,18 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
         spikeWarnings.push(`designSpike: issue #${issue} could not be read, so no open design spike was checked: ${error?.message ?? error}`);
       }
       refuseOpenDesignSpike(body, { repo, issue, repoRoot, env });
+      // Offline, an unreadable triage read warns. A refused issue with an open closing PR continues, as on the online path.
+      let triageRefusal = null;
+      try {
+        triageRefusal = triageStartRefusal({ repo, issue, repoRoot, env });
+      } catch (error) {
+        spikeWarnings.push(`triage: ${error.message}`);
+        onTriageRefusal?.(error);
+      }
+      if (triageRefusal && !detectOpenLinkedPr({ repo, issue, repoRoot, env }).hasOpenLinkedPr) {
+        if (!onTriageRefusal) throw triageRefusal;
+        onTriageRefusal(triageRefusal);
+      }
       return {
         ...(spikeWarnings.length ? { warnings: spikeWarnings } : {}),
         intent: "start_issue_locally",
@@ -1052,22 +1125,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
       };
     }
     const warnings = [];
-    let linkagePayload = null;
-    try {
-      const linkageJson = execFileSync(process.execPath, [
-        DETECT_LINKED_ISSUE_PR_SCRIPT,
-        "--repo", repo, "--issue", String(issue),
-      ], { cwd: repoRoot, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-      linkagePayload = JSON.parse(linkageJson);
-    } catch (err) {
-      // Fail closed: a transient gh failure must NOT fabricate
-      // `resolved_no_open_pr` — that self-consistent default would route an
-      // issue that HAS an open linked PR to `issue_intake`, which the router
-      // cannot catch. Refuse rather than guess.
-      throw new Error(
-        `issueLinkageResolution: linked-PR detection failed for issue #${issue} (${err instanceof Error ? err.message : String(err)}) — refusing to fabricate "resolved_no_open_pr" because a transient failure would misroute an issue that has an open linked PR. Re-run once GitHub/detect-linked-issue-pr is reachable.`,
-      );
-    }
+    const linkagePayload = detectOpenLinkedPr({ repo, issue, repoRoot, env });
     if (uxRefine && linkagePayload?.hasOpenLinkedPr) {
       throw new Error(`--ux-refine refused: issue #${issue} already has open linked PR #${linkagePayload.prNumber}, and UX refinement runs before implementation. Continue the PR with \`loop startup --pr ${linkagePayload.prNumber}\`.`);
     }
@@ -1078,6 +1136,17 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
       // own closing issue against `expectedIssue` before any claim write.
       return buildAutoResolvedInput({ pr: linkagePayload.prNumber, cwd: repoRoot,
         targetPreference: resolvedTargetPreference, inputSource, claim, expectedIssue: issue, env });
+    }
+    // Before any claim, assignee, board or worktree write.
+    // `onTriageRefusal` is the read-only preview of `loop info`, which reports the refusal and resolves on. No flag or env var sets it.
+    if (!uxRefine) {
+      try {
+        const refusal = triageStartRefusal({ repo, issue, repoRoot, env });
+        if (refusal) throw refusal;
+      } catch (error) {
+        if (!onTriageRefusal) throw error;
+        onTriageRefusal(error);
+      }
     }
     let issueReadinessReason;
     let grillState;
@@ -2010,7 +2079,7 @@ function withIssueLaneCommits(result, { issue, cwd, config, env, baseBranch }) {
   }
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, adapter = createPiAdapter(), runChild } = {}) {
+export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, adapter = createPiAdapter(), runChild, onTriageRefusal } = {}) {
   const sessionCwd = adapter.getCwd();
   const options = parseResolveDevLoopStartupCliArgs(argv);
   if (options.help) {
@@ -2088,6 +2157,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       uxRefine: options.uxRefine,
       claim: options.claim,
       env: adapter.getEnv(),
+      onTriageRefusal,
     });
     // --lightweight modifier: the PR body becomes the spec-of-record for
     // this local session — no phase/plan doc minted.
