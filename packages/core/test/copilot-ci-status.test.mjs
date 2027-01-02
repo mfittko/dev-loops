@@ -13,7 +13,67 @@ import {
   classifyBenignGateEvidenceUnstable,
   LOOP_DERIVED_CI_CHECK_NAME,
   LOOP_DERIVED_CI_CHECK_NAMES,
+  selectCountedCheckEntries,
 } from "../src/loop/copilot-ci-status.mts";
+
+// ---- replaced workflow runs: one row per case, each read in both entry shapes ----
+const wfRun = (over = {}) => ({ id: 10, workflow_id: 1, name: "CI", event: "pull_request", run_number: 1, status: "completed", conclusion: "cancelled", ...over });
+const laterRun = (over = {}) => wfRun({ id: 20, run_number: 2, conclusion: "success", ...over });
+const job = (runId, name, conclusion, status = "completed") => ({ name, status, conclusion, url: `https://github.com/o/r/actions/runs/${runId}/job/1` });
+const OLD_FAIL = job(10, "verify", "failure");
+const OLD_CANCEL = job(10, "verify", "cancelled");
+const NEW_OK = job(20, "verify", "success");
+const OTHER_OK = job(20, "lint", "success");
+const RUNNING = laterRun({ status: "in_progress", conclusion: null });
+
+const ROWS = [
+  ["later green run ran the failed check", [OLD_FAIL, NEW_OK], [wfRun(), laterRun()], "success"],
+  ["run was not cancelled", [OLD_FAIL, NEW_OK], [wfRun({ conclusion: "failure" }), laterRun()], "failure"],
+  ["no later run", [OLD_FAIL], [wfRun()], "failure"],
+  ["the other run is older", [OLD_FAIL, NEW_OK], [wfRun({ run_number: 3 }), laterRun()], "failure"],
+  ["later run of another workflow", [OLD_FAIL, NEW_OK], [wfRun(), laterRun({ workflow_id: 2 })], "failure"],
+  ["later run of another event", [OLD_FAIL, NEW_OK], [wfRun(), laterRun({ event: "workflow_dispatch" })], "failure"],
+  ["later run skipped the check", [OLD_FAIL, job(20, "verify", "skipped")], [wfRun(), laterRun()], "failure"],
+  ["later run has no check with that name", [OLD_FAIL, OTHER_OK], [wfRun(), laterRun()], "failure"],
+  ["later run also skipped a check of that name", [OLD_FAIL, NEW_OK, job(20, "verify", "skipped")], [wfRun(), laterRun()], "failure"],
+  ["later run also cancelled a check of that name", [OLD_FAIL, NEW_OK, job(20, "verify", "cancelled")], [wfRun(), laterRun()], "failure"],
+  ["a run with id null links no check", [{ ...OLD_FAIL, url: "https://ci.example.com/1" }, NEW_OK], [wfRun({ id: null }), laterRun()], "failure"],
+  ["a loop-derived check does not stand in for its run", [job(10, "verify", "success"), job(20, "gate-evidence-reporter", null, "in_progress")], [wfRun({ conclusion: "success" }), laterRun({ status: "in_progress", conclusion: null })], "pending"],
+  ["later run concluded failure", [OLD_FAIL, NEW_OK], [wfRun(), laterRun({ conclusion: "failure" })], "failure"],
+  ["later run concluded cancelled", [OLD_FAIL, NEW_OK], [wfRun(), laterRun({ conclusion: "cancelled" })], "failure"],
+  ["green later run then newest startup_failure without checks", [OLD_FAIL, NEW_OK], [wfRun(), laterRun(), laterRun({ id: 30, run_number: 3, conclusion: "startup_failure" })], "failure"],
+  ["green later run then unfinished newest run", [OLD_FAIL, NEW_OK], [wfRun(), laterRun(), laterRun({ id: 30, run_number: 3, status: "in_progress", conclusion: null })], "pending"],
+  ["check without an Actions job URL", [{ ...OLD_FAIL, url: "https://ci.example.com/1" }, NEW_OK], [wfRun(), laterRun()], "failure"],
+  ["run list unreadable", [OLD_FAIL, NEW_OK], null, "failure"],
+  ["cancelled check, later green run skipped that job", [OLD_CANCEL, job(20, "verify", "skipped")], [wfRun(), laterRun()], "none", "verify"],
+  ["green old run beside an unfinished run without checks", [job(10, "verify", "success")], [wfRun({ conclusion: "success" }), RUNNING], "pending"],
+  ["only failed check belongs to a run that the unfinished run replaces", [OLD_FAIL], [wfRun(), RUNNING], "pending"],
+  ["a failed check that still counts wins over pending", [job(30, "x", "failure"), OLD_FAIL], [wfRun(), RUNNING], "failure"],
+  ["a later Gate evidence run replaces nothing", [OLD_FAIL], [wfRun({ name: "Gate evidence" }), laterRun({ name: "Gate evidence", status: "queued", conclusion: null })], "failure"],
+  ["an unfinished Gate evidence run alone", [job(10, "verify", "success")], [laterRun({ name: "Gate evidence", status: "queued", conclusion: null, workflow_id: 9 })], "success"],
+];
+
+const SHAPES = {
+  rest: ({ url, ...entry }) => ({ ...entry, details_url: url }),
+  rollup: ({ url, status, conclusion, ...entry }) => ({ ...entry, status: status.toUpperCase(), conclusion: (conclusion ?? "").toUpperCase(), detailsUrl: url }),
+};
+
+for (const [shape, build] of Object.entries(SHAPES)) {
+  test(`selectCountedCheckEntries: replaced-run case table (${shape} entries)`, () => {
+    for (const [label, entries, runs, expected, keptName] of ROWS) {
+      const counted = selectCountedCheckEntries(entries.map(build), runs).entries;
+      assert.equal(deriveLoopCiStatusFromRollup(counted).status, expected, label);
+      if (keptName) assert.ok(counted.some((entry) => entry.name === keptName && entry.conclusion.toLowerCase() === "cancelled"), label);
+    }
+  });
+}
+
+test("selectCountedCheckEntries names every unfinished run, also one with its own pending check", () => {
+  const runs = [RUNNING, laterRun({ id: 40, workflow_id: 4, status: "queued", conclusion: null })];
+  const own = SHAPES.rest(job(40, "build", null, "in_progress"));
+  assert.deepEqual(selectCountedCheckEntries([own], runs).unfinishedRunIds, [20, 40]);
+  assert.deepEqual(selectCountedCheckEntries([own], null).unfinishedRunIds, []);
+});
 
 // A gate-evidence commit status entry (StatusContext-shaped: `.state`).
 const gateEvidenceSuccess = { context: "gate-evidence", state: "SUCCESS" };

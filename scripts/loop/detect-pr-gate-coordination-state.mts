@@ -48,6 +48,7 @@ import { isFixerActItem, isPastRoundCap, listOpenActItems, normalizeSeverity, op
 import { decideCapRound, isFocusFileSpent } from "@dev-loops/core/loop/review-round-cap";
 import { HUMAN_DECISION_RECOVERY, specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { buildContainmentMap, isCommitContainedByHead } from "../github/_commit-containment.mts";
+import { readCountedRollup } from "../github/observe-head-ci.mts";
 import { workOrderDigest } from "../github/_work-order-protocol.mts";
 import { checkLowOnlyDraftExit, loadDeliveredHandoff, verifyFixerDisposition } from "../github/verify-fixer-disposition.mts";
 import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mts";
@@ -1273,6 +1274,14 @@ export async function loadPrGateCoordinationContext(options: DetectTarget, baseR
   // ADR 0117 (issue 3139): a run the toolchain guard refuses must not write or remove the shared Copilot body judge file, so the guard runs before any such write.
   const toolchain = runtime.guardToolchain ? evaluateToolchainAuthority({ repo: options.repo, pr: options.pr, prState: prData?.state, prHeadSha: currentHeadSha, changedFiles: extractChangedFiles(prData) }, runtime.toolchain) : null;
   if (toolchain?.refusal) throw new Error(toolchain.refusal);
+  // The first rollup names the PR-visible checks; the counted one drops the checks of replaced runs.
+  const visibleRollup = prData.statusCheckRollup;
+  // Every later reader of prData judges the counted checks of this head. A moved head or an unreadable second read counts as pending.
+  if (!["MERGED", "CLOSED"].includes(String(prData.state || "").toUpperCase())) {
+    const { env, runChild } = runtime;
+    const counted = await readCountedRollup({ repo: options.repo, pr: options.pr, headSha: currentHeadSha as string }, { env, runChild });
+    prData.statusCheckRollup = counted.rollup ?? [{ status: "in_progress" }];
+  }
   // Fetch Copilot requested-reviewers at the original position (before threads/graphql)
   // to preserve the gh call order existing tests expect; the reconciliation (timeline
   // fetch) is deferred to after reviewSummary is computed.
@@ -1322,7 +1331,7 @@ export async function loadPrGateCoordinationContext(options: DetectTarget, baseR
   });
   let copilotRequestNotObservableUnread = false;
   const { facts, reviewSummary, bodyFeedback } = await readCopilotFacts(
-    { repo: options.repo, pr: options.pr, prData, draftGateResetAtMs, parsedThreads, copilotRequested },
+    { repo: options.repo, pr: options.pr, prData, visibleRollup, draftGateResetAtMs, parsedThreads, copilotRequested },
     { currentHeadCi: "keep_rollup", requestNotObservable: { repoRoot: runtime.repoRoot ?? resolveRepoRoot(process.cwd()), checkpointDir: runtime.checkpointDir, baseOnlyMerge: runtime.baseOnlyMerge, onUnread: () => { copilotRequestNotObservableUnread = true; } } },
     runtime,
   );

@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { afterAll, test } from "bun:test";
 
 import { runConductorMonitor } from "../../scripts/loop/conductor-monitor.mts";
-import { makeGhMock, runNode as runNodeHelper, withTempDir, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
+import { makeGhMock, runNode as runNodeHelper, useGhBridge, withTempDir, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
 const scriptPath = path.resolve("scripts/loop/conductor-monitor.mts");
 const mixedThreadsFixturePath = path.resolve("packages/core/test/fixtures/github/review-threads/mixed-threads.json");
@@ -300,4 +300,22 @@ test("conductor-monitor flags unresolved-feedback PRs as needing attention while
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
+});
+
+test("conductor-monitor reports both PRs when the head of the first moves between the CI reads", async () => {
+  await withTempDir(async (repoRoot) => {
+    const entries = buildGhEntries({ prs: [{ number: 17 }, { number: 18 }] }).map((entry) => {
+      if (entry.assertArgs[1] !== "view") return entry;
+      const view = { ...JSON.parse(entry.stdout), headRefOid: "abc", statusCheckRollup: [{ name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }] };
+      return { ...entry, stdout: JSON.stringify(view) };
+    });
+    const { runChild: base } = makeGhMock(entries, { matchMode: "claims" });
+    const runChild = useGhBridge(async (cmd, args, ...rest) => (args[2] === "17" && args.at(-1) === "headRefOid,statusCheckRollup"
+      ? { code: 0, stdout: JSON.stringify({ headRefOid: "def", statusCheckRollup: [] }), stderr: "" }
+      : base(cmd, args, ...rest)));
+
+    const payload = await runConductorMonitor({ repo: "owner/repo" }, { runChild, repoRoot, env: {} });
+
+    assert.deepEqual(payload.prs.map((pr) => [pr.number, pr.snapshot.ciStatus]), [[17, "pending"], [18, "success"]]);
+  });
 });

@@ -15,6 +15,7 @@ import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { detectStableRelease } from "../../scripts/github/_merge-stable-release.mts";
 import { readHeadDevloopsSource } from "../../scripts/github/_devloops-source.mts";
 import { captureStream, useGhBridge, useMergeFake } from "../_helpers.mjs";
+import { REPLACED_CHECK_RUNS, REPLACED_RUNS, ciReadStub, toRollup, workflowRun } from "./_replaced-run-fixture.mjs";
 import { fakeGitHubFetch } from "../_github-fake.mjs";
 import { ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
 import { scanDiffText } from "@dev-loops/core/security/secret-scan";
@@ -72,8 +73,11 @@ function makeRuntime({
   prOwnFiles = [],
   // The Gate evidence runs `gh run list` returns for the head.
   gateRuns = [],
+  // The head's workflow runs, and fields of the second rollup read that differ from the first.
+  workflowRuns = [],
+  ciSecondRead = {},
 } = {}) {
-  const calls = { ghJson: [], runChild: [], postMerge: [], comments: [] };
+  const calls = { ghJson: [], runChild: [], ciReads: [], postMerge: [], comments: [] };
   const view = {
     mergeable: "MERGEABLE",
     mergeStateStatus: "CLEAN",
@@ -95,6 +99,11 @@ function makeRuntime({
     runtime: {
       env: { ...TEST_ENV },
       ghJson: async (args) => {
+        // The rollup read after the run list is the second one; the PR view pages its own rollup before it.
+        if (args.at(-1) === "headRefOid,statusCheckRollup" && calls.ciReads.length > 0) {
+          calls.ciReads.push(args.at(-1));
+          return { ...view, ...ciSecondRead };
+        }
         calls.ghJson.push(args);
         if (args[0] === "run" && args[1] === "list") return gateRuns;
         if (args.join(" ").includes("/requested_reviewers")) {
@@ -109,6 +118,8 @@ function makeRuntime({
       // runChild's real signature is (cmd, args, env) — record env to prove it is
       // passed positionally, not wrapped in an options object.
       runChild: async (cmd, args, env) => {
+        const ciRead = ciReadStub(args, view, workflowRuns);
+        if (ciRead) { calls.ciReads.push(args.at(-1)); return ciRead; }
         calls.runChild.push({ cmd, args, env });
         if (args[0] === "api" && args[1] === "graphql" && args.some((a) => String(a).includes("reviewThreads"))) {
           return { stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: reviewThreads, pageInfo: { hasNextPage: false, endCursor: null } } } } } }), stderr: "", code: 0 };
@@ -1395,9 +1406,15 @@ test("an unresolved human CHANGES_REQUESTED still blocks size_budget_human_appro
   assert.ok(threw.mergePrFailure.failures.some((f) => f.precondition === "size_budget_human_approval"));
 });
 
+// Replaces only the merge write, so the CI reads before it still answer.
+const stubMerge = (runtime, result) => {
+  const base = runtime.runChild;
+  runtime.runChild = async (cmd, args, env) => (args[1] === "merge" ? result : base(cmd, args, env));
+};
+
 test("a refused merge write throws instead of reporting a false success", async () => {
   const { runtime } = makeRuntime();
-  runtime.runChild = async () => ({ stdout: "", stderr: "gh: API rate limit exceeded for user ID 1. (HTTP 403)", code: 1 });
+  stubMerge(runtime, { stdout: "", stderr: "gh: API rate limit exceeded for user ID 1. (HTTP 403)", code: 1 });
   const limited = await mergePr(baseOptions(), runtime).catch((error) => error);
   assert.match(limited.message, /the merge of PR #5 was refused: GitHub rate limit exceeded/);
   assert.equal(limited.mergePrFailure?.merged, false);
@@ -1512,7 +1529,7 @@ test("a merge blocked by branch protection with a stale gate-evidence context na
       ],
     },
   });
-  runtime.runChild = async () => ({ stdout: "", stderr: "GraphQL: Base branch policy prohibits the merge (mergePullRequest)", code: 1 });
+  stubMerge(runtime, { stdout: "", stderr: "GraphQL: Base branch policy prohibits the merge (mergePullRequest)", code: 1 });
   mergeStateAfterWrite(runtime, "BLOCKED");
   let threw = null;
   try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
@@ -1535,7 +1552,7 @@ test("a transient gh/API error is NOT misattributed to a stale gate-evidence con
       ],
     },
   });
-  runtime.runChild = async () => ({ stdout: "", stderr: "gh: connection reset by peer", code: 1 });
+  stubMerge(runtime, { stdout: "", stderr: "gh: connection reset by peer", code: 1 });
   let threw = null;
   try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
   assert.ok(threw, "a transient gh failure must still throw");
@@ -3206,6 +3223,101 @@ test("merge.requireCi:false: a failed, incomplete, unrun or foreign artifact ref
       assert.equal("ciRequirement" in result, false, label);
     });
   }
+});
+
+// ---- replaced workflow runs ----
+const checkRuntime = (overrides) => {
+  const made = makeRuntime(overrides);
+  return { ...made, check: () => mergePr(baseOptions({ check: true }), made.runtime) };
+};
+const RUNNING_RUNS = [workflowRun({ conclusion: "success" }), workflowRun({ id: 2, run_number: 2, status: "in_progress", conclusion: null })];
+
+test("a cancelled run that a later green run replaced passes ci_green, with the run list read first", async () => {
+  const { check, calls } = checkRuntime({ prView: { statusCheckRollup: toRollup(REPLACED_CHECK_RUNS) }, workflowRuns: REPLACED_RUNS });
+  const result = await check();
+  assert.equal(ciFailure(result), undefined, JSON.stringify(result.failures));
+  assert.deepEqual(calls.ciReads, [`repos/mfittko/dev-loops/actions/runs?head_sha=${HEAD}&per_page=100`, "headRefOid,statusCheckRollup"]);
+});
+
+test("a cancelled check that the later green run skipped still refuses", async () => {
+  const rollup = toRollup(REPLACED_CHECK_RUNS).filter((entry) => entry.conclusion !== "FAILURE")
+    .map((entry) => (entry.name.includes("shard 1/2") && entry.conclusion === "SUCCESS" ? { ...entry, conclusion: "SKIPPED" } : entry));
+  const result = await checkRuntime({ prView: { statusCheckRollup: rollup }, workflowRuns: REPLACED_RUNS }).check();
+  assert.equal(ciFailure(result).reason, "CI is not green on the current head (status=none); for a repository without a CI workflow, set merge.requireCi: false and validation.mode: local in .devloops; merge.requireCi: false counts when the PR base branch holds it, and validation.mode: local counts when the default branch holds it");
+});
+
+test("a green old run beside an unfinished run refuses, naming the run and the recovery", async () => {
+  const result = await checkRuntime({ workflowRuns: RUNNING_RUNS }).check();
+  const reason = `CI is not green on the current head (status=pending); workflow run 2 at head ${HEAD} is unfinished; recovery: wait for the run, or cancel it when it never starts`;
+  assert.equal(ciFailure(result).reason, reason);
+  // A queued run that already shows its own queued check is named too.
+  const queued = { name: "verify", status: "QUEUED", conclusion: "", detailsUrl: "https://github.com/mfittko/dev-loops/actions/runs/2/job/1" };
+  const runs = [workflowRun({ conclusion: "success" }), workflowRun({ id: 2, run_number: 2, status: "queued", conclusion: null })];
+  assert.equal(ciFailure(await checkRuntime({ prView: { statusCheckRollup: [queued] }, workflowRuns: runs }).check()).reason, reason);
+});
+
+test("a head that moved before the second rollup read refuses", async () => {
+  const result = await checkRuntime({ ciSecondRead: { headRefOid: "f".repeat(40) } }).check();
+  assert.equal(ciFailure(result).reason, "CI status rollup unavailable");
+});
+
+test("an unreadable run list counts every check and follows the Actions check suites", async () => {
+  const suite = (status) => ({ code: 0, stdout: JSON.stringify({ check_suites: [{ app: { slug: "github-actions" }, status }] }) });
+  const FAIL = [{ status: "COMPLETED", conclusion: "FAILURE" }];
+  const cases = [
+    ["failed check", FAIL, suite("completed"), /status=failure/],
+    ["unfinished suite", undefined, suite("in_progress"), /status=pending/],
+    ["unreadable suites", undefined, { code: 1, stdout: "" }, /status=pending/],
+    ["completed suites", undefined, suite("completed"), null],
+    ["no Actions suite", undefined, { code: 0, stdout: '{"check_suites":[]}' }, null],
+  ];
+  for (const runList of [{ code: 1, stdout: "" }, { code: 0, stdout: '{"unexpected":true}' }]) {
+    for (const [label, statusCheckRollup, suites, expected] of cases) {
+      const { runtime, check } = checkRuntime(statusCheckRollup ? { prView: { statusCheckRollup } } : {});
+      const base = runtime.runChild;
+      runtime.runChild = async (cmd, args, env) => {
+        if (String(args.at(-1)).includes("/actions/runs?")) return runList;
+        return String(args.at(-1)).includes("/check-suites?") ? suites : base(cmd, args, env);
+      };
+      const failure = ciFailure(await check());
+      if (expected) assert.match(failure?.reason ?? "", expected, label);
+      else assert.equal(failure, undefined, label);
+    }
+  }
+});
+
+test("merge.requireCi:false: a failed check that only an unfinished run replaces is not waived", async () => {
+  await withCiWaiver({ rollup: toRollup(REPLACED_CHECK_RUNS.filter((run) => run.conclusion === "failure")) }, async (make) => {
+    const { runtime } = make();
+    const base = runtime.runChild;
+    const runs = [workflowRun(), workflowRun({ id: 2, run_number: 2, status: "queued", conclusion: null })];
+    runtime.runChild = async (cmd, args, env) => (String(args.at(-1)).includes("/actions/runs?")
+      ? { code: 0, stdout: JSON.stringify({ workflow_runs: runs }) }
+      : base(cmd, args, env));
+    const result = await mergePr(baseOptions({ check: true }), runtime);
+    assert.match(ciFailure(result).reason, /status=pending\); workflow run 2 /);
+    assert.equal("ciRequirement" in result, false);
+  });
+});
+
+test("merge.requireCi:false: a failed check of the second rollup read that the run rule drops is not waived", async () => {
+  await withCiWaiver({}, async (make) => {
+    const { runtime } = make();
+    const base = runtime.runChild;
+    const read = runtime.ghJson;
+    const failed = toRollup(REPLACED_CHECK_RUNS.filter((run) => run.conclusion === "failure"));
+    const runs = [workflowRun(), workflowRun({ id: 2, run_number: 2, status: "queued", conclusion: null })];
+    runtime.runChild = async (cmd, args, env) => (String(args.at(-1)).includes("/actions/runs?")
+      ? { code: 0, stdout: JSON.stringify({ workflow_runs: runs }) }
+      : base(cmd, args, env));
+    let runsRead = false;
+    const answered = runtime.runChild;
+    runtime.runChild = async (cmd, args, env) => { runsRead ||= String(args.at(-1)).includes("/actions/runs?"); return answered(cmd, args, env); };
+    runtime.ghJson = async (args) => (runsRead && args.at(-1) === "headRefOid,statusCheckRollup" ? { headRefOid: HEAD, statusCheckRollup: failed } : read(args));
+    const result = await mergePr(baseOptions({ check: true }), runtime);
+    assert.match(ciFailure(result).reason, /status=pending\); workflow run 2 /);
+    assert.equal("ciRequirement" in result, false);
+  });
 });
 
 test("merge.requireCi comes from the PR base, not from the checkout", async () => {

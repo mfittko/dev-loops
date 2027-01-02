@@ -80,6 +80,7 @@ function makeWatchCycleGhRunner({ requested = false, reviews = [], workflowRuns 
       return success({ users: reviewRequested ? [{ login: "Copilot" }] : [], teams: [] });
     }
     if (contains("/issues/17/comments") || contains("/pulls/17/reviews")) return success([]);
+    if (contains("/actions/runs?head_sha=newsha")) return success({ workflow_runs: [] });
     if (contains("/commits/newsha/check-runs")) {
       return success({ check_runs: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] });
     }
@@ -318,9 +319,9 @@ test("runWatchCycle preserves unresolved_feedback loopDisposition for fix states
 });
 
 test("execution-record telemetry: toolCalls counts the reads of the real CI watch", async () => {
-  // The baseline head, the head of the one poll, its check runs and its statuses. A rate-limited
+  // The baseline head, the head of the one poll, its workflow runs, check runs and statuses. A rate-limited
   // GraphQL head read adds its REST request to each of the two head reads.
-  for (const [headLimited, toolCalls] of [[false, 4], [true, 6]]) {
+  for (const [headLimited, toolCalls] of [[false, 5], [true, 7]]) {
     makeWatchCycleGhRunner({ headLimited });
     const result = await runWatchCycle(
       { repo: "owner/repo", pr: 17 },

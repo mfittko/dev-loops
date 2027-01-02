@@ -5,8 +5,10 @@ import {
   partitionEntriesByCheckName,
   LOOP_DERIVED_CI_CHECK_NAME,
   LOOP_DERIVED_CI_CHECK_NAMES,
+  actionsJobRunId,
+  selectCountedCheckEntries,
 } from "@dev-loops/core/loop/copilot-ci-status";
-import { readHeadCheckSuites, readHeadCi } from "@dev-loops/core/github/ci-reads";
+import { readHeadCheckSuites, readHeadCi, readHeadWorkflowRuns, readPrRollup } from "@dev-loops/core/github/ci-reads";
 
 // The fields of a REST check run and commit status that the signals read.
 interface CheckRun {
@@ -29,7 +31,12 @@ interface ReadRuntime {
   env?: NodeJS.ProcessEnv;
   ghCommand?: string;
   runChild?: CountedRunChild;
+  signal?: AbortSignal;
 }
+
+type HeadTarget = { repo: string; headSha: string };
+// The counted entries of one head, as `selectCountedCheckEntries` returns them.
+type SelectEntries = (entries: unknown, canShowPending?: (entry: any) => boolean) => { entries: any[]; unfinishedRunIds: number[] };
 
 // Failing commit-status contexts (state "failure"/"error"), e.g. CircleCI which
 // reports through the status API rather than as check-runs.
@@ -69,21 +76,24 @@ function invalidStatuses() {
   };
 }
 
-// `{ runId }` from an Actions job URL (/actions/runs/<run>/job/<job>), else `{}` (a check Actions does not own).
+// `{ runId }` from an Actions job URL, else `{}` (a check Actions does not own).
 function actionsRunId(detailsUrl: unknown): { runId?: number } {
-  const match = /\/actions\/runs\/([1-9]\d*)\/job\/\d+$/.exec(typeof detailsUrl === "string" ? detailsUrl : "");
-  return match ? { runId: Number(match[1]) } : {};
+  const runId = actionsJobRunId(detailsUrl);
+  return runId === null ? {} : { runId };
 }
 
 // Turn one head's check runs (null: failed read) into raw signals.
-// A cancelled run with a same-name non-cancelled run is dropped before every
-// signal is computed; `rawCount` stays the unfiltered length.
+// The replaced-run rule (`select`) runs first. Then a cancelled run with a same-name
+// non-cancelled run is dropped before every signal is computed; `rawCount` keeps it.
 // Loop-derived (gate-evidence) entries are partitioned out so the caller's
 // wait never blocks on the loop's own derived signal; PR-visible filtering,
 // full-set, and hidden ("excluded") signals are computed so each caller can
 // retain its own projection. A failed read is `ok: false` (never fabricated empty).
-function parseHeadCheckRuns(checkRuns: CheckRun[] | null, prVisibleCheckNames: string[] | null | undefined) {
-  if (!checkRuns) return invalidCheckRuns();
+function parseHeadCheckRuns(allRuns: CheckRun[] | null, prVisibleCheckNames: string[] | null | undefined, select: SelectEntries) {
+  if (!allRuns) return invalidCheckRuns();
+  const visibleSet = prVisibleCheckNames?.length ? new Set(prVisibleCheckNames) : null;
+  // A hidden check is dropped below, so it must not stand in for its run's pending entry.
+  const checkRuns: CheckRun[] = select(allRuns, (run) => !visibleSet || visibleSet.has(run.name)).entries;
 
   // A cancelled run with a same-name run that is not cancelled (a duplicate
   // from the other event's workflow run) is superseded; a lone cancelled run stays.
@@ -98,7 +108,6 @@ function parseHeadCheckRuns(checkRuns: CheckRun[] | null, prVisibleCheckNames: s
     summarizeHeadScopedCheckRunsSignal({ check_runs: loopDerivedRuns }).status === "failure"
       ? [LOOP_DERIVED_CI_CHECK_NAME]
       : [];
-  const visibleSet = prVisibleCheckNames?.length ? new Set(prVisibleCheckNames) : null;
   const visibleRuns = visibleSet
     ? nonLoopDerivedRuns.filter((run) => !run.name || visibleSet.has(run.name))
     : nonLoopDerivedRuns;
@@ -154,10 +163,41 @@ function parseHeadCommitStatuses(allStatuses: CommitStatusRow[] | null) {
 // A workflow run has a `github-actions` check suite before its first job creates a check run.
 // Suites of other apps stay `queued` when the app reports nothing, so they are ignored.
 // A failed or unparseable read counts as unfinished: it must never settle a head green.
-export async function hasUnfinishedActionsSuite({ repo, headSha }: { repo: string; headSha: string }, { env, runChild = defaultRunChild }: ReadRuntime) {
+export async function hasUnfinishedActionsSuite({ repo, headSha }: HeadTarget, { env, runChild = defaultRunChild, signal }: ReadRuntime) {
   runChild.countCalls?.(1);
-  const suites = await readHeadCheckSuites({ repo, headSha }, { env });
+  const suites = await readHeadCheckSuites({ repo, headSha }, { env, signal });
   return suites === null || suites.some((suite: { app?: { slug?: string }; status?: string } | null) => suite?.app?.slug === "github-actions" && suite.status !== "completed");
+}
+
+// Reads the run list (and, when it is unreadable, the check suites) BEFORE the caller reads the checks:
+// in the other order a run without checks can fail between the reads and the head reads green.
+async function readRunRule(target: HeadTarget, deps: ReadRuntime): Promise<SelectEntries> {
+  const { env, runChild = defaultRunChild as CountedRunChild, signal } = deps;
+  runChild.countCalls?.(1);
+  const runs = await readHeadWorkflowRuns(target, { env, signal });
+  const unreadable = runs === null && await hasUnfinishedActionsSuite(target, deps) ? [{ status: "in_progress" }] : [];
+  return (entries, canShowPending) => {
+    const selected = selectCountedCheckEntries(entries, runs, canShowPending);
+    return { entries: [...selected.entries, ...unreadable], unfinishedRunIds: selected.unfinishedRunIds };
+  };
+}
+
+/**
+ * The counted `statusCheckRollup` of a PR at `headSha`: the run rule is read first,
+ * then the rollup. `rollup` is null when that read fails or the head moved.
+ * `rawRollup` is the same read without the rule.
+ */
+export async function readCountedRollup(
+  { repo, pr, headSha }: HeadTarget & { pr: number },
+  deps: ReadRuntime & { read?: typeof readPrRollup },
+) {
+  const { env, runChild = defaultRunChild as CountedRunChild, signal, read = readPrRollup } = deps;
+  const select = await readRunRule({ repo, headSha }, deps);
+  runChild.countCalls?.(1);
+  const view = await read({ repo, pr }, { env, signal }).then((answer) => answer.pr, () => null);
+  if (view?.headRefOid !== headSha || !Array.isArray(view.statusCheckRollup)) return { rollup: null, rawRollup: null, unfinishedRunIds: [] };
+  const { entries, unfinishedRunIds } = select(view.statusCheckRollup);
+  return { rollup: entries, rawRollup: view.statusCheckRollup, unfinishedRunIds };
 }
 
 /**
@@ -165,8 +205,8 @@ export async function hasUnfinishedActionsSuite({ repo, headSha }: { repo: strin
  * in a single matching observation (one parallel fetch pair). Provider-agnostic:
  * covers GitHub Actions, CircleCI, and any external commit-status / check-run.
  *
- * Returns only raw signals (a cancelled run with a same-name non-cancelled run
- * is dropped before they are computed; `rawCount` stays unfiltered) — validity, counts (raw and
+ * Returns only raw signals (the replaced-run rule applies first; then a cancelled
+ * run with a same-name non-cancelled run is dropped; `rawCount` keeps it) — validity, counts (raw and
  * loop-derived-excluded), visible/full/hidden signals, commit status,
  * exclusions, and visible check-state mismatches. It does NOT decide
  * pending/success/failure; each caller projects its own terminal classification (fetch-error policy, no-check grace,
@@ -186,11 +226,12 @@ export async function observeHeadCiSignals(
   { repo, headSha, prVisibleCheckNames }: { repo: string; headSha: string; prVisibleCheckNames?: string[] | null },
   { env, runChild = defaultRunChild }: ReadRuntime,
 ) {
+  const select = await readRunRule({ repo, headSha }, { env, runChild });
   // The reads start no child. A caller that counts its GitHub calls hangs `countCalls` on its `runChild`.
   runChild.countCalls?.(2);
   const { checkRuns, statuses } = await readHeadCi({ repo, headSha }, { env });
   return {
-    checkRuns: parseHeadCheckRuns(checkRuns, prVisibleCheckNames),
+    checkRuns: parseHeadCheckRuns(checkRuns, prVisibleCheckNames, select),
     statuses: parseHeadCommitStatuses(statuses),
   };
 }
