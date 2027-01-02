@@ -383,7 +383,7 @@ test("body-only: a JSON act enriching a ledger row counts once at both convergen
       await writeFile(file, JSON.stringify([act]));
       const out = await post(tempDir, {
         findings: [{ severity: act.severity, summary: act.summary, angle: act.angle }], overallVerdict: "findings_present",
-        extraArgs: ["--findings-json", file], converged: { fixerCommit: A, actList: [act], bodyOnly: true },
+        verdict: "clean", extraArgs: ["--findings-json", file], converged: { fixerCommit: A, actList: [act], bodyOnly: true },
         runChildOptions: { currentHead: A, liveBody: EDITED_BODY },
       });
       assert.equal(out.error, undefined);

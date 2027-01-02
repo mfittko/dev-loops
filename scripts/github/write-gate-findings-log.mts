@@ -101,7 +101,8 @@ Optional:
                                  ledger and dropped on fanout_fanin; the poster reads it from --findings-ledger.
                                  An empty value is refused.
   --full-label                   The PR carries the gate:full label: dispatch groups resolve to one angle per unit, so any reviewer identity shared across fresh angles is rejected regardless of a declared "group" (mirrors write-gate-context.mjs's --full-label). Only meaningful when the keyed fan-in ledger supplies provenance. Omitted (default false) keeps current behavior.
-  --judge-verdict <path>         Path to the judge agent's verdict artifact (JSON). When supplied, the findings are
+  --judge-verdict <path>         Path to the judge agent's verdict artifact (JSON). A verdict for another head leaves
+                                 the input findings and verdict in place. For the current head, the findings are
                                  enriched with the judge's relevance-based dispositions (judgeDisposition /
                                  judgeRationale / judgeCriterion / followUpDraft / judgeTitle / judgeDetail / judgeFix /
                                  judgeReason) via applyJudgeDispositions before
@@ -336,8 +337,9 @@ function validateFindingsArray(parsed: Json, flagLabel: string) {
 // Resolve the findings array from either --findings (inline JSON) or
 // --findings-file (a path), with identical validation either way. Shared
 // plumbing lives in _findings-input.mjs.
-function resolveFindings(options: LogOptions) {
-  return resolveFindingsInput(options, { parseError, validate: validateFindingsArray });
+function resolveFindings(options: LogOptions, repoRoot: string) {
+  const findingsFile = options.findingsFile === undefined ? undefined : path.resolve(repoRoot, options.findingsFile);
+  return resolveFindingsInput({ findings: options.findings, findingsFile }, { parseError, validate: validateFindingsArray });
 }
 /**
  * Validate + normalize the fan-out provenance object (distinctReviewers +
@@ -919,7 +921,7 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
   if (options.tmpRoot) assertTmpRootOutsideLinkedWorktree(path.resolve(repoRoot, options.tmpRoot), repoRoot);
   // A `provenance` field of the findings input is never read: the keyed fan-in ledger is its only source.
   let ledgerProvenance;
-  let { findings: rawFindings, overallVerdict, verifiedItems: rawVerifiedItems, artifactDigests, priorItems: rawPriorItems, followUpFromHead, judgeExecution: inputJudgeExecution, faninVerdict } = await resolveFindings(options);
+  let { findings: rawFindings, overallVerdict, verifiedItems: rawVerifiedItems, artifactDigests, priorItems: rawPriorItems, followUpFromHead, judgeExecution: inputJudgeExecution, faninVerdict } = await resolveFindings(options, repoRoot);
   // Default the ledger tmp root to the MAIN worktree: a coordinator
   // runs the gate inside an ephemeral linked worktree, but the orchestrator's
   // merge reads this ledger from the main checkout. Anchoring at the primary
@@ -996,6 +998,7 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
   // applyJudgeDispositions fails closed on a malformed verdict, an
   // out-of-range index, or dispositions that do not cover every finding.
   let findings = rawFindings;
+  let staleVerdict = false;
   let reviewerFindings = rawFindings;
   let scopeDrift;
   const specAuthorityIdentity = await readSpecAuthorityIdentity(
@@ -1138,11 +1141,15 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
     reviewerFindings = rawFindings.slice(0, prefixLength);
     const pinnedFindings = await withPinnedJudgeClusters(reviewerFindings, judgePlan?.workOrder);
     const disposed = disposeJudgedRound(pinnedFindings, judgeVerdict, { headSha: options.headSha, pastCap: lowFixCapped, round, operatorDeferred: planOrder?.operatorDeferred, operatorRejected: planOrder?.operatorRejected }, FINDINGS_LOG_RULES);
-    scopeDrift = disposed.scopeDrift;
     const spec = specAuthorityIdentity === undefined
       ? null
-      : await readSiblingSpecOutcomes(disposed.enriched.slice(0, prefixLength), judgePath, specAuthorityIdentity, judgePlan?.workOrder, parseError);
-    findings = settleJudgedRound(disposed.enriched, { spec, specCount: prefixLength, closingRefIssues: judgePlan?.workOrder?.sliceLinkageIssues, judgedInput: rawFindings }, FINDINGS_LOG_RULES).findings;
+      : await readSiblingSpecOutcomes(disposed.enriched.slice(0, prefixLength), judgePath, specAuthorityIdentity, planOrder, parseError);
+    // Keep the validation order, but never apply another head's decisions to this round.
+    staleVerdict = !disposed.currentHead;
+    if (!staleVerdict) {
+      scopeDrift = disposed.scopeDrift;
+      findings = settleJudgedRound(disposed.enriched, { spec, specCount: prefixLength, closingRefIssues: planOrder?.sliceLinkageIssues, judgedInput: rawFindings }, FINDINGS_LOG_RULES).findings;
+    }
   }
   // An open record lets through only a judged round that still holds work for the fixer (SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT).
   if (specAuthorityIdentity !== undefined && options.gate !== "review" && !(options.judgeVerdict && findings.some(isFixerActItem))) await refuseOpenHumanDecision(options, repoRoot, specAuthorityIdentity.specDigest);
@@ -1174,18 +1181,23 @@ export async function writeGateFindingsLog(options: LogOptions, { repoRoot = pro
     throw parseError("--verdict must be clean, findings_present, or blocked");
   }
   const inputVerdict = overallVerdict === undefined ? callerVerdict : normalizeVerdict(overallVerdict);
+  const keyedSource = faninLedger === undefined ? null : `keyed fan-in ledger ${faninLedgerPath}`;
   if (!inputVerdict) {
     if (overallVerdict === undefined) throw parseError("the fan-in ledger carries no overallVerdict; pass --verdict");
+    const source = keyedSource ?? `--${options.findingsFile ? "findings-file" : "findings"} "${options.findingsFile ?? "<inline>"}" wrapper`;
     throw parseError(
-      `--${options.findingsFile ? "findings-file" : "findings"} "${options.findingsFile ?? "<inline>"}" wrapper "overallVerdict" must be one of: clean, findings_present, or blocked (got: ${JSON.stringify(overallVerdict)})`,
+      `${source} "overallVerdict" must be one of: clean, findings_present, or blocked (got: ${JSON.stringify(overallVerdict)})`,
     );
   }
-  const composed = composeRoundVerdict(inputVerdict, findings);
+  // A stale verdict supplies no current-head judgments, even when the input already carries dispositions.
+  const composed = composeRoundVerdict(inputVerdict, staleVerdict ? [] : findings);
   // Only a sealed ledger from this judge execution can stand in for the missing keyed verdict.
   const original = faninLedger === undefined && roundIdentity.judgeExecution && inputJudgeExecution === roundIdentity.judgeExecution
     ? normalizeVerdict(faninVerdict) : null;
   if (callerVerdict !== null && callerVerdict !== (original ?? inputVerdict) && callerVerdict !== composed.verdict) {
-    const source = original ? `the fan-in verdict "${original}"` : `the wrapper's "overallVerdict" "${inputVerdict}"`;
+    const source = original ? `the fan-in verdict "${original}"` : keyedSource
+      ? `the ${keyedSource} ("overallVerdict" "${inputVerdict}")`
+      : `the wrapper's "overallVerdict" "${inputVerdict}"`;
     throw parseError(
       `--verdict ${JSON.stringify(callerVerdict)} contradicts ${source} (GATE-COMMENT-VERDICT-VALUES; skills/docs/gate-review-comment-contract.md) — pass the consolidator's computed round verdict or the composed ${JSON.stringify(composed.verdict)} the log persists (ADR 4624)`,
     );

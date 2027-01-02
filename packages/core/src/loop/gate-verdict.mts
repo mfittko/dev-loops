@@ -27,19 +27,25 @@ export function mergeRoundFindings(
     if (group) group.push(f);
     else judged.set(key, [f]);
   }
-  const ledgerFindings = ledger.map((f) => {
+  const ledgerFindings = ledger.flatMap((f) => {
     if (f?.judgeDisposition) return f;
     const matches = judged.get(fingerprint(f));
     if (!matches) return f;
-    // Prefer a visible act. A mixed remedy must not hide a file-change sibling.
-    const match = matches.find((item) => item.judgeDisposition === "act") ?? matches[0];
-    const merged = { ...f, judgeDisposition: match.judgeDisposition };
-    if (!f.judgeRationale && match.judgeRationale) merged.judgeRationale = match.judgeRationale;
-    if (f.followUpIssueNumber == null && match.followUpIssueNumber) merged.followUpIssueNumber = match.followUpIssueNumber;
-    if (!f.remedyKind && match.remedyKind && matches.every((item) => item.judgeDisposition !== match.judgeDisposition || item.remedyKind === match.remedyKind)) {
-      merged.remedyKind = match.remedyKind;
-    }
-    return merged;
+    // An act wins. Otherwise keep both sides of a conflict for the thread closer's ambiguity check.
+    const act = matches.find((item) => item.judgeDisposition === "act");
+    const reject = matches.find((item) => item.judgeDisposition === "reject");
+    const defer = matches.find((item) => item.judgeDisposition === "defer");
+    const decisions = !act && reject && defer ? [reject, defer] : [act ?? matches[0]];
+    return decisions.map((match) => {
+      const merged = { ...f, judgeDisposition: match.judgeDisposition };
+      if (!f.judgeRationale && match.judgeRationale) merged.judgeRationale = match.judgeRationale;
+      if (f.followUpIssueNumber == null && match.followUpIssueNumber) merged.followUpIssueNumber = match.followUpIssueNumber;
+      // A mixed remedy must not hide a file-change sibling.
+      if (!f.remedyKind && match.remedyKind && matches.every((item) => item.judgeDisposition !== match.judgeDisposition || item.remedyKind === match.remedyKind)) {
+        merged.remedyKind = match.remedyKind;
+      }
+      return merged;
+    });
   });
   const unjudged = ledgerFindings.filter((f) => !f?.judgeDisposition);
   const covered = new Set(ledgerFindings.filter((f) => f?.judgeDisposition).map((f) => fingerprint(f)));

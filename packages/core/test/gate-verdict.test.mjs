@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { composeRoundVerdict, mergeRoundFindings } from "../src/loop/gate-verdict.mts";
 
-const raw = Object.freeze({ summary: "missing guard", severity: "high" });
+const raw = Object.freeze({ summary: "missing guard", severity: "medium" });
 const act = { ...raw, judgeDisposition: "act" };
 const reject = { ...raw, judgeDisposition: "reject" };
 const fingerprint = (f) => f.summary;
@@ -25,11 +25,19 @@ test("the merged round reuses the enriched ledger objects, keeping uncovered row
   assert.equal(merged.actItems[0], enriched);
 });
 
-test("an evidence-only match cannot mask a file change with the same fingerprint in either order", () => {
+test("same-fingerprint matches keep open work visible and conflicting decisions ambiguous in either order", () => {
   const evidence = { ...act, remedyKind: "evidence_only" };
-  for (const json of [[act, evidence], [evidence, act]]) {
-    const merged = mergeRoundFindings([raw], json, fingerprint);
-    assert.deepEqual(merged.ledgerFindings, [act]);
-    assert.deepEqual(merged.actItems, [act]);
+  const defer = { ...raw, judgeDisposition: "defer", followUpIssueNumber: 7 };
+  for (const [matches, expected, acts] of [
+    [[act, evidence], [act], [act]],
+    [[reject, defer], [reject, defer], []],
+    [[reject, defer, act], [act], [act]],
+  ]) {
+    for (const json of [matches, matches.toReversed()]) {
+      const merged = mergeRoundFindings([raw], json, fingerprint);
+      assert.deepEqual(merged.ledgerFindings, expected);
+      assert.deepEqual(merged.actItems, acts);
+      for (const [i, row] of merged.ledgerFindings.entries()) assert.equal(merged.roundFindings[i], row);
+    }
   }
 });

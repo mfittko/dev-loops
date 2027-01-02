@@ -1,12 +1,13 @@
 // One judged round through `judge-pass` and through the findings log. Each row records every difference of the two results.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { test } from "bun:test";
+import { spyOn, test } from "bun:test";
 import { computeContentDigest, computeSpecDigest, specCriterionIds } from "@dev-loops/core/loop/spec-authority";
 
 import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../../scripts/github/_gate-artifact-paths.mts";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";
 import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mts";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-text.mts";
 import { pullReceiptPath } from "../../scripts/github/_work-order-protocol.mts";
@@ -15,6 +16,7 @@ import { judgePassCli } from "../../scripts/loop/judge-pass.mts";
 import { trustCommentFixtures, useGhBridge } from "../_helpers.mjs";
 import { JUDGE_SPEC, bindEvidenceToPrBody, deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "./_judge-delivery-fixture.mjs";
 
+const { mkdir, mkdtemp, readFile, rm, utimes, writeFile } = fs;
 const HEAD = "0123456789abcdef".padEnd(40, "0");
 const REPO = "o/r";
 const PR = 7;
@@ -93,9 +95,7 @@ async function round({
       {
         repo: REPO, pr: PR, gate, headSha: HEAD, verdict: overallVerdict, judgeVerdict, tmpRoot: path.join(dir, "log"),
         ...(decisions && specForLog ? { specAuthority: "identity.json" } : {}),
-        ...logInput,
-        // The writer resolves --findings-file against the process cwd.
-        findingsFile: path.join(dir, logInput?.findingsFile ?? "ledger.json"),
+        findingsFile: "ledger.json", ...logInput,
       },
       { repoRoot: dir },
     ).then((written) => written.log));
@@ -171,19 +171,51 @@ test("round verdict: judge-pass --ledger-out preserves the fan-in verdict for th
     assert.deepEqual([log.value.verdict, log.value.overallVerdict, log.value.overallVerdictBasis], ["clean", "clean", "judged"]);
   }
   assert.match((await fromJudge("blocked")).log.error, /contradicts .*pass the consolidator's computed round verdict or the composed "clean"/);
-  const keyed = await fromJudge("findings_present", async (dir) => {
-    const file = path.join(dir, buildGateFaninLedgerPath({ repo: REPO, pr: PR, gate: "pre_approval_gate", headSha: HEAD, tmpRoot: "tmp" }));
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, JSON.stringify({ overallVerdict: "clean" }));
-  });
-  assert.match(keyed.log.error, /contradicts the wrapper's "overallVerdict" "clean"/);
-  const unsealed = await run({
-    ...scenario, logInput: { findingsFile: "copy.json" },
-    beforeRun: (plan, dir) => writeFile(path.join(dir, "copy.json"), JSON.stringify({
-      findings: scenario.findings, overallVerdict: "clean", faninVerdict: "findings_present", judgeExecution: plan.executionIdentity,
-    })),
-  });
-  assert.match(unsealed.log.error, /contradicts the wrapper's "overallVerdict" "clean"/);
+  for (const [sealed, verdict, accepted] of [
+    [true, "findings_present", true],
+    [false, "clean", true],
+    [false, "findings_present", false],
+  ]) {
+    // Change the seal after its read settles, before the reader resumes. Only the bytes read count.
+    let changed = false;
+    let spy;
+    try {
+      const { log } = await run({
+        ...scenario, logInput: { findingsFile: "copy.json", verdict },
+        beforeRun: async (plan, dir) => {
+          const file = path.join(dir, "copy.json");
+          const text = JSON.stringify({ findings: scenario.findings, overallVerdict: "clean", faninVerdict: "findings_present", judgeExecution: plan.executionIdentity });
+          if (sealed) await writeSealed(file, text);
+          else await writeFile(file, text);
+          spy = spyOn(fs, "readFile").mockImplementation(async (name, ...args) => {
+            if (name !== `${file}.seal` || changed) return readFile(name, ...args);
+            try {
+              return await readFile(name, ...args);
+            } finally {
+              changed = true;
+              if (sealed) await rm(name);
+              else await writeSealed(file, `${text}\n`);
+            }
+          });
+        },
+      });
+      assert.equal(changed, true);
+      if (accepted) assert.equal(log.value?.verdict, "clean", log.error);
+      else assert.match(log.error, /contradicts the wrapper's "overallVerdict" "clean"/);
+    } finally {
+      spy?.mockRestore();
+    }
+  }
+  for (const overallVerdict of ["invalid", "clean"]) {
+    let file;
+    const keyed = await fromJudge("findings_present", async (dir) => {
+      file = path.join(dir, buildGateFaninLedgerPath({ repo: REPO, pr: PR, gate: "pre_approval_gate", headSha: HEAD, tmpRoot: "tmp" }));
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify({ overallVerdict }));
+    });
+    assert.ok(keyed.log.error.includes(`keyed fan-in ledger ${file}`), keyed.log.error);
+    assert.match(keyed.log.error, overallVerdict === "clean" ? /contradicts .*"clean".*pass the consolidator's computed round verdict/ : /"overallVerdict" must be one of: .*invalid/);
+  }
 });
 
 test("round verdict: without a judge the log keeps the severity verdict", async () => {
@@ -229,9 +261,24 @@ test("input validation: only the log refuses a finding without an angle and a pa
 });
 
 test("verdict head: only judge-pass refuses a verdict of another head", async () => {
-  const { judge, log } = await run({ findings: [finding()], verdictHead: "f".repeat(40), dispositions: [disposed()] });
-  assert.match(judge.error, /does not match current head/);
-  assert.equal(log.value.findings[0].judgeDisposition, "act");
+  const stale = "f".repeat(40);
+  for (const [verdictHead, disposition, item] of [
+    [HEAD, "reject", finding()],
+    [stale, "reject", finding()],
+    [stale, "act", finding()],
+    [stale, "reject", finding({ judgeDisposition: "reject", judgeReason: "earlier" })],
+  ]) {
+    const { judge, log } = await run({ findings: [item], verdictHead, dispositions: [disposed({ disposition })] });
+    if (verdictHead === HEAD) {
+      assert.deepEqual(differences({ judge, log }), stamp(0, finding()));
+      assert.deepEqual([log.value.verdict, log.value.overallVerdictBasis], ["clean", "judged"]);
+    } else {
+      assert.match(judge.error, /does not match current head.*re-run the judge at the current head/);
+      assert.deepEqual([log.value.verdict, log.value.overallVerdict, log.value.overallVerdictBasis], ["findings_present", "findings_present", "severity"]);
+      assert.deepEqual(log.value.findings, [item]);
+      assert.equal(log.value.scopeDrift, undefined);
+    }
+  }
 });
 
 test("delivery evidence: only judge-pass refuses a verdict outside the work order's outputRef", async () => {
@@ -314,32 +361,43 @@ test("a defer past the round cap: only the log records capClosed", async () => {
 const CLOSES = "Closes #10\n\n## Non-goals\n\n- Reopen #10 on merge: later slices remain.\n";
 const swap = disposed({ fix: "Replace `Closes #10` with `Refs #10` in the PR body." });
 
-test("a closing-reference removal: judge-pass rejects it, the log takes the rejection only from a judged input", async () => {
+test("both writers protect the pinned closing reference on raw and enriched input", async () => {
   const findings = [finding()];
-  const diff = differences(await run({ findings, prBody: CLOSES, dispositions: [swap] }));
-  assert.deepEqual(Object.keys(diff), ["0.fingerprint", "0.judgeDisposition", "0.judgeReason", "overallVerdict"]);
-  assert.deepEqual(diff.overallVerdict, ["clean", "findings_present"]);
-  assert.deepEqual(diff["0.judgeDisposition"], ["reject", "act"]);
-  assert.match(diff["0.judgeReason"][0], /^closing_ref_kept/);
+  for (const [proposal, disposition, verdict] of [[disposed({ fix: "Keep `Closes #10` in the PR body." }), "act", "findings_present"], [swap, "reject", "clean"]]) {
+    const result = await run({ findings, prBody: CLOSES, dispositions: [proposal] });
+    assert.deepEqual(differences(result), stamp(0, findings[0]));
+    const { value } = result.log;
+    assert.deepEqual([value.findings[0].judgeDisposition, value.verdict, value.overallVerdictBasis], [disposition, verdict, "judged"]);
+    if (proposal === swap) assert.match(value.findings[0].judgeReason, /^closing_ref_kept/);
+  }
+  const later = finding({ summary: "later", clusterId: 1 });
   const judged = await run({
-    findings, prBody: CLOSES, dispositions: [swap], logInput: { findingsFile: "judged.json" },
-    prepare: (dir) => writeFile(path.join(dir, "judged.json"), JSON.stringify({ overallVerdict: "findings_present", findings: [{ ...finding(), judgeDisposition: "reject", judgeReason: "carried" }] })),
+    findings: [...findings, later], prBody: CLOSES, dispositions: [swap, defer({ index: 1 })], logInput: { findingsFile: "judged.json" },
+    prepare: (dir) => writeFile(path.join(dir, "judged.json"), JSON.stringify({ overallVerdict: "findings_present", findings: [
+      { ...finding(), judgeDisposition: "reject", judgeReason: "carried" },
+      { ...later, judgeDisposition: "defer", followUpDraft: defer().followUpDraft, followUpIssueNumber: PR },
+    ] })),
   });
   assert.equal(judged.log.value.findings[0].judgeDisposition, "reject");
   assert.equal(judged.log.value.findings[0].judgeReason, "carried");
-  assert.equal(judged.log.value.overallVerdict, judged.judge.value.overallVerdict);
+  assert.equal(judged.log.value.findings[1].followUpIssueNumber, PR);
+  for (const { value } of [judged.log, judged.judge]) assert.deepEqual([value.overallVerdict, value.overallVerdictBasis], ["clean", "judged"]);
 });
 
-test("a closing-reference removal that conflicts with the spec: the two commands name another reason", async () => {
+test("a closing-reference removal that also conflicts with the spec: both commands apply linkage first", async () => {
   const findings = [finding()];
-  const diff = differences(await run({ findings, prBody: CLOSES, dispositions: [swap], decisions: [conflict("finding_conflicts")] }));
-  assert.deepEqual(Object.keys(diff), ["0.fingerprint", "0.judgeRationale", "0.judgeReason"]);
-  assert.match(diff["0.judgeReason"][0], /^closing_ref_kept/);
-  assert.match(diff["0.judgeReason"][1], /^finding_conflicts/);
+  for (const findingsFile of ["ledger.json", "enriched.json"]) {
+    const result = await run({ findings, prBody: CLOSES, dispositions: [swap], decisions: [conflict("finding_conflicts")], logInput: { findingsFile } });
+    assert.deepEqual(differences(result), findingsFile === "ledger.json" ? stamp(0, findings[0]) : {});
+    for (const { value } of [result.log, result.judge]) {
+      assert.deepEqual([value.overallVerdict, value.overallVerdictBasis], ["clean", "judged"]);
+      assert.match(value.findings[0].judgeReason, /^closing_ref_kept/);
+    }
+  }
 });
 
 test("a compliant site remedy clears inherited evidence_only in both ledgers; only judge-pass copies the scope", async () => {
-  for (const item of [finding(), finding({ remedyKind: "evidence_only" })]) {
+  for (const item of [finding(), finding({ remedyKind: "evidence_only" }), finding({ remedyKind: "pr_body" })]) {
     const result = await run({ findings: [item], dispositions: [disposed()], decisions: [compliant()] });
     assert.deepEqual(differences(result), {
       ...stamp(0, item),
@@ -347,8 +405,9 @@ test("a compliant site remedy clears inherited evidence_only in both ledgers; on
       "0.defectClass": ["c", undefined],
       "0.defectKind": ["other", undefined],
       "0.siteQuery": ["q", undefined],
+      ...(item.remedyKind === "pr_body" ? { "0.remedyKind": [undefined, "pr_body"] } : {}),
     });
-    assert.equal(result.log.value.findings[0].remedyKind, undefined);
+    assert.equal(result.log.value.findings[0].remedyKind, item.remedyKind === "pr_body" ? "pr_body" : undefined);
     assert.equal(result.log.value.overallVerdict, "findings_present");
     assert.equal(result.log.value.overallVerdictBasis, "judged");
   }
