@@ -1,7 +1,5 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { randomUUID } from "node:crypto";
-import { isSameDefect } from "./_gate-finding-text.mts";
 import { parseAllowedRefsCsv, parsePrNumber, requireTokenValue, shellQuote } from "../_cli-primitives.mts";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mts";
@@ -17,21 +15,20 @@ import {
   isStaleJudgeActFingerprint,
   listPrReviews,
   normalizePriorItems,
-  priorPreApprovalCodeAct,
   readGateFindingsLedger,
   resolveGateRound,
   type JudgeDisposition,
 } from "./_round-ledger.mts";
 import { commentDeferredFindings, isBelowInlineFloor } from "./_review-writes.mts";
 import { escapeProse, fingerprintFinding, isDeferredAtRound } from "./_gate-finding-text.mts";
-import { FINDING_MARKER_RE, collectFingerprints, filterTrustedRoundInputs, fixedActThreadMembers, parseFindingMarker, unreadableFindingMarkers } from "./_finding-markers.mts";
+import { FINDING_MARKER_RE, collectFingerprints, filterTrustedRoundInputs, fixedActThreadMembers, parseFindingMarker } from "./_finding-markers.mts";
 import { extractFindingSummary, parseRenderedJudgeDisposition } from "./_finding-rendering.mts";
-import { assertReplyTargetFromSnapshot, replyAndMaybeResolve, validateReplyTarget } from "./_review-thread-mutations.mts";
-import { resolveThread } from "@dev-loops/core/github/pr-writes";
+import { replyAndMaybeResolve } from "./_review-thread-mutations.mts";
+import { verifyPreApprovalActs } from "./_pre-approval-acts.mts";
+import { findingFingerprintMatches, runActClosePass, unreadableFailure, type Failure, type Gh, type Json, type Marker, type ReviewThread } from "./_thread-close-pass.mts";
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { loadDevLoopConfigStrict, resolveGateConfig, resolveTrackerProvider } from "@dev-loops/core/config";
-import { isOpenActItem, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
-import { provenanceConsistencyError } from "@dev-loops/core/loop/fanout-provenance";
+import { isOpenActItem } from "@dev-loops/core/loop/gate-fanin";
 import { gateRow, isLifecycleGate } from "@dev-loops/core/loop/gates";
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { isDeltaBodyItem, isLowOnlyActItem } from "@dev-loops/core/loop/fixer-disposition";
@@ -40,10 +37,6 @@ import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
 import { loadDraftFixDelivery } from "./verify-fixer-disposition.mts";
 import { closedFingerprints, readOperatorFocusFile } from "../loop/_operator-focus.mts";
 import { checkboxNeutralSha256, prBodySha256, readGateContext, readReleasedBodyDigest, readReviewedBodySha256 } from "./_gate-context-reader.mts";
-import { mkdir, readFile } from "node:fs/promises";
-import path from "node:path";
-import { buildGateEmitPlanPath, buildPreApprovalVerificationPath } from "./_gate-artifact-paths.mts";
-import { readSealed, writeSealed } from "./_gate-artifact-seal.mts";
 
 const USAGE = `Usage: close-gate-findings.mjs --ledger <findings-log path> [--tmp-root <dir>] [--operator-focus-file <path>]
        close-gate-findings.mjs --verify-pre-approval --repo <owner/name> --pr <number> --head-sha <full sha> [--ledger <review findings-log path>] [--tmp-root <dir>]
@@ -161,21 +154,13 @@ function parseError(message: string) {
   return Object.assign(new Error(message), { usage: USAGE });
 }
 
-// Ledgers, findings and GitHub answers are parsed JSON; each field is checked where it is read.
-type Json = any;
-type Gh = NonNullable<Parameters<typeof runGhJson>[1]>;
-type ReviewThread = Awaited<ReturnType<typeof fetchThreadsWithFullBodies>>["threads"][number];
-type Marker = NonNullable<ReturnType<typeof parseFindingMarker>>;
 type Lookup = { repo: string; pr: number; gate: string; headSha: string; tmpRoot?: string; repoRoot: string };
 type Verdict = { head: string; digest: string | null };
 type Judgement = JudgeDisposition & { verdicts?: Verdict[] };
-type Failure = { commentId: unknown; threadId?: string; severity: string | null; angle: string | null; error: string };
-type Member = { fp: string | null; angle: string | null };
 type CloseResult = { [key: string]: unknown; ok: true; unresolvedGateThreadCount: number; convergedActClosed?: number; followUpIssueNumber?: number; closingRelationship?: unknown; dispositionFailures?: Failure[] };
 type DispositionTarget = { threadId: string; commentId: number; severity: string; angle: string; fp: string; judgeDisposition: string; judgeReason: string | null; judgeRationale: string | null; body: string };
 type MeritInput = { body?: unknown; judgeReason?: string | null; judgeRationale?: string | null };
 type PassArgs = Lookup & { round: number; threads: ReviewThread[]; snapshot: Json; login: string; findings: Json[]; allowedRefs?: string[] };
-type CloseTarget = Parameters<typeof replyAndMaybeResolve>[0] & { threadId: string };
 type CloseOptions = { help?: boolean; ledgerPath?: string; tmpRoot?: string; allowedRefs: string[]; verifyPreApproval?: boolean; repo?: string; pr?: number; headSha?: string | null; operatorFocusFile?: string; findings?: Json[]; jq?: string; silent?: boolean; fields?: string };
 type VerifyOptions = CloseOptions & { repo: string; pr: number; headSha: string };
 
@@ -497,14 +482,6 @@ function isRejectClosableSeverity(severity: string) {
   return severity === "medium" || severity === "low" || severity === "nit";
 }
 
-function findingFingerprintMatches(finding: Json, fp: string) {
-  try {
-    return fingerprintFinding(finding) === fp;
-  } catch {
-    return false; // A malformed finding (no usable summary) can never fingerprint-match.
-  }
-}
-
 // Tiered judge-disposition/rationale lookup for a reject-close candidate's
 // fingerprint: (1) the CURRENT round's own ledger findings (cheapest, already
 // in memory); (2) a PRIOR round's local findings-log ledger file for the SAME
@@ -623,45 +600,6 @@ const resolveThreadRejection = (args: Parameters<typeof resolveThreadDisposition
 
 const NO_EVIDENCE_ONLY_RATIONALE_TEXT = "the judge recorded no rationale text for this evidence-only remedy";
 
-// One close loop for the close passes below: select(thread, marker) returns the evidence to close with (falsy leaves the thread open),
-// message(marker, summary, evidence, thread) builds the reply (null leaves the thread open), and label names the pass in a commentId failure.
-// summary() throws on a body with no parseable summary, so a message calls it when its reply quotes it or its close requires one.
-async function runActClosePass<E>(
-  { label, repo, pr, threads, snapshot, login, allowedRefs = [], close = replyAndMaybeResolve }: { label: string; repo: string; pr: number; threads: ReviewThread[]; snapshot: Json; login: string; allowedRefs?: string[]; close?: (target: CloseTarget, runtime: Gh) => Promise<unknown> },
-  { env, ghCommand, runChild }: Gh,
-  select: (thread: ReviewThread, marker: Marker) => E | Promise<E>,
-  message: (marker: Marker, summary: () => string, evidence: NonNullable<E>, thread: ReviewThread) => string | null | Promise<string | null>,
-) {
-  let closed = 0;
-  const dispositionFailures: Failure[] = [];
-  for (const thread of threads) {
-    if (thread.isResolved || thread.author !== login) continue;
-    const marker = parseFindingMarker(thread.body);
-    if (!marker) continue;
-    const failure = (error: unknown) => dispositionFailures.push({ commentId: thread.commentId, threadId: thread.threadId, severity: marker.severity, angle: marker.angle, error: error instanceof Error ? error.message : String(error) });
-    try {
-      const evidence = await select(thread, marker);
-      if (!evidence) continue;
-      if (!Number.isInteger(thread.commentId) || thread.commentId! <= 0) { // cast: the integer check comes first.
-        failure(`${label} thread ${thread.threadId} has no valid root commentId (${String(thread.commentId)}); left open`);
-        continue;
-      }
-      const summary = () => escapeProse(extractFindingSummary(thread.body)).replace(/"/g, "'");
-      const body = await message(marker, summary, evidence, thread);
-      if (body === null) continue;
-      await close(
-        // cast: replyAndMaybeResolve has no types yet and infers `null` and `never[]` from its defaults.
-        { repo, pr, commentId: thread.commentId!, threadId: thread.threadId, body, resolve: true, validatedSnapshot: snapshot, allowedRefs: allowedRefs as never[] },
-        { env, ghCommand, runChild },
-      );
-      closed += 1;
-    } catch (err) {
-      failure(err);
-    }
-  }
-  return { closed, dispositionFailures };
-}
-
 // Evidence-only act close (GATE-EXEC-THREAD-DISPOSITION): a gate-authored thread whose every
 // marker the judge disposed `act` with remedyKind evidence_only never reaches the fixer (isOpenActItem),
 // so this pass replies and resolves it with no stamp and no filing.
@@ -779,217 +717,6 @@ async function runConvergedActClosePass({ repo, pr, gate, headSha, round, thread
     (marker, summary) => `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary()}" was accepted by the judge as a low or nit finding, and the fixer delivered a fix at head ${fixed}. No reviewer checked this fix yet; pre_approval_gate reviews the fixed head.`,
   );
   return { convergedActClosed: closed, dispositionFailures };
-}
-
-const VERIFICATION_RECOVERY = {
-  prior_act_unverified: "Recover the settled pre-approval code-act ledger for this member and rerun gate coordination.",
-  angle_not_reviewed: "Run the scoped review for this angle at the current head and rerun the close.",
-  finding_recurred: "Address the recurring finding, obtain clean draft evidence at the updated head and rerun verification.",
-  head_changed: "Rerun gate coordination and verification at the new head or PR body.",
-  close_failed: "Check the disposition failure and rerun the close with current evidence.",
-  thread_changed: "Plan a new verification round for the current review threads.",
-};
-
-// The failure entry of an open gate thread that holds an unreadable finding marker, else null. `rerun` is the command of this pass.
-function unreadableFailure(thread: { isResolved?: boolean; author?: string | null; body?: unknown; commentId?: unknown; threadId?: string }, login: string, rerun: string, beforeRerun = ""): Failure | null {
-  const unreadable = thread.isResolved || thread.author !== login ? [] : unreadableFindingMarkers(thread.body);
-  if (unreadable.length === 0) return null;
-  return {
-    commentId: thread.commentId, threadId: thread.threadId, severity: null, angle: unreadable[0].angle,
-    error: `review comment ${thread.commentId} holds a finding marker that cannot be read (fingerprint ${unreadable.map((m) => m.fp ?? "unknown").join(", ")}), so its finding does not count as closed. Recovery: correct that marker line in the comment on GitHub, ${beforeRerun}then run \`close-gate-findings.mjs ${rerun}\` again.`,
-  };
-}
-
-async function readVerificationEvidence(target: { repo: string; pr: number; headSha: string }, ledger: Json, repoRoot: string) {
-  const error = "Run a fresh verification round with write-gate-context --verify-pre-approval and supply its current review ledger.";
-  const receiptPath = path.resolve(repoRoot, buildPreApprovalVerificationPath(target));
-  const dispatchPath = path.resolve(repoRoot, buildGateEmitPlanPath({ ...target, gate: "review" }));
-  const [receipt, dispatch] = await Promise.all([readSealed(receiptPath, { requireSeal: true }), readFile(dispatchPath, "utf8")])
-    .then((texts) => texts.map((text): Json => JSON.parse(text)))
-    .catch((cause) => { throw new Error(error, { cause }); });
-  const matches = (artifact: Json) => artifact?.repo === target.repo && artifact.pr === target.pr && artifact.headSha === target.headSha;
-  // The dispatch plan's pr may be a non-canonical numeric string, so this check alone compares by numeric value.
-  const dispatchMatches = (artifact: Json) => artifact?.repo === target.repo && Number(artifact.pr) === target.pr && artifact.headSha === target.headSha;
-  if (!matches(receipt) || !dispatchMatches(dispatch) || dispatch.gate !== "review" || !receipt.id
-      || dispatch.preApprovalVerificationId !== receipt.id || dispatch.roundId !== ledger.roundIdentity.roundId
-      || receipt.prBodySha256 !== ledger.prBodySha256 || !Array.isArray(receipt.threads) || !Array.isArray(dispatch.units)) {
-    throw new Error(error);
-  }
-  const fresh = new Set();
-  for (const unit of dispatch.units) {
-    const reads = unit?.workOrder?.requiredReads;
-    if (!Array.isArray(unit?.angles) || !Array.isArray(reads) || reads.some((read) => ["known-findings", "prior-dispositions"].includes(read?.kind))
-        || !reads.some((read) => read?.kind === "pr-body" && read.sha256 === ledger.prBodySha256)) throw new Error(error);
-    for (const angle of unit.angles) {
-      if (ledger.provenance.perAngle.some((entry: Json) => entry?.angle === angle && entry.carriedFromHead === undefined
-          && entry.dispatchId === unit.executionIdentity && typeof unit.executionIdentity === "string")) fresh.add(angle);
-    }
-  }
-  return { receipt, fresh };
-}
-
-function mayRecur(old: Json, finding: Json) {
-  if (isSameDefect({ ...old, judgeDisposition: finding.judgeDisposition }, finding)) return true;
-  // Edits can shift the line. Only distinct keys rule out recurrence within a file and angle.
-  const file = resolveFindingFile(old);
-  return Boolean(file) && file === resolveFindingFile(finding) && old.angle === finding.angle
-    && (!old.defectKey || !finding.defectKey || old.defectKey === finding.defectKey);
-}
-
-async function verifyPreApprovalActs(options: VerifyOptions, gh: Gh, repoRoot: string) {
-  const { repo, pr, headSha, ledgerPath } = options;
-  const ledger = ledgerPath === undefined ? null : await readGateFindingsLedger(ledgerPath, { errorFactory: parseError, requireSeal: true });
-  if (ledger && (ledger.repo !== repo || ledger.pr !== pr || ledger.headSha !== headSha || ledger.gate !== "review"
-      || ledger.executionMode !== "fanout_fanin" || !["clean", "findings_present"].includes(ledger.verdict)
-      || ledger.overallVerdict === "blocked" || ledger.roundIdentity?.completed !== true
-      || typeof ledger.roundIdentity.roundId !== "string" || !ledger.roundIdentity.roundId.trim()
-      || provenanceConsistencyError(ledger.provenance))) {
-    throw new Error("Supply a settled fan-out review ledger for this repo, PR and head. Rerun the scoped review if the head moved.");
-  }
-  // An amended text can differ from the reviewer's, so it is no evidence that an earlier finding did not recur.
-  if (ledger?.amendments !== undefined) {
-    const recovery = `rerun \`gate write-findings-log --repo ${repo} --pr ${pr} --gate review --head-sha ${headSha} --findings-file <the round's fan-in ledger.json>\`, then rerun this command with --ledger and the path that write returns`;
-    throw Object.assign(new Error(`Amended review ledger refused: its finding text was changed with --amend-text. Recovery: ${recovery}.`), { recovery });
-  }
-  const target = { repo, pr, headSha };
-  const evidence = ledger ? await readVerificationEvidence(target, ledger, repoRoot) : null;
-  const assertCurrent = async () => {
-    const live = await runGhJson(["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,isDraft,state,body"], gh);
-    if (live?.isDraft !== true || live.state !== "OPEN" || normalizeFullHeadSha(live.headRefOid) !== headSha
-        || typeof live.body !== "string" || (ledger && prBodySha256(live.body) !== ledger.prBodySha256)) {
-      throw Object.assign(new Error(VERIFICATION_RECOVERY.head_changed), { code: "head_changed" });
-    }
-    return prBodySha256(live.body);
-  };
-  const prBodyDigest = await assertCurrent();
-  const login = await resolveAuthenticatedLogin(gh);
-  const { threads: listing, snapshot } = await fetchThreadsWithFullBodies({ repo, pr }, gh);
-  const resolved = new Set(snapshot.threads.filter((thread: Json) => thread.isResolved).map((thread: Json) => thread.id));
-  const threads = listing.filter((thread) => !resolved.has(thread.threadId));
-  const tmpRoot = options.tmpRoot ?? resolveGateArtifactTmpRoot(repoRoot);
-  const lookup = { repo, pr, headSha, tmpRoot, repoRoot };
-  const angles = new Set<string | null>();
-  const plannedThreads: Json[] = [];
-  const unverified: { threadId: string; fingerprint: string | null; angle: string | null; reason: string; recovery: string }[] = [];
-  const unreadableFailures: Failure[] = [];
-  const rerun = `--verify-pre-approval --repo ${repo} --pr ${pr} --head-sha ${headSha}${ledger ? ` --ledger ${shellQuote(ledgerPath)}` : ""}${options.tmpRoot ? ` --tmp-root ${shellQuote(options.tmpRoot)}` : ""}`;
-  const selectors = new Map<string, Json[]>();
-  const record = (threadId: string, { fp, angle }: Member, reason: keyof typeof VERIFICATION_RECOVERY) => {
-    unverified.push({ threadId, fingerprint: fp, angle, reason, recovery: VERIFICATION_RECOVERY[reason] });
-  };
-  const planned = new Map<string, Json>(evidence?.receipt.threads.map((entry: Json) => [entry.id, entry]));
-  for (const thread of threads) {
-    if (thread.isResolved) continue;
-    const failure = unreadableFailure(thread, login, rerun);
-    if (failure) unreadableFailures.push(failure);
-    const saved = planned.get(thread.threadId);
-    const review = snapshot.rootReviews.get(thread.threadId);
-    const marker = parseFindingMarker(thread.body);
-    const current = thread.author === login && marker && marker.severity !== "question" && marker.disposition !== "deferred"
-      ? fixedActThreadMembers(thread.body, marker) : [];
-    if (saved && (saved.reviewId !== review?.id || saved.round !== marker?.round
-        || JSON.stringify(saved.members.map(({ priorHead, ...member }: Json) => member)) !== JSON.stringify(current))) {
-      for (const member of saved.members) record(thread.threadId, member, "thread_changed");
-      continue;
-    }
-    if (!current.length) continue;
-    const members = [];
-    const recurring = new Set();
-    for (const member of current) {
-      // cast: `current` holds members only for a marker, and priorPreApprovalCodeAct refuses a malformed member before it reads `fp`.
-      const prior = await priorPreApprovalCodeAct({ ...lookup, ...(member as { fp: string; angle: string }), review, round: marker!.round });
-      const plannedMember = { ...member, priorHead: prior?.headSha ?? null };
-      members.push(plannedMember);
-      // Fresh reviewers have not judged the finding yet.
-      if (prior && ledger?.findings.some((finding) => findingFingerprintMatches(finding, member.fp!) // cast (and `findings!`): a prior act names its fingerprint and findings.
-          || prior.findings!.some((old) => mayRecur(old, finding)))) {
-        recurring.add(plannedMember);
-      }
-    }
-    const plannedThread = { id: thread.threadId, reviewId: review?.id, round: marker!.round, members }; // cast: `current` is not empty, so there is a marker.
-    const matchesPlan = JSON.stringify(saved) === JSON.stringify(plannedThread);
-    let verified = Boolean(evidence);
-    for (const member of members) {
-      let reason: keyof typeof VERIFICATION_RECOVERY | undefined;
-      if (!member.priorHead) reason = "prior_act_unverified";
-      else if (recurring.has(member)) reason = "finding_recurred";
-      else if (evidence && !matchesPlan) reason = "thread_changed";
-      else if (evidence && !evidence.fresh.has(member.angle)) reason = "angle_not_reviewed";
-      if (reason) {
-        verified = false;
-        record(thread.threadId, member, reason);
-      }
-    }
-    if (members.every(({ priorHead }) => priorHead)) {
-      for (const { angle } of members) angles.add(angle);
-      plannedThreads.push(plannedThread);
-    }
-    if (verified) selectors.set(thread.threadId, members);
-  }
-  if (!evidence) {
-    const receiptPath = path.resolve(repoRoot, buildPreApprovalVerificationPath(target));
-    await mkdir(path.dirname(receiptPath), { recursive: true });
-    await writeSealed(receiptPath, JSON.stringify({
-      ...target, id: randomUUID(), prBodySha256: prBodyDigest, angles: [...angles].sort(), threads: plannedThreads,
-    }));
-  }
-  const assertCurrentEvidence = async () => {
-    await assertCurrent();
-    await readVerificationEvidence(target, ledger, repoRoot);
-  };
-  const close = async (target: CloseTarget, runtime: Gh) => {
-    try {
-      await assertCurrentEvidence();
-      const { comment: originalRoot } = assertReplyTargetFromSnapshot(snapshot, target);
-      const readTarget = async () => {
-        const { thread, comment, parsed } = await validateReplyTarget(target, runtime);
-        // cast: captureParsedReviewThreads sets `rootReviews` on its parsed JSON.
-        const review = (parsed as Json).rootReviews.get(target.threadId);
-        const originalReview = snapshot.rootReviews.get(target.threadId);
-        if (comment.author.login !== login || comment.body !== originalRoot.body
-            || review?.id !== originalReview.id || review.body !== originalReview.body) {
-          throw Object.assign(new Error(VERIFICATION_RECOVERY.thread_changed), { code: "thread_changed" });
-        }
-        return thread.isResolved ? null : parsed;
-      };
-      const live = await readTarget();
-      if (!live) return;
-      if (!live.comments.some((comment) => comment.threadId === target.threadId
-          && comment.author.login === login && comment.body === target.body)) {
-        // cast (both): replyAndMaybeResolve has no types yet and infers `null` and a runtime without `runChild`.
-        await replyAndMaybeResolve({ ...target, validatedSnapshot: live as never, resolve: false }, runtime as never);
-        await assertCurrentEvidence();
-        if (!(await readTarget())) return;
-      }
-      await resolveThread(target.threadId, runtime);
-    } catch (error: any) {
-      const reason = ["head_changed", "thread_changed"].includes(error?.code) ? error.code : "close_failed";
-      for (const member of selectors.get(target.threadId)!) // cast: only a thread of `selectors` reaches this close.
-        record(target.threadId, member, reason);
-      throw error;
-    }
-  };
-  const { closed, dispositionFailures } = await runActClosePass(
-    { label: "draft pre-approval verification", repo, pr, threads, snapshot, login, close },
-    gh,
-    (thread) => selectors.get(thread.threadId),
-    (marker, summary, members) => {
-      summary(); // The reply does not quote it, but a thread with no parseable summary stays open.
-      return `<!-- dev-loops:verified-pre-approval ${headSha} ${ledger!.prBodySha256 /* cast: a selector needs evidence, which needs a ledger */} ${marker.fp} -->\n`
-        + `Verified at draft head ${headSha}. The scoped review did not raise these findings again:\n`
-        + members.map(({ fp, angle, priorHead }) => `- ${fp} (${angle}), judged act in pre-approval at ${priorHead}.`).join("\n");
-    },
-  );
-  for (const { threadId } of dispositionFailures) {
-    if (unverified.some((item) => item.threadId === threadId)) continue;
-    for (const member of selectors.get(threadId!)!) record(threadId!, member, "close_failed"); // cast (all `!`): the close pass reports only threads of `selectors`.
-  }
-  const failures = [...unreadableFailures, ...dispositionFailures];
-  return {
-    ok: true, repo, pr, headSha, angles: [...angles].sort(),
-    fixedActClosed: closed, unresolvedGateThreadCount: countUnresolvedGateAuthoredThreads(threads, login) - closed,
-    unverified, ...(failures.length > 0 ? { dispositionFailures: failures } : {}),
-  };
 }
 
 // The gate context sits in the reviewed worktree while the ledger sits in the main checkout. repoRoot is the reviewed worktree, so
@@ -1221,7 +948,7 @@ export async function closeGateFindings(options: CloseOptions, { env = process.e
   // Loaded first: both forms write, so a broken file refuses before any read or write.
   const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) });
   // cast: the parser refuses --verify-pre-approval without --repo, --pr and --head-sha.
-  if (options.verifyPreApproval) return verifyPreApprovalActs(options as VerifyOptions, gh, repoRoot);
+  if (options.verifyPreApproval) return verifyPreApprovalActs(options as VerifyOptions, gh, repoRoot, parseError);
   const ledger = await readGateFindingsLedger(options.ledgerPath!, { errorFactory: parseError }); // cast: the parser refuses a run without --ledger.
   const { repo, pr, gate, headSha, verdict, provenance, prBodySha256: ledgerBodySha256 } = ledger;
   // Read before the first GitHub call, so a bad path fails with nothing written.
