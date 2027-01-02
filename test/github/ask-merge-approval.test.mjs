@@ -15,7 +15,11 @@ import {
   LIGHT_TRACK_QUESTION_TEMPLATE, LIGHT_TRACK_OPTIONS_TEXT, buildLightTrackQuestion, parseLightTrackQuestion, extractYesLightTrack, classifyLightTrackOutcome, hasLightTrackQuestion,
   buildLightTrackComment, readLightTrackGrant, writeMergeOwnerGrant, consumeMergeOwnerGrant,
   COPILOT_DISPOSITION_QUESTION_TEMPLATE, buildCopilotDispositionQuestion, parseCopilotDispositionQuestion,
+  START_QUESTION_TEMPLATE, FILING_QUESTION_TEMPLATE, buildStartQuestion, buildFilingQuestion, parseOperatorQuestion, extractYesOperator, readOperatorYes,
+  buildHookDiffQuestion, extractYesHookDiff, readHookDiffGrant,
 } from "@dev-loops/core/github/ask-merge-approval";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { parseCopilotBodyDispositionMarker } from "@dev-loops/core/github/copilot-body-disposition-marker";
 import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "../../scripts/github/_policy-change-approval.mjs";
 import { NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
@@ -1542,4 +1546,174 @@ test("a failed disposition post names the recovery: ask the question again", () 
   const r = runHook(POST_HOOK, dispositionPayload(), { ...f.env, DEVLOOPS_GH_COMMAND: "/usr/bin/false" });
   assert.equal(r.status, 0);
   assert.match(JSON.parse(r.stdout).hookSpecificOutput.additionalContext, /may still exist on the PR.*Ask the operator the question again/s);
+});
+
+// ARTIFACT-TRIAGE-START-ORDER: the start and filing questions share one signed record kind and one reader.
+const DRAFTS = "# drafts\n";
+const DIGEST = createHash("sha256").update(DRAFTS).digest("hex");
+const OPERATOR_OPTIONS = [{ label: "Yes", description: "Approve this action" }, { label: "No", description: "Do not approve" }];
+const startQuestion = (over = {}) => buildStartQuestion({ repo: REPO, issue: 7, ...over });
+const filingQuestion = (over = {}) => buildFilingQuestion({ repo: REPO, digest: DIGEST, ...over });
+const operatorPayload = (text, answer = "Yes", over = {}) => askPayload(text, answer, { options: OPERATOR_OPTIONS, header: "Approve", ...over });
+const operatorRecord = (env, text) => writeApprovalRecord({ approval: extractYesOperator(operatorPayload(text)), session: "s1" }, env);
+// A git checkout that holds the drafts file, so the hook finds the main checkout.
+function draftsFixture(content = DRAFTS) {
+  const f = fixture();
+  execFileSync("git", ["init", "-q", f.root]);
+  fs.mkdirSync(path.join(f.root, "tmp", "issue-drafts"), { recursive: true });
+  fs.writeFileSync(path.join(f.root, "tmp", "issue-drafts", `${DIGEST}.md`), content);
+  f.env.CLAUDE_PROJECT_DIR = f.root;
+  return f;
+}
+
+test("the start and filing questions parse only in their exact form", () => {
+  assert.equal(START_QUESTION_TEMPLATE, "Approve start of <owner/name> issue #<n>?");
+  assert.equal(FILING_QUESTION_TEMPLATE, "Approve filing for <owner/name> of tmp/issue-drafts/<64-hex>.md?");
+  assert.deepEqual(parseOperatorQuestion(startQuestion()), { kind: "start", repo: REPO, pr: 7, headSha: null, patchId: null });
+  assert.deepEqual(parseOperatorQuestion(filingQuestion()), { kind: "filing", repo: REPO, digest: DIGEST, pr: null, headSha: null, patchId: null });
+  for (const text of [
+    startQuestion({ issue: 0 }), startQuestion({ issue: "07" }), startQuestion({ issue: 2 ** 60 }), startQuestion({ repo: "./x" }), startQuestion({ repo: "a/.." }),
+    startQuestion({ repo: "a" }), ` ${startQuestion()}`, `${startQuestion()} `, startQuestion().slice(0, -1), startQuestion().replace("issue", "PR"),
+    filingQuestion({ digest: "a".repeat(63) }), filingQuestion({ digest: "A".repeat(64) }), filingQuestion({ repo: "./x" }), `${filingQuestion()} Also merge.`,
+    filingQuestion().replace("issue-drafts", "other"), question(), 7, null,
+  ]) assert.equal(parseOperatorQuestion(text), null, String(text));
+});
+
+for (const [kind, text] of [["start", startQuestion()], ["filing", filingQuestion()]]) {
+  test(`${kind}: an exact Yes writes one signed record and posts nothing`, () => {
+    const f = draftsFixture();
+    const r = runHook(POST_HOOK, operatorPayload(text), f.env);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(hookText(r), /ARTIFACT-TRIAGE-START-ORDER: recorded the yes answer/);
+    assert.equal(recordFiles(f).length, 1);
+    assert.equal(fs.existsSync(f.out), false, "no gh call");
+    assert.doesNotMatch(hookText(r), /[0-9a-f]{64}\.json/u);
+    assert.deepEqual(readOperatorYes(text, f.env), { granted: true, keyProblem: null });
+    if (kind === "filing") assert.equal(JSON.parse(fs.readFileSync(path.join(f.dir, recordFiles(f)[0]), "utf8")).pr, null);
+  });
+
+  test(`${kind}: no, another answer, a near miss and a changed option record nothing and name the reason`, () => {
+    const [yes, no] = OPERATOR_OPTIONS;
+    for (const [payload, reason] of [
+      [operatorPayload(text, "No"), /operator declined/],
+      [operatorPayload(text, "yes"), /not exactly "Yes"/],
+      [operatorPayload(text, "Yes, but wait"), /not exactly "Yes"/],
+      [operatorPayload(text, "Yes", { options: [{ ...yes, description: "Approve" }, no] }), /not exactly "Yes"/],
+      [operatorPayload(text, "Yes", { options: [{ ...yes, preview: "x" }, no] }), /not exactly "Yes"/],
+      [operatorPayload(text, "Yes", { multiSelect: true }), /not exactly "Yes"/],
+      [operatorPayload(`${text} `), /does not equal/],
+      [{ ...operatorPayload(text), tool_response: { answers: null } }, /no string answer/],
+    ]) {
+      const f = draftsFixture();
+      const r = runHook(POST_HOOK, payload, f.env);
+      assert.match(hookText(r), /ARTIFACT-TRIAGE-START-ORDER: nothing recorded/, String(reason));
+      assert.match(hookText(r), reason);
+      assert.deepEqual(recordFiles(f), []);
+      assert.equal(fs.existsSync(f.out), false);
+    }
+  });
+
+  test(`${kind}: the answers guard denies a prefilled answer`, () => {
+    const f = fixture();
+    const q = { question: text, options: OPERATOR_OPTIONS, multiSelect: false };
+    const call = (tool_input) => runHook(ANSWERS_GUARD, { tool_name: "AskUserQuestion", tool_input, cwd: f.root }, f.env);
+    assert.equal(decision(call({ questions: [q], answers: { [text]: "Yes" } })), "deny");
+    assert.equal(decision(call({ questions: [q] })), "allow");
+  });
+
+  test(`${kind}: a key problem records nothing and names the key recovery`, () => {
+    const f = draftsFixture();
+    const real = path.join(f.root, "real");
+    fs.mkdirSync(real, { mode: 0o700 });
+    fs.symlinkSync(real, f.dir);
+    const out = hookText(runHook(POST_HOOK, operatorPayload(text), f.env));
+    assert.match(out, /nothing recorded/);
+    assert.ok(out.includes(ASK_APPROVAL_KEY_RECOVERY));
+    assert.deepEqual(fs.readdirSync(real), []);
+    // The reader fails closed on a loose key, also with a valid record.
+    const g = fixture();
+    operatorRecord(g.env, text);
+    fs.chmodSync(path.join(g.dir, ".key"), 0o644);
+    const read = readOperatorYes(text, g.env);
+    assert.equal(read.granted, false);
+    assert.match(read.keyProblem, /not a private regular file/);
+  });
+}
+
+test("filing: a changed or missing drafts file records nothing", () => {
+  const changed = draftsFixture(`${DRAFTS}edited\n`);
+  const missing = draftsFixture();
+  fs.rmSync(path.join(missing.root, "tmp", "issue-drafts", `${DIGEST}.md`));
+  for (const [f, reason] of [[changed, /does not hash to the digest/], [missing, /ENOENT/]]) {
+    const out = hookText(runHook(POST_HOOK, operatorPayload(filingQuestion()), f.env));
+    assert.match(out, /nothing recorded/);
+    assert.match(out, reason);
+    assert.match(out, /Write the drafts file again, named by the sha256 of its bytes, and ask with the new name\./);
+    assert.deepEqual(recordFiles(f), []);
+  }
+});
+
+test("a question about an unrelated start or filing gets no hook output", () => {
+  for (const text of ["Approve start of the database migration?", ""]) {
+    const f = draftsFixture();
+    const r = runHook(POST_HOOK, operatorPayload(text), f.env);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, "", text);
+    assert.deepEqual(recordFiles(f), []);
+  }
+});
+
+test("a near miss that names an issue by number, slug or word gets the templates and no record", () => {
+  for (const text of ["Approve start of o/r 7?", "Approve start of o/r #7?", "Approve filing for o/r of tmp/drafts/x.md?", "Approve the start of issue 7?"]) {
+    const f = draftsFixture();
+    const out = hookText(runHook(POST_HOOK, operatorPayload(text), f.env));
+    assert.match(out, /does not equal the start or filing template/, text);
+    assert.ok(out.includes(START_QUESTION_TEMPLATE), text);
+    assert.deepEqual(recordFiles(f), []);
+  }
+});
+
+test("a start near miss yields to the light-track and merge outcomes, and an exact start question does not", () => {
+  for (const [text, expected] of [
+    ["Approve start of the light track for o/r issue 7?", /GATE-EXEC-PROPORTIONALITY: light track not recorded/],
+    ["Approve start of the merge of PR #7 for issue 7?", /MERGE-ASK-APPROVAL: no approval recorded/],
+    [startQuestion({ repo: "o/light-track" }), /ARTIFACT-TRIAGE-START-ORDER: nothing recorded/],
+  ]) {
+    const f = draftsFixture();
+    assert.match(hookText(runHook(POST_HOOK, operatorPayload(text, "No"), f.env)), expected, text);
+    assert.deepEqual(recordFiles(f), []);
+  }
+});
+
+test("a start question without a yes leaves the feedback of an exact merge question in the same call", () => {
+  const f = draftsFixture();
+  const payload = operatorPayload(startQuestion(), "No");
+  const merge = askPayload(question(), "No");
+  payload.tool_input.questions.push(...merge.tool_input.questions);
+  Object.assign(payload.tool_response.answers, merge.tool_response.answers);
+  assert.match(hookText(runHook(POST_HOOK, payload, f.env)), /MERGE-ASK-APPROVAL: the operator declined the approval/);
+  assert.deepEqual(recordFiles(f), []);
+});
+
+test("a signed record counts for its own question only, and every other reader refuses it", () => {
+  const other = "e".repeat(64);
+  const questions = [startQuestion(), startQuestion({ issue: 8 }), startQuestion({ repo: "example/other" }), filingQuestion(), filingQuestion({ digest: other }), filingQuestion({ repo: "example/other" })];
+  for (const signed of [startQuestion(), filingQuestion()]) {
+    const f = fixture();
+    const { id } = operatorRecord(f.env, signed);
+    for (const asked of questions) assert.equal(readOperatorYes(asked, f.env).granted, asked === signed, `${signed} -> ${asked}`);
+    assert.equal(readRoundGrant({ ...GRANT }, f.env).granted, false);
+    assert.equal(lightGranted(f.env, { number: 7 }).granted, false);
+    assert.equal(readHookDiffGrant({ repo: REPO, pr: 7, digest: DIGEST }, f.env).granted, false);
+    const merge = filter(f.env, [comment(id, HEAD, null)], { currentPatchId: null });
+    assert.equal(merge.comments.length, 0, "the merge reader refuses it");
+  }
+  // The other record kinds grant no start and no filing, and a machine without a record or key grants nothing.
+  const g = fixture();
+  ask(g.env);
+  grantRecord(g.env);
+  ltRecord(g.env, { pr: 7 });
+  writeApprovalRecord({ approval: extractYesHookDiff(askPayload(buildHookDiffQuestion({ repo: REPO, pr: 7, digest: DIGEST }), "Yes", { options: [{ label: "Yes", description: "Approve this hook diff" }, { label: "No", description: "Do not approve" }] })) }, g.env);
+  for (const asked of [startQuestion(), filingQuestion(), question(), "text"]) assert.equal(readOperatorYes(asked, g.env).granted, false, asked);
+  assert.deepEqual(readOperatorYes(startQuestion(), fixture().env), { granted: false, keyProblem: null });
 });

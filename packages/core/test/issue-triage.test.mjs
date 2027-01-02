@@ -3,7 +3,7 @@ import { test } from "bun:test";
 
 import { resolvePriorities } from "../src/config/config.mjs";
 import { detectSpecChangedSinceGrill } from "../src/loop/refinement-grill-state.mjs";
-import { buildTriageMarker, decideTriageEligibility, findTriageVerdict, parseTriageComments, parseTriageVerdict } from "../src/loop/issue-triage.mjs";
+import { buildStartConfirmationMarker, buildTriageMarker, decideTriageEligibility, findTriageVerdict, hasStartConfirmation, parseTriageComments, parseTriageVerdict } from "../src/loop/issue-triage.mjs";
 
 const verdict = (decision, level) => ({ decision, level, execution: "j1-aa", reason: "r" });
 const DEFAULTS = resolvePriorities(undefined);
@@ -79,6 +79,36 @@ for (const [first, second] of [["P1", "P3"], ["P3", "P1"]]) {
     assert.equal(findTriageVerdict([older, newer], 7).level, first);
   });
 }
+
+for (const [name, facts] of [
+  ["priority_p3 by label", { labels: ["prio:3"], verdict: verdict("accept", "P1") }],
+  ["priority_p3 by verdict", { verdict: verdict("accept", "P3") }],
+  ["triage_needed", { verdict: null }],
+  ["triage_refused by refusal", { verdict: verdict("refuse", null) }],
+  ["triage_refused by duplicate", { verdict: verdict("duplicate", null) }],
+]) {
+  test(`eligibility: a start confirmation passes ${name}`, () => {
+    assert.equal(decideTriageEligibility({ priorities: DEFAULTS, ...facts, confirmed: true }).answer, "eligible");
+  });
+}
+
+const confirmation = (issue = 7) => `${buildStartConfirmationMarker(issue)}\nOperator confirmation to start this issue.\n`;
+
+test("a start confirmation counts only as the first line of a trusted comment of this issue", () => {
+  assert.equal(hasStartConfirmation([comment(confirmation())], 7), true);
+  for (const other of [
+    comment(confirmation(8)),
+    comment(confirmation(70)),
+    comment(`quoted\n${confirmation()}`),
+    comment(`> ${confirmation()}`),
+    comment(confirmation(), { authorAssociation: "NONE", login: "stranger" }),
+  ]) assert.equal(hasStartConfirmation([other], 7), false, other.body);
+});
+
+test("a start confirmation after the grill results comment leaves the grill current", () => {
+  const results = { body: "## 🔬 Grill / refinement results\n\ncomments-through: none\n", createdAt: "2027-01-01T00:00:00Z" };
+  assert.equal(detectSpecChangedSinceGrill({ comments: [results, { body: confirmation(), createdAt: "2027-01-01T01:00:00Z" }] }), false);
+});
 
 test("a verdict comment after the grill results comment leaves the grill current", () => {
   const results = { body: "## 🔬 Grill / refinement results\n\ncomments-through: none\n", createdAt: "2027-01-01T00:00:00Z" };

@@ -16,6 +16,8 @@ Amended by [4086](4086-one-hook-diff-approval-per-pr.md): the approval directory
 
 Amended by [3300](3300-copilot-disposition-by-question.md): the ask hook handles a fourth question kind, the Copilot body disposition, which posts a marker comment and writes no record.
 
+Amended by [4871](4871-triage-before-work.md): the approval directory holds one more record kind, the operator `Yes` to the start or filing question, which posts no comment.
+
 ## Context
 
 A size-budget-escalated or stable-release merge needs a fresh per-merge approval: an APPROVED review or an `approve merge <sha> [patch-id <id>]` comment. Agents never write that line (`OPERATOR-OWNED-LINE`). The operator and the agents share one GitHub credential. A comment an agent posts after an ask answer therefore looks the same as a forged one. The operator had to type a `gh pr comment` command by hand, which breaks the rule that the only human step is answering a question.
