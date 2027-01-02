@@ -19,10 +19,10 @@ import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { runChild } from "../_cli-primitives.mts";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mts";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandContext, type CommandIo, type CommandShell } from "../lib/jq-output.mts";
 import { locateJudgeUnit, renderWorkOrder } from "../loop/emit-judge-work-order.mts";
 import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
-import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
+import { loadCommentTrustConfig, TRUST_REFUSAL } from "./_comment-trust-config.mts";
 import { WorkOrderRefusal, materializationHash, verifyPulledResult, workOrderDigest } from "./_work-order-protocol.mts";
 import { commentIssue } from "./comment-issue.mts";
 import { editIssue } from "./edit-issue.mts";
@@ -42,13 +42,7 @@ Output: { ok, repo, issue, posted, commentUrl? }
 A refusal writes nothing and prints { ok: false, refusal, error, recovery }, and for --confirm also { question, options }.
 Exit codes: 0 recorded or confirmed, 1 refused or a failed GitHub read or write, 2 usage error, 3 refused comment-trust config load.`;
 
-class Refusal extends Error {
-  declare refusal: string;
-  declare recovery: string;
-  declare extra?: object;
-
-  constructor(refusal: string, message: string, recovery: string) { super(message); this.refusal = refusal; this.recovery = recovery; }
-}
+const refusalError = (refusal: string, message: string, recovery: string) => new WorkOrderRefusal(refusal, message, false, recovery);
 
 const LEVEL_RE = /^(P[0-3]|none)$/;
 
@@ -92,32 +86,32 @@ export async function recordTriageVerdict({ planPath, cwd = process.cwd(), env =
   const issue = order?.target?.issue;
   const verdictPath = order?.outputRefs?.[0];
   const reemit = renderCliText(`node <dev-loops-package-root>/scripts/loop/emit-judge-work-order.mjs --repo ${repo ?? "<owner/name>"} --triage-issue ${issue ?? "<n>"}`, { env });
-  if (order?.role !== "judge" || order.triageMode !== true || typeof verdictPath !== "string" || typeof plan.executionIdentity !== "string") throw new Refusal("invalid_plan", `--plan ${planPath} is not a readable triage-mode judge emit plan`, `pass the planPath that this command printed: ${reemit}`);
+  if (order?.role !== "judge" || order.triageMode !== true || typeof verdictPath !== "string" || typeof plan.executionIdentity !== "string") throw refusalError("invalid_plan", `--plan ${planPath} is not a readable triage-mode judge emit plan`, `pass the planPath that this command printed: ${reemit}`);
   const redispatch = `re-dispatch the judge with the same work order (${plan.dispatchPrompt}), then re-run the record command with the same --plan`;
 
   const current = await locateJudgeUnit({ ref: plan.workOrderRef, tmpRoots: resolveLedgerCheckouts(repoRoot).map((root) => path.join(root, "tmp")) });
-  if (current?.newestPlanPath) throw new Refusal("plan_superseded", current.stale, `dispatch and record the newest emission: --plan ${shellQuote(current.newestPlanPath)}`);
+  if (current?.newestPlanPath) throw refusalError("plan_superseded", current.stale, `dispatch and record the newest emission: --plan ${shellQuote(current.newestPlanPath)}`);
   const delivery = await verifyPulledResult({ resultPath: verdictPath, receiptTmpRoot, role: "judge", workOrderRef: plan.workOrderRef, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity });
   // `!`: a failed delivery check names its reason.
-  if (!delivery.ok) throw new Refusal(delivery.reason!,`judge delivery evidence failed (${delivery.reason}) for ${verdictPath}: a verdict counts only after a matching pull of ${plan.workOrderRef}`, delivery.recovery ?? redispatch);
+  if (!delivery.ok) throw refusalError(delivery.reason!,`judge delivery evidence failed (${delivery.reason}) for ${verdictPath}: a verdict counts only after a matching pull of ${plan.workOrderRef}`, delivery.recovery ?? redispatch);
   if (!current || current.stale || current.workOrderDigest !== plan.workOrderDigest || workOrderDigest(order) !== plan.workOrderDigest
     || materializationHash(renderWorkOrder(order, plan.executionIdentity)) !== delivery.receipt.materializationHash) {
-    throw new Refusal("plan_integrity", `--plan ${planPath} does not reproduce the work order execution ${plan.executionIdentity} pulled`, reemit);
+    throw refusalError("plan_integrity", `--plan ${planPath} does not reproduce the work order execution ${plan.executionIdentity} pulled`, reemit);
   }
   const verdict = await readFile(verdictPath, "utf8").then(JSON.parse).catch(() => null);
   const invalid = checkVerdict(verdict);
-  if (invalid) throw new Refusal("invalid_verdict", `judge verdict ${verdictPath} ${invalid}`, `command rm -f ${shellQuote(verdictPath)}, then ${redispatch}`);
+  if (invalid) throw refusalError("invalid_verdict", `judge verdict ${verdictPath} ${invalid}`, `command rm -f ${shellQuote(verdictPath)}, then ${redispatch}`);
 
   const { issue: live } = await viewIssue({ repo, issue, fields: "title,body,labels" }, { env });
   // `!` below: a refusal above ends every path without these values.
   const existing = findTriageVerdict(await readTriageComments({ repo, issue }, { env, run }), issue);
   const recorded = existing?.execution === plan.executionIdentity;
-  if (existing && !recorded) throw new Refusal("verdict_exists", `issue #${issue} already has a triage verdict, and an issue gets one verdict`, `re-run \`loop startup --issue ${issue}\`: it reads the existing verdict`);
+  if (existing && !recorded) throw refusalError("verdict_exists", `issue #${issue} already has a triage verdict, and an issue gets one verdict`, `re-run \`loop startup --issue ${issue}\`: it reads the existing verdict`);
   const { decision } = recorded ? existing : verdict;
   const level: string | null = recorded ? existing!.level :verdict.level === "none" ? null : verdict.level;
   let commentUrl: string | undefined;
   if (!recorded) {
-    if (live.title !== order.issue.title || live.body !== order.issue.body) throw new Refusal("issue_text_changed", `the title or body of issue #${issue} changed since the judge read it`, reemit);
+    if (live.title !== order.issue.title || live.body !== order.issue.body) throw refusalError("issue_text_changed", `the title or body of issue #${issue} changed since the judge read it`, reemit);
     const body = [
       buildTriageMarker({ issue, decision, level, execution: plan.executionIdentity }),
       "## Triage verdict", "",
@@ -144,7 +138,7 @@ export async function confirmStart({ repo, issue, answerFile, cwd = process.cwd(
   const harness = resolveRuntimeHarness(env);
   const command = renderCliText(`node <dev-loops-package-root>/cli/index.mjs issue triage --confirm --repo ${repo} --issue ${issue}`, { env });
   const refuse = (refusal: string, message: string, recovery: string) => {
-    throw Object.assign(new Refusal(refusal, message, recovery), { extra: { question, options: OPERATOR_YES_OPTIONS } });
+    throw Object.assign(refusalError(refusal, message, recovery), { extra: { question, options: OPERATOR_YES_OPTIONS } });
   };
   const recovery = startConfirmationRecovery({ harness, repo, issue, command });
   if (harness === "claude") {
@@ -184,47 +178,48 @@ function usageProblem({ record, plan, confirm, repo, issue, "operator-answer-fil
   return record && plan && repo === undefined && issue === undefined && answerFile === undefined ? null : "triage needs --record and --plan <planPath>, and takes no --repo, --issue or --operator-answer-file";
 }
 
-export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), env = process.env, run, receiptTmpRoot }: { cwd?: string; env?: NodeJS.ProcessEnv; run?: typeof runChild; receiptTmpRoot?: string } = {}) {
-  let values: ReturnType<typeof parseValues>;
+type TriageOptions = ReturnType<typeof parseValues>;
+type Seams = { cwd?: string; receiptTmpRoot?: string };
+
+function parseCli(argv: string[]) {
+  let values: TriageOptions;
   try {
     values = parseValues(argv);
   } catch (error) {
-    try {
-      rethrowParseArgsError(error, { help: true });
-    } catch (usageError) {
-      process.stderr.write(`${formatCliError(usageError)}\n`);
-      return 2;
-    }
+    rethrowParseArgsError(error, { help: true });
   }
-  if (values.help) {
-    process.stdout.write(`${USAGE}\n\n${JQ_OUTPUT_USAGE}\n`);
-    return 0;
-  }
-  const problem = usageProblem(values);
-  if (problem) {
-    process.stderr.write(`${problem}\n${USAGE}\n`);
-    return 2;
-  }
-  const jqSyntaxError = preflightJqFilter(values.jq);
-  if (jqSyntaxError !== undefined) return jqSyntaxError;
-  const emit = (payload: object) =>emitResult(payload, { jq: values.jq, silent: values.silent, fields: values.fields });
+  const problem = values.help ? null : usageProblem(values);
+  if (problem) throw Object.assign(new Error(`${problem}\n${USAGE}`), { plain: true });
+  return values;
+}
+
+async function operate(values: TriageOptions, { cwd, env, run: injected, receiptTmpRoot }: CommandContext & Seams) {
+  // cast: `CommandIo.run` is untyped; only a test injects it.
+  const run = injected as typeof runChild | undefined;
   try {
-    return emit(values.confirm
-      // `!`: usageProblem above requires the flags of each mode.
+    return values.confirm
+      // `!`: parseCli requires the flags of each mode.
       ? await confirmStart({ repo: values.repo!, issue: Number(values.issue), answerFile: values["operator-answer-file"], cwd, env, run })
-      : await recordTriageVerdict({ planPath: values.plan!, cwd, env, run, receiptTmpRoot }));
+      : await recordTriageVerdict({ planPath: values.plan!, cwd, env, run, receiptTmpRoot });
   } catch (error) {
-    if (!(error instanceof Refusal) && !(error instanceof WorkOrderRefusal)) throw error;
-    return emit({ ok: false, refusal: error.refusal, error: error.message, recovery: error.recovery, ...("extra" in error ? error.extra : {}) });
+    if (!(error instanceof WorkOrderRefusal)) throw error;
+    return { ok: false, refusal: error.refusal, error: error.message, recovery: error.recovery, ...("extra" in error ? error.extra as object : {}) };
   }
 }
 
-if (isDirectCliRun(import.meta.url)) {
-  loadCommentTrustConfigOrExit(undefined, () => parseArgs({ args: process.argv.slice(2), options: CLI_OPTIONS }).values.help);
-  try {
-    process.exitCode = await main();
-  } catch (err) {
-    process.stderr.write(`${formatCliError(err)}\n`);
-    process.exitCode = 1;
-  }
+const SHELL: CommandShell<TriageOptions, Awaited<ReturnType<typeof operate>>, Seams> = {
+  ...TRUST_REFUSAL,
+  usage: `${USAGE}\n\n${JQ_OUTPUT_USAGE}\n`,
+  parse: parseCli,
+  operate,
+  loadTrust: (_options, { cwd }) => loadCommentTrustConfig({ repoRoot: cwd }),
+  argumentExit: 2,
+  formatArgumentError: (error) => ((error as { plain?: boolean }).plain ? (error as Error).message : formatCliError(error)),
+  strictPaths: false,
+};
+
+export async function runCli(argv: string[], io?: CommandIo & Seams) {
+  process.exitCode = await runCommandCli(SHELL, argv, io);
 }
+
+if (isDirectCliRun(import.meta.url)) void runCli(process.argv.slice(2));

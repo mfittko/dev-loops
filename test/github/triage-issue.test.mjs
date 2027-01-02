@@ -7,15 +7,23 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 import { findTriageVerdict } from "@dev-loops/core/loop/issue-triage";
-import { confirmStart, main, recordTriageVerdict } from "../../scripts/github/triage-issue.mts";
+import { confirmStart, recordTriageVerdict, runCli } from "../../scripts/github/triage-issue.mts";
 import { emitTriageJudgeWorkOrder, main as emitMain } from "../../scripts/loop/emit-judge-work-order.mts";
 import { pullWorkOrder } from "../../scripts/github/_work-order-protocol.mts";
 import { writeVerdictAfterPull } from "../loop/_judge-delivery-fixture.mjs";
-import { ensureOriginHead, initGitFixture, resolverTestEnv, runNode, useGhBridge, withTempDir, writeGhStub } from "../_helpers.mjs";
+import { ensureOriginHead, initGitFixture, resolverTestEnv, runForCode, runNode,useGhBridge, withTempDir, writeGhStub } from "../_helpers.mjs";
 
 const REPO = "o/r";
 const ENV = { DEV_LOOPS_GH_STUB: "1" };
 const VERDICT = { decision: "accept", level: "P2", reason: "The read has no check.", evidence: ["src/a.mjs:3"] };
+
+const main = (argv, io) => runForCode(runCli, argv, io);
+
+// The command reads the comment-trust config from the default branch.
+function originHead(cwd) {
+  execFileSync("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd });
+  execFileSync("git", ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], { cwd });
+}
 
 function fakeGitHub({ labels = [], failLabel = false } = {}) {
   const state = { title: "T", body: "B", labels: labels.map((name) => ({ name })), comments: [], writes: [] };
@@ -158,6 +166,7 @@ for (const harness of ["pi", "codex"]) {
 test("the CLI confirms from an answer file, prints a refusal with the question and rejects bad arguments", async () => {
   await withTempDir(async (dir) => {
     await initGitFixture(dir);
+    originHead(dir);
     const github = fakeGitHub();
     const out = [];
     const { stdout, stderr } = process;
@@ -253,6 +262,7 @@ for (const [name, argv, code] of [
   test(`the CLI answers ${name} with exit ${code}`, async () => {
     await withTempDir(async (dir) => {
       await initGitFixture(dir);
+      originHead(dir);
       const write = process.stderr.write;
       process.stderr.write = () => true;
       try {

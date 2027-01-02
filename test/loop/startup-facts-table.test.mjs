@@ -133,6 +133,9 @@ async function startupRow(args, entries, { env: overrides = {}, mainCheckout = f
     const [kind, number] = args.includes("--pr") ? ["pr", 740] : ["issue", 511];
     const lane = resolveWorktreePath({ repoRoot: root, kind, number });
     git("worktree", "add", "-q", "-b", "lane", lane);
+    // The start check reads the comment-trust config from the default branch.
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
     // `setup` shapes the refusal and may name another directory to start in.
     const setupCwd = await setup?.({ root, lane, git });
     if (foreignRunner) await claimRunnerOwnership({ repo: REPO, pr: number, runId: "other-run", cwd: root });
