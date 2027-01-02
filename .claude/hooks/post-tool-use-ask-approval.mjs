@@ -10,6 +10,7 @@
  * A yes to the light-track question (GATE-EXEC-PROPORTIONALITY) writes the same kind of signed record for an open target and posts one `approve light-track` audit comment on it.
  * A yes to the Copilot disposition question (COPILOT-STATE-BODY-DISPOSITION-RECORD, ADR 3300) posts the `operator` marker comment and writes no record.
  * A yes to the hook diff question (HOOK-DIFF-ASK-APPROVAL) writes the same kind of signed record, only while the named diff file of the main checkout hashes to its digest, and posts nothing.
+ * A yes to the start or filing question (ARTIFACT-TRIAGE-START-ORDER) writes the same kind of signed record and posts nothing; a filing only while the named drafts file of the main checkout hashes to its digest.
  * `DEVLOOPS_GH_COMMAND` replaces `gh` so tests run a stub, only when `DEVLOOPS_APPROVAL_TEST_MODE` is "1".
  */
 import { execFileSync } from "node:child_process";
@@ -17,7 +18,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { readHookInput } from "./_hook-io.mjs";
-import { extractYesHookDiff, classifyHookDiffOutcome, hookDiffPath, HOOK_DIFF_OPTIONS_TEXT, HOOK_DIFF_QUESTION_TEMPLATE, extractYesApproval, extractYesGrant, extractYesLightTrack, classifyApprovalOutcome, classifyGrantOutcome, classifyLightTrackOutcome, writeApprovalRecord, approvalDir, buildApprovalComment, buildLightTrackComment, GRANT_OPTIONS_TEXT, GRANT_QUESTION_TEMPLATE, LIGHT_TRACK_OPTIONS_TEXT, LIGHT_TRACK_QUESTION_TEMPLATE, ASK_APPROVAL_RECOVERY, ASK_APPROVAL_KEY_RECOVERY, ASK_APPROVAL_NO_DIALOG_RECOVERY, extractYesCopilotDisposition, classifyCopilotDispositionOutcome, buildCopilotDispositionComment, COPILOT_DISPOSITION_OPTIONS_TEXT, COPILOT_DISPOSITION_QUESTION_TEMPLATE } from "./_ask-merge-approval.mjs";
+import { extractYesHookDiff, classifyHookDiffOutcome, hookDiffPath, HOOK_DIFF_OPTIONS_TEXT, HOOK_DIFF_QUESTION_TEMPLATE, extractYesApproval, extractYesGrant, extractYesLightTrack, classifyApprovalOutcome, classifyGrantOutcome, classifyLightTrackOutcome, writeApprovalRecord, approvalDir, buildApprovalComment, buildLightTrackComment, GRANT_OPTIONS_TEXT, GRANT_QUESTION_TEMPLATE, LIGHT_TRACK_OPTIONS_TEXT, LIGHT_TRACK_QUESTION_TEMPLATE, ASK_APPROVAL_RECOVERY, ASK_APPROVAL_KEY_RECOVERY, ASK_APPROVAL_NO_DIALOG_RECOVERY, extractYesCopilotDisposition, classifyCopilotDispositionOutcome, buildCopilotDispositionComment, COPILOT_DISPOSITION_OPTIONS_TEXT, COPILOT_DISPOSITION_QUESTION_TEMPLATE, extractYesOperator, classifyOperatorOutcome, issueDraftsPath, START_QUESTION_TEMPLATE, FILING_QUESTION_TEMPLATE, OPERATOR_YES_OPTIONS_TEXT } from "./_ask-merge-approval.mjs";
 
 // A hook imports only node: modules and its own hook files; a test asserts this equals GRANT_KEY_RECOVERY_TEXT in review-round-cap.mjs.
 const GRANT_KEY_RECOVERY_TEXT = "After the key fix, ask the grant question again (not the merge approval question), and run the script that printed the refusal where it can read the approval directory.";
@@ -49,18 +50,22 @@ const hookDiff = extractYesHookDiff(input);
 const hookDiffOutcome = classifyHookDiffOutcome(input);
 const HOOK_DIFF_ASK_AGAIN = `Run the merge wrapper again with --check and ask the printed question \`${HOOK_DIFF_QUESTION_TEMPLATE}\` once, with ${HOOK_DIFF_OPTIONS_TEXT}.`;
 
-/** Throw unless the diff file of the main checkout hashes to the digest of the question: the operator read that file. */
-function assertHookDiffFile(digest) {
+const operator = extractYesOperator(input);
+const operatorOutcome = classifyOperatorOutcome(input);
+const OPERATOR_ASK_AGAIN = `Ask the operator \`${START_QUESTION_TEMPLATE}\` or \`${FILING_QUESTION_TEMPLATE}\` with ${OPERATOR_YES_OPTIONS_TEXT}, the facts filled in, as the only question of its call.`;
+
+/** Throw unless the named file of the main checkout hashes to the digest of the question: the operator read that file. */
+function assertNamedFile(relative, digest) {
   const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
   const commonDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: process.env.CLAUDE_PROJECT_DIR || process.cwd(), env: gitEnv, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000, encoding: "utf8" }).trim();
-  const file = path.join(path.dirname(commonDir), hookDiffPath(digest));
+  const file = path.join(path.dirname(commonDir), relative);
   if (createHash("sha256").update(readFileSync(file)).digest("hex") !== digest) throw new Error(`${file} does not hash to the digest in its name`);
 }
 
 if (hookDiff) {
   // HOOK-DIFF-ASK-APPROVAL: the signed record is the only record. No comment is posted and no record id is printed.
   try {
-    assertHookDiffFile(hookDiff.digest);
+    assertNamedFile(hookDiffPath(hookDiff.digest), hookDiff.digest);
     writeApprovalRecord({ approval: hookDiff, session: input?.session_id ?? null }, process.env);
     tell(`HOOK-DIFF-ASK-APPROVAL: recorded the yes answer for the hook diff of ${hookDiff.repo}#${hookDiff.pr}. Run the merge wrapper again.`);
   } catch (error) {
@@ -110,6 +115,29 @@ if (hookDiff) {
   } catch (error) {
     tell(`MERGE-ASK-APPROVAL: could not record or post the approval (${error?.message ?? error}). ${error?.keyProblem ? ASK_APPROVAL_KEY_RECOVERY : ASK_APPROVAL_RECOVERY}`);
   }
+} else if (operator) {
+  // ARTIFACT-TRIAGE-START-ORDER: the signed record is the only record. No comment is posted and no record id is printed.
+  let fileRecovery = "";
+  try {
+    if (operator.kind === "filing") {
+      fileRecovery = "Write the drafts file again, named by the sha256 of its bytes, and ask with the new name. ";
+      assertNamedFile(issueDraftsPath(operator.digest), operator.digest);
+      fileRecovery = "";
+    }
+    writeApprovalRecord({ approval: operator, session: input?.session_id ?? null }, process.env);
+    tell(`ARTIFACT-TRIAGE-START-ORDER: recorded the yes answer to \`${operator.question}\`. ${operator.kind === "start" ? `Run \`issue triage --confirm --repo ${operator.repo} --issue ${operator.pr}\`.` : "The filing command reads it."}`);
+  } catch (error) {
+    tell(`ARTIFACT-TRIAGE-START-ORDER: nothing recorded (${error?.message ?? error}). ${error?.keyProblem ? `${ASK_APPROVAL_KEY_RECOVERY} For this question, do not ask the merge approval question. ` : fileRecovery}${OPERATOR_ASK_AGAIN}`);
+  }
+// A start or filing outcome never takes the feedback of an existing question; only an exact one wins over an existing near miss.
+} else if (operatorOutcome !== null && [hookDiffOutcome, grantOutcome, lightTrackOutcome, dispositionOutcome, classifyApprovalOutcome(input)].every((other) => other === null || (other === "near_miss" && operatorOutcome !== "near_miss"))) {
+  const reasons = {
+    declined: "the operator declined, so the action stays refused. Do not ask again; report the decline and wait for the operator",
+    unknown_shape: "the AskUserQuestion payload has no string answer for the question, so asking again cannot help",
+    near_miss: `the question does not equal the start or filing template. If the operator declined, report the decline and do not ask again. ${OPERATOR_ASK_AGAIN}`,
+    other: `the answer was not exactly "Yes" to a question whose options are exactly Yes and No (single select). If the operator declined, report the decline and do not ask again. ${OPERATOR_ASK_AGAIN}`,
+  };
+  tell(`ARTIFACT-TRIAGE-START-ORDER: nothing recorded: ${reasons[operatorOutcome]}.`);
 } else if (hookDiffOutcome !== null) {
   const reasons = {
     declined: "the operator declined the hook diff, so the merge stays blocked. Do not ask again; report the blocker and wait for the operator",

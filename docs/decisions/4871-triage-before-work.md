@@ -4,7 +4,7 @@
 
 Accepted, 2027-01-01 ([issue 4871](https://github.com/mfittko/dev-loops/issues/4871)).
 
-Amends [ADR 3717](./3717-thread-mode-judge-pointer-exemption.md).
+Amends [ADR 3717](./3717-thread-mode-judge-pointer-exemption.md) and [ADR 0315](./0315-ask-dialog-merge-approval-record.md).
 
 ## Context
 

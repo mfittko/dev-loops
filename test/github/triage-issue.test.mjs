@@ -1,12 +1,13 @@
 // `issue triage --record` (ARTIFACT-TRIAGE-START-ORDER). Every GitHub call goes to the injected fake `run`.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { ASK_APPROVAL_KEY_RECOVERY, buildFilingQuestion, buildStartQuestion, parseOperatorQuestion, writeApprovalRecord } from "@dev-loops/core/github/ask-merge-approval";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 import { findTriageVerdict } from "@dev-loops/core/loop/issue-triage";
-import { main, recordTriageVerdict } from "../../scripts/github/triage-issue.mjs";
+import { confirmStart, main, recordTriageVerdict } from "../../scripts/github/triage-issue.mjs";
 import { emitTriageJudgeWorkOrder, main as emitMain } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { pullWorkOrder } from "../../scripts/github/_work-order-protocol.mjs";
 import { writeVerdictAfterPull } from "../loop/_judge-delivery-fixture.mjs";
@@ -64,6 +65,120 @@ async function assertRefused(context, refusal, over) {
   });
   assert.deepEqual(context.github.writes, []);
 }
+
+const QUESTION = buildStartQuestion({ repo: REPO, issue: 7 });
+const piEnv = { ...ENV, CLAUDECODE: "", CODEX_THREAD_ID: "" };
+
+// A temp approval directory only; the real one is never read.
+async function withConfirm(fn, { harness = "claude" } = {}) {
+  await withTempDir(async (dir) => {
+    const github = fakeGitHub();
+    const env = { ...piEnv, ...(harness === "claude" ? { CLAUDECODE: "1" } : harness === "codex" ? { CODEX_THREAD_ID: "t" } : {}), DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(dir, "approvals") };
+    const answerFile = async (over = {}) => {
+      const file = path.join(dir, "answer.json");
+      await writeFile(file, JSON.stringify({ question: QUESTION, option: "Yes", answer: "start it", ...over }));
+      return file;
+    };
+    const record = (question = QUESTION) => writeApprovalRecord({ approval: { ...parseOperatorQuestion(question), question, answer: "Yes" } }, env);
+    const confirm = (over = {}) => confirmStart({ repo: REPO, issue: 7, cwd: dir, env, run: github.run, ...over });
+    await fn({ dir, env, github: github.state, answerFile, record, confirm });
+  }, { prefix: "dev-loops-confirm-" });
+}
+
+async function assertUnconfirmed(context, refusal, over) {
+  let caught;
+  await assert.rejects(context.confirm(over), (error) => {
+    caught = error;
+    return error.refusal === refusal;
+  });
+  assert.deepEqual(context.github.writes, []);
+  assert.equal(caught.extra.question, QUESTION);
+  assert.deepEqual(caught.extra.options, [{ label: "Yes", description: "Approve this action" }, { label: "No", description: "Do not approve" }]);
+  return caught;
+}
+
+for (const harness of ["claude", "pi", "codex"]) {
+  test(`--confirm on ${harness} posts one comment with the marker in its first line, and a rerun posts none`, async () => {
+    await withConfirm(async ({ confirm, record, answerFile, github }) => {
+      let file;
+      if (harness === "claude") record();
+      else file = await answerFile();
+      assert.equal((await confirm({ answerFile: file })).posted, true);
+      const [first, second] = github.comments[0].body.split("\n");
+      assert.equal(first, "<!-- dev-loops:operator-confirmation target=issue-7 action=start -->");
+      assert.match(second, /start/);
+      assert.doesNotMatch(github.comments[0].body, /start it/, "no quoted answer");
+      // A rerun needs neither the record nor the answer file.
+      assert.equal((await confirm()).posted, false);
+      assert.deepEqual(github.writes, ["comment"]);
+    }, { harness });
+  });
+}
+
+test("--confirm on Claude Code refuses without a signed record, also with an answer file or a record of another question", async () => {
+  await withConfirm(async (context) => {
+    const missing = await assertUnconfirmed(context, "confirmation_missing");
+    assert.match(missing.recovery, /interactive session.*issue triage --confirm --repo o\/r --issue 7.*update the main checkout or the plugin/);
+    assert.doesNotMatch(missing.recovery, /answer file/);
+    await assertUnconfirmed(context, "confirmation_missing", { answerFile: await context.answerFile() });
+    context.record(buildStartQuestion({ repo: REPO, issue: 8 }));
+    await assertUnconfirmed(context, "confirmation_missing");
+    context.record(buildFilingQuestion({ repo: REPO, digest: "a".repeat(64) }));
+    await assertUnconfirmed(context, "confirmation_missing");
+  });
+});
+
+test("--confirm with an unusable key names the key recovery", async () => {
+  await withConfirm(async (context) => {
+    context.record();
+    await chmod(path.join(context.env.DEVLOOPS_APPROVAL_DIR, ".key"), 0o644);
+    const refused = await assertUnconfirmed(context, "approval_key_unusable");
+    assert.ok(refused.recovery.includes(ASK_APPROVAL_KEY_RECOVERY));
+  });
+});
+
+for (const harness of ["pi", "codex"]) {
+  test(`--confirm on ${harness} refuses a missing, unreadable or wrong answer file`, async () => {
+    await withConfirm(async (context) => {
+      const missing = await assertUnconfirmed(context, "confirmation_missing");
+      assert.match(missing.recovery, /write the answer file.*--operator-answer-file <path>/);
+      await assertUnconfirmed(context, "confirmation_missing", { answerFile: path.join(context.dir, "none.json") });
+      for (const over of [{ option: "No" }, { option: "yes" }, { question: buildStartQuestion({ repo: REPO, issue: 8 }) }, { question: `${QUESTION} ` }, { answer: "" }]) {
+        await assertUnconfirmed(context, "confirmation_missing", { answerFile: await context.answerFile(over) });
+      }
+      // A signed record is no answer file on this harness.
+      context.record();
+      await assertUnconfirmed(context, "confirmation_missing");
+    }, { harness });
+  });
+}
+
+test("the CLI confirms from an answer file, prints a refusal with the question and rejects bad arguments", async () => {
+  await withTempDir(async (dir) => {
+    await initGitFixture(dir);
+    const github = fakeGitHub();
+    const out = [];
+    const { stdout, stderr } = process;
+    const writes = [stdout.write, stderr.write];
+    stdout.write = (chunk) => (out.push(String(chunk)), true);
+    stderr.write = () => true;
+    const call = (argv) => main(argv, { cwd: dir, env: piEnv, run: github.run });
+    try {
+      assert.equal(await call(["--confirm", "--repo", REPO, "--issue", "7"]), 1);
+      assert.equal(JSON.parse(out.at(-1)).question, QUESTION);
+      await writeFile(path.join(dir, "answer.json"), JSON.stringify({ question: QUESTION, option: "Yes", answer: "go" }));
+      assert.equal(await call(["--confirm", "--repo", REPO, "--issue", "7", "--operator-answer-file", "answer.json"]), 0);
+      for (const argv of [
+        ["--confirm", "--issue", "7"], ["--confirm", "--repo", REPO], ["--confirm", "--repo", REPO, "--issue", "07"], ["--confirm", "--repo", "a/..", "--issue", "7"],
+        ["--confirm", "--repo", REPO, "--issue", "7", "--plan", "p.json"], ["--confirm", "--record", "--repo", REPO, "--issue", "7"],
+        ["--record", "--plan", "p.json", "--issue", "7"],
+      ]) assert.equal(await call(argv), 2, argv.join(" "));
+    } finally {
+      [stdout.write, stderr.write] = writes;
+    }
+    assert.deepEqual(github.state.writes, ["comment"]);
+  }, { prefix: "dev-loops-confirm-cli-" });
+});
 
 test("records one comment and the label of the level", async () => {
   await withOrder(async ({ record, github }) => {

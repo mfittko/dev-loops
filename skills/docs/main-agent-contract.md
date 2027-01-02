@@ -76,6 +76,8 @@ Only two things count as an operator decision (<!-- rule-ref: GATE-EXEC-OPERATOR
 
 To decide a Copilot body finding without a fix under Claude Code, ask the `question` of `copilotBodyDispositionRequired` with the options `Yes` (description `Record the operator disposition`) and `No` (description `Do not record`), single select. Ask it alone, one question per `AskUserQuestion` call. The ask hook posts the marker (`COPILOT-STATE-BODY-DISPOSITION-RECORD`, ADR 3300).
 
+To start a P3 issue or a refused issue, ask `Approve start of <owner/name> issue #<n>?` as `ARTIFACT-TRIAGE-START-ORDER` in [artifact authority](./artifact-authority-contract.md#triage-and-start-order) states it, then run `issue triage --confirm`.
+
 <!-- rule: MAIN-AGENT-OPERATOR-QUESTION-SCOPE -->
 `MAIN-AGENT-OPERATOR-QUESTION-SCOPE`: Parent: `PURPOSE-HIGHEST-SAFE-AUTONOMY`. The orchestrator asks the
 operator only about operator-owned decisions: operator-owned lines, ADR acceptance the contract does not
