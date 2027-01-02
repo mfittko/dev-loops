@@ -6,7 +6,8 @@ import { test } from "bun:test";
 
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
-import { buildFanoutEnforcement, carriedFanoutMarker, EVIDENCE_STATE } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { buildFanoutEnforcement, carriedFanoutMarker } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { EVIDENCE_STATE } from "../../scripts/github/_merge-evidence.mts";
 import { carryGateMarker, renderCarriedHeadsBody } from "../../scripts/github/_carried-verdict.mts";
 import { initGitFixture, runIdFreeEnv, runNode as runNodeHelper, trustGhEntries, writeGhStub as writeGhStubRaw } from "../_helpers.mjs";
 

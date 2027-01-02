@@ -34,7 +34,8 @@ import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-revi
 import { claimRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mts";
 import { detectStaleRunner } from "../../scripts/loop/_stale-runner-detection.mts";
 import { writeRunContext } from "@dev-loops/core/loop/run-context";
-import { buildFanoutEnforcement, buildPreMergeGateCheck, deriveEvidenceState, detectCheckpointEvidence, EVIDENCE_STATE, evaluateInlineFanoutMode } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { buildFanoutEnforcement, buildPreMergeGateCheck, detectCheckpointEvidence, evaluateInlineFanoutMode } from "../../scripts/github/detect-checkpoint-evidence.mts";
+import { deriveEvidenceState, EVIDENCE_STATE } from "../../scripts/github/_merge-evidence.mts";
 import { buildLogPath, writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mts";
 import { buildGateEmitPlanPath, buildGateFaninLedgerPath } from "../../scripts/github/_gate-artifact-paths.mts";
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mts";

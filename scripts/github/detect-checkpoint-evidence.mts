@@ -21,6 +21,7 @@ import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from ".
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
 import { countUnresolvedGateAuthoredThreadsFromRawNodes, normalizePrReviewsPayload } from "./_round-ledger.mts";
 import { fingerprintFinding } from "./_gate-finding-text.mts";
+import { EVIDENCE_STATE, checkPreMergeEvidence, deriveEvidenceState, evaluateInlineFanoutMode, provenanceRefusals, type ContextUnit, type Evidence, type FanoutEnforcement, type GateEntry } from "./_merge-evidence.mts";
 import { isGhBinaryMissing, restFetchPrView, restGetPaginatedJson } from "./_gh-rest-fallback.mts";
 import { readPrViewOnce } from "./_pr-view-memo.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -31,8 +32,8 @@ import type { ConfigLoadError } from "@dev-loops/core/config";
 import { ConfigLoadFailedError, FANOUT_PROVENANCE_MIN_REVIEWERS, assertConfigLoaded, configLoadFailure, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveGateConfig, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance, findAngleEntry, resolveGateAngleScope } from "@dev-loops/core/config";
 import { resolveReviewerRole } from "@dev-loops/core/config/role-routing";
 import { GATE_FULL_LABEL, resolveFanoutGroups, resolveGateAngleContract, resolveGateDispatchMode, resolveLightMode } from "@dev-loops/core/loop/gate-dispatch-policy";
-import { FANOUT_UNAVAILABLE_MESSAGE, JUDGE_DISPOSITIONS, VALID_SEVERITIES, angleCoverageFailures, baseAngleName, ledgerAngleNames, listOpenActItems, normalizeSeverity, openActItems, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
-import { countFreshDispatchUnits, fanoutReviewerPairingError, freshAngleNames, provenanceConsistencyError } from "@dev-loops/core/loop/fanout-provenance";
+import { JUDGE_DISPOSITIONS, VALID_SEVERITIES, baseAngleName, ledgerAngleNames, listOpenActItems, normalizeSeverity, openActItems, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
+import { provenanceConsistencyError } from "@dev-loops/core/loop/fanout-provenance";
 import { detectMergeBaseChangedFiles, detectVersionOnlyManifests } from "../loop/detect-change-scope.mts";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mts";
 import { buildLogPath } from "./write-gate-findings-log.mts";
@@ -52,7 +53,6 @@ import { OUT_OF_BAND_WRITE, readSealed } from "./_gate-artifact-seal.mts";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mts";
 import { verifyFreshHumanApproval, projectSubmittedReviewFacts } from "@dev-loops/core/loop/merge-approval";
 import { filterAskApprovalComments } from "@dev-loops/core/github/ask-merge-approval";
-import { countUnresolvedHumanChangesRequested, resolveSizeBudgetHumanApprovalRequired, signedSizeApprovalBlocker } from "@dev-loops/core/loop/size-budget-merge-gate";
 import { computePatchIdWhenIntegrated } from "./_patch-id.mts";
 import { parseHeadDeclaredKeys } from "./head-declared-keys-schema.mts";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mts";
@@ -207,8 +207,6 @@ type Json = any; // parsed gh, ledger or comment JSON
 type Config = Awaited<ReturnType<typeof loadDevLoopConfig>>["config"];
 type RunGhOptions = { env?: NodeJS.ProcessEnv; ghCommand?: string; runChild?: typeof defaultRunChild };
 type ReadLedger = (root: string, ledgerPath: string) => Promise<string>;
-type ContextUnit = { bounds: number[]; tiered: boolean };
-type Groups = ReturnType<typeof resolveFanoutGroups>;
 type LightTrack = Awaited<ReturnType<typeof readLightTrack>>;
 interface CliOptions {
   help: boolean; repo?: string; pr?: number; skipFanoutLedgerCheck: boolean; readOnly?: boolean;
@@ -219,25 +217,6 @@ type GatherOptions = Partial<CliOptions> & { repo: string; pr: number };
 interface GatherContext extends RunGhOptions {
   cwd?: string; recordCarry?: boolean; prViewMemo?: Parameters<typeof readPrViewOnce>[1]; requireViewer?: boolean;
   readOnly?: boolean; unresolvedGateThreadCount?: number;
-}
-interface MarkerView {
-  visible: boolean; headSha?: string | null; verdict?: string | null; executionMode?: string | null; inlineReason?: string | null;
-  contractComplete?: boolean; converged?: { malformed?: boolean }; convergedFromHeadSha?: string | null; carriedFrom?: string | null;
-  ledgerPath?: string | null; sizeOutcome?: Json; sizeTouchesT1?: Json;
-}
-interface Evidence {
-  repo: string; pr: number; currentHeadSha: string; draftGate: MarkerView; preApprovalGateMarker: MarkerView;
-  reviews?: Json[]; comments?: Json[]; reviewsReadFailed?: boolean;
-}
-interface GateEntry {
-  name: string; executionMode: string | null; inlineReason: string | null; scopeUnderThreshold: boolean;
-  lightTrack?: LightTrack; scopeCause?: string; ledgerPath: string; ledgerExists: boolean; logEdited?: boolean;
-  provenance: Json; contextUnitBound: ContextUnit; resolvedGroups: Groups; baseResolvedGroups?: Groups; basePerAngle?: boolean;
-  mandatoryAngles: string[]; anglePool: string[] | null; weakenedMandatory: { angle: string; fields: string[]; variants?: string[] }[];
-}
-interface FanoutEnforcement {
-  required: boolean; gates: GateEntry[]; requireProvenance?: boolean; rejectForeignAngles?: boolean; lightMode?: boolean;
-  hasFullLabel?: boolean; fullLabelUnread?: boolean; actList?: Awaited<ReturnType<typeof readActListInAny>>; editedLogs?: string[];
 }
 export function parseDetectCheckpointEvidenceCliArgs(argv: readonly string[]): CliOptions {
   const { tokens } = parseArgs({
@@ -476,34 +455,8 @@ function anyFreshHumanApproval({ repo, pr, currentHeadSha, currentPatchId = null
   return { satisfied: false, refusals, codexRecovery };
 }
 
-/**
- * Decide whether a gate's execution mode satisfies fan-out evidence
- * enforcement (fanout_fanin, or a light-mode-accepted inline verdict),
- * independent of the ledger/provenance/angle-coverage layer below it. Returns
- * null when it qualifies, else an error message.
- *
- * The ONE place mode qualification is decided: buildPreMergeGateCheck
- * (merge-time) and upsert-checkpoint-verdict.mjs (post-time) both call this
- * against the same `gate` descriptor so the two can never drift apart.
- */
-export function evaluateInlineFanoutMode(gate: Pick<GateEntry, "name" | "executionMode" | "inlineReason" | "scopeUnderThreshold" | "lightTrack" | "scopeCause">, fanoutEnforcement: Pick<FanoutEnforcement, "lightMode" | "hasFullLabel">) {
-  // Light-mode acceptance: fail CLOSED unless every condition below
-  // holds. Any non-light inline verdict falls through to the rejection below.
-  const lightAccepted =
-    gate.executionMode === "inline_single_agent"
-    && fanoutEnforcement.lightMode === true
-    && fanoutEnforcement.hasFullLabel !== true
-    && gate.scopeUnderThreshold === true
-    && typeof gate.inlineReason === "string"
-    && gate.inlineReason.trim().length > 0;
-  if (gate.executionMode !== "fanout_fanin" && !lightAccepted) {
-    // An over-threshold inline verdict without a verified light-track grant names how to get one (GATE-EXEC-PROPORTIONALITY).
-    const recovery = gate.lightTrack?.granted === false && gate.lightTrack.recovery ? `. Recovery: ${gate.lightTrack.recovery}.` : "";
-    const cause = gate.scopeCause ? `. Cause: ${gate.scopeCause}` : "";
-    return `${gate.name}: requireFanoutEvidence is enabled but executionMode is "${gate.executionMode ?? "unset"}" (expected "fanout_fanin"); inline gate verdicts are not accepted${cause}${recovery}`;
-  }
-  return null;
-}
+// The poster reads the mode rule through this command.
+export { evaluateInlineFanoutMode };
 /**
  * Coerce the parsed review-thread unresolved count to the value
  * buildPreMergeGateCheck consumes. A missing/malformed/non-numeric
@@ -516,290 +469,11 @@ export function coerceUnresolvedThreadCount(parsedThreads: Json) {
   return Number.isInteger(raw) && raw >= 0 ? raw : -1;
 }
 export function buildPreMergeGateCheck(evidence: Evidence, unresolvedThreadCount: number | null = null, staleRunnerCheck: { ok: boolean; failures: string[] } | null = null, fanoutEnforcement: FanoutEnforcement | null = null, { skipFanoutLedgerCheck = false, patchId = null, env = process.env }: { skipFanoutLedgerCheck?: boolean; patchId?: string | null; env?: NodeJS.ProcessEnv } = {}) {
-  const failures: string[] = [];
-  const warnings: string[] = [];
-  if (!(evidence.draftGate.visible && evidence.draftGate.verdict === "clean")) {
-    failures.push("missing visible clean draft_gate comment");
-  } else if (evidence.draftGate.converged?.malformed) {
-    failures.push("draft_gate comment carries a malformed Converged marker (expected `fixer <sha> delta sha256:<digest>`)");
-  }
-  const preApproval = evidence.preApprovalGateMarker;
-  const preApprovalEstablished =
-    preApproval.visible
-    && preApproval.contractComplete
-    && preApproval.verdict === "clean"
-    && preApproval.headSha === evidence.currentHeadSha;
-  if (!preApprovalEstablished) {
-    failures.push("missing visible clean current-head pre_approval_gate comment");
-  }
-  // Size-budget merge gate (resolveSizeBudgetHumanApprovalRequired), consulted
-  // LIVE on this authoritative pre-merge path — but only once the base
-  // pre_approval_gate verdict is itself established: an absent/stale verdict
-  // already fails closed above (not_established/violation), so a redundant
-  // size failure would add no signal. sizeTouchesT1 is remapped to touchesT1
-  // (see size-budget-merge-gate.mts's own naming note). The human approval
-  // signal accepts EITHER a human APPROVED review OR a head-pinned
-  // "approve merge <headSha>" or patch-id "approve merge <sha> patch-id <id>"
-  // operator comment — see anyFreshHumanApproval
-  // above — so a solo-owner PR (which GitHub forbids from self-APPROVED) is
-  // never unsatisfiable.
-  if (preApprovalEstablished) {
-    const reviews = Array.isArray(evidence.reviews) ? evidence.reviews : [];
-    const comments = Array.isArray(evidence.comments) ? evidence.comments : [];
-    // A reviews-read failure (evidence.reviewsReadFailed) must never be
-    // consumed here as "zero reviews" — an unreadable stream could hide a
-    // real unresolved CHANGES_REQUESTED. Force a non-zero count so the
-    // resolver below fails closed (still requires approval) regardless of
-    // any comment-marker approval, without touching how a genuine zero
-    // reads when reviews WERE read successfully.
-    const unresolvedChangesRequestedCount = evidence.reviewsReadFailed === true
-      ? Number.POSITIVE_INFINITY
-      : countUnresolvedHumanChangesRequested(reviews);
-    const humanApproval = anyFreshHumanApproval({ repo: evidence.repo, pr: evidence.pr, currentHeadSha: evidence.currentHeadSha, currentPatchId: patchId, reviews, comments, env });
-    if (resolveSizeBudgetHumanApprovalRequired({
-      sizeOutcome: preApproval.sizeOutcome,
-      touchesT1: preApproval.sizeTouchesT1,
-      humanApprovalSatisfied: humanApproval.satisfied,
-      unresolvedChangesRequestedCount,
-    })) {
-      failures.push(
-        evidence.reviewsReadFailed === true
-          ? "size-budget merge gate cannot verify human approval/unresolved CHANGES_REQUESTED state for this escalated/T1 PR: PR reviews could not be read (fail closed)"
-          : humanApproval.codexRecovery
-            ? [
-                signedSizeApprovalBlocker(unresolvedChangesRequestedCount),
-                ...(unresolvedChangesRequestedCount === 0 ? [humanApproval.codexRecovery, ...humanApproval.refusals] : []),
-              ].join(" ")
-            : `size-budget requires a human APPROVED review OR a head-pinned "approve merge <headSha>" operator comment (or an "approve merge <sha> patch-id <patch-id>" comment matching the current diff), with zero unresolved CHANGES_REQUESTED, for this escalated/T1 PR; under Claude Code the operator answers the approval question (MERGE-ASK-APPROVAL)${humanApproval.refusals.length > 0 ? `. ${humanApproval.refusals.join(" ")}` : ""}`,
-      );
-    }
-  }
-  // Fail-closed fan-out evidence enforcement (gates.requireFanoutEvidence, ON by
-  // default / opt-out). When disabled, fanoutEnforcement is
-  // { required: false, gates: [] } so the `.required` guard skips this block.
-  if (fanoutEnforcement && fanoutEnforcement.required) {
-    for (const gate of fanoutEnforcement.gates) {
-      const modeFailure = evaluateInlineFanoutMode(gate, fanoutEnforcement);
-      if (modeFailure) {
-        failures.push(modeFailure);
-        continue;
-      }
-      // A stateless remote verifier (the gate-evidence CI check, or a gh-less API
-      // session) never has the gitignored, machine-local tmp/gate-findings ledger
-      // on disk (it lives under the main worktree's tmp/) — only the machine
-      // that ran the review does. skipFanoutLedgerCheck
-      // scopes enforcement down to what IS remotely verifiable from the PR's public
-      // comment history: the comment-derived executionMode/inlineReason check above
-      // (including the light-mode inline exception). The deeper ledger/provenance/
-      // angle-coverage layer stays client-side-only (skills/docs/gate-review-sub-loop-contract.md's
-      // existing "not un-forgeable" caveat covers that gap).
-      if (skipFanoutLedgerCheck) {
-        continue;
-      }
-      for (const { angle, fields, variants = [] } of gate.weakenedMandatory ?? []) {
-        const variantNote = variants.length > 0 ? ` Differing name variants of ${angle}: ${variants.join(", ")}; remove each one or make it match the base definition.` : "";
-        failures.push(
-          `${gate.name}: base mandatory angle ${angle} differs from the base in: ${fields.join(", ")}; restore the base definition at the PR head .devloops, or align the invoking checkout's .pi/dev-loop/defaults with the base, then rerun the gate round at the new head. To change the definition of an angle that .devloops marks mandatory: true, first merge a PR that drops mandatory: true and keeps the base definition, then change the definition in a second PR. An angle that the toolchain's extension-defaults.yaml marks mandatory changes through a toolchain release.${variantNote}`,
-        );
-      }
-      if (!gate.ledgerExists) {
-        failures.push(
-          `${gate.name}: requireFanoutEvidence is enabled but no findings-log ledger exists for the reviewed head (${gate.ledgerPath})`,
-        );
-        continue;
-      }
-      // The seal failure below names the cause; provenance and coverage text would point to the wrong one.
-      if (gate.logEdited) continue;
-      // Opt-in provenance enforcement (gates.requireFanoutProvenance), layered on
-      // top of fan-out evidence. When off (default) requireProvenance is falsy so
-      // NO new failure is added — behavior is byte-identical to today. When on, a
-      // fanout_fanin ledger must record INTERNALLY-CONSISTENT provenance (checked
-      // the same way the write path validates it — a hand-edited or shadow ledger
-      // is re-validated here, not trusted) with distinctReviewers >= the floor.
-      // Provenance is enforced ONLY for fanout_fanin verdicts: a
-      // light-accepted inline verdict is already scope-bounded and has no
-      // multi-reviewer provenance to record, so requiring it would make the
-      // light path unmergeable — the inverse of this issue's fix.
-      if (fanoutEnforcement.requireProvenance && gate.executionMode === "fanout_fanin") {
-        const prov = gate.provenance;
-        const consistencyErr = provenanceConsistencyError(prov);
-        const reviewers = prov && Number.isInteger(prov.distinctReviewers) ? prov.distinctReviewers : null;
-        if (consistencyErr) {
-          failures.push(
-            `${gate.name}: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (${consistencyErr}); ${FANOUT_UNAVAILABLE_MESSAGE}`,
-          );
-        } else {
-          // The floor scales with the fresh DISPATCH UNITS actually recorded
-          // (one reviewer per fresh angle, but one reviewer per declared
-          // GROUP of fresh angles), at minimum
-          // FANOUT_PROVENANCE_MIN_REVIEWERS — a ledger recording more fresh
-          // dispatch units than distinct reviewers could only have paired one
-          // reviewer across units.
-          const freshUnitCount = countFreshDispatchUnits(prov.perAngle);
-          const requiredReviewers = requiredFanoutReviewers(prov, gate.contextUnitBound);
-          // Re-validate the per-identity pairing here too: the ledger is a
-          // worktree-local file, so the read path must not trust that the
-          // write-time floor produced it (a hand-crafted padded ledger can
-          // satisfy the cardinality floor while one reviewer covers two
-          // fresh angles/groups). gate.resolvedGroups cross-checks a claimed
-          // `group` against this round's actual dispatch-group resolution
-          // (mode/gate:full-aware) rather than accepting any self-attested label.
-          const trustedBound = corroboratedUnitBound(prov, gate.contextUnitBound);
-          const pairingErr = fanoutReviewerPairingError(prov.perAngle, gate.resolvedGroups, prov.dispatchUnits, trustedBound);
-          if (reviewers === null || reviewers < requiredReviewers) {
-            failures.push(
-              `${gate.name}: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (need provenance.distinctReviewers >= ${requiredReviewers}${requiredReviewers > FANOUT_PROVENANCE_MIN_REVIEWERS ? ` [max(${FANOUT_PROVENANCE_MIN_REVIEWERS}, ${freshUnitCount} fresh dispatch unit(s))]` : ""}, got ${reviewers === null ? "none" : reviewers}); ${FANOUT_UNAVAILABLE_MESSAGE}`,
-            );
-          } else if (pairingErr !== null) {
-            const ledgerBound = resolveReviewerUnitBound(prov.unitBound);
-            // The message derives from the same corroboration decision the gate used.
-            const uncorroborated = trustedBound !== undefined && trustedBound !== ledgerBound
-              ? `; the ledger's unit bound ${ledgerBound} is not corroborated by the gate-context artifact, so re-run the gate-context build and emit-fanout-dispatch for this head so the ledger and artifact agree (a pruned worktree also loses the artifact, and the read path reads only the default tmp root, so for a bundle relocated with --tmp-root rebuild the gate-context artifact and re-emit at the default root)`
-              : "";
-            failures.push(
-              `${gate.name}: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (${pairingErr}${uncorroborated}); ${FANOUT_UNAVAILABLE_MESSAGE}`,
-            );
-          }
-          // Base unit floor: the PR head must not lower its own reviewer count through gates.fanout.
-          if (gate.baseResolvedGroups) {
-            const fresh = new Set(freshAngleNames(prov.perAngle).map(baseAngleName));
-            const headUnits = countUnitsWithFreshAngle(gate.resolvedGroups, fresh);
-            const baseUnits = countUnitsWithFreshAngle(gate.baseResolvedGroups, fresh);
-            if (headUnits < baseUnits) {
-              failures.push(
-                `${gate.name}: the head gates.fanout settings resolve the round's fresh angles into ${headUnits} dispatch unit(s), fewer than the ${baseUnits} dispatch unit(s) the base gates.fanout settings resolve; restore the base gates.fanout settings at the PR head, or align the invoking checkout's .pi/dev-loop/defaults with the base, then rerun the gate round`,
-              );
-            }
-            // No recorded dispatch units here: they must not admit a shared reviewer under a per-angle base.
-            if (gate.basePerAngle && fanoutReviewerPairingError(prov.perAngle, gate.baseResolvedGroups) !== null) {
-              failures.push(
-                `${gate.name}: the base gates.fanout.mode is per-angle, but the ledger records one reviewer for two fresh angles or a fresh angle with no reviewer; restore the base gates.fanout.mode: per-angle at the PR head, then rerun the gate round (per-angle mode skips single-wave packing)`,
-              );
-            }
-          }
-        }
-      }
-      // Angle-coverage enforcement: independent of requireFanoutProvenance.
-      // When the gate configures mandatory angles, a fanout_fanin ledger MUST
-      // record internally-consistent provenance — otherwise a shadow ledger
-      // that simply omits provenance would bypass mandatory-angle coverage.
-      // Recorded provenance is then re-validated: perAngle must cover every
-      // mandatory angle and (default) stay within the configured pool. Gates
-      // without mandatory angles keep today's behavior (absent provenance adds
-      // no failure; that stricter gap is requireFanoutProvenance's opt-in).
-      if (gate.executionMode === "fanout_fanin") {
-        const mandatoryAngles = gate.mandatoryAngles ?? [];
-        const provValid = gate.provenance != null && provenanceConsistencyError(gate.provenance) === null;
-        if (mandatoryAngles.length > 0 && !provValid) {
-          failures.push(
-            `${gate.name}: mandatory angle coverage is configured (${mandatoryAngles.join(", ")}) but the findings-log ledger records no valid fan-out provenance to verify it against; in the worktree of the round, rerun its consolidate-fanin command with --emit-plan and --ledger-out, then its gate write-findings-log command; if the emit plan is gone, run the gate round again; ${FANOUT_UNAVAILABLE_MESSAGE}`,
-          );
-        } else if (provValid) {
-          const { missingMandatory, foreignAngles, foreignRefused } = angleCoverageFailures(gate.provenance.perAngle, {
-            mandatoryAngles,
-            pool: gate.anglePool ?? null,
-            rejectForeignAngles: fanoutEnforcement.rejectForeignAngles ?? true,
-          });
-          if (missingMandatory.length > 0) {
-            failures.push(
-              `${gate.name}: fan-out provenance is missing mandatory angle(s): ${missingMandatory.join(", ")}; keep each missing angle enabled at the PR head and rerun the gate round with that angle in it; ${FANOUT_UNAVAILABLE_MESSAGE}`,
-            );
-          }
-          if (foreignAngles.length > 0) {
-            const message = `${gate.name}: fan-out provenance names angle(s) outside the configured pool: ${foreignAngles.join(", ")}`;
-            if (foreignRefused) {
-              failures.push(`${message}; ${FANOUT_UNAVAILABLE_MESSAGE}`);
-            } else {
-              // rejectForeignAngles: false is WARNING mode, not silence.
-              warnings.push(`${message} (gates.rejectForeignAngles is false; recorded as a warning)`);
-            }
-          }
-        }
-      }
-    }
-  }
-  if (!skipFanoutLedgerCheck) failures.push(...(fanoutEnforcement?.editedLogs ?? []));
-  // ADR 0089: the current-head pre_approval_gate ledger's judge act list keeps
-  // the round from clean. It runs whether or not requireFanoutEvidence is on,
-  // and client-side only: a stateless verifier has no ledger on disk.
-  const actList = fanoutEnforcement?.actList;
-  if (actList && !skipFanoutLedgerCheck) {
-    if (actList.unreadable) {
-      failures.push(`pre_approval_gate: findings-log ledger is unreadable or malformed (${actList.unreadable.path}); cannot verify the judge act list (GATE-COMMENT-VERDICT-VALUES)`);
-    }
-    if (actList.unjudged) {
-      failures.push(`pre_approval_gate: judge act list unknown in ${actList.unjudged.path} (${actList.unjudged.count} finding(s) carry no judge disposition); write the ledger with --judge-verdict (GATE-COMMENT-VERDICT-VALUES)`);
-    }
-    if (actList.open) {
-      const { path: openPath, items } = actList.open;
-      failures.push(
-        `pre_approval_gate: judge act list is not empty in ${openPath} (${items.length} open act item(s): ${items.map((f) => `[${f.severity}] ${f.summary}`).join("; ")}); fix each item and re-gate, or, for an item closed without a commit that the fixer did not decline, rerun the judge at this head, rewrite the ledger with --judge-verdict, and re-post the verdict; for an item the operator rejected, rerun with --operator-focus-file <path>; an operator \`defer\` does not close an item at this check, and the operator may change it to \`reject:\`; for an item the fixer declined, ask the operator for a \`reject:\` decision, record it in that file for the item's fingerprint (${items.map((f) => fingerprintFinding(f)).join(", ")}, in item order) and rerun with the flag (GATE-COMMENT-VERDICT-VALUES)`,
-      );
-    }
-  }
-  if (typeof unresolvedThreadCount === "number" && unresolvedThreadCount !== 0) {
-    if (unresolvedThreadCount === -1) {
-      failures.push("could not fetch review thread state from GitHub API; re-run gate evidence check when API connectivity is restored");
-    } else {
-      failures.push(`unresolved review threads present (${unresolvedThreadCount}); must resolve all threads before merge`);
-    }
-  }
-  if (staleRunnerCheck && !staleRunnerCheck.ok) {
-    for (const failure of staleRunnerCheck.failures) {
-      failures.push(failure);
-    }
-  }
-  return {
-    ok: failures.length === 0,
-    failures,
-    // Additive: only present when non-empty, preserving the existing {ok, failures} shape.
-    ...(warnings.length > 0 ? { warnings } : {}),
-  };
-}
-/** Canonical evidenceState values (single source of truth for the gate-evidence status mapping). */
-export const EVIDENCE_STATE = Object.freeze({
-  SATISFIED: "satisfied",
-  NOT_ESTABLISHED: "not_established",
-  VIOLATION: "violation",
-});
-
-// "absent" (no visible comment yet for this head) vs "bad" (a comment exists for
-// this exact head but its verdict/contract is not clean) — the distinction
-// evidenceState needs: absent is the normal in-progress gap (not_established),
-// bad is an actual problem (violation). Head-mismatch is not a separate case
-// here: summarizeGateReviewCommentMarkers already filters markers to the exact
-// current head, so a marker for a stale/older head is simply invisible (absent).
-function gateVerdictState({ visible, verdict, contractComplete = true }: Pick<MarkerView, "visible" | "verdict" | "contractComplete">) {
-  if (!visible) return "absent";
-  if (contractComplete === false) return "bad";
-  return verdict === "clean" ? "clean" : "bad";
-}
-
-/**
- * Classify WHY the checkpoint-evidence pre-merge check is (un)satisfied, for
- * the gate-evidence commit-status mapping: `not_established` (evidence for
- * the current head doesn't exist yet — draft, mid-Copilot-loop, or right
- * after a fix commit before pre_approval_gate re-runs) reads as `pending`;
- * `violation` (a visible current-head comment carries a bad verdict, or
- * another pre-merge check failed) reads as `failure`; `satisfied` reads as
- * `success`. Both gates clean is a precondition for `satisfied`, not its
- * definition — a clean-gates PR can still fail on an unrelated pre-merge
- * check, which is a real problem (violation), not "waiting".
- */
-export function deriveEvidenceState(evidence: Pick<Evidence, "draftGate" | "preApprovalGateMarker">, preMergeGateCheck?: { ok?: boolean } | null) {
-  const draftState = gateVerdictState({ visible: evidence.draftGate.visible, verdict: evidence.draftGate.verdict });
-  const preApprovalState = gateVerdictState({
-    visible: evidence.preApprovalGateMarker.visible,
-    verdict: evidence.preApprovalGateMarker.verdict,
-    contractComplete: evidence.preApprovalGateMarker.contractComplete,
+  const approval = () => anyFreshHumanApproval({
+    repo: evidence.repo, pr: evidence.pr, currentHeadSha: evidence.currentHeadSha, currentPatchId: patchId,
+    reviews: Array.isArray(evidence.reviews) ? evidence.reviews : [], comments: Array.isArray(evidence.comments) ? evidence.comments : [], env,
   });
-  if (draftState === "bad" || preApprovalState === "bad") {
-    return EVIDENCE_STATE.VIOLATION;
-  }
-  if (draftState === "absent" || preApprovalState === "absent") {
-    return EVIDENCE_STATE.NOT_ESTABLISHED;
-  }
-  return preMergeGateCheck?.ok === true ? EVIDENCE_STATE.SATISFIED : EVIDENCE_STATE.VIOLATION;
+  return checkPreMergeEvidence(evidence, unresolvedThreadCount, staleRunnerCheck, fanoutEnforcement, { skipFanoutLedgerCheck, minReviewers: FANOUT_PROVENANCE_MIN_REVIEWERS, approval });
 }
 
 async function ledgerExists(fullPath: string) {
@@ -823,36 +497,7 @@ async function ledgerExistsInAny(checkouts: string[], ledgerPath: string) {
   }
   return false;
 }
-/**
- * The pairing bound the read path trusts for a ledger. The ledger is a
- * worktree-local file, so a recorded `unitBound` above the default counts only
- * when the gate-context artifact at the same head records the same value;
- * otherwise the default bound applies and the pairing check fails closed.
- * The exit is to rebuild the gate-context artifact and re-run
- * emit-fanout-dispatch for the head.
- * Returns undefined (the default) for a ledger with no recorded dispatch units.
- */
 const DEFAULT_CONTEXT_UNIT: ContextUnit = { bounds: [REVIEWER_UNIT_MAX_ANGLES], tiered: false };
-function corroboratedUnitBound(prov: Json, contextUnit: ContextUnit) {
-  if (prov?.dispatchUnits == null) return undefined;
-  const ledgerBound = resolveReviewerUnitBound(prov.unitBound);
-  return ledgerBound > REVIEWER_UNIT_MAX_ANGLES && !contextUnit.bounds.includes(ledgerBound) ? REVIEWER_UNIT_MAX_ANGLES : ledgerBound;
-}
-// Units (cap-split in order, as the emitter does) that hold at least one fresh angle.
-function countUnitsWithFreshAngle(groups: Groups, fresh: Set<string>) {
-  let count = 0;
-  for (const { angles } of groups) {
-    for (let i = 0; i < angles.length; i += REVIEWER_UNIT_MAX_ANGLES) {
-      if (angles.slice(i, i + REVIEWER_UNIT_MAX_ANGLES).some((angle) => fresh.has(angle))) count += 1;
-    }
-  }
-  return count;
-}
-// A corroborated applied size tier (context sizeTier.tier, independent of its numeric bound) legitimately packs a small round into one unit, so one reviewer suffices there.
-function requiredFanoutReviewers(prov: Json, contextUnit: ContextUnit) {
-  const tiered = (corroboratedUnitBound(prov, contextUnit) ?? REVIEWER_UNIT_MAX_ANGLES) > REVIEWER_UNIT_MAX_ANGLES || (prov?.dispatchUnits != null && contextUnit.tiered);
-  return Math.max(tiered ? 1 : FANOUT_PROVENANCE_MIN_REVIEWERS, countFreshDispatchUnits(prov.perAngle));
-}
 /**
  * The resolved `fanout.unitBound` of every readable gate-context artifact across
  * the enumerated checkouts, so a stale checkout's artifact cannot shadow the
@@ -878,41 +523,16 @@ async function readContextUnitBoundInAny(checkouts: string[], contextPath: strin
 /**
  * Read the recorded fan-out `provenance` object from a ledger across the
  * enumerated checkouts. Mirrors ledgerExistsInAny's "ANY checkout satisfies"
- * semantics: prefers the FIRST checkout whose ledger provenance actually
- * SATISFIES the FULL active enforcement — internally consistent, meeting the
- * distinctReviewers floor when requireFanoutProvenance is on, AND passing the
- * gate's angle contract (mandatory-angle coverage; pool membership when
- * foreign angles are rejected) — so a stale checkout's below-floor,
- * provenance-less, or angle-contract-failing ledger cannot SHADOW a valid one
- * in the PR worktree (which would falsely fail closed). Falls back to the
+ * semantics: prefers the FIRST checkout whose ledger provenance `satisfies`
+ * (the condition that the merge check applies later), so a copy that the check
+ * would refuse cannot SHADOW a valid one in the PR worktree. Falls back to the
  * first non-null provenance (for a useful diagnostic message) only when NO
  * checkout satisfies, and null only when none is present. Called whenever
  * requireFanoutProvenance is enabled OR the gate's verdict is fanout_fanin —
  * inline verdicts never trigger this read. Every copy is read, so a satisfying
  * earlier copy never skips the seal check of the main checkout's copy.
  */
-async function readLedgerProvenanceInAny(checkouts: string[], ledgerPath: string, readLedger: ReadLedger, criteria: {
-  requireProvenance?: boolean; mandatoryAngles?: string[]; anglePool?: string[] | null; rejectForeignAngles?: boolean;
-  config?: Config; gateKey?: string; hasFullLabel?: boolean; contextUnitBound?: ContextUnit;
-} = {}): Promise<Json> {
-  const {
-    requireProvenance = false, mandatoryAngles = [], anglePool = null, rejectForeignAngles = true,
-    config = null, gateKey = "draft_gate", hasFullLabel = false, contextUnitBound = DEFAULT_CONTEXT_UNIT,
-  } = criteria;
-  const satisfies = (prov: Json) => {
-    if (provenanceConsistencyError(prov) !== null) return false;
-    // The floor and the pairing cross-check both key off this candidate
-    // ledger's OWN angles/groups (resolveFanoutGroups over its fresh and
-    // carried angles in angle-pool order, matching the emitted chunking) — per
-    // candidate, not once up front, since a stale checkout can record a
-    // different fresh angle set than the worktree ledger.
-    const resolvedGroups = resolveFanoutGroups(config, resolveGateAngleCatalogKey(gateKey), ledgerAngleNames(prov.perAngle, anglePool ?? []), { fullLabel: hasFullLabel });
-    if (requireProvenance && prov.distinctReviewers < requiredFanoutReviewers(prov, contextUnitBound)) return false;
-    if (requireProvenance && fanoutReviewerPairingError(prov.perAngle, resolvedGroups, prov.dispatchUnits, corroboratedUnitBound(prov, contextUnitBound)) !== null) return false;
-    const { missingMandatory, foreignRefused } = angleCoverageFailures(prov.perAngle, { mandatoryAngles, pool: anglePool, rejectForeignAngles });
-    if (missingMandatory.length > 0 || foreignRefused) return false;
-    return true;
-  };
+async function readLedgerProvenanceInAny(checkouts: string[], ledgerPath: string, readLedger: ReadLedger, satisfies: (prov: Json) => boolean): Promise<Json> {
   let firstNonNull = null;
   let satisfying = null;
   for (const root of checkouts) {
@@ -1196,7 +816,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
   // HEAD's committed config, not this invoking checkout's — see
   // resolveAngleLayerConfig. ONE resolution, reused for every resolver below
   // (resolveGateConfig, resolveGateAngleContract, resolveFanoutGroups,
-  // including the per-candidate resolution inside readLedgerProvenanceInAny)
+  // including the per-copy group resolution in unitFacts)
   // so they can never drift apart on which config governs the angle layer.
   const angleConfig = await resolveAngleLayerConfig({ policyConfig: config, repoRoot, pr, headSha: currentHeadSha, headDeclaredKeys, baseRefName });
   // Gate ACTIVATION (`.required`) stays sourced from the policy `config`,
@@ -1317,13 +937,23 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
     const contextUnitBound = readProvenance && sizeTiersConfigured
       ? await readContextUnitBoundInAny(checkouts, buildGateContextPath({ repo, pr, gate: spec.name, headSha, tmpRoot: "tmp" }))
       : DEFAULT_CONTEXT_UNIT;
-    const provenance = readProvenance
-      ? await readLedgerProvenanceInAny(checkouts, ledgerPath, ledgerReader(spec.name), {
-        requireProvenance, rejectForeignAngles, ...angleFields, config: angleConfig, gateKey: spec.name, hasFullLabel, contextUnitBound,
-      })
-      : null;
-    const unitAngles = ledgerAngleNames(provenance?.perAngle, angleFields.anglePool ?? []);
-    const resolveUnits = (source: Config) => resolveFanoutGroups(source, resolveGateAngleCatalogKey(spec.name), unitAngles, { fullLabel: hasFullLabel });
+    // The dispatch units that one ledger copy's own angles (fresh and carried) resolve to
+    // (grouped or singleton, mode/gate:full-aware). Per copy: copies can record different angles.
+    const unitFacts = (prov: Json) => {
+      const unitAngles = ledgerAngleNames(prov?.perAngle, angleFields.anglePool ?? []);
+      const resolveUnits = (source: Config) => resolveFanoutGroups(source, resolveGateAngleCatalogKey(spec.name), unitAngles, { fullLabel: hasFullLabel });
+      return {
+        resolvedGroups: resolveUnits(angleConfig),
+        // With a base ref name the policy config's gates.fanout keys come from origin/<base>.
+        ...(baseRefName ? { baseResolvedGroups: resolveUnits(config), basePerAngle: config.gates?.fanout?.mode === "per-angle" } : {}),
+      };
+    };
+    // A valid copy is consistent and gets no refusal from the condition of the merge check.
+    const valid = (prov: Json) => provenanceConsistencyError(prov) === null && provenanceRefusals(
+      { name: spec.name, executionMode: "fanout_fanin", provenance: prov, contextUnitBound, ...unitFacts(prov), ...angleFields },
+      { requireProvenance, rejectForeignAngles, minReviewers: FANOUT_PROVENANCE_MIN_REVIEWERS },
+    ).failures.length === 0;
+    const provenance = readProvenance ? await readLedgerProvenanceInAny(checkouts, ledgerPath, ledgerReader(spec.name), valid) : null;
     gates.push({
       name: spec.name,
       executionMode: spec.marker.executionMode ?? null,
@@ -1336,14 +966,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
       ...(edited.has(path.resolve(mainRoot, ledgerPath)) ? { logEdited: true } : {}),
       provenance,
       contextUnitBound,
-      // The dispatch units THIS ledger's own angles (fresh and carried) resolve to
-      // (grouped or singleton, mode/gate:full-aware) — buildPreMergeGateCheck
-      // re-validates the cardinality floor and the pairing exception against
-      // this, so both agree with what readLedgerProvenanceInAny already used
-      // to pick this ledger.
-      resolvedGroups: resolveUnits(angleConfig),
-      // With a base ref name the policy config's gates.fanout keys come from origin/<base>.
-      ...(baseRefName ? { baseResolvedGroups: resolveUnits(config), basePerAngle: config.gates?.fanout?.mode === "per-angle" } : {}),
+      ...unitFacts(provenance),
       ...angleFields,
     });
   }

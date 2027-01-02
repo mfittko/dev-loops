@@ -287,10 +287,11 @@ test("detect-checkpoint-evidence.mjs has no gate-thread-specific second unresolv
   // Anti-double-enforcement pin: gate-authored finding threads must route
   // through the SAME unresolvedThreadCount check as every other review
   // thread, never a second, gate-scoped counter alongside it.
-  const content = await readRepo("scripts/github/detect-checkpoint-evidence.mts");
-  assert.doesNotMatch(
-    content,
-    /gate[A-Za-z]*Thread[A-Za-z]*Count/,
-    "detect-checkpoint-evidence.mjs must reconcile gate-authored threads through the single unresolvedThreadCount check, not a second gate-specific counter",
-  );
+  for (const file of ["scripts/github/detect-checkpoint-evidence.mts", "scripts/github/_merge-evidence.mts"]) {
+    assert.doesNotMatch(
+      await readRepo(file),
+      /gate[A-Za-z]*Thread[A-Za-z]*Count/,
+      `${file} must reconcile gate-authored threads through the single unresolvedThreadCount check, not a second gate-specific counter`,
+    );
+  }
 });

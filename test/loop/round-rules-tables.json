@@ -117,25 +117,25 @@
     ],
     "weakened mandatory angle": [
       "draft_gate: base mandatory angle kiss differs from the base in: prompt; restore the base definition at the PR head .devloops, or align the invoking checkout's .pi/dev-loop/defaults with the base, then rerun the gate round at the new head. To change the definition of an angle that .devloops marks mandatory: true, first merge a PR that drops mandatory: true and keeps the base definition, then change the definition in a second PR. An angle that the toolchain's extension-defaults.yaml marks mandatory changes through a toolchain release. Differing name variants of kiss: Kiss; remove each one or make it match the base definition.",
-      "draft_gate: requireFanoutEvidence is enabled but no findings-log ledger exists for the reviewed head (tmp/ledger.json)"
+      "draft_gate: requireFanoutEvidence is enabled but no findings-log ledger exists for the reviewed head (tmp/ledger.json); in the worktree of the round, rerun its consolidate-fanin command with --emit-plan and --ledger-out, then its gate write-findings-log command; if the emit plan is gone, run the gate round again"
     ],
     "no ledger": [
-      "draft_gate: requireFanoutEvidence is enabled but no findings-log ledger exists for the reviewed head (tmp/ledger.json)"
+      "draft_gate: requireFanoutEvidence is enabled but no findings-log ledger exists for the reviewed head (tmp/ledger.json); in the worktree of the round, rerun its consolidate-fanin command with --emit-plan and --ledger-out, then its gate write-findings-log command; if the emit plan is gone, run the gate round again"
     ],
     "edited log": [
       "draft_gate: <seal failure of the edited log>"
     ],
     "provenance invalid": [
-      "draft_gate: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (provenance must be an object); fan-out unavailable — route to conductor"
+      "draft_gate: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (provenance must be an object); in the worktree of the round, rerun its consolidate-fanin command with --emit-plan and --ledger-out, then its gate write-findings-log command; if the emit plan is gone, run the gate round again; fan-out unavailable — route to conductor"
     ],
     "reviewers below the floor": [
-      "draft_gate: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (need provenance.distinctReviewers >= 2, got 1); fan-out unavailable — route to conductor"
+      "draft_gate: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (need provenance.distinctReviewers >= 2, got 1); in the worktree of the round, rerun its consolidate-fanin command with --emit-plan and --ledger-out, then its gate write-findings-log command; if the emit plan is gone, run the gate round again; fan-out unavailable — route to conductor"
     ],
     "one reviewer for two angles": [
-      "draft_gate: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (fan-out provenance violates the one-scoped-reviewer-per-angle contract (2 distinct reviewer(s) for 3 fresh angle(s)): reviewer \"r1\" declares group \"g\" for fresh angles: kiss, dry, but the configured gates.fanout.groups table does not place all of them in one group (no recorded dispatch membership) — use executionMode inline_single_agent + --inline-reason for a sanctioned single-reviewer run); fan-out unavailable — route to conductor"
+      "draft_gate: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (fan-out provenance violates the one-scoped-reviewer-per-angle contract (2 distinct reviewer(s) for 3 fresh angle(s)): reviewer \"r1\" declares group \"g\" for fresh angles: kiss, dry, but the configured gates.fanout.groups table does not place all of them in one group (no recorded dispatch membership) — use executionMode inline_single_agent + --inline-reason for a sanctioned single-reviewer run); in the worktree of the round, rerun its consolidate-fanin command with --emit-plan and --ledger-out, then its gate write-findings-log command; if the emit plan is gone, run the gate round again; fan-out unavailable — route to conductor"
     ],
     "uncorroborated unit bound": [
-      "draft_gate: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (fan-out provenance violates the one-scoped-reviewer-per-angle contract (2 distinct reviewer(s) for 3 fresh angle(s)): reviewer \"r1\" declares group \"g\" for fresh angles: kiss, dry, but the recorded dispatch units does not place all of them in one group — use executionMode inline_single_agent + --inline-reason for a sanctioned single-reviewer run; the ledger's unit bound 8 is not corroborated by the gate-context artifact, so re-run the gate-context build and emit-fanout-dispatch for this head so the ledger and artifact agree (a pruned worktree also loses the artifact, and the read path reads only the default tmp root, so for a bundle relocated with --tmp-root rebuild the gate-context artifact and re-emit at the default root)); fan-out unavailable — route to conductor"
+      "draft_gate: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (fan-out provenance violates the one-scoped-reviewer-per-angle contract (2 distinct reviewer(s) for 3 fresh angle(s)): reviewer \"r1\" declares group \"g\" for fresh angles: kiss, dry, but the recorded dispatch units does not place all of them in one group — use executionMode inline_single_agent + --inline-reason for a sanctioned single-reviewer run; the ledger's unit bound 8 is not corroborated by the gate-context artifact, so re-run the gate-context build and emit-fanout-dispatch for this head so the ledger and artifact agree (a pruned worktree also loses the artifact, and the read path reads only the default tmp root, so for a bundle relocated with --tmp-root rebuild the gate-context artifact and re-emit at the default root)); in the worktree of the round, rerun its consolidate-fanin command with --emit-plan and --ledger-out, then its gate write-findings-log command; if the emit plan is gone, run the gate round again; fan-out unavailable — route to conductor"
     ],
     "head fan-out settings below the base unit count": [
       "draft_gate: the head gates.fanout settings resolve the round's fresh angles into 1 dispatch unit(s), fewer than the 2 dispatch unit(s) the base gates.fanout settings resolve; restore the base gates.fanout settings at the PR head, or align the invoking checkout's .pi/dev-loop/defaults with the base, then rerun the gate round"
@@ -190,7 +190,7 @@
     ],
     "accepted light inline verdict": [],
     "reviewers below a floor above 2": [
-      "draft_gate: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (need provenance.distinctReviewers >= 3 [max(2, 3 fresh dispatch unit(s))], got 2); fan-out unavailable — route to conductor"
+      "draft_gate: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (need provenance.distinctReviewers >= 3 [max(2, 3 fresh dispatch unit(s))], got 2); in the worktree of the round, rerun its consolidate-fanin command with --emit-plan and --ledger-out, then its gate write-findings-log command; if the emit plan is gone, run the gate round again; fan-out unavailable — route to conductor"
     ],
     "size budget, CHANGES_REQUESTED, Codex session": [
       "The size-budget merge gate requires resolution of the outstanding human change requests."

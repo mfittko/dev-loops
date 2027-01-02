@@ -271,6 +271,7 @@ function closure(graph, entry) {
 const PURE = [
   "scripts/github/_verdict-body.mts",
   "scripts/github/_gate-finding-text.mts",
+  "scripts/github/_merge-evidence.mts",
   "scripts/github/_finding-rendering.mts",
   "scripts/lib/head-sha.mts",
   "packages/core/src/loop/finding.mts",
@@ -464,7 +465,10 @@ const LISTED = {
       "scripts/_core-helpers.mts -> @dev-loops/core/loop/phase-files",
       "scripts/refine/_refine-helpers.mts -> ../_core-helpers.mts",
     ],
-    "poster-rest": ["scripts/github/upsert-checkpoint-verdict.mts -> ./_verdict-body.mts"],
+    "poster-rest": [
+      "scripts/github/detect-checkpoint-evidence.mts -> ./_merge-evidence.mts",
+      "scripts/github/upsert-checkpoint-verdict.mts -> ./_verdict-body.mts",
+    ],
     "none named": [
       "extension/index.ts -> ./sync-packaged-agents.ts",
       "extension/sync-packaged-agents.ts -> ../scripts/lib/pi-agent-render.mts",
