@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
+import { checkPreMergeEvidence } from "../../scripts/github/_merge-evidence.mts";
 import { runIdFreeEnv, runNode, trustGhEntries, writeGhStub } from "../_helpers.mjs";
 
 const SCRIPT = path.resolve("scripts/github/detect-checkpoint-evidence.mts");
@@ -140,6 +141,12 @@ const TABLE = [
     `pre_approval_gate: fan-out provenance is missing mandatory angle(s): pr-checklist; keep each missing angle enabled at the PR head and rerun the gate round with that angle in it; ${UNAVAILABLE}`,
     `pre_approval_gate: fan-out provenance names angle(s) outside the configured pool: nope; ${UNAVAILABLE}`)],
 ];
+
+test("the pure check asks for no approval without a clean pre_approval_gate verdict", () => {
+  const evidence = { currentHeadSha: "abc1234", draftGate: { visible: true, verdict: "clean" }, preApprovalGateMarker: { visible: false } };
+  const result = checkPreMergeEvidence(evidence, 0, null, null, { skipFanoutLedgerCheck: false, minReviewers: 2, approval: () => { throw new Error("approval read"); } });
+  assert.deepEqual(result, { ok: false, failures: ["missing visible clean current-head pre_approval_gate comment"] });
+});
 
 test("table: the merge check's choice of a ledger copy and its refusals", async () => {
   const actual = [];
