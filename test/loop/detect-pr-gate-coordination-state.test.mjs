@@ -4988,7 +4988,7 @@ test("3056: a pre_approval_gate list with a declined decidable item and a pendin
 });
 
 // A resolved gate thread of the fixture ledger's round (logged 2026-11-16); `repliedAt` is the resolving reply's time, `root` the root comment author.
-const declinedThread = (finding, { root = "dev-loops-gate[bot]", repliedAt = "2026-11-17T00:00:00.000Z", isResolved = true, replier = "dev-loops-gate[bot]", body = "Not changed: does not reproduce." } = {}) => ({
+const declinedThread = (finding, { root = "dev-loops-gate[bot]", repliedAt = "2026-11-17T00:00:00.000Z", isResolved = true, replier = "dev-loops-gate[bot]", body = "<!-- dev-loops:declined -->\nNot changed: does not reproduce." } = {}) => ({
   id: "PRRT_d", isResolved, isOutdated: false, path: "src/x.mjs", line: 3,
   comments: { nodes: [
     { id: "PRRC_d1", databaseId: 8001, body: buildFindingMarker({ fp: fingerprintFinding(finding), severity: "medium", angle: "correctness", round: 1 }), author: root === null ? null : { login: root, __typename: "Bot" } },

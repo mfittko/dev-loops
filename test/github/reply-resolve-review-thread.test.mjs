@@ -104,6 +104,27 @@ test("reply-resolve-review-thread --disposition rejected skips the fixed-SHA che
   assert.equal(ghLog.some((entry) => entry.includes("pr") && entry.includes("view")), false);
 });
 
+// A rejected reply is posted on a resolved thread, the recovery of a decline from before the marker.
+test.each([
+  ["fixed", `Fixed in ${headSha}.`, false, [headViewEntry], ""],
+  ["deferred", "Deferred: tracked as a separate follow-up change.", false, [], ""],
+  ["rejected", "Not changed: the finding does not reproduce here.", true, [], "<!-- dev-loops:declined -->\n"],
+])("reply-resolve-review-thread posts the body for --disposition %s", async (disposition, body, isResolved, headEntries, prefix) => {
+  const thread = { ...threadEntry, stdout: createReviewThreadsPayload([{ id: "THREAD_123", isResolved, comments: { nodes: [{ id: "PRRC_node_123", databaseId: 123 }] } }]) };
+  // The head lookup of a fixed reply runs before the thread read.
+  const { result } = await runReply(body, [...headEntries, thread, replyEntry(JSON.stringify({ body: prefix + body }).slice(1, -1)), resolveEntry], disposition);
+
+  assert.equal(result.code, 0, result.stderr);
+});
+
+test("reply-resolve-review-thread refuses a rejected reply that is too short without the marker", async () => {
+  const { result, ghLog } = await runReply("Not changed.", [], "rejected");
+
+  assert.equal(result.code, 1);
+  assert.match(JSON.parse(result.stderr).error, /Reply body \(12 characters after trimming\)/);
+  assert.equal(ghLog.length, 0);
+});
+
 test("reply-resolve-review-thread neutralizes a bare /copilot token in the reply body before posting", async () => {
   const { result } = await runReply(
     "Fixed in 93cd7f8. Also note the /copilot prohibition rule applies here.\n",

@@ -7,6 +7,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { NO_OVERRIDE_BODY_REMEDY, assertWritableBody } from "@dev-loops/core/github/issue-ops";
 import {
   assertFixedReplyShas,
+  markDeclinedReply,
   REPLY_DISPOSITIONS,
   replyAndMaybeResolve,
   validateResolutionMessage,
@@ -27,7 +28,8 @@ Required:
   --thread-id <id>         GraphQL node ID of the review thread
   --body-file <path>       Path to file containing the reply body text
   --disposition <d>        fixed, deferred or rejected. A fixed reply must contain the full
-                           40-character SHA of the fixing commit, contained in the PR head
+                           40-character SHA of the fixing commit, contained in the PR head.
+                           Only a rejected reply gets the hidden decline marker
 
 Optional:
   --allowed-refs <csv>     Explicit allowlist of issue/PR ids a deliberate cross-ref
@@ -94,7 +96,7 @@ async function operate(parsed: ReplyOptions, { env, ghCommand }: CommandContext)
   }
 
   const result = await replyAndMaybeResolve(
-    { repo: repoSlug, pr, commentId, threadId, body: rawBody, resolve: true, allowedRefs },
+    { repo: repoSlug, pr, commentId, threadId, body: markDeclinedReply(rawBody, disposition), resolve: true, allowedRefs },
     { env, ghCommand },
   );
 
