@@ -10,6 +10,7 @@ import { cleanupWorktree } from "../../scripts/loop/cleanup-worktree.mts";
 import { captureStream, initGitFixture, useMergeFake, writeGhStub } from "../_helpers.mjs";
 import { NATIVE_PI_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import { boardRunChild } from "../projects/_fixtures.mjs";
+import { ciReadStub } from "./_replaced-run-fixture.mjs";
 
 // Each case builds real git repos, which can outlast the shared per-test ceiling under CI load.
 setDefaultTimeout(30000);
@@ -355,7 +356,7 @@ function withBoard(repo, runtime, { board, failOn = null, log = [], done = "Done
   const columns = done === "Done" ? "" : `queue:\n  statusColumns:\n    done: ${done}\n`;
   writeFileSync(path.join(repo.mainCheckout, ".devloops"), `version: 1\ntracker:\n  board:\n    number: 7\n${columns}`);
   const boardChild = boardRunChild({ board, log, failOn, repo: OPTIONS.repo, done });
-  runtime.runChild = (cmd, args, ...rest) => (args[0] === "pr" && args[1] === "merge"
+  runtime.runChild = (cmd, args, ...rest) => ciReadStub(args, {}) ?? (args[0] === "pr" && args[1] === "merge"
     ? { code: 0, stdout: JSON.stringify({ sha: MERGE_COMMIT }), stderr: "" }
     : args[0] === "issue" && args[1] === "comment" ? { code: 0, stdout: "", stderr: "" } : (answer ?? boardChild)(cmd, args, ...rest));
   return runtime;

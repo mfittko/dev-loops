@@ -201,16 +201,21 @@ function ghCommandOf(url, { query = "", variables = {} }) {
     return { args: ["api", "--paginate", "--slurp", path], answer: (stdout) => [parsed(stdout) ?? {}].flat(2) };
   }
   const commit = path.match(/^repos\/.+\/commits\/[^/]+\/(check-runs|status|check-suites)$/u);
-  if (commit) {
-    const key = { "check-runs": "check_runs", status: "statuses", "check-suites": "check_suites" }[commit[1]];
+  // The run list of the replaced-run rule asks without the pull request lists; `gh run list` reads do not.
+  const headRuns = /^repos\/.+\/actions\/runs$/u.test(path) && url.searchParams.get("exclude_pull_requests") === "true";
+  if (commit || headRuns) {
+    const key = headRuns ? "workflow_runs" : { "check-runs": "check_runs", status: "statuses", "check-suites": "check_suites" }[commit[1]];
     // `gh` returns all pages in one output, so a second page is empty.
     if (url.searchParams.get("page") !== "1") return { body: { [key]: [] } };
+    const query = headRuns ? `head_sha=${url.searchParams.get("head_sha")}&` : "";
+    // A field that a stub leaves out of a run reads as GitHub's null.
+    const row = (item) => (headRuns ? { name: null, status: null, conclusion: null, ...item } : item);
     return {
-      args: ["api", "--paginate", "--slurp", `${path}?per_page=100`],
+      args: ["api", "--paginate", "--slurp", `${path}?${query}per_page=100`],
       answer: (stdout) => {
         const payload = parsed(stdout);
         const pages = Array.isArray(payload) ? payload : [payload];
-        return pages.length > 0 && pages.every((page) => Array.isArray(page?.[key])) ? { [key]: pages.flatMap((page) => page[key]) } : {};
+        return pages.length > 0 && pages.every((page) => Array.isArray(page?.[key])) ? { [key]: pages.flatMap((page) => page[key]).map(row) } : {};
       },
     };
   }
@@ -866,11 +871,14 @@ export function answerGh(state, args, stdin) {
       },
       [`${commit}/status`]: { state: "success", statuses: [] },
       [`${commit}/check-runs`]: { total_count: state.checks.length, check_runs: state.checks },
+      // The replaced-run rule reads these; no workflow run exists.
+      [`${commit}/check-suites`]: { total_count: 0, check_suites: [] },
+      [`repos/${state.repo}/actions/runs?head_sha=${state.pr.headRefOid}`]: { total_count: 0, workflow_runs: [] },
       [`repos/${state.repo}/issues/${state.pr.number}/comments`]: state.comments,
       [`repos/${state.repo}/pulls/${state.pr.number}/reviews`]: state.reviews,
       [`repos/${state.repo}/pulls/${state.pr.number}/files`]: state.pr.files.map(({ path: filename, ...file }) => ({ filename, ...file })),
     };
-    const route = paths[0].replace(/\?per_page=\d+$/, "");
+    const route = paths[0].replace(/[?&]per_page=\d+$/, "");
     if (route in reads) return args.includes("--slurp") ? [reads[route]] : reads[route];
     if (route === `repos/${state.repo}/pulls/${state.pr.number}/requested_reviewers`) return { users: [], teams: [] };
   }

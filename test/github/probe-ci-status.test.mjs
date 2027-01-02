@@ -7,6 +7,7 @@ import { runNode as runNodeHelper, useGhBridge } from "../_helpers.mjs";
 import { runGhStub } from "../_github-fake-preload.mjs";
 
 import { parseCiWatchCliArgs, runCli, watchCiStatus, watchCommitCiStatus } from "../../scripts/github/probe-ci-status.mts";
+import { REPLACED_CHECK_RUNS, REPLACED_RUNS, workflowRun } from "./_replaced-run-fixture.mjs";
 
 const scriptPath = path.resolve("scripts/github/probe-ci-status.mts");
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
@@ -43,9 +44,28 @@ async function withGhStub({ routes = [], shaSequence = null }, fn) {
       const stdout = typeof route.stdout === "function" ? route.stdout({ args, argv }) : route.stdout;
       return { code: route.exitCode ?? 0, stdout, stderr: route.stderr ?? "" };
     }
+    // A head without workflow runs, unless a route above says otherwise.
+    if (argv.includes("/actions/runs?head_sha=")) return { code: 0, stdout: JSON.stringify({ workflow_runs: [] }), stderr: "" };
     return { code: 97, stdout: "", stderr: `unexpected gh args: ${argv}\n` };
   };
   return fn({ ...process.env, [RUN_CHILD]: useGhBridge(runChild) });
+}
+
+for (const [label, runs, checks, status] of [
+  ["a cancelled run that a later green run replaced reads green", REPLACED_RUNS, REPLACED_CHECK_RUNS, "success"],
+  ["a green old run beside an unfinished run without checks reads pending", [workflowRun({ conclusion: "success" }), workflowRun({ id: 2, run_number: 2, status: "in_progress", conclusion: null })], [{ status: "completed", conclusion: "success", name: "verify" }], "pending"],
+]) {
+  test(`watch-ci: ${label}`, async () => {
+    await withGhStub({ routes: [
+      { match: ["pr", "view"], stdout: prView("sha-a", ["verify"]) },
+      { match: ["/actions/runs?head_sha=sha-a"], stdout: JSON.stringify({ workflow_runs: runs }) },
+      { match: ["check-runs"], stdout: checkRuns(checks) },
+      { match: ["/status"], stdout: statuses([]) },
+    ] }, async (env) => {
+      const result = await watchCiStatus({ repo: "owner/repo", pr: 7, pollIntervalMs: 10, timeoutMs: 0 }, fastDeps(env));
+      assert.equal(result.ciStatus, status);
+    });
+  });
 }
 
 // check-runs route that reports in_progress on the first poll and success

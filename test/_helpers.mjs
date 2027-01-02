@@ -32,7 +32,12 @@ export function useMergeFake(runtime) {
     const fixture = (args[0] === "run" && args[1] === "list") || (args[0] === "issue" && args[1] === "view")
       || (args[0] === "pr" && args[1] === "view" && /headRefOid|mergeStateStatus|statusCheckRollup|closingIssuesReferences/.test(line))
       || (args[0] === "api" && !args.includes("--jq") && /\/(requested_reviewers|pulls\/\d+\/reviews|issues\/\d+\/comments|issues\?milestone=\d+&[^ ]*)(\?| |$)/.test(line));
-    if (!fixture) return runtime.runChild(command, args, env, stdin);
+    if (!fixture) {
+      const answer = await runtime.runChild(command, args, env, stdin);
+      // A head has no workflow runs unless `runChild` answers the read.
+      return String(args.at(-1)).includes("/actions/runs?head_sha=") && answer.code === 0 && !answer.stdout
+        ? { code: 0, stdout: "[{\"workflow_runs\":[]}]", stderr: "" } : answer;
+    }
     // A thrown fixture read is a failed `gh` answer: its text picks the status that GitHub would send.
     try {
       return { code: 0, stdout: JSON.stringify(await runtime.ghJson(args)), stderr: "" };
@@ -248,6 +253,15 @@ export function answerCurrentHeadCi(runChild, entries) {
   };
 }
 
+function replayedRollupView(stdout) {
+  try {
+    const view = JSON.parse(stdout);
+    return JSON.stringify({ headRefOid: view.headRefOid, statusCheckRollup: view.statusCheckRollup ?? [] });
+  } catch {
+    return null;
+  }
+}
+
 // In-process replacement for the PATH-installed gh stub (buildGhStubScript /
 // writeGhStub). Returns `{ runChild, calls }` where `runChild(command, args, env,
 // stdinText)` replays the SAME sequential semantics the PATH stub implements, but
@@ -267,7 +281,18 @@ export function makeGhMock(entries = [], {
   const calls = [];
   let counter = 0;
   const claimed = new Set();
+  // The last PR view that held a rollup. It answers the second rollup read of the loop state readers
+  // (an unchanged head and rollup), unless a fixture scripts that read.
+  let lastView = null;
   const runChild = async (cmd, args = [], _env, stdinText = "") => {
+    if (cmd === command && lastView !== null && args[1] === "view" && args.at(-1) === "headRefOid,statusCheckRollup"
+      && !entries.some((entry) => entry.assertArgs?.includes("headRefOid,statusCheckRollup"))) {
+      return { code: 0, stdout: lastView, stderr: "" };
+    }
+    // A head has no workflow runs unless a fixture scripts the read; the default consumes and records nothing.
+    if (cmd === command && String(args.at(-1)).includes("/actions/runs?head_sha=") && !entries.some((entry) => [...(entry.assertArgs ?? []), ...(entry.assertArgContains ?? [])].some((arg) => arg.includes("/actions/runs")))) {
+      return { code: 0, stdout: "[{\"workflow_runs\":[]}]", stderr: "" };
+    }
     calls.push({ command: cmd, args: [...args], stdinText: stdinText ?? "" });
     if (cmd !== command) {
       // Safety guard: the mock answers the stubbed command (gh) from `entries`
@@ -335,12 +360,12 @@ export function makeGhMock(entries = [], {
         }
       }
     }
-    return {
-      code: entry.exitCode ?? 0,
-      // A function `stdout` answers from the calls so far (a reread that sees an earlier write).
-      stdout: (typeof entry.stdout === "function" ? entry.stdout({ calls }) : entry.stdout) ?? "",
-      stderr: entry.stderr ?? "",
-    };
+    // A function `stdout` answers from the calls so far (a reread that sees an earlier write).
+    const stdout = (typeof entry.stdout === "function" ? entry.stdout({ calls }) : entry.stdout) ?? "";
+    if (args[0] === "pr" && args[1] === "view" && String(args.at(-1)).includes("statusCheckRollup")) {
+      lastView = replayedRollupView(stdout);
+    }
+    return { code: entry.exitCode ?? 0, stdout, stderr: entry.stderr ?? "" };
   };
   // The reads and writes of the package answer from the same entries.
   if (command === "gh") useGhBridge(runChild);
@@ -785,6 +810,15 @@ function buildGhStubScript() {
     'const entries = JSON.parse(readFileSync(sequencePath, "utf8"));',
     'const actual = process.argv.slice(2);',
     'const fail = (code, message) => { process.stderr.write(`${message}\\n`); process.exit(code); };',
+    // The same default as makeGhMock: no workflow runs, unless a fixture scripts the read.
+    'if (String(actual.at(-1)).includes("/actions/runs?head_sha=") && !entries.some((e) => [...(e.assertArgs ?? []), ...(e.assertArgContains ?? [])].some((a) => a.includes("/actions/runs")))) { process.stdout.write("[{\\"workflow_runs\\":[]}]"); process.exit(0); }',
+    // The same second-rollup-read default as makeGhMock, kept on disk because each gh call is a process.
+    'const viewPath = `${sequencePath}.view`;',
+    'if (actual[1] === "view" && actual.at(-1) === "headRefOid,statusCheckRollup" && !entries.some((e) => e.assertArgs?.includes("headRefOid,statusCheckRollup"))) {',
+    '  let view = null;',
+    '  try { view = readFileSync(viewPath, "utf8"); } catch {}',
+    '  if (view !== null) { process.stdout.write(view); process.exit(0); }',
+    '}',
     'let entry = null;',
     'if (mode === "claims") {',
     '  for (let index = 0; index < entries.length; index += 1) {',
@@ -855,6 +889,12 @@ function buildGhStubScript() {
     '  }',
     '  if (entry.stderr) process.stderr.write(entry.stderr);',
     '  if (entry.stdout) process.stdout.write(entry.stdout);',
+    '  if (actual[0] === "pr" && actual[1] === "view" && String(actual.at(-1)).includes("statusCheckRollup")) {',
+    '    try {',
+    '      const view = JSON.parse(entry.stdout);',
+    '      writeFileSync(viewPath, JSON.stringify({ headRefOid: view.headRefOid, statusCheckRollup: view.statusCheckRollup ?? [] }));',
+    '    } catch {}',
+    '  }',
     '  process.exit(entry.exitCode ?? 0);',
     '});',
     "",

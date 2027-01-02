@@ -9,7 +9,11 @@ import { test } from "bun:test";
 
 import { defaultReadCi, parseResolveValidationArgs, readBaseValidation, readCheckoutValidation, resolveValidation, validationDifferenceRefusal } from "../../scripts/loop/resolve-validation.mts";
 import { buildValidationResultsPath } from "../../scripts/github/_gate-artifact-paths.mts";
-import { runNode } from "../_helpers.mjs";
+import { runNode, useGhBridge } from "../_helpers.mjs";
+import { CI_SCENARIOS, scenarioStub } from "../github/_replaced-run-fixture.mjs";
+
+// The run list of `defaultReadCi`, for a case whose `read` seam answers the PR itself.
+const noWorkflowRuns = () => useGhBridge(async () => ({ code: 0, stdout: "[{\"workflow_runs\":[]}]", stderr: "" }));
 
 // Hermetic: the default PR title reader would otherwise shell out to gh.
 process.env.DEVLOOPS_SKIP_PR_TITLE_READ = "1";
@@ -1026,8 +1030,35 @@ for (const [name, editPaths] of [["a paths-only edit", true], ["equal paths", fa
 }
 
 test("a hung CI read times out so the gate resolves incomplete", async () => {
-  await assert.rejects(defaultReadCi({ repo: "o/r", pr: 1 }, { read: () => new Promise(() => {}), timeoutMs: 20 }), /timed out/);
+  noWorkflowRuns();
+  await assert.rejects(defaultReadCi({ repo: "o/r", pr: 1, headSha: "abc" }, { read: () => new Promise(() => {}), timeoutMs: 20 }), /timed out/);
 });
+
+// Runs `work` against a fake GitHub, so the real CI reader answers one CI case.
+async function withScenarioGh(headSha, scenario, work) {
+  useGhBridge(async (_command, args) => scenarioStub(args, headSha, scenario) ?? { code: 97, stdout: "", stderr: `unexpected gh args: ${args.join(" ")}` });
+  return work();
+}
+
+for (const [name, status] of [["replaced", "complete"], ["unfinished", "incomplete"], ["failed", "failed"], ["unreadable", "incomplete"]]) {
+  test(`replaced-run rule: ci-only resolves ${status} for the ${name} CI case`, async () => {
+    const { repoRoot, headSha } = await bareFixture("version: 1\nvalidation:\n  mode: ci-only\n");
+    try {
+      const result = await withScenarioGh(headSha, CI_SCENARIOS[name], () => resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot }));
+      assert.equal(result.status, status, result.reason);
+    } finally { await rm(repoRoot, { recursive: true, force: true }); }
+  });
+}
+
+for (const [name, currentHeadCi] of [["replaced", "success"], ["unfinished", undefined], ["failed", undefined], ["unreadable", undefined]]) {
+  test(`replaced-run rule: local currentHeadCi is ${currentHeadCi} for the ${name} CI case`, async () => {
+    const { repoRoot, headSha } = await bareFixture("version: 1\nvalidation:\n  mode: local\n  fullCommand: 'true'\n");
+    try {
+      const result = await withScenarioGh(headSha, CI_SCENARIOS[name], () => resolveValidation(parseResolveValidationArgs(args(headSha, "full-repository", "pre_approval_gate")), { repoRoot }));
+      assert.equal(result.artifact?.currentHeadCi, currentHeadCi, result.reason);
+    } finally { await rm(repoRoot, { recursive: true, force: true }); }
+  });
+}
 
 const commit = (repoRoot, message) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qam", message, "--allow-empty"], { cwd: repoRoot });
 const headOf = (repoRoot) => execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).trim();
@@ -1075,13 +1106,19 @@ test("a validation block in the .pi/dev-loop/defaults layer does not trip the ba
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
 });
 
-test("defaultReadCi maps the gh view fields to headSha and rollup", async () => {
-  const calls = [];
-  const read = async (request) => { calls.push(request); return { ok: true, pr: { headRefOid: "abc", statusCheckRollup: [{ name: "ci" }] } }; };
-  assert.deepEqual(await defaultReadCi({ repo: "o/r", pr: 7 }, { read }), { headSha: "abc", rollup: [{ name: "ci" }] });
-  assert.equal(calls[0].fields, "headRefOid,statusCheckRollup");
-  assert.equal(calls[0].repo, "o/r");
-  assert.equal(calls[0].pr, 7);
+test("defaultReadCi reads the runs before the rollup and reports a moved head without a rollup", async () => {
+  for (const [liveHead, moved] of [["abc", false], ["def", true]]) {
+    const calls = [];
+    useGhBridge(async (_command, args) => {
+      calls.push(args);
+      return { code: 0, stdout: JSON.stringify(args[0] === "pr" ? { headRefOid: liveHead, statusCheckRollup: [{ name: "ci" }] } : [{ workflow_runs: [] }]), stderr: "" };
+    });
+    const ci = await defaultReadCi({ repo: "o/r", pr: 7, headSha: "abc" });
+    assert.deepEqual([ci.headSha, ci.rollup?.map((entry) => entry.name) ?? null], [liveHead, moved ? null : ["ci"]]);
+    assert.deepEqual(calls.map((args) => args[0]), ["api", "pr"]);
+    assert.match(calls[0].at(-1), /actions\/runs\?head_sha=abc/);
+    assert.deepEqual(calls[1], ["pr", "view", "7", "--repo", "o/r", "--json", "headRefOid,statusCheckRollup"]);
+  }
 });
 
 // Run draft_gate, optionally rewrite its artifact, then resolve pre_approval_gate.

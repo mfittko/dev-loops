@@ -76,6 +76,12 @@ export async function readArtifactZip({ repo, artifactId, maxBytes }: { repo: st
   return downloadArtifactZip(client, { ...target, artifactId, maxBytes, signal: runtime.signal });
 }
 
+/** Every workflow run of one head SHA with the fields of the replaced-run rule, or null under the same conditions as the `readHeadCi` lists. */
+export async function readHeadWorkflowRuns({ repo, headSha }: { repo: string; headSha: string }, runtime: Runtime = {}) {
+  const { client, target } = await open(repo, runtime);
+  return listOrNull(listCommitWorkflowRuns(client, { ...target, ref: headSha, limit: Infinity, excludePullRequests: true }));
+}
+
 /** Every check suite of one head SHA, or null under the same conditions as the `readHeadCi` lists. */
 export async function readHeadCheckSuites({ repo, headSha }: { repo: string; headSha: string }, runtime: Runtime = {}) {
   const { client, target } = await open(repo, runtime);
@@ -125,6 +131,12 @@ export async function readPrHeadSha(pull: Target, runtime: ReadRuntime = {}): Pr
 export async function readPrBranchFacts({ repo, pr }: Target, runtime: ReadRuntime = {}): Promise<any> {
   const { client, target } = await counted(repo, runtime);
   return getPullRequest(client, { ...target, pr: Number(pr), fields: ["headRefName", "headRefOid", "baseRefName", "labels"] });
+}
+
+/** The head and whole check rollup of a pull request, as `gh pr view --json headRefOid,statusCheckRollup` names them. */
+export async function readPrRollup({ repo, pr }: Target, runtime: ReadRuntime = {}): Promise<{ pr: any }> {
+  const { client, target } = await counted(repo, runtime);
+  return { pr: await getPullRequest(client, { ...target, pr: Number(pr), fields: ["headRefOid", "statusCheckRollup"] }) };
 }
 
 /** The base branch name of a pull request, or "" when the answer has none. */
@@ -213,7 +225,8 @@ export const COMMIT_RUN_LIMIT = 100;
 /** The GitHub Actions workflow runs of one commit. COMMIT_RUN_LIMIT entries can mean a cut list. */
 export async function listCommitRuns({ repo, commit }: { repo: string; commit: string }, runtime: Runtime = {}) {
   const { client, target } = await open(repo, runtime);
-  return listCommitWorkflowRuns(client, { ...target, ref: commit, limit: COMMIT_RUN_LIMIT });
+  const runs = await listCommitWorkflowRuns(client, { ...target, ref: commit, limit: COMMIT_RUN_LIMIT });
+  return runs.map(({ name, status, conclusion }) => ({ name, status, conclusion }));
 }
 
 /** The login of the token's user, as `GET /user` answers it. */

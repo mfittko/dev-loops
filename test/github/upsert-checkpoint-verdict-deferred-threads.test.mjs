@@ -297,6 +297,7 @@ async function runE2eCleanPostClose({ unjudgedLedger = false, reject = false, in
     const runChild = useGhBridge(async (cmd, args = [], env, stdin = "") => {
       const a = args.join(" ");
       if (cmd === "git") return { code: 0, stdout: "", stderr: "" };
+      if (a.includes("/actions/runs?head_sha=")) return { code: 0, stdout: '[{"workflow_runs":[]}]', stderr: "" };
       if (a.includes(`pulls/${PR}/reviews`) && a.includes("-X POST")) {
         verdictPosted = true;
         return { code: 0, stdout: '{"id":101,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-101"}\n', stderr: "" };
