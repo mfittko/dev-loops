@@ -67,13 +67,13 @@ async function assertRefused(context, refusal, over) {
 }
 
 const QUESTION = buildStartQuestion({ repo: REPO, issue: 7 });
-const PI_ENV = { ...ENV, CLAUDECODE: "", CODEX_THREAD_ID: "" };
+const piEnv = { ...ENV, CLAUDECODE: "", CODEX_THREAD_ID: "" };
 
 // A temp approval directory only; the real one is never read.
 async function withConfirm(fn, { harness = "claude" } = {}) {
   await withTempDir(async (dir) => {
     const github = fakeGitHub();
-    const env = { ...PI_ENV, ...(harness === "claude" ? { CLAUDECODE: "1" } : harness === "codex" ? { CODEX_THREAD_ID: "t" } : {}), DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(dir, "approvals") };
+    const env = { ...piEnv, ...(harness === "claude" ? { CLAUDECODE: "1" } : harness === "codex" ? { CODEX_THREAD_ID: "t" } : {}), DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(dir, "approvals") };
     const answerFile = async (over = {}) => {
       const file = path.join(dir, "answer.json");
       await writeFile(file, JSON.stringify({ question: QUESTION, option: "Yes", answer: "start it", ...over }));
@@ -162,7 +162,7 @@ test("the CLI confirms from an answer file, prints a refusal with the question a
     const writes = [stdout.write, stderr.write];
     stdout.write = (chunk) => (out.push(String(chunk)), true);
     stderr.write = () => true;
-    const call = (argv) => main(argv, { cwd: dir, env: PI_ENV, run: github.run });
+    const call = (argv) => main(argv, { cwd: dir, env: piEnv, run: github.run });
     try {
       assert.equal(await call(["--confirm", "--repo", REPO, "--issue", "7"]), 1);
       assert.equal(JSON.parse(out.at(-1)).question, QUESTION);
