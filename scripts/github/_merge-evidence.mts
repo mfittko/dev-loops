@@ -75,7 +75,7 @@ export function evaluateInlineFanoutMode(gate: Pick<GateEntry, "name" | "executi
  * emit-fanout-dispatch for the head.
  * Returns undefined (the default) for a ledger with no recorded dispatch units.
  */
-export function corroboratedUnitBound(prov: Json, contextUnit: ContextUnit) {
+function corroboratedUnitBound(prov: Json, contextUnit: ContextUnit) {
   if (prov?.dispatchUnits == null) return undefined;
   const ledgerBound = resolveReviewerUnitBound(prov.unitBound);
   return ledgerBound > REVIEWER_UNIT_MAX_ANGLES && !contextUnit.bounds.includes(ledgerBound) ? REVIEWER_UNIT_MAX_ANGLES : ledgerBound;
@@ -93,7 +93,7 @@ function countUnitsWithFreshAngle(groups: DispatchGroup[], fresh: Set<string>) {
 }
 
 // A corroborated applied size tier (context sizeTier.tier, independent of its numeric bound) legitimately packs a small round into one unit, so one reviewer suffices there.
-export function requiredFanoutReviewers(prov: Json, contextUnit: ContextUnit, minReviewers: number) {
+function requiredFanoutReviewers(prov: Json, contextUnit: ContextUnit, minReviewers: number) {
   const tiered = (corroboratedUnitBound(prov, contextUnit) ?? REVIEWER_UNIT_MAX_ANGLES) > REVIEWER_UNIT_MAX_ANGLES || (prov?.dispatchUnits != null && contextUnit.tiered);
   return Math.max(tiered ? 1 : minReviewers, countFreshDispatchUnits(prov.perAngle));
 }
@@ -101,7 +101,9 @@ export function requiredFanoutReviewers(prov: Json, contextUnit: ContextUnit, mi
 type ProvenanceGate = Pick<GateEntry, "name" | "executionMode" | "provenance" | "contextUnitBound" | "resolvedGroups" | "baseResolvedGroups" | "basePerAngle" | "mandatoryAngles" | "anglePool">;
 export interface ProvenanceRules { requireProvenance?: boolean; rejectForeignAngles?: boolean; minReviewers: number }
 
-/** The refusals and warnings of one gate's recorded provenance: consistency, reviewer floor, pairing, base floors and angle coverage. */
+const RERECORD_RECOVERY = "in the worktree of the round, rerun its consolidate-fanin command with --emit-plan and --ledger-out, then its gate write-findings-log command; if the emit plan is gone, run the gate round again";
+
+/** The refusals and warnings of one gate's recorded provenance: consistency, reviewer floor, pairing, base floors and angle coverage. The merge check and its choice of a ledger copy both read it. */
 export function provenanceRefusals(gate: ProvenanceGate, { requireProvenance, rejectForeignAngles, minReviewers }: ProvenanceRules) {
   const failures: string[] = [];
   const warnings: string[] = [];
@@ -120,7 +122,7 @@ export function provenanceRefusals(gate: ProvenanceGate, { requireProvenance, re
     const reviewers = prov && Number.isInteger(prov.distinctReviewers) ? prov.distinctReviewers : null;
     if (consistencyErr) {
       failures.push(
-        `${gate.name}: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (${consistencyErr}); ${FANOUT_UNAVAILABLE_MESSAGE}`,
+        `${gate.name}: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (${consistencyErr}); ${RERECORD_RECOVERY}; ${FANOUT_UNAVAILABLE_MESSAGE}`,
       );
     } else {
       // The floor scales with the fresh DISPATCH UNITS actually recorded
@@ -141,7 +143,7 @@ export function provenanceRefusals(gate: ProvenanceGate, { requireProvenance, re
       const pairingErr = fanoutReviewerPairingError(prov.perAngle, gate.resolvedGroups, prov.dispatchUnits, trustedBound);
       if (reviewers === null || reviewers < requiredReviewers) {
         failures.push(
-          `${gate.name}: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (need provenance.distinctReviewers >= ${requiredReviewers}${requiredReviewers > minReviewers ? ` [max(${minReviewers}, ${freshUnitCount} fresh dispatch unit(s))]` : ""}, got ${reviewers === null ? "none" : reviewers}); ${FANOUT_UNAVAILABLE_MESSAGE}`,
+          `${gate.name}: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (need provenance.distinctReviewers >= ${requiredReviewers}${requiredReviewers > minReviewers ? ` [max(${minReviewers}, ${freshUnitCount} fresh dispatch unit(s))]` : ""}, got ${reviewers === null ? "none" : reviewers}); ${RERECORD_RECOVERY}; ${FANOUT_UNAVAILABLE_MESSAGE}`,
         );
       } else if (pairingErr !== null) {
         const ledgerBound = resolveReviewerUnitBound(prov.unitBound);
@@ -150,7 +152,7 @@ export function provenanceRefusals(gate: ProvenanceGate, { requireProvenance, re
           ? `; the ledger's unit bound ${ledgerBound} is not corroborated by the gate-context artifact, so re-run the gate-context build and emit-fanout-dispatch for this head so the ledger and artifact agree (a pruned worktree also loses the artifact, and the read path reads only the default tmp root, so for a bundle relocated with --tmp-root rebuild the gate-context artifact and re-emit at the default root)`
           : "";
         failures.push(
-          `${gate.name}: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (${pairingErr}${uncorroborated}); ${FANOUT_UNAVAILABLE_MESSAGE}`,
+          `${gate.name}: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance (${pairingErr}${uncorroborated}); ${RERECORD_RECOVERY}; ${FANOUT_UNAVAILABLE_MESSAGE}`,
         );
       }
       // Base unit floor: the PR head must not lower its own reviewer count through gates.fanout.
@@ -185,7 +187,7 @@ export function provenanceRefusals(gate: ProvenanceGate, { requireProvenance, re
     const provValid = gate.provenance != null && provenanceConsistencyError(gate.provenance) === null;
     if (mandatoryAngles.length > 0 && !provValid) {
       failures.push(
-        `${gate.name}: mandatory angle coverage is configured (${mandatoryAngles.join(", ")}) but the findings-log ledger records no valid fan-out provenance to verify it against; in the worktree of the round, rerun its consolidate-fanin command with --emit-plan and --ledger-out, then its gate write-findings-log command; if the emit plan is gone, run the gate round again; ${FANOUT_UNAVAILABLE_MESSAGE}`,
+        `${gate.name}: mandatory angle coverage is configured (${mandatoryAngles.join(", ")}) but the findings-log ledger records no valid fan-out provenance to verify it against; ${RERECORD_RECOVERY}; ${FANOUT_UNAVAILABLE_MESSAGE}`,
       );
     } else if (provValid) {
       const { missingMandatory, foreignAngles, foreignRefused } = angleCoverageFailures(gate.provenance.perAngle, {
@@ -300,7 +302,7 @@ export function checkPreMergeEvidence(evidence: Evidence, unresolvedThreadCount:
       }
       if (!gate.ledgerExists) {
         failures.push(
-          `${gate.name}: requireFanoutEvidence is enabled but no findings-log ledger exists for the reviewed head (${gate.ledgerPath})`,
+          `${gate.name}: requireFanoutEvidence is enabled but no findings-log ledger exists for the reviewed head (${gate.ledgerPath}); ${RERECORD_RECOVERY}`,
         );
         continue;
       }

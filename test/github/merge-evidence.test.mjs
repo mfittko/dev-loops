@@ -107,14 +107,15 @@ async function check({ config = "perAngle", main, worktree, earlierHead = false 
 
 const UNAVAILABLE = "fan-out unavailable — route to conductor";
 const PREFIX = "pre_approval_gate: requireFanoutProvenance is enabled but the findings-log ledger lacks valid fan-out provenance";
-const MISSING = "pre_approval_gate: requireFanoutEvidence is enabled but no findings-log ledger exists for the reviewed head (tmp/gate-findings/owner-repo/pr-17/pre_approval_gate-<head>.json)";
+const RECOVERY = "in the worktree of the round, rerun its consolidate-fanin command with --emit-plan and --ledger-out, then its gate write-findings-log command; if the emit plan is gone, run the gate round again";
+const MISSING = `pre_approval_gate: requireFanoutEvidence is enabled but no findings-log ledger exists for the reviewed head (tmp/gate-findings/owner-repo/pr-17/pre_approval_gate-<head>.json); ${RECOVERY}`;
 const NO_OBJECT = [
-  `${PREFIX} (provenance must be an object); ${UNAVAILABLE}`,
-  `pre_approval_gate: mandatory angle coverage is configured (pr-checklist) but the findings-log ledger records no valid fan-out provenance to verify it against; in the worktree of the round, rerun its consolidate-fanin command with --emit-plan and --ledger-out, then its gate write-findings-log command; if the emit plan is gone, run the gate round again; ${UNAVAILABLE}`,
+  `${PREFIX} (provenance must be an object); ${RECOVERY}; ${UNAVAILABLE}`,
+  `pre_approval_gate: mandatory angle coverage is configured (pr-checklist) but the findings-log ledger records no valid fan-out provenance to verify it against; ${RECOVERY}; ${UNAVAILABLE}`,
 ];
-const FLOOR = `${PREFIX} (need provenance.distinctReviewers >= 2, got 1); ${UNAVAILABLE}`;
+const FLOOR = `${PREFIX} (need provenance.distinctReviewers >= 2, got 1); ${RECOVERY}; ${UNAVAILABLE}`;
 const INCONSISTENT_REFUSALS = [
-  `${PREFIX} (provenance.distinctReviewers (3) exceeds distinct recorded reviewer identities (1)); ${UNAVAILABLE}`,
+  `${PREFIX} (provenance.distinctReviewers (3) exceeds distinct recorded reviewer identities (1)); ${RECOVERY}; ${UNAVAILABLE}`,
   NO_OBJECT[1],
 ];
 const BASE_UNITS = "pre_approval_gate: the head gates.fanout settings resolve the round's fresh angles into 2 dispatch unit(s), fewer than the 3 dispatch unit(s) the base gates.fanout settings resolve; restore the base gates.fanout settings at the PR head, or align the invoking checkout's .pi/dev-loop/defaults with the base, then rerun the gate round";
@@ -133,9 +134,9 @@ const TABLE = [
   ["contradictory: valid, then below the floor", { main: VALID, worktree: BELOW_FLOOR }, ok],
   ["no valid copy: below the floor, then inconsistent", { main: BELOW_FLOOR, worktree: INCONSISTENT }, refused(FLOOR)],
   ["no valid copy: inconsistent, then below the floor", { main: INCONSISTENT, worktree: BELOW_FLOOR }, refused(...INCONSISTENT_REFUSALS)],
-  ["fails only the base unit floor, then valid", { config: "grouped", main: BASE_UNIT_FLOOR_ONLY, worktree: BASE_UNIT_FLOOR_VALID }, refused(BASE_UNITS)],
+  ["fails only the base unit floor, then valid", { config: "grouped", main: BASE_UNIT_FLOOR_ONLY, worktree: BASE_UNIT_FLOOR_VALID }, ok],
   ["valid, then fails only the base unit floor", { config: "grouped", main: BASE_UNIT_FLOOR_VALID, worktree: BASE_UNIT_FLOOR_ONLY }, ok],
-  ["fails only the base per-angle rule, then valid", { main: BASE_PER_ANGLE_ONLY, worktree: VALID }, refused(BASE_PER_ANGLE)],
+  ["fails only the base per-angle rule, then valid", { main: BASE_PER_ANGLE_ONLY, worktree: VALID }, ok],
   ["valid, then fails only the base per-angle rule", { main: VALID, worktree: BASE_PER_ANGLE_ONLY }, ok],
   ["several failures in their order", { config: "grouped", main: SEVERAL }, refused(FLOOR, BASE_UNITS,
     `pre_approval_gate: fan-out provenance is missing mandatory angle(s): pr-checklist; keep each missing angle enabled at the PR head and rerun the gate round with that angle in it; ${UNAVAILABLE}`,

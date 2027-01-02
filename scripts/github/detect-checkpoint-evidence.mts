@@ -21,7 +21,7 @@ import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from ".
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mts";
 import { countUnresolvedGateAuthoredThreadsFromRawNodes, normalizePrReviewsPayload } from "./_round-ledger.mts";
 import { fingerprintFinding } from "./_gate-finding-text.mts";
-import { EVIDENCE_STATE, checkPreMergeEvidence, corroboratedUnitBound, deriveEvidenceState, evaluateInlineFanoutMode, requiredFanoutReviewers, type ContextUnit, type Evidence, type FanoutEnforcement, type GateEntry } from "./_merge-evidence.mts";
+import { EVIDENCE_STATE, checkPreMergeEvidence, deriveEvidenceState, evaluateInlineFanoutMode, provenanceRefusals, type ContextUnit, type Evidence, type FanoutEnforcement, type GateEntry } from "./_merge-evidence.mts";
 import { isGhBinaryMissing, restFetchPrView, restGetPaginatedJson } from "./_gh-rest-fallback.mts";
 import { readPrViewOnce } from "./_pr-view-memo.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -32,8 +32,8 @@ import type { ConfigLoadError } from "@dev-loops/core/config";
 import { ConfigLoadFailedError, FANOUT_PROVENANCE_MIN_REVIEWERS, assertConfigLoaded, configLoadFailure, loadDevLoopConfig, loadDevLoopConfigStrict, stripConfigKeyPaths, resolveGateConfig, resolveRejectForeignAngles, resolveRequireFanoutEvidence, resolveRequireFanoutProvenance, findAngleEntry, resolveGateAngleScope } from "@dev-loops/core/config";
 import { resolveReviewerRole } from "@dev-loops/core/config/role-routing";
 import { GATE_FULL_LABEL, resolveFanoutGroups, resolveGateAngleContract, resolveGateDispatchMode, resolveLightMode } from "@dev-loops/core/loop/gate-dispatch-policy";
-import { JUDGE_DISPOSITIONS, VALID_SEVERITIES, angleCoverageFailures, baseAngleName, ledgerAngleNames, listOpenActItems, normalizeSeverity, openActItems, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
-import { fanoutReviewerPairingError, provenanceConsistencyError } from "@dev-loops/core/loop/fanout-provenance";
+import { JUDGE_DISPOSITIONS, VALID_SEVERITIES, baseAngleName, ledgerAngleNames, listOpenActItems, normalizeSeverity, openActItems, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
+import { provenanceConsistencyError } from "@dev-loops/core/loop/fanout-provenance";
 import { detectMergeBaseChangedFiles, detectVersionOnlyManifests } from "../loop/detect-change-scope.mts";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mts";
 import { buildLogPath } from "./write-gate-findings-log.mts";
@@ -523,41 +523,16 @@ async function readContextUnitBoundInAny(checkouts: string[], contextPath: strin
 /**
  * Read the recorded fan-out `provenance` object from a ledger across the
  * enumerated checkouts. Mirrors ledgerExistsInAny's "ANY checkout satisfies"
- * semantics: prefers the FIRST checkout whose ledger provenance actually
- * SATISFIES the FULL active enforcement — internally consistent, meeting the
- * distinctReviewers floor when requireFanoutProvenance is on, AND passing the
- * gate's angle contract (mandatory-angle coverage; pool membership when
- * foreign angles are rejected) — so a stale checkout's below-floor,
- * provenance-less, or angle-contract-failing ledger cannot SHADOW a valid one
- * in the PR worktree (which would falsely fail closed). Falls back to the
+ * semantics: prefers the FIRST checkout whose ledger provenance `satisfies`
+ * (the condition that the merge check applies later), so a copy that the check
+ * would refuse cannot SHADOW a valid one in the PR worktree. Falls back to the
  * first non-null provenance (for a useful diagnostic message) only when NO
  * checkout satisfies, and null only when none is present. Called whenever
  * requireFanoutProvenance is enabled OR the gate's verdict is fanout_fanin —
  * inline verdicts never trigger this read. Every copy is read, so a satisfying
  * earlier copy never skips the seal check of the main checkout's copy.
  */
-async function readLedgerProvenanceInAny(checkouts: string[], ledgerPath: string, readLedger: ReadLedger, criteria: {
-  requireProvenance?: boolean; mandatoryAngles?: string[]; anglePool?: string[] | null; rejectForeignAngles?: boolean;
-  config?: Config; gateKey?: string; hasFullLabel?: boolean; contextUnitBound?: ContextUnit;
-} = {}): Promise<Json> {
-  const {
-    requireProvenance = false, mandatoryAngles = [], anglePool = null, rejectForeignAngles = true,
-    config = null, gateKey = "draft_gate", hasFullLabel = false, contextUnitBound = DEFAULT_CONTEXT_UNIT,
-  } = criteria;
-  const satisfies = (prov: Json) => {
-    if (provenanceConsistencyError(prov) !== null) return false;
-    // The floor and the pairing cross-check both key off this candidate
-    // ledger's OWN angles/groups (resolveFanoutGroups over its fresh and
-    // carried angles in angle-pool order, matching the emitted chunking) — per
-    // candidate, not once up front, since a stale checkout can record a
-    // different fresh angle set than the worktree ledger.
-    const resolvedGroups = resolveFanoutGroups(config, resolveGateAngleCatalogKey(gateKey), ledgerAngleNames(prov.perAngle, anglePool ?? []), { fullLabel: hasFullLabel });
-    if (requireProvenance && prov.distinctReviewers < requiredFanoutReviewers(prov, contextUnitBound, FANOUT_PROVENANCE_MIN_REVIEWERS)) return false;
-    if (requireProvenance && fanoutReviewerPairingError(prov.perAngle, resolvedGroups, prov.dispatchUnits, corroboratedUnitBound(prov, contextUnitBound)) !== null) return false;
-    const { missingMandatory, foreignRefused } = angleCoverageFailures(prov.perAngle, { mandatoryAngles, pool: anglePool, rejectForeignAngles });
-    if (missingMandatory.length > 0 || foreignRefused) return false;
-    return true;
-  };
+async function readLedgerProvenanceInAny(checkouts: string[], ledgerPath: string, readLedger: ReadLedger, satisfies: (prov: Json) => boolean): Promise<Json> {
   let firstNonNull = null;
   let satisfying = null;
   for (const root of checkouts) {
@@ -962,13 +937,23 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
     const contextUnitBound = readProvenance && sizeTiersConfigured
       ? await readContextUnitBoundInAny(checkouts, buildGateContextPath({ repo, pr, gate: spec.name, headSha, tmpRoot: "tmp" }))
       : DEFAULT_CONTEXT_UNIT;
-    const provenance = readProvenance
-      ? await readLedgerProvenanceInAny(checkouts, ledgerPath, ledgerReader(spec.name), {
-        requireProvenance, rejectForeignAngles, ...angleFields, config: angleConfig, gateKey: spec.name, hasFullLabel, contextUnitBound,
-      })
-      : null;
-    const unitAngles = ledgerAngleNames(provenance?.perAngle, angleFields.anglePool ?? []);
-    const resolveUnits = (source: Config) => resolveFanoutGroups(source, resolveGateAngleCatalogKey(spec.name), unitAngles, { fullLabel: hasFullLabel });
+    // The dispatch units that one ledger copy's own angles (fresh and carried) resolve to
+    // (grouped or singleton, mode/gate:full-aware). Per copy: copies can record different angles.
+    const unitFacts = (prov: Json) => {
+      const unitAngles = ledgerAngleNames(prov?.perAngle, angleFields.anglePool ?? []);
+      const resolveUnits = (source: Config) => resolveFanoutGroups(source, resolveGateAngleCatalogKey(spec.name), unitAngles, { fullLabel: hasFullLabel });
+      return {
+        resolvedGroups: resolveUnits(angleConfig),
+        // With a base ref name the policy config's gates.fanout keys come from origin/<base>.
+        ...(baseRefName ? { baseResolvedGroups: resolveUnits(config), basePerAngle: config.gates?.fanout?.mode === "per-angle" } : {}),
+      };
+    };
+    // A valid copy is consistent and gets no refusal from the condition of the merge check.
+    const valid = (prov: Json) => provenanceConsistencyError(prov) === null && provenanceRefusals(
+      { name: spec.name, executionMode: "fanout_fanin", provenance: prov, contextUnitBound, ...unitFacts(prov), ...angleFields },
+      { requireProvenance, rejectForeignAngles, minReviewers: FANOUT_PROVENANCE_MIN_REVIEWERS },
+    ).failures.length === 0;
+    const provenance = readProvenance ? await readLedgerProvenanceInAny(checkouts, ledgerPath, ledgerReader(spec.name), valid) : null;
     gates.push({
       name: spec.name,
       executionMode: spec.marker.executionMode ?? null,
@@ -981,14 +966,7 @@ export async function buildFanoutEnforcement({ repo, pr, currentHeadSha, draftGa
       ...(edited.has(path.resolve(mainRoot, ledgerPath)) ? { logEdited: true } : {}),
       provenance,
       contextUnitBound,
-      // The dispatch units THIS ledger's own angles (fresh and carried) resolve to
-      // (grouped or singleton, mode/gate:full-aware) — buildPreMergeGateCheck
-      // re-validates the cardinality floor and the pairing exception against
-      // this, so both agree with what readLedgerProvenanceInAny already used
-      // to pick this ledger.
-      resolvedGroups: resolveUnits(angleConfig),
-      // With a base ref name the policy config's gates.fanout keys come from origin/<base>.
-      ...(baseRefName ? { baseResolvedGroups: resolveUnits(config), basePerAngle: config.gates?.fanout?.mode === "per-angle" } : {}),
+      ...unitFacts(provenance),
       ...angleFields,
     });
   }
