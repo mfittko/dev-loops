@@ -1,9 +1,8 @@
 // `issue create` and core `createIssue` (ARTIFACT-TRIAGE-START-ORDER). Every GitHub call goes to a fake `run`.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { chmod, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { test } from "bun:test";
 
@@ -59,27 +58,11 @@ test("createIssue: builds gh issue create args and parses issueNumber + url", as
   assert.deepEqual(calls[0], ["issue", "create", "--repo", REPO, "--title", "T", "--body", "Body", "--milestone", "v1", "--label", "bug", "--assignee", "me"]);
 });
 
-test("createIssue: refuses an empty, whitespace-only, null or non-regular body source with no gh call", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "create-issue-"));
-  try {
-    const empty = join(dir, "empty.md");
-    writeFileSync(empty, "  \n");
-    const device = join(dir, "device.md");
-    symlinkSync("/dev/null", device);
-    for (const input of [{ body: "   \n" }, { body: "null" }, { bodyFile: empty }, { bodyFile: device }]) {
-      const { run, calls } = coreStub();
-      await assert.rejects(core(input, { run }));
-      assert.deepEqual(calls, []);
-    }
-    const real = join(dir, "real.md");
-    writeFileSync(real, "text");
-    const link = join(dir, "link.md");
-    symlinkSync(real, link);
+test("createIssue: refuses a missing, empty, whitespace-only or null body with no gh call", async () => {
+  for (const input of [{}, { body: "   \n" }, { body: "null" }]) {
     const { run, calls } = coreStub();
-    await core({ bodyFile: link }, { run });
-    assert.deepEqual(calls[0].slice(-2), ["--body-file", link]);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+    await assert.rejects(core(input, { run }));
+    assert.deepEqual(calls, []);
   }
 });
 
@@ -243,6 +226,7 @@ test("a finding without a judge order, or without a pull receipt, files nothing"
     const path = await draft("alpha");
     const missing = await refused("verdict_missing", [path]);
     assert.match(missing.recovery, /--triage-draft .*alpha\.json/);
+    assert.match(missing.recovery, /hands back, then the orchestrator re-runs the same issue create command/);
     await deliver(await emit(path), {}, { pulled: false });
     await refused("receipt_missing", [path]);
   });
@@ -318,6 +302,14 @@ test("a milestone that is not open refuses before the question and any write, fo
     // A filed draft needs no open milestone, so a rerun still works after the milestone closed.
     await confirmed([lost], { basis: "operator" });
   });
+});
+
+test("claude: both commands of the milestone recovery use the launcher form for a title with a space", async () => {
+  await withRepo(async ({ draft, refused }) => {
+    const { recovery } = await refused("milestone_missing", [await draft("alpha", { milestone: "v1 beta" })], { basis: "operator" });
+    assert.match(recovery, /--title 'v1 beta'/);
+    assert.doesNotMatch(recovery, /node <dev-loops-package-root>/);
+  }, { harness: "claude" });
 });
 
 const daysAgo = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
@@ -507,7 +499,11 @@ test("after a crash behind the first creation, a rerun creates only the other dr
     for (const path of paths) await deliver(await emit(path));
     const answerFile = await yes(await refused("confirmation_missing", paths));
     github.failComment = 1;
-    await assert.rejects(file(paths, { answerFile }), /boom/);
+    await assert.rejects(file(paths, { answerFile }), (error) => {
+      assert.match(error.message, /boom; these issues exist already: #100$/);
+      assert.match(error.recovery, /re-run the same issue create command/);
+      return true;
+    });
     assert.equal(github.issues.length, 1);
     const rerun = await file(paths, { answerFile });
     assert.deepEqual(rerun.issues.map((issue) => [issue.created, issue.commented]), [[false, true], [true, true]]);

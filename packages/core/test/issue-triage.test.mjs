@@ -3,7 +3,13 @@ import { test } from "bun:test";
 
 import { resolvePriorities } from "../src/config/config.mjs";
 import { detectSpecChangedSinceGrill } from "../src/loop/refinement-grill-state.mjs";
-import { buildStartConfirmationMarker, buildTriageMarker, decideTriageEligibility, findTriageVerdict, hasStartConfirmation, parseTriageComments, parseTriageVerdict, renderDraftsFile } from "../src/loop/issue-triage.mjs";
+import { buildStartConfirmationMarker, buildTriageMarker, decideTriageEligibility, findTriageVerdict, hasStartConfirmation, parseTriageComments, parseTriageVerdict, parseIssueDraft, renderDraftsFile } from "../src/loop/issue-triage.mjs";
+
+test("a draft title holds at most 256 code points, and an emoji counts once", () => {
+  const parse = (title) => parseIssueDraft(JSON.stringify({ title, body: "b" }));
+  for (const title of ["a".repeat(256), "\u{1F600}".repeat(256), ` ${"a".repeat(256)} `]) assert.equal([...parse(title).title].length, 256);
+  assert.throws(() => parse("a".repeat(257)), /at most 256 characters/);
+});
 
 const verdict = (decision, level) => ({ decision, level, execution: "j1-aa", reason: "r" });
 const DEFAULTS = resolvePriorities(undefined);

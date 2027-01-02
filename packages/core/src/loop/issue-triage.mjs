@@ -115,7 +115,9 @@ export function parseIssueDraft(text) {
   const filled = (value) => typeof value === "string" && value.trim() !== "";
   const line = (value) => filled(value) && !/[\r\n]/u.test(value);
   if (!line(data.title)) throw new Error('the draft needs a one-line, non-empty string "title"');
-  if (!filled(data.body) || data.body.trim() === "null") throw new Error('the draft needs a non-empty string "body"');
+  // GitHub refuses a longer title at the creation, after the judge and the yes.
+  if ([...data.title.trim()].length > 256) throw new Error('the draft "title" holds at most 256 characters');
+  if (!filled(data.body) ||data.body.trim() === "null") throw new Error('the draft needs a non-empty string "body"');
   if (data.milestone !== undefined && !line(data.milestone)) throw new Error('the draft "milestone" is a one-line, non-empty string or is left out');
   return { title: data.title.trim(), body: data.body, milestone: data.milestone?.trim() ?? null };
 }

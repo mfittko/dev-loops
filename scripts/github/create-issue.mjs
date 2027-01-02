@@ -89,7 +89,7 @@ async function findFiled(repo, draft, issues, io) {
 // Step 2 for a finding: the verdict of the newest order of this draft digest, with its pull receipt.
 async function readDraftVerdict({ repo, draft, repoRoot, env }) {
   const emit = renderCliText(`node <dev-loops-package-root>/scripts/loop/emit-judge-work-order.mjs --repo ${repo} --triage-draft ${shellQuote(draft.file)}`, { env });
-  const reemit = `the dev-loop coordinator runs \`${emit}\`, dispatches the judge with the printed dispatchPrompt, then re-runs the same issue create command`;
+  const reemit = `the dev-loop coordinator runs \`${emit}\`, dispatches the judge with the printed dispatchPrompt and hands back, then the orchestrator re-runs the same issue create command`;
   const found = await findDraftTriagePlan({ repo, digest: draft.digest, tmpRoots: resolveLedgerCheckouts(repoRoot).map((root) => path.join(root, "tmp")) });
   if (!found) throw new Refusal("verdict_missing", `draft ${draft.file} has no judge order, and a finding needs a judge verdict before it is filed`, reemit);
   const { plan, planPath } = found;
@@ -163,7 +163,8 @@ async function checkCreatable({ repo, drafts, priorities, repoRoot, env, io }) {
   if (lost) {
     const script = `node <dev-loops-package-root>/scripts/github/milestone.mjs`;
     throw new Refusal("milestone_missing", `the repository has no open milestone "${lost.milestone}" (draft ${lost.file})`,
-      renderCliText(`create it with \`${script} create --repo ${repo} --title ${shellQuote(lost.milestone)}\`, or reopen a closed one with \`${script} edit --repo ${repo} --milestone <number> --state open\`, then re-run the same issue create command; a changed milestone in the draft needs a new verdict and yes`, { env }));
+      // The quoted title goes last: renderCliText renders nothing behind it.
+      renderCliText(`reopen a closed one with \`${script} edit --repo ${repo} --milestone <number> --state open\`, or create it with \`${script} create --repo ${repo} --title ${shellQuote(lost.milestone)}\`, then re-run the same issue create command; a changed milestone in the draft needs a new verdict and yes`, { env }));
   }
 }
 
@@ -226,27 +227,35 @@ export async function fileIssues({ repo, draftPaths, basis = "finding", answerFi
   const originSlug = detectOriginSlug(cwd);
   const crossRepo = originSlug !== null && !repoSlugEquals(originSlug, repo);
   const filed = [];
-  for (const draft of drafts) {
-    const created = draft.filed === null;
-    let issueNumber = draft.filed;
-    let url = `https://github.com/${repo}/issues/${issueNumber}`;
-    if (created) {
-      const label = draft.level ? priorities[draft.level] : null;
-      ({ issueNumber, url } = await createIssue({ repo, basis, title: draft.title, body: draft.body, ...(draft.milestone ? { milestone: draft.milestone } : {}), labels: label ? [label] : [], assignees: ["@me"] }, io));
+  const existing = drafts.flatMap((draft) => draft.filed ?? []);
+  try {
+    for (const draft of drafts) {
+      const created = draft.filed === null;
+      let issueNumber = draft.filed;
+      let url = `https://github.com/${repo}/issues/${issueNumber}`;
+      if (created) {
+        const label = draft.level ? priorities[draft.level] : null;
+        ({ issueNumber, url } = await createIssue({ repo, basis, title: draft.title, body: draft.body, ...(draft.milestone ? { milestone: draft.milestone } : {}), labels: label ? [label] : [], assignees: ["@me"] }, io));
+        existing.push(issueNumber);
+      }
+      // QUEUE-BOARD-LINKED: idempotent and fail-open, so a board outage never blocks a filing.
+      const board = crossRepo ? { enqueued: false, reason: "cross-repo" } : await enqueueBoardItem({ repo, itemNumber: issueNumber, column: "Backlog", cwd, env, runChild: run });
+      let commented = false;
+      // Step 5: the verdict, and the yes below it. A recurring filing has neither.
+      if (basis !== "recurring" && (created || !hasFilingComment(await readTriageComments({ repo, issue: issueNumber }, io), issueNumber))) {
+        const body = draft.verdict
+          ? `${buildVerdictCommentBody({ issue: issueNumber, decision: draft.verdict.decision, level: draft.level, execution: draft.execution, verdict: draft.verdict })}\n\n${FILING_CONFIRMATION_LINE}`
+          : FILING_CONFIRMATION_LINE;
+        // Without a verdict the fixed yes text is the first line, so no loop marker goes above it.
+        await commentIssue({ repo, issue: issueNumber, body, operatorInput: !draft.verdict }, io);
+        commented = true;
+      }
+      filed.push({ issueNumber, url, title: draft.title, level: draft.level ?? "none", created, commented, candidates: draft.candidates, board });
     }
-    // QUEUE-BOARD-LINKED: idempotent and fail-open, so a board outage never blocks a filing.
-    const board = crossRepo ? { enqueued: false, reason: "cross-repo" } : await enqueueBoardItem({ repo, itemNumber: issueNumber, column: "Backlog", cwd, env, runChild: run });
-    let commented = false;
-    // Step 5: the verdict, and the yes below it. A recurring filing has neither.
-    if (basis !== "recurring" && (created || !hasFilingComment(await readTriageComments({ repo, issue: issueNumber }, io), issueNumber))) {
-      const body = draft.verdict
-        ? `${buildVerdictCommentBody({ issue: issueNumber, decision: draft.verdict.decision, level: draft.level, execution: draft.execution, verdict: draft.verdict })}\n\n${FILING_CONFIRMATION_LINE}`
-        : FILING_CONFIRMATION_LINE;
-      // Without a verdict the fixed yes text is the first line, so no loop marker goes above it.
-      await commentIssue({ repo, issue: issueNumber, body, operatorInput: !draft.verdict }, io);
-      commented = true;
-    }
-    filed.push({ issueNumber, url, title: draft.title, level: draft.level ?? "none", created, commented, candidates: draft.candidates, board });
+  } catch (error) {
+    if (existing.length > 0) error.message = `${error.message}; these issues exist already: ${existing.map((number) => `#${number}`).join(", ")}`;
+    error.recovery = "re-run the same issue create command; it files nothing twice and posts a missing comment";
+    throw error;
   }
   return { ok: true, repo, basis, draftsPath, issues: filed };
 }

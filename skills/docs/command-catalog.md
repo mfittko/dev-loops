@@ -115,7 +115,7 @@ Output filtering:
 - `scripts/loop/conductor-monitor.mjs`: ` Usage: conductor-monitor.mjs --repo <owner/name> [--auto-resume] `
 - `scripts/loop/consolidate-fanin.mjs` (`gate consolidate-fanin`: Consolidate per-angle findings artifacts): ` Usage: consolidate-fanin.mjs --findings-dir <dir> [options] `
 - `scripts/loop/copilot-pr-handoff.mjs` (`loop handoff`: Copilot PR handoff): ` Usage: copilot-pr-handoff.mjs --pr <number> [--repo <owner/name>] [--watch-status <changed|timeout|idle>] `
-- `scripts/loop/debt-remediate.mjs` (`loop debt-remediate`: File debt remediation issues): ` Usage: debt-remediate.mjs --input <path> | debt-remediate.mjs --input <path> --repo <owner/name> | debt-remediate.mjs --input <path> --dry-run `
+- `scripts/loop/debt-remediate.mjs` (`loop debt-remediate`: Write debt remediation issue drafts): ` Usage: debt-remediate.mjs --input <path> | debt-remediate.mjs --input <path> --repo <owner/name> | debt-remediate.mjs --input <path> --dry-run `
 - `scripts/loop/detect-agent-stall.mjs`: ` Usage: detect-agent-stall.mjs --repo <owner/name> [--pr <n>] [--status <path> | --session <path>] [--threshold-min <n>] [--pending-request] `
 - `scripts/loop/detect-change-scope.mjs`: ` Usage: detect-change-scope.mjs [--base <ref>] [--head <ref>] `
 - `scripts/loop/detect-copilot-loop-state.mjs` (`loop loop-state`: Detect Copilot loop state): ` Usage: detect-copilot-loop-state.mjs --repo <owner/name> --pr <number> | detect-copilot-loop-state.mjs --input <path> `

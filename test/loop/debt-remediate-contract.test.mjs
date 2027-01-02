@@ -168,7 +168,7 @@ test("debt-remediate high-scoring same-file signals produce remediation_item", a
   });
 });
 
-test("debt-remediate multiple distinct findings produce multiple issues in report", async () => {
+test("debt-remediate multiple distinct findings produce multiple drafts in report", async () => {
   const signals = [
     buildSignal({ id: uuid(1), location: { filePath: "src/auth/login.mjs" }, severityHint: "critical" }),
     buildSignal({ id: uuid(2), location: { filePath: "src/auth/login.mjs" }, severityHint: "critical" }),
@@ -227,7 +227,25 @@ test("debt-remediate writes one draft for each of two items, the same files on a
   }
 });
 
-test("debt-remediate non-actionable outcomes produce zero issue entries", async () => {
+test("debt-remediate exits 1 and names the error when a draft cannot be written", async () => {
+  const fixture = await realpath(await mkdtemp(path.join(os.tmpdir(), "debt-remediate-unwritable-")));
+  try {
+    initGitFixture(fixture, { commit: null });
+    await writeFile(path.join(fixture, "tmp"), "");
+    const signals = [1, 2].map((n) => buildSignal({ id: uuid(n), location: { filePath: "src/auth/login.mjs" }, severityHint: "critical" }));
+    await withInputFile(signals, async (inputPath) => {
+      const result = spawnSync((Bun.which("node") ?? "node"), [cliPath, "--input", inputPath, "--repo", "o/n"], { cwd: fixture, encoding: "utf8" });
+      assert.equal(result.status, 1, result.stdout);
+      const report = JSON.parse(result.stderr);
+      assert.equal(report.ok, false);
+      assert.ok(report.drafts[0].error);
+    });
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+});
+
+test("debt-remediate non-actionable outcomes produce zero draft entries", async () => {
   // Low-severity signals with info severityHint → score should stay below ITEM_THRESHOLD
   const signals = [
     buildSignal({ id: uuid(1), location: { filePath: "src/misc/notes.txt" }, severityHint: "info" }),
