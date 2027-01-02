@@ -22,10 +22,8 @@ async function handback({ packet = PACKET, target = { repo: "o/n", issue: 41 }, 
     const board = new Map([[target.issue ?? 41, column], [target.pr ?? 7, column]]);
     const calls = [];
     const inner = boardRunChild({ board, repo: "o/n", columns, failOn, inProgress });
-    const budgets = [];
-    const runChild = async (command, args, env, stdinText, opts) => {
+    const runChild = async (command, args, env) => {
       calls.push(args);
-      budgets.push(opts?.remainingMs?.());
       if (override) return override(args);
       if (args[0] === "pr" && args[1] === "view") return prView;
       return inner(command, args, env);
@@ -35,7 +33,7 @@ async function handback({ packet = PACKET, target = { repo: "o/n", issue: 41 }, 
     const stderr = sink();
     const code = await exitCodeOf(runCli)(["--packet", file, "--execution", "c1-aaaaaaaa", ...argv], { stdout, stderr, cwd: dir, boardBudgetMs: budgetMs, ...(stub ? { runChild } : {}), verifyReceipts: async () => ({ ok: true, target }) });
     const moves = calls.filter((args) => args.some((arg) => arg.includes("updateProjectV2ItemFieldValue"))).length;
-    return { code, stdout: stdout.text, lines: stderr.text.split("\n").filter(Boolean), board, calls, budgets, moves, file };
+    return { code, stdout: stdout.text, lines: stderr.text.split("\n").filter(Boolean), board, calls, moves, file };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -156,12 +154,6 @@ for (const argv of [["--jq", "map(.)"], ["--fields", "ok", "--jq", ".ok"]]) {
     assert.equal(r.calls.length, 0);
   });
 }
-
-test("a gh call of the move gets the time left of the one budget, so a throttle slot wait is bounded", async () => {
-  // The board requests run without a child; their signal bounds them (the hanging case).
-  const r = await handback({ budgetMs: 5000, target: { repo: "o/n", pr: 7 }, prView: prView([{ number: 41 }]) });
-  assert.ok(r.budgets[0] > 0 && r.budgets[0] <= 5000, String(r.budgets[0]));
-});
 
 for (const [name, config] of [["a malformed", "version: 1\nqueue: [\n"], ["a non-object", "- 1\n"], ["a schema-invalid", `${CONFIG}    done: 5\n`]]) {
   test(`${name} .devloops writes one failure line and makes no board call`, async () => {

@@ -76,6 +76,8 @@ interface Result {
   branch?: string;
   prNumber?: number | null;
   recovery?: string;
+  /** The recovery is the one of `pr create`, with the plan->PR link step. */
+  createRecovery?: boolean;
 }
 
 interface Seams {
@@ -273,12 +275,23 @@ async function operate(options: Args, { runChildFn = runChild, env: callerEnv }:
     // operator that a plain re-run recovers, since the commit step is
     // idempotent (skips when nothing is staged) and the push is idempotent too.
     const detail = prCreate.stderr.trim() || prCreate.stdout.trim();
+    const failed = { ok: false, reason: "pr_create_failed", detail: detail || null, planFile: planPath, branch };
+    // A refusal of `pr create` with its own recovery wins: after a partial create a re-run is refused.
+    let refusal: { error?: string; recovery?: string } | null = null;
+    try { refusal = JSON.parse(prCreate.stderr.trim().split("\n").at(-1) ?? ""); } catch { /* not a JSON refusal */ }
+    if (refusal?.recovery) {
+      const opened = /^PR #(\d+) was created/u.exec(refusal.error ?? "")?.[1];
+      const n = opened ?? "<n>";
+      const link = `add "prNumber: ${n}" to the front-matter of ${planDocRelPath} and run: git add -- "${planDocRelPath}" && git commit -m "docs(plan): link to PR #${n}" && git push origin ${branch}.`;
+      return {
+        ...failed,
+        createRecovery: true,
+        ...(opened && { prNumber: Number(opened) }),
+        recovery: `${refusal.recovery} ${opened ? "Then" : `If a pull request exists for ${branch},`} ${link}`,
+      };
+    }
     return {
-      ok: false,
-      reason: "pr_create_failed",
-      detail: detail || null,
-      planFile: planPath,
-      branch,
+      ...failed,
       recovery: `gh pr create failed, so no PR was opened, but the plan is committed and branch ${branch} is pushed. Re-run promote-plan to recover: the commit step is idempotent (skips when nothing is staged) and the push is idempotent, so a clean re-run will retry opening the PR.`,
     };
   }
@@ -360,7 +373,8 @@ function textLines(result: Result) {
     return [`promote-plan: FAIL (${reason})`, `  branch: ${branch} (a draft PR is open; its number could not be parsed — recover via 'gh pr list --head "${branch}"')`];
   }
   const lines = [`promote-plan: FAIL (${reason})${detail ? `: ${detail}` : ""}`];
-  if (reason === "pr_create_failed") lines.push(`  branch: ${branch} (committed and pushed; no PR opened — re-run promote-plan to recover, it is idempotent and will retry opening the PR)`);
+  if (result.createRecovery) lines.push(`  branch: ${branch} (committed and pushed)`, `  recovery: ${result.recovery}`);
+  else if (reason === "pr_create_failed") lines.push(`  branch: ${branch} (committed and pushed; no PR opened — re-run promote-plan to recover, it is idempotent and will retry opening the PR)`);
   if (prNumber) lines.push(`  pr: #${prNumber} (open; plan->PR link not recorded — recover manually)`);
   return lines;
 }

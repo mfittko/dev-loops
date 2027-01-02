@@ -8,7 +8,8 @@ import { validatePrePrReview, writePrePrReviewRecord } from "../../scripts/loop/
 import { runCli as recordCli } from "../../scripts/loop/record-pre-pr-review.mts";
 import { createPr as createPrRaw } from "../../scripts/github/create-pr.mts";
 import { compileClassifyRules } from "@dev-loops/core/analysis/diff-analyzer";
-import { runGitFixture, runNode } from "../_helpers.mjs";
+import { runGitFixture, runNode, useGhBridge } from "../_helpers.mjs";
+import { FAKE_GITHUB_ENV } from "../_github-fake.mjs";
 
 const git = (cwd, ...args) => runGitFixture(cwd, args);
 const createPr = (argv, runtime) => createPrRaw(argv, { stdout: process.stdout, stderr: process.stderr, ...runtime });
@@ -140,7 +141,8 @@ test("the CLI writes the record from git HEAD and takes no head argument", async
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-const prArgs = ["--repo", "owner/repo", "--base", "main", "--head", "feature", "--title", "t", "--body", "body"];
+const succeed = async () => ({ code: 0, stdout: "https://github.com/owner/repo/pull/1\n", stderr: "" });
+const prArgs =["--repo", "owner/repo", "--base", "main", "--head", "feature", "--title", "t", "--body", "body"];
 
 test("pr create refuses before gh when no record exists, and a failing validator never reaches gh", async () => {
   const dir = fixtureRepo();
@@ -156,12 +158,13 @@ test("pr create proceeds past the guard with a valid record, and the --lightweig
     git(dir, "branch", "feature");
     let calls = 0;
     const validatePrePrReview = () => { calls += 1; return { ok: true }; };
-    // gh is the no-op `true`, so create succeeds once the guard passes.
-    const env = { PATH: process.env.PATH, DEV_LOOPS_GH_STUB: "1" };
-    assert.equal(await createPr(prArgs, { cwd: dir, env, ghCommand: "true", validatePrePrReview }), 0);
+    // Every GitHub call succeeds, so create succeeds once the guard passes.
+    const env = { PATH: process.env.PATH, ...FAKE_GITHUB_ENV };
+    const runChild = useGhBridge(succeed);
+    assert.equal(await createPr(prArgs, { cwd: dir, env, runChild, validatePrePrReview }), 0);
     assert.equal(calls, 1);
     await assert.rejects(() => createPr([...prArgs, "--lightweight"], { cwd: dir, env: { PATH: process.env.PATH }, ghCommand: "false" }), /pre_pr_review_missing/);
-    assert.equal(await createPr([...prArgs, "--lightweight"], { cwd: dir, env, ghCommand: "true", validatePrePrReview }), 0);
+    assert.equal(await createPr([...prArgs, "--lightweight"], { cwd: dir, env, runChild, validatePrePrReview }), 0);
     assert.equal(calls, 2);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -209,7 +212,7 @@ test("pr create validates the --head branch with a real record, ignoring the che
     commit(dir, "src/b.mjs", "export const b = 1;\n");
     const env = { PATH: process.env.PATH };
     await assert.rejects(() => createPr(["--repo", "owner/repo", "--base", "main", "--title", "t", "--body", "body"], { cwd: dir, env, ghCommand: "false" }), /pre_pr_review_missing/);
-    assert.equal(await createPr(["--repo", "owner/repo", "--base", "main", "--head", "someone:feature", "--title", "t", "--body", "body"], { cwd: dir, env: { ...env, DEV_LOOPS_GH_STUB: "1" }, ghCommand: "true" }), 0);
+    assert.equal(await createPr(["--repo", "owner/repo", "--base", "main", "--head", "someone:feature", "--title", "t", "--body", "body"], { cwd: dir, env: { ...env, ...FAKE_GITHUB_ENV }, runChild: useGhBridge(succeed) }), 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

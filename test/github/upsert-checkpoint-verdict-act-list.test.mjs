@@ -70,7 +70,7 @@ async function writeLedger(tempDir, { overallVerdict, verdict = overallVerdict, 
 const makeRunChild = (...args) => useGhBridge(stubRunChild(...args));
 function stubRunChild(posted, threadNodes = [], prFiles = [], labels = undefined) {
   const prJson = JSON.stringify({
-    labels, number: 17, state: "OPEN", isDraft: true, headRefOid: HEAD, body: DEFAULT_TEST_PR_BODY,
+    labels, headRefName: "feature", number: 17, state: "OPEN", isDraft: true, headRefOid: HEAD, body: DEFAULT_TEST_PR_BODY,
     closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
   }) + "\n";
   return async (cmd, args = [], _env, stdin = "") => {
@@ -817,7 +817,7 @@ async function postPreApproval(tempDir, { declinedRepliedAt, focusDecision } = {
     if (args[0] === "issue" && args[1] === "view") return json({ body: args[2] === "17" ? body : "## Acceptance criteria\n\n- [x] done\n" });
     if (args.join(" ").includes("issues/17/comments")) return json(trustCommentFixtures([{ id: 91, body: draftComment, html_url: "https://github.com/owner/repo/pull/17#issuecomment-91", updated_at: "2026-06-01T19:55:00Z" }]));
     if (args[0] === "pr" && args[1] === "view" && args[args.indexOf("--json") + 1]?.includes("isDraft")) {
-      return json({ number: 17, state: "OPEN", isDraft: false, headRefOid: HEAD, body, closingIssuesReferences: [{ number: 900 }], reviews, statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] });
+      return json({ headRefName: "feature", number: 17, state: "OPEN", isDraft: false, headRefOid: HEAD, body,closingIssuesReferences: [{ number: 900 }], reviews, statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] });
     }
     return base(cmd, args, env, stdin);
   };

@@ -142,6 +142,10 @@ const DIFFERENCES = {
   ...Object.fromEntries(["--no-such-option", "--merge-authorized=false", "--parallel=false"].map((arg) => [`scripts/loop/run-queue.mjs ${arg}`, unknown(arg)])),
   ...Object.fromEntries(["repo", "max-parallel", "redispatch-max-retries"].map((name) =>
     [`scripts/loop/run-queue.mjs --${name}`, `${JSON.stringify({ ok: false, error: `Missing value for --${name}` })}\n`])),
+  // The PR body is read through the GitHub client.
+  "scripts/loop/validate-pr-body-spec.mjs --help": {
+    stdout: JSON.parse(text).commands["scripts/loop/validate-pr-body-spec.mjs"]["--help"].stdout.replace("Fetch the PR body via gh and validate it", "Read the PR body from GitHub and validate it"),
+  },
   // The help text changed on the base after the record: the PR files are read without the gh program.
   "scripts/loop/run-post-merge-actions.mjs --help": {
     stdout: JSON.parse(text).commands["scripts/loop/run-post-merge-actions.mjs"]["--help"].stdout.replace(
@@ -168,7 +172,7 @@ const DIFFERENCES = {
     ["resolve-tracker-local-spec", ["--help"], (help) => help],
     ["detect-linked-issue-pr", ["--help"], (help) => help],
     ["manage-sub-issues", ["--help", "list --help", "add --help", "reorder --help", "verify --help"],
-      (help) => help.replace('gh/runtime failures:\n    { "ok": false, "error": "..." }', 'gh/runtime failures:\n    { "ok": false, "error": "...", "recovery"?: "..." }')],
+      (help) => help.replace('GitHub/runtime failures:\n    { "ok": false, "error": "..." }', 'GitHub/runtime failures:\n    { "ok": false, "error": "...", "recovery"?: "..." }')],
   ].flatMap(([script, calls, runtime]) => calls.map((args) => [`scripts/github/${script}.mjs ${args}`, {
     stdout: runtime(JSON.parse(text).commands[`scripts/github/${script}.mjs`][args].stdout.replace(
       '{ "ok": false, "error": "...", "usage": "..." }',
@@ -186,17 +190,17 @@ const SELECTOR = "Wrong --jq or --fields selector";
 const selectorExit = (help) => help.replace("2  Invalid --jq filter", `2  ${SELECTOR}`);
 const HELP_CHANGES = {
   "scripts/github/edit-pr.mjs": (help) => selectorExit(help).replace("1  Argument error or gh failure", "1  Argument error, unreadable body file, refused body (empty, `null` or a body guard), failed checklist render or gh failure"),
-  "scripts/github/close-pr.mjs": selectorExit,
+  "scripts/github/close-pr.mjs": (help) => selectorExit(help).replace("A gh failure", "A GitHub failure").replace("refusal or gh failure", "refusal or GitHub failure"),
   "scripts/github/stage-reviewer-draft.mjs": (help) => selectorExit(help).replace("1   Error\n  2   Invalid --jq filter", `1   Argument error, unreadable or invalid review file, refused review text (bare issue/PR id or operator-owned line), gh failure, incomplete draft review answer or unreadable or unwritable local state file\n  2   ${SELECTOR}`),
   "scripts/github/tick-verified-checkboxes.mjs": (help) => selectorExit(help).replace("1  Argument error or gh failure", "1  Argument error, refused body write, temporary body file error or gh failure"),
   "scripts/github/view-pr.mjs": selectorExit,
   "scripts/github/view-issue.mjs": selectorExit,
   "scripts/github/list-issues.mjs": selectorExit,
   "scripts/github/create-label.mjs": selectorExit,
-  "scripts/github/offer-human-handoff.mjs": (help) => selectorExit(help).replace("1  Argument error or gh failure", "1  Argument error, config load failure or gh failure"),
+  "scripts/github/offer-human-handoff.mjs": (help) => selectorExit(help).replace("1  Argument error or gh failure", "1  Argument error, config load failure or GitHub failure"),
   // The record also names a `usage` key that an argument error does not print.
   "scripts/github/convert-to-draft.mjs": (help) => selectorExit(help).replace('"error": "...", "usage": "..."', '"error": "...", "recovery"?: "...", "hint"?: "..."'),
-  "scripts/github/edit-comment.mjs": (help) => selectorExit(help).replace("1  Argument error or gh failure", "1  Argument error, unreadable body file, refused body (empty, `null`, issue/PR id or operator-owned line) or gh failure"),
+  "scripts/github/edit-comment.mjs": (help) => selectorExit(help).replace("1  Argument error or gh failure", "1  Argument error, unreadable body file, refused body (empty, `null`, issue/PR id or operator-owned line) or GitHub failure"),
   "scripts/github/restore-ready.mjs": (help) => selectorExit(help).replace("Argument error, gh failure, or", "Argument error, config load failure, gh or git failure, or"),
   "scripts/github/resolve-handoff-candidates.mjs": (help) => selectorExit(help).replace("1  Argument error", "1  Argument error, config load failure or a failed operation"),
   "scripts/loop/validate-coordinator-handback.mjs": (help) => help.replace("or {ok:false, error} for a usage error", "or {ok:false, error[, recovery on an unknown option or argument]} for a usage error"),

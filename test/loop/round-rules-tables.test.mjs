@@ -146,7 +146,7 @@ const posterCleanPost = (kind, { openThread = false } = {}) => withRepo(async (d
     if (a.includes("resolveReviewThread")) return json({ data: { resolveReviewThread: { thread: { id: "PRRT_1", isResolved: true } } } });
     if (a.includes("graphql")) return threadPage(threads);
     if (a.includes("pulls/17/reviews") || a.includes("pulls/17/files")) return json([]);
-    if (a.includes("--json")) return json({ number: PR, state: "OPEN", isDraft: false, headRefOid: head, body, closingIssuesReferences: [{ number: 900 }], reviews, statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] });
+    if (a.includes("--json")) return json({ headRefName: "feature", number: PR, state: "OPEN", isDraft: false, headRefOid: head, body,closingIssuesReferences: [{ number: 900 }], reviews, statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] });
     return json({});
   });
   try {

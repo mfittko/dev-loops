@@ -119,7 +119,7 @@ const EXPECTED = {
   "github/comment-issue": "1R 1R 1R 1g 1R",
   "github/create-issue": "1R 1R 1R 1 1R",
   "github/create-pr": "1R 1R 1R 1 1R",
-  "github/offer-human-handoff": "1R 1R 1R 1g 1R",
+  "github/offer-human-handoff": "1R 1R 1R 1 1R",
   "github/post-gate-findings": "1R 1R 1R 0 1R",
   "github/write-gate-findings-log": "1R 1R 1R 0 1R",
   "github/resolve-handoff-candidates": "1R 1R 1R 0 1R",

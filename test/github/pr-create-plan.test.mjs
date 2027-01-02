@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { renderPrChecklistSections } from "@dev-loops/core/loop/pr-body-spec";
 
-import { planPrCreate } from "../../scripts/github/_pr-create-plan.mts";
+import { createFields, planPrCreate }from "../../scripts/github/_pr-create-plan.mts";
 import { formatCliError } from "../../scripts/lib/format-cli-error.mts";
 import { ROWS } from "./_create-pr-table.mjs";
 
@@ -24,7 +24,6 @@ const READER_REFUSALS = {
   "failed commit id read": "atHead",
   "empty body file": "body",
   "null body file": "body",
-  "gh that cannot be started": "created",
 };
 
 const expectOf = (name) => ROWS.find((row) => row.name === name).expect;
@@ -55,21 +54,11 @@ const FACTS = {
   "slice id that no Slice cell names": renderedRefusal("slice id that no Slice cell names"),
 };
 
-// What `gh pr create` answers, as the stub of the command table does.
-function ghCreate(gh, ghArgs, state) {
-  const failed = (stderr) => ({ code: 1, stdout: "", stderr: `${stderr}\n` });
-  if (gh.create === "fail") return failed("boom");
-  if (ghArgs.includes("--dry-run")) return { code: 0, stdout: "dry run\n", stderr: "" };
-  if (state.created) return failed(`a pull request for branch "feature" into branch "main" already exists: ${url(1)}`);
-  state.created = gh.create !== "lost-unlanded";
-  state.linked = state.created && ghArgs.some((arg) => /(Closes|Fixes) #5/.test(arg));
-  return gh.create ? failed("GraphQL: Something went wrong while executing your query") : { code: 0, stdout: `${url(1)}\n`, stderr: "" };
-}
+const isJson = (line) => line.startsWith("{");
 
-const listRow = (number) => ({ number, url: url(number), baseRefName: "main", headRepositoryOwner: { login: "owner" }, isCrossRepository: false });
-
-// Drives the plan as `createPr` does, and shows one run in the form of the table.
-function run(row, step, argv, state) {
+// Drives the plan as `createPr` does, and shows one run in the form of the table. The write is not the plan's
+// work: `want` gives its calls and lines, and the run checks the body that the plan hands to it.
+function run(row, step, argv, state, want) {
   const gh = step.gh ?? {};
   const files = row.files ?? {};
   const overrides = FACTS[row.name] ?? {};
@@ -104,16 +93,22 @@ function run(row, step, argv, state) {
       return gh.labelsFail ? { error: "no labels" } : { names: gh.labels ?? [] };
     },
     created: ({ ghArgs }) => {
-      calls.push(["create", ...ghArgs.slice(2)]);
-      const created = ghCreate(gh, ghArgs, state);
-      streams.stdout += created.stdout;
-      streams.stderr += created.stderr;
-      return created;
-    },
-    listed: ({ repo, branch }) => {
-      calls.push(["list", "--repo", repo, "--head", branch, "--state", "open", "--json", "number,url,baseRefName,headRepositoryOwner,isCrossRepository"]);
-      const prs = gh.list ?? (state.created ? [listRow(1)] : []);
-      return Array.isArray(prs) && !prs.includes(null) ? { prs } : {};
+      const { body } = createFields(ghArgs);
+      // A create that may have landed leaves a linked pull request for the repeated call.
+      state.linked = !ghArgs.includes("--dry-run") && gh.create !== "lost-unlanded" && /(Closes|Fixes) #5/.test(body);
+      const enqueued = (want.stdout ?? []).some((line) => line.includes('"enqueued":true'));
+      const start = want.calls.findIndex(([name]) => name === "create");
+      const writes = start < 0 ? [] : want.calls.slice(start, enqueued ? -2 : undefined);
+      const sent = writes[0];
+      if (sent) assert.equal(body, sent[sent.indexOf("--body") + 1]);
+      calls.push(...writes);
+      const stdout = (want.stdout ?? []).filter((line) => !isJson(line)).map((line) => `${line}\n`).join("");
+      streams.stdout += stdout;
+      for (const line of want.stderr ?? []) {
+        if (!line.startsWith("[create-pr]") || line.startsWith("[create-pr] read-back:")) streams.stderr += `${line}\n`;
+      }
+      // As `writePullRequest`: a dry run prints its text and returns none.
+      return { code: want.exit, stdout: ghArgs.includes("--dry-run") ? "" : stdout };
     },
     earlySurface: () => ({ adrTripwire: {} }),
     board: ({ prNumber }) => {
@@ -151,13 +146,22 @@ function run(row, step, argv, state) {
 
 for (const row of ROWS) {
   for (const dryRun of [false, true]) {
+    const steps = [row, ...(row.again ? [row.again] : [])];
+    const wantOf = (step) => (dryRun ? step.dry ?? step.expect : step.expect);
+    // A lost answer and a failed later write end in the write itself, which the command table covers.
+    const endsInWrite = (step) => /^(pull request create failed|PR #1 was created)/u.test(wantOf(step).refusal?.error ?? "");
+    if (steps.every(endsInWrite)) continue;
     test(`planPrCreate table, ${dryRun ? "dry run" : "write"}: ${row.name}`, () => {
       const argv = [...(dryRun ? ["--dry-run"] : []), ...row.argv];
       const state = {};
-      for (const step of [row, ...(row.again ? [row.again] : [])]) {
-        const want = dryRun ? step.dry ?? step.expect : step.expect;
+      for (const step of steps) {
+        const want = wantOf(step);
         const reader = READER_REFUSALS[row.name];
-        assert.deepEqual(run(row, step, argv, state), reader ? { need: reader, calls: want.calls.filter((call) => call[0] !== "create") } : want);
+        if (endsInWrite(step)) {
+          state.linked = !dryRun && /(Closes|Fixes) #5/.test(argv.join(" "));
+          continue;
+        }
+        assert.deepEqual(run(row, step, argv, state, want), reader ? { need: reader, calls: want.calls.filter((call) => call[0] !== "create") } : want);
       }
     });
   }

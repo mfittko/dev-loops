@@ -22,7 +22,7 @@ import { SECOND_MODEL_LABEL } from "./_second-model-review.mts";
 
 export const BASE_FETCH_FAILED_BEFORE_PR = "base_fetch_failed_before_pr";
 export const HEAD_UNRESOLVABLE = "head_unresolvable";
-// Consumed by the wrapper, never forwarded to gh (which rejects unknown flags).
+// The wrapper consumes these options before building the create request.
 const WRAPPER_OPTIONS = ["lightweight", "allow-cross-issue", "allow-empty-body", "issue", "spike-file", "allow-replacement-pr"];
 const PR_URL_NUMBER_PATTERN = /\/pull\/(\d+)(?:\D|$)/u;
 const DEFAULT_ASSIGNEE = "@me";
@@ -52,7 +52,11 @@ function parseOptions(args: readonly string[]) {
   // `!`: `tokens: true` returns them.
   return parseArgs({ args: [...args], options: OPTIONS, strict: false, allowPositionals: true, tokens: true }).tokens!;
 }
-const flagTokens = (args: readonly string[]) => parseOptions(args).filter((token) => token.kind === "option");
+// pflag strips one leading "=" from an inline short value (`-b=x`); parseArgs keeps it.
+const flagTokens = (args: readonly string[]) => parseOptions(args).filter((token) => token.kind === "option").map((token) =>
+  OPTIONS[token.name]?.type === "string" && token.inlineValue && /^-[^-]/u.test(token.rawName) && token.value?.startsWith("=")
+    ? { ...token, value: token.value.slice(1) }
+    : token);
 // A bare --help or -h; `--help=true` and a bundled -h are refused as unsupported.
 export const asksForHelp = (args: readonly string[]) => flagTokens(args).some((token) => token.name === "help" && ["--help", "-h"].includes(args[token.index]));
 
@@ -64,7 +68,7 @@ function assertStringValues(args: readonly string[], parseError: ParseError) {
   }
 }
 
-// pflag-style scan of forwarded `gh pr create` flags, including effective
+// pflag-style scan of supported `gh pr create` flags, including effective
 // repo/head/base/title/body values (last occurrence wins; space, `=`, attached
 // and bundled short forms), only in flag position, so a flag VALUE that merely starts
 // with `-b`/`-F` (for example `--title -bump`) is never read as the body. The inline
@@ -76,9 +80,7 @@ function scanPrFlags(args: string[]) {
   for (const token of flagTokens(args)) {
     if (["fill", "fill-verbose", "fill-first", "template", "recover", "editor", "web"].includes(token.name)) found.sourced = true;
     if (token.name === "editor" || token.name === "web" || token.name === "template") found.alwaysRefused = true;
-    let value = typeof token.value === "string" ? token.value : null;
-    // pflag strips one leading "=" from an inline short value (`-b=x`); parseArgs keeps it.
-    if (value !== null && token.inlineValue && /^-[^-]/u.test(token.rawName) && value.startsWith("=")) value = value.slice(1);
+    const value = typeof token.value === "string" ? token.value : null;
     if (token.name === "body") found.body = value;
     else if (token.name === "body-file") found.bodyFile = value;
     else if (token.name === "title") found.title = value;
@@ -104,7 +106,7 @@ function assertSupportedOptions(argv: readonly string[], parseError: ParseError)
 }
 
 // Rewrites every `--body-file`/`-F` occurrence (space, `=`, attached and
-// bundled short forms) into one inline `--body <text>`, so gh writes exactly
+// bundled short forms) into one inline `--body <text>`, so the client writes exactly
 // the bytes the waiver guard checked instead of re-reading the path.
 function inlineBodyFile(args: string[], text: string) {
   const next: Array<string | null> = [...args];
@@ -140,8 +142,7 @@ export function buildCreatePrArgs(argv: readonly string[], { baseDefault = null,
   const lastDraftSuppliesDraft = lastDraft !== undefined && booleanFlagValue(lastDraft.value);
   const hasAssignee = flags.some((token) => token.name === "assignee");
   // Inject the resolved base default only when the caller gave no explicit
-  // `--base`/`-B` — an explicit base always wins and is forwarded unchanged, so
-  // exactly one `--base` ever reaches gh. A null/empty baseDefault injects nothing.
+  // `--base`/`-B` — an explicit base always wins. A null/empty baseDefault injects nothing.
   const base = scanPrFlags(args).base;
   if (base !== null && base.trim().length === 0) {
     throw parseError("--base requires a non-empty literal branch name (omit the flag to use the default)");
@@ -158,6 +159,25 @@ export function buildCreatePrArgs(argv: readonly string[], { baseDefault = null,
       ...(hasAssignee ? [] : ["--assignee", DEFAULT_ASSIGNEE]),
       ...(lastDraftSuppliesDraft ? [] : ["--draft"]),
     ],
+  };
+}
+
+/** The values of the create call that `buildCreatePrArgs` built: the last value wins, and a list option repeats and splits at commas. */
+export function createFields(ghArgs: readonly string[]) {
+  const values: Record<string, string[]> = {};
+  const on: Record<string, boolean> = {};
+  for (const token of flagTokens(ghArgs.slice(2))) {
+    if (OPTIONS[token.name]?.type !== "string") { on[token.name] = booleanFlagValue(token.value); continue; }
+    (values[token.name] ??= []).push(token.value ?? "");
+  }
+  const last = (name: string) => values[name]?.at(-1);
+  const list = (name: string) => [...new Set((values[name] ?? []).flatMap((value) => value.split(",")).map((value) => value.trim()).filter(Boolean))];
+  return {
+    repo: last("repo") ?? null, title: last("title") ?? null, body: last("body") ?? "", head: last("head") ?? null, base: last("base") ?? null,
+    milestone: last("milestone") || undefined,
+    assignees: list("assignee"), labels: list("label"), reviewers: list("reviewer"), projects: list("project"),
+    maintainerCanModify: !on["no-maintainer-edit"], dryRun: on["dry-run"] === true,
+    fill: on["fill-first"] ? "first" as const : on.fill || on["fill-verbose"] ? "all" as const : null,
   };
 }
 
@@ -191,18 +211,9 @@ export function linkedPrGuard({ repo, issue, allowReplacementPr, body = null, li
   return { refusal: `FACADE-LINKED-PR-SINGLE-ARTIFACT: issue #${issue} already has an open linked PR #${linked.prNumber} (${linked.prUrl}) — refusing to open a duplicate. Pass --allow-replacement-pr ${linked.prNumber} to record a deliberate replacement.` };
 }
 
-/** The fields of the open PR list that the read-back asks for. */
-export interface ListedPr {
-  number?: number;
-  url?: string;
-  baseRefName?: string;
-  headRepositoryOwner?: { login?: string };
-  isCrossRepository?: boolean;
-}
-
 /**
  * What the command has read and written. An absent field was not asked for yet. A failed read either throws in the
- * command or gives a value that the plan handles, for example an `error` or a `listed` without `prs`.
+ * command or gives a value that the plan handles, for example an `error`.
  */
 export interface Facts {
   argv: string[];
@@ -222,8 +233,7 @@ export interface Facts {
   rendered?: { body?: string; error?: string };
   linked?: LinkedPr;
   labels?: { names?: string[]; error?: string };
-  created?: { code: number; stdout: string; stderr: string };
-  listed?: { prs?: ListedPr[] };
+  created?: { code: number; stdout: string };
   earlySurface?: unknown;
   board?: BoardResult;
 }
@@ -232,7 +242,7 @@ export type Need = Exclude<keyof Facts, "argv" | "usage">;
 type Input = {
   file?: string; argv?: string[]; allowEmptyBody?: boolean; inlineBody?: string | null; inlineBodyFile?: string | null;
   head?: string; base?: string; branch?: string; title?: string | null; repo?: string | null; issue?: number; body?: string | null;
-  ghArgs?: string[]; captureStdout?: boolean; prNumber?: number | null;
+  ghArgs?: string[]; prNumber?: number | null; boardStep?: boolean;
 };
 /** The next step. `stdout` and `stderr` hold every line that the command prints up to this step. */
 export type Step = { stdout: string[]; stderr: string[] } & (
@@ -255,8 +265,7 @@ function decide(facts: Facts, out: { stdout: string[]; stderr: string[] }): Step
   const parseError = buildParseError(facts.usage);
   const need = (name: Need, input: Input = {}): Step => ({ ...out, need: name, ...input });
   // Each boolean flag: bare enables, `=false`/`=0` disables, last occurrence wins. --allow-cross-issue and
-  // --allow-empty-body refuse a space-form value, which would BOTH leak the stray token to `gh` AND (bare
-  // token present) wrongly enable the flag, a fail-open on the guard's own escape hatch.
+  // --allow-empty-body refuse a space-form value so a bare flag followed by `false` cannot enable a waiver.
   const flags = flagTokens(argv);
   const booleanFlags: Record<string, boolean> = {};
   for (const [name, refuseSpaceValue] of [["lightweight", false], ["allow-cross-issue", true], ["allow-empty-body", true]] as const) {
@@ -325,7 +334,7 @@ function decide(facts: Facts, out: { stdout: string[]; stderr: string[] }): Step
   }
   // `!`: a --body-file resolves to text or refuses.
   if (sources.bodyFile !== null) ghArgs = createArgs(inlineBodyFile(forwardedArgv, body!));
-  // No body source: pass an explicit empty body so gh never prompts for one.
+  // No body source: create the PR with an empty body.
   if (body === null) ghArgs = [...ghArgs, "--body", ""];
   // The marker belongs to --spike-file PRs only: a body that carries it otherwise could never be readied or merged.
   if (spikeFile === null && hasSpikePrMarker(body)) {
@@ -371,7 +380,7 @@ function decide(facts: Facts, out: { stdout: string[]; stderr: string[] }): Step
   if (!facts.review.ok) {
     throw Object.assign(parseError(`${facts.review.code}: ${facts.review.detail}`), { code: facts.review.code });
   }
-  // LOCAL-COMMENT-DISCIPLINE preflight: warn before gh is invoked when the diff about to become the PR
+  // LOCAL-COMMENT-DISCIPLINE preflight: warn before the create when the diff about to become the PR
   // adds a runtime comment the ready boundary would block. Only an unresolvable base skips it.
   let resolvedHead = "HEAD";
   // Create-time findings the ready flip re-checks (or CI owns) report as warnings, not refusals (ADR 4129).
@@ -431,7 +440,7 @@ function decide(facts: Facts, out: { stdout: string[]; stderr: string[] }): Step
     if (facts.rendered.error !== undefined) throw parseError(facts.rendered.error);
     const rendered = facts.rendered.body!;
     if (rendered !== body) {
-      // The render adds issue-authored text: rerun the closing reference guard on the body that reaches gh.
+      // The render adds issue-authored text: rerun the closing reference guard on the body sent to GitHub.
       if (!sources.head && facts.currentBranch === undefined) return need("currentBranch");
       const renderedRefusal = resolveClosingRefMismatch({
         body: rendered,
@@ -464,45 +473,16 @@ function decide(facts: Facts, out: { stdout: string[]; stderr: string[] }): Step
     if (facts.labels.error !== undefined) warnings.push(`could not read the labels of issue ${issue} (${facts.labels.error}); creating the PR without ${SECOND_MODEL_LABEL}. Only the operator adds that label.`);
     else if (facts.labels.names!.includes(SECOND_MODEL_LABEL)) ghArgs = [...ghArgs, "--label", SECOND_MODEL_LABEL];
   }
+  // A title comes from --title or, with --fill*, from the commits; no prompt asks for it.
+  if (!sources.title && createFields(ghArgs).fill === null) {
+    throw parseError("--title is required: pass --title <text>, or --fill with --body/--body-file");
+  }
   // Emit the skip notice only after every later wrapper check passed, so a refusal keeps stderr JSON-only.
   out.stderr.push(...skipNotices.map((line) => `[create-pr] ${line}`), ...warnings.map((line) => `[create-pr] warning: ${line}`));
-  // The write. `captureStdout` keeps the PR number for the board step.
-  if (facts.created === undefined) return need("created", { ghArgs, captureStdout: issueLess });
-  let { code, stdout } = facts.created;
-  // GitHub can land the create and still return "Something went wrong": read the open PRs for the head once
-  // before reporting a failure, so the caller never blind-retries into a duplicate PR.
-  if (code !== 0 && facts.created.stderr.includes("Something went wrong")) {
-    if (!headBranch && facts.currentBranch === undefined) return need("currentBranch");
-    const branch = headBranch || facts.currentBranch;
-    // `gh pr list --head` ignores the owner: keep only PRs from the expected head owner (same-repo when no prefix).
-    const headOwner = sources.head?.includes(":") ? sources.head.trim().split(":")[0] : "";
-    let found: ListedPr[] = [];
-    let cause = branch ? "" : "the head branch could not be derived";
-    if (branch) {
-      if (facts.listed === undefined) return need("listed", { repo: sources.repo, branch });
-      if (!facts.listed.prs) cause = "the open PR list could not be read";
-      else {
-        found = facts.listed.prs.filter((pr) => (!bareBase || pr.baseRefName === bareBase)
-          && (headOwner ? pr.headRepositoryOwner?.login === headOwner : pr.isCrossRepository === false));
-        if (found.length !== 1) cause = found.length === 0 ? "no open PR was found" : `found ${found.length} open PRs`;
-      }
-    }
-    if (!cause && typeof found[0].url === "string") {
-      out.stderr.push(`[create-pr] read-back: gh reported an error, but PR #${found[0].number} exists for ${branch}; treating the create as landed.`);
-      stdout = found[0].url;
-      out.stdout.push(stdout);
-      code = 0;
-    } else {
-      // view-pr.mjs reads by number only, so name the found PRs; with none found, the read-back saw no open PR for the branch.
-      const nums = found.filter((pr) => Number.isInteger(pr.number)).map((pr) => pr.number);
-      const read = nums.length > 0
-        ? `Read ${nums.map((n) => `PR #${n}`).join(" and ")} with view-pr.mjs --pr <number>`
-        : `The read-back found no open PR for ${branch ?? "the current branch"}; read a PR you already know with view-pr.mjs --pr <number>`;
-      throw Object.assign(new Error(`gh pr create failed with "Something went wrong"; ${cause || "the found PR has no url"} for ${branch ?? "the current branch"}`), {
-        recovery: `${read} and rerun pr create only when no PR exists.`,
-      });
-    }
-  }
+  // The write.
+  // A failed write after the create skips the board step, so its recovery names that step.
+  if (facts.created === undefined) return need("created", { ghArgs, ...(issueLess && { boardStep: true }) });
+  const { code, stdout } = facts.created;
   // ADR-TRIPWIRE-EARLY-SURFACE: report the tripwire and size budget once the PR
   // exists. Advisory only: a block never refuses creation.
   if (code === 0 && hasDiffBase) {

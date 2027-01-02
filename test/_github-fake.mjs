@@ -102,6 +102,7 @@ function pullNode(view) {
   for (const name of ["author", "mergedBy"]) if (name in node) node[name] = actorNode(node[name]);
   for (const name of ["labels", "assignees", "closingIssuesReferences", "files"]) if (Array.isArray(node[name])) node[name] = pageOf(node[name]);
   if (Array.isArray(node.comments)) node.comments = pageOf(node.comments.map(pagedRow));
+  if (Array.isArray(node.reviewRequests)) node.reviewRequests = pageOf(node.reviewRequests.map((row) => ({ requestedReviewer: { __typename: "User", ...row } })));
   if (Array.isArray(node.reviews)) node.reviews = pageOf(node.reviews.map((review) => pagedRow({ commit: null, state: null, ...review })));
   return node;
 }
@@ -140,7 +141,11 @@ function boardCommand(query, variables) {
 }
 
 // GitHub answers a rate limit with 403, which the client waits for or names.
-const limitStatus = (message) => (/rate limit/iu.test(message) ? 403 : 422);
+let workflowRows = [];
+// The signed address of a job log, on another host than the API.
+const SIGNED_LOG = "https://logs.fake.invalid/job";
+
+const limitStatus =(message) => (/rate limit/iu.test(message) ? 403 : 422);
 
 // The `gh` command that a read stood for, and the answer of GitHub that its output stands for.
 function ghCommandOf(url, { query = "", variables = {} }) {
@@ -229,6 +234,7 @@ function ghCommandOf(url, { query = "", variables = {} }) {
   if (/^repos\/.+\/issues$/u.test(path) && url.searchParams.has("milestone")) {
     return { args: ["api", "--paginate", "--slurp", `${path}?milestone=${url.searchParams.get("milestone")}&state=open&per_page=100`], answer: (stdout) => (parsed(stdout) ?? []).flat() };
   }
+  if (/^repos\/.+\/rules\/branches\/[^/]+$/u.test(path)) return { args: ["api", `${path.replaceAll("%2F", "/")}?per_page=100`], answer: (stdout) => parsed(stdout) ?? {} };
   if (/^repos\/.+\/compare\/[^/]+$/u.test(path)) return { args: ["api", decodeURIComponent(path)], answer: (stdout) => parsed(stdout) ?? {} };
   if (/^repos\/.+\/pulls\/\d+\/requested_reviewers$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
   if (/^repos\/.+\/issues\/\d+\/timeline$/u.test(path)) {
@@ -268,6 +274,11 @@ function ghCommandOf(url, { query = "", variables = {} }) {
       },
     };
   }
+  if (/^repos\/.+\/pulls\/\d+\/reviews\/\d+$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
+  if (/^repos\/.+\/pulls\/\d+\/reviews\/\d+\/comments$/u.test(path)) {
+    // The stub prints the pages of `--slurp`.
+    return { args: ["api", "--paginate", "--slurp", `${path}?per_page=100`], answer: (stdout) => { const pages = parsed(stdout); return Array.isArray(pages) ? pages.flat() : pages ?? {}; } };
+  }
   if (/^repos\/.+\/pulls\/comments\/\d+$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
   if (/^repos\/.+\/pulls\/\d+$/u.test(path)) return{ args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
   const files = path.match(/^repos\/(.+)\/pulls\/(\d+)\/files$/u);
@@ -291,8 +302,12 @@ function ghCommandOf(url, { query = "", variables = {} }) {
         // A row with an id answers the full run read too: a field that the stub leaves out reads as null.
         const full = (row) => (row.databaseId === undefined ? row : {
           run_attempt: null, created_at: null, display_title: null, event: null, head_branch: null, head_sha: null, updated_at: null,
-          html_url: null, workflow_id: null, name: null, status: null, conclusion: null, ...row, id: row.databaseId,
+          html_url: null, name: null, status: null, conclusion: null, ...row, id: row.databaseId,
+          run_attempt: row.attempt ?? row.run_attempt ?? null, workflow_id: row.workflowDatabaseId ?? row.workflow_id ?? row.workflowName ?? null,
+          head_sha: row.headSha ?? row.head_sha ?? null,
         });
+        // The workflow list that the next read needs holds the names of these rows.
+        workflowRows = (Array.isArray(rows) ? rows : []).filter((row) => row.workflowName).map((row) => ({ id: row.workflowDatabaseId ?? row.workflowName, name: row.workflowName }));
         return Array.isArray(rows) ? { workflow_runs: rows.map(full) } : {};
       },
     };
@@ -328,15 +343,32 @@ function ghCommandOf(url, { query = "", variables = {} }) {
     };
   }
   if (path === "rate_limit") return { args: ["api", "rate_limit"], answer: (stdout) => parsed(stdout) ?? {} };
-  if (/^repos\/.+\/actions\/workflows$/u.test(path)) return { body: { total_count: 0, workflows: [] } };
+  if (/^repos\/.+\/actions\/workflows$/u.test(path)) {
+    // Paged, as GitHub answers: a client that reads until a short page ends.
+    const size = Number(url.searchParams.get("per_page"));
+    const start = (Number(url.searchParams.get("page")) - 1) * size;
+    return { body: { total_count: workflowRows.length, workflows: workflowRows.slice(start, start + size) } };
+  }
+  if (/^repos\/.+\/check-runs\/\d+\/annotations$/u.test(path)) return { args: ["api", `${path}?per_page=100`], answer: (stdout) => parsed(stdout) ?? [] };
+  if (/^repos\/.+\/actions\/jobs\/\d+\/logs$/u.test(path)) {
+    return { args: ["api", path], answer: (stdout) => new Response("", { status: 302, headers: { location: `${SIGNED_LOG}?text=${encodeURIComponent(stdout)}` } }) };
+  }
+  // One comment, and one issue for its database id.
+  if (/^repos\/.+\/issues\/(?:comments\/)?\d+$/u.test(path)) return { args: ["api", path], answer: (stdout) => parsed(stdout) ?? {} };
   if (path !== "graphql") return undefined;
+  if (query.startsWith("query ReadyPr(")) {
+    return { args: ["api", "graphql", "-f", `query=${query}`, "-f", `owner=${variables.owner}`, "-f", `name=${variables.name}`, "-F", `number=${variables.pr}`], answer: (stdout) => parsed(stdout) ?? {} };
+  }
+  if (/^query (?:CloseFacts|BranchPulls)\(/u.test(query)) return { args: ["api", "graphql", "-f", `query=${query}`], answer: (stdout) => parsed(stdout) ?? {} };
   const repo = `${variables.owner}/${variables.name}`;
   if (query.startsWith("query PullRequestChecks(")) {
     // `gh pr checks` prints its rows also when it exits 1 or 8 for a failed or pending check.
     const rollup = (stdout) => {
       const rows = parsed(stdout);
       if (!Array.isArray(rows)) return undefined;
-      const nodes = rows.map(({ name, workflow = "", state = "" }) => {
+      const nodes = rows.map(({ name = "",workflow = "", state: given = "", bucket }) => {
+        // GitHub sends upper case. A stub can give only the bucket of `gh`.
+        const state = String(given || { pass: "SUCCESS", fail: "FAILURE", pending: "PENDING", skipping: "SKIPPED", cancel: "CANCELLED" }[bucket] || "").toUpperCase();
         const running = ["PENDING", "QUEUED", "IN_PROGRESS"].includes(state);
         return contextNode({ __typename: "CheckRun", name, workflowName: workflow, status: running ? state : "COMPLETED", conclusion: running ? null : state });
       });
@@ -345,7 +377,8 @@ function ghCommandOf(url, { query = "", variables = {} }) {
     return {
       args: ["pr", "checks", String(variables.pr), "--repo", repo, "--json", "bucket,state,name,workflow"],
       answer: (stdout) => rollup(stdout || "[]") ?? {},
-      errorAnswer: rollup,
+      // `gh` fails for a head without checks; GitHub answers an empty rollup.
+      errorAnswer: (stdout, message) => rollup(stdout || (message.includes("no checks reported") ? "[]" : "")),
     };
   }
   if (query.startsWith("query PullRequestGateFacts(")) {
@@ -362,7 +395,7 @@ function ghCommandOf(url, { query = "", variables = {} }) {
         if (view === null || typeof view !== "object") return { data: { repository: { pullRequest: null } } };
         const { statusCheckRollup, files, ...rest } = view;
         const empty = Object.fromEntries(fields.split(",").map((name) => [name, null]));
-        const node = pullNode({ ...empty, closingIssuesReferences: [], reviews: [], ...rest });
+        const node = pullNode({ ...empty, closingIssuesReferences: [], reviews: [], reviewRequests: [], ...rest });
         delete node.statusCheckRollup;
         node.closingIssuesReferences ??= pageOf([]);
         node.reviews ??= pageOf([]);
@@ -440,7 +473,7 @@ function ghCommandOf(url, { query = "", variables = {} }) {
         const rows = parsed(stdout);
         // A field that a stub leaves out reads as GitHub's null.
         const empty = Object.fromEntries(fields.split(",").map((name) => [name, null]));
-        return { data: { repository: { pullRequests: Array.isArray(rows) ? pageOf(rows.map((row) => pullNode({ ...empty, ...row }))) : null } } };
+        return { data: { repository: { pullRequests: Array.isArray(rows) ? pageOf(rows.map((row) => row && pullNode({ ...empty, ...row }))) : null } } };
       },
     };
   }
@@ -504,8 +537,28 @@ function ghWriteOf(method, url, body = {}, accept = "") {
     // The `@me` lookup of a write. A command's viewer read has the other media type and asks the stub.
     if (path === "user" && accept !== "application/vnd.github+json") return { body: { login: "@me" } };
     if (/^repos\/[^/]+\/[^/]+\/milestones$/u.test(path)) return { body: MILESTONES.map((title, index) => ({ title, number: index + 1 })) };
-    return /^repos\/[^/]+\/[^/]+\/(?:labels|assignees)\/[^/]+$/u.test(path) ? { body: {} } : undefined;
+    // The reads of a new pull request: the owner kind for its projects, and the list after a lost answer.
+    if (/^repos\/[^/]+\/[^/]+$/u.test(path)) return { body: { owner: { type: "User" } } };
+    const openOf = path.match(/^repos\/([^/]+\/[^/]+)\/pulls$/u);
+    if (openOf && url.searchParams.has("head")) {
+      const head = url.searchParams.get("head").replace(/^[^:]*:/u, "");
+      return {
+        args: ["pr", "list", "--repo", openOf[1], "--state", "open", "--head", head],
+        answer: (stdout) => [parsed(stdout)].flat().filter(Boolean).map((row) => ({ ...row, html_url: row.url, draft: row.isDraft })),
+      };
+    }
+    return /^repos\/[^/]+\/[^/]+\/(?:labels|assignees|collaborators)\/[^/]+$/u.test(path) ? { body: {} } : undefined;
   }
+  if (path === "gists" && method === "POST") {
+    // The stub prints the URL of the new gist as its last line.
+    const answer = (stdout) => {
+      const url = stdout.trim().split(/\r?\n/u).pop().trim();
+      return { id: url.split("/").filter(Boolean).pop(), html_url: url };
+    };
+    return { args: ["gist", "create", ...Object.keys(body.files), "--desc", body.description], answer };
+  }
+  const gist = path.match(/^gists\/([^/]+)$/u);
+  if (gist && method === "DELETE") return { args: ["gist", "delete", gist[1]], answer: () => ({}) };
   const [, repo, rest] = path.match(/^repos\/([^/]+\/[^/]+)\/(.+)$/u) ?? [];
   if (!repo) return undefined;
   const run = (args, answer = () => ({}), stdin) => ({ args, answer, stdin });
@@ -526,10 +579,21 @@ function ghWriteOf(method, url, body = {}, accept = "") {
   if (/^pulls\/\d+\/requested_reviewers$/u.test(rest)) {
     return run(["api", path, "-X", method, ...(body.reviewers ?? []).flatMap((login) => ["-f", `reviewers[]=${login}`])], (stdout) => parsed(stdout) ?? {});
   }
+  if (rest.startsWith("git/refs/") && method === "DELETE") return run(["api", "-X", "DELETE", path]);
   if (/^milestones(?:\/\d+)?$/u.test(rest)) return { ...run(["api", "-X", method, path, ...fieldsOf(body)], (stdout) => parsed(stdout) ?? {}), errorAnswer };
   if ((match = rest.match(/^labels(?:\/(.+))?$/u))) {
     const name = match[1] ? decodeURIComponent(match[1]) : body.name;
     return run(["label", "create", name, "--repo", repo, "--color", body.color, ...given([["--description", body.description]]), ...(method === "PATCH" ? ["--force"] : [])]);
+  }
+  if (rest === "pulls" && method === "POST") {
+    const args = [
+      "pr", "create", "--repo", repo, "--base", body.base, "--head", body.head, "--title", body.title, "--body", body.body,
+      ...(body.draft ? ["--draft"] : []), ...(body.maintainer_can_modify === false ? ["--no-maintainer-edit"] : []),
+    ];
+    return run(args, (stdout) => {
+      const url = lastLine(stdout).startsWith("http") ? lastLine(stdout) : `https://github.com/${repo}/pull/1`;
+      return { html_url: url, number: Number(url.match(/\/pull\/(\d+)/u)?.[1] ?? 1), node_id: "PR_1" };
+    });
   }
   if (rest === "issues") {
     const args = [
@@ -594,6 +658,7 @@ export function installGhBridge(runChild) {
     // An abort after the race, or on a route without one, is not an unhandled rejection.
     aborted.catch(() => {});
     const url = new URL(address);
+    if (url.href.startsWith(SIGNED_LOG)) return new Response(url.searchParams.get("text"));
     const sent = body ? JSON.parse(body) : {};
     const command = ghWriteOf(method, url, sent, headers?.accept) ?? (method === "GET" || url.pathname === "/graphql" ? ghCommandOf(url, sent) : undefined);
     const jobsOf = url.pathname.match(/\/actions\/runs\/(\d+)\/jobs$/u)?.[1];
@@ -611,7 +676,7 @@ export function installGhBridge(runChild) {
       if (command?.singleRun && result.code === 0) singleRuns.add(command.singleRun);
       const status = command?.failStatus?.(message) ?? (url.pathname.includes("/commits/") && message.includes("API rate limit exceeded") ? 403 : message.includes("Something went wrong") ? 500
         : command?.singleRun && message.includes("HTTP 404") ? 404 : 422);
-      const errorBody = result.code === 0 ? undefined : command?.errorAnswer?.(result.stdout);
+      const errorBody = result.code === 0 ? undefined : command?.errorAnswer?.(result.stdout, message);
       const body = result.code === 0 ? command.answer(result.stdout) : undefined;
       answer = errorBody instanceof Response ? errorBody : body instanceof Response ? body : result.code === 0 ? githubAnswer(body) : errorBody ? githubAnswer(errorBody) : githubAnswer({ message }, status);
     }
@@ -721,7 +786,7 @@ export function answerGh(state, args, stdin) {
         id: review.node_id, isMinimized: review.minimized === true, viewerDidAuthor: review.user.login === VIEWER.login, body: review.body,
       }))) });
     }
-    if (args.includes(`number=${state.pr.number}`) && /^query=query\(\$owner:String!, \$name:String!, \$number:Int!\)\s*\{\s*repository\([^)]*\)\s*\{\s*pullRequest\(number:\s*\$number\)\s*\{\s*(?:id,?\s+)?isDraft\b/.test(query)) {
+    if (args.includes(`number=${state.pr.number}`) && /^query=query(?: ReadyPr)?\(\$owner:String!, \$name:String!, \$(?:number|pr):Int!\)\s*\{\s*repository\([^)]*\)\s*\{\s*pullRequest\(number:\s*\$(?:number|pr)\)\s*\{\s*(?:id,?\s+)?isDraft\b/.test(query)) {
       const { isDraft, headRefOid, baseRefOid, baseRefName, state: prState, mergeStateStatus, title, body, closingIssuesReferences } = state.pr;
       return inPr({ id: "PR_1", isDraft, headRefOid, baseRefOid, baseRefName, state: prState, mergeStateStatus, title, body,
         closingIssuesReferences: page(closingIssuesReferences) });

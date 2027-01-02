@@ -6,6 +6,8 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { parsePrNumber, runChild } from "../_cli-primitives.mts";
 import { gitEnvNoDirOverrides, resolveRepoRoot } from "../loop/_repo-root-resolver.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { isConfigRefusal } from "@dev-loops/core/github/gh";
+import { viewPr } from "@dev-loops/core/github/pr-reads";
 import { parseCommandArgs } from "@dev-loops/core/cli/primitives";
 import {
   loadDevLoopConfigStrict,
@@ -36,9 +38,9 @@ Required:
   --pr <number>
 Optional:
   --changed-files <csv>   Comma-separated changed paths. When omitted, derived
-                          from \`gh pr view --json files\`.
+                          from the pull request.
   --pr-author <login>     PR author login (excluded from recent-committers).
-                          When omitted, derived from \`gh pr view --json author\`.
+                          When omitted, derived from the pull request.
 Output (stdout, JSON):
   { "ok": true, "enabled": bool, "candidates": [{ "login", "source", "isTeam"?, "paths"? }],
     "changedFiles": [...], "sources": [...], "warnings": [...] }
@@ -74,13 +76,13 @@ interface Rule {
   owners: string[];
 }
 
-/** Starts `gh` and `git`. */
+/** Starts `git`. */
 export type Run = (command: string, args: string[], env?: NodeJS.ProcessEnv) => Promise<{ code: number | null; stdout: string; stderr: string }>;
 
 export interface HandoffDeps {
   config?: Parameters<typeof resolveHumanHandoffConfig>[0];
   repoRoot?: string;
-  ghCommand?: string;
+  env?: NodeJS.ProcessEnv;
   run?: Run;
   readFile?: (file: string, encoding: "utf8") => Promise<string>;
 }
@@ -297,22 +299,10 @@ async function resolveRecentCommittersSource(changedFiles: string[], { repoRoot,
 // gh lookups for changed files / author (only when not supplied)
 // ---------------------------------------------------------------------------
 
-/** The parts of `gh pr view --json files,author` that are read here. */
-interface PrFacts {
-  files?: ({ path?: unknown } | null)[];
-  author?: { login?: unknown } | null;
-}
-
-async function fetchPrFacts(repo: string, pr: number, { run, ghCommand }: { run: Run; ghCommand: string }) {
-  const result = await run(ghCommand, [
-    "pr", "view", String(pr), "--repo", repo, "--json", "files,author",
-  ]);
-  if (result.code !== 0) {
-    throw new Error(result.stderr.trim() || `gh pr view exited ${result.code}`);
-  }
-  const payload: PrFacts | null = JSON.parse(result.stdout);
-  const files = Array.isArray(payload?.files)
-    ? payload.files.map((f) => (typeof f?.path === "string" ? f.path : "")).filter((p: string) => p.length > 0)
+async function fetchPrFacts(repo: string, pr: number, env: NodeJS.ProcessEnv) {
+  const { pr: payload } = await viewPr({ repo, pr, fields: "files,author" }, { env });
+  const files: string[] = Array.isArray(payload?.files)
+    ? payload.files.map((f: any) => (typeof f?.path === "string" ? f.path : "")).filter((p: string) => p.length > 0)
     : [];
   const author = typeof payload?.author?.login === "string" ? payload.author.login : null;
   return { files, author };
@@ -329,8 +319,8 @@ export async function resolveHandoffCandidates(input: HandoffTarget, deps: Hando
   const {
     config,
     repoRoot = process.cwd(),
-    ghCommand = "gh",
-    run = (cmd, args, env) => runChild(cmd, args, env),
+    env = process.env,
+    run = (cmd, args, env) => runChild(cmd, args, env), // spawn-timeout:allow the git start is unchanged
     readFile = fsReadFile,
   } = deps;
 
@@ -352,10 +342,11 @@ export async function resolveHandoffCandidates(input: HandoffTarget, deps: Hando
   let prAuthor = input.prAuthor ?? null;
   if (changedFiles === undefined || prAuthor === null) {
     try {
-      const facts = await fetchPrFacts(input.repo, input.pr, { run, ghCommand });
+      const facts = await fetchPrFacts(input.repo, input.pr, env);
       if (changedFiles === undefined) changedFiles = facts.files;
       if (prAuthor === null) prAuthor = facts.author;
     } catch (error) {
+      if (isConfigRefusal(error)) throw error;
       warnings.push(`pr-facts: ${error instanceof Error ? error.message : String(error)}`);
       if (changedFiles === undefined) changedFiles = [];
     }
@@ -406,10 +397,10 @@ export async function resolveHandoffCandidates(input: HandoffTarget, deps: Hando
 
 type Seams = Pick<HandoffDeps, "config" | "repoRoot" | "run" | "readFile">;
 
-async function operate(options: ResolveOptions, { cwd, repoRoot = cwd ?? process.cwd(), config, ghCommand, run, readFile }: CommandContext & Seams) {
+async function operate(options: ResolveOptions, { cwd, repoRoot = cwd ?? process.cwd(), config, env, run, readFile }: CommandContext & Seams) {
   return resolveHandoffCandidates(
     { repo: options.repo, pr: options.pr, changedFiles: options.changedFiles, prAuthor: options.prAuthor ?? null },
-    { config: config !== undefined ? config : (await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) })).config, repoRoot, ghCommand, run, readFile },
+    { config: config !== undefined ? config : (await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(repoRoot) })).config, repoRoot, env, run, readFile },
   );
 }
 

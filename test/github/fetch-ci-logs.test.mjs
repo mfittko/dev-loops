@@ -70,7 +70,7 @@ test("fetchCiLogs: returns failing job log tail for a red PR", async () => {
   assert.ok(calls.some((a) => isRunList(a) && a.includes("abc123")));
   assert.ok(calls.some((a) => isJobs(a) && a[2] === "42"));
   assert.ok(calls.every((a) => !a.includes("--cache")));
-  assert.ok(calls.filter(isLog).every((a) => a.includes("--allow-escape-sequences")));
+  assert.equal(calls.filter(isLog).length, 1);
 });
 
 test("fetchCiLogs: CRLF log tail normalizes without a stray trailing \\r", async () => {

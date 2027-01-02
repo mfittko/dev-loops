@@ -32,6 +32,9 @@ export const getRequestedReviewers = (client: GitHubClient, { owner, repo, pr }:
 // GitHub allows 100 sub-issues for one parent, so one page holds them all.
 export const listSubIssues = (client: GitHubClient, { owner, repo, issue }: RepoTarget & { issue: number }) =>
   get(client, "GET /repos/{owner}/{repo}/issues/{issue_number}/sub_issues", { owner, repo, issue_number: issue, per_page: 100 });
+/** The REST answer for an issue, which holds the database `id` that `--json` does not give. */
+export const getRestIssue = (client: GitHubClient, { owner, repo, issue }: RepoTarget & { issue: number }) =>
+  get(client, "GET /repos/{owner}/{repo}/issues/{issue_number}", { owner, repo, issue_number: issue });
 export const getIssueComment = (client: GitHubClient, { owner, repo, commentId }: RepoTarget & { commentId: number }) =>
   get(client, "GET /repos/{owner}/{repo}/issues/comments/{comment_id}", { owner, repo, comment_id: commentId });
 export const getReviewComment = (client: GitHubClient, { owner, repo, commentId }: RepoTarget & { commentId: number }) =>
@@ -46,6 +49,9 @@ export const listCollaboratorsPage = (client: GitHubClient, target: PageTarget &
 export const listRulesetsPage = (client: GitHubClient, target: PageTarget) => get(client, "GET /repos/{owner}/{repo}/rulesets", paged({ ...target }));
 export const getRuleset = (client: GitHubClient, { owner, repo, rulesetId }: RepoTarget & { rulesetId: number }) =>
   get(client, "GET /repos/{owner}/{repo}/rulesets/{ruleset_id}", { owner, repo, ruleset_id: rulesetId });
+/** The first 100 ruleset rules that apply to one branch. Classic branch protection is not in them. */
+export const listBranchRules = (client: GitHubClient, { owner, repo, branch }: RepoTarget & { branch: string }) =>
+  get(client, "GET /repos/{owner}/{repo}/rules/branches/{branch}", { owner, repo, branch, per_page: 100 });
 export const getRelease = (client: GitHubClient, { owner, repo, tag }: RepoTarget & { tag: string }) =>
   get(client, "GET /repos/{owner}/{repo}/releases/tags/{tag}", { owner, repo, tag });
 /** Up to 100 runs of one workflow file for a commit, in the field names of `gh run list --json`. A 404 (no such workflow) is thrown. */
@@ -243,6 +249,7 @@ const runFields = (run: any, workflows: any[]) => ({
   status: need(run, "status"),
   updatedAt: need(run, "updated_at"),
   url: need(run, "html_url"),
+  workflowDatabaseId: need(run, "workflow_id"),
   workflowName: workflows.find((workflow) => workflow.id === need(run, "workflow_id"))?.name ?? "",
 });
 
@@ -251,14 +258,16 @@ export async function listWorkflowRuns(
   client: GitHubClient,
   { owner, repo, branch, commit, workflow, limit }: RepoTarget & { branch?: string; commit?: string; workflow?: string; limit: number },
 ): Promise<object[]> {
-  const workflows = await listWorkflows(client, { owner, repo });
+  // The runs are read first, unless a workflow name must be resolved to its id.
+  const early = workflow === undefined ? undefined : await listWorkflows(client, { owner, repo });
   let route = "GET /repos/{owner}/{repo}/actions/runs";
   let workflowId: number | string | undefined;
-  if (workflow !== undefined) {
-    workflowId = workflowRef(workflows, workflow);
+  if (early) {
+    workflowId = workflowRef(early, workflow!);
     route = "GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs";
   }
   const rows = await allRows(client, route, { owner, repo, workflow_id: workflowId, branch, head_sha: commit }, "workflow_runs", limit);
+  const workflows = early ?? await listWorkflows(client, { owner, repo });
   return rows.map((run) => runFields(run, workflows));
 }
 
@@ -296,26 +305,58 @@ export const listRepositoryArtifacts = (client: GitHubClient, { owner, repo, nam
   allRows(client, "GET /repos/{owner}/{repo}/actions/artifacts", { owner, repo, name }, "artifacts");
 
 /**
- * The zip of one artifact, at most `maxBytes`. GitHub answers with a signed URL on another host. The client
- * reads that URL with its own request: it carries no token and no other header.
+ * The body of a download that GitHub answers with a signed URL on another host, at most `maxBytes`. The
+ * client reads that URL with its own request: it carries no token and no other header.
  */
-export async function downloadArtifactZip(
+async function downloadSigned(
   client: GitHubClient,
-  { owner, repo, artifactId, maxBytes, signal }: RepoTarget & { artifactId: number; maxBytes: number; signal?: AbortSignal },
+  route: string,
+  params: object,
+  { what, maxBytes, signal }: { what: string; maxBytes: number; signal?: AbortSignal },
 ): Promise<Buffer> {
-  const answer = await client.request("GET /repos/{owner}/{repo}/actions/artifacts/{artifact_id}/{archive_format}", {
-    owner, repo, artifact_id: artifactId, archive_format: "zip", request: { redirect: "manual" },
-  });
-  const location = answer.headers.location;
-  if (!location || new URL(location).protocol !== "https:") throw new Error("GitHub gave no https download address for the artifact.");
+  const answer = await client.request(route, { ...params, request: { redirect: "manual" } } as any);
+  const location = (answer.headers as { location?: string }).location;
+  if (!location || new URL(location).protocol !== "https:") throw new Error(`GitHub gave no https download address for the ${what}.`);
   const response = await globalThis.fetch(location, { method: "GET", redirect: "error", signal });
-  if (!response.ok || !response.body) throw new Error(`The artifact download failed with status ${response.status}.`);
+  if (!response.ok || !response.body) throw new Error(`The ${what} download failed with status ${response.status}.`);
   const chunks: Uint8Array[] = [];
   let size = 0;
   for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
     size += chunk.byteLength;
-    if (size > maxBytes) throw new Error(`The artifact is larger than ${maxBytes} bytes.`);
+    if (size > maxBytes) throw new Error(`The ${what} is larger than ${maxBytes} bytes.`);
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
+}
+
+/** The zip of one artifact, at most `maxBytes`. */
+export const downloadArtifactZip = (
+  client: GitHubClient,
+  { owner, repo, artifactId, maxBytes, signal }: RepoTarget & { artifactId: number; maxBytes: number; signal?: AbortSignal },
+) => downloadSigned(client, "GET /repos/{owner}/{repo}/actions/artifacts/{artifact_id}/{archive_format}",
+  { owner, repo, artifact_id: artifactId, archive_format: "zip" }, { what: "artifact", maxBytes, signal });
+
+/** The plain text log of one job, unchanged. */
+export async function downloadJobLog(client: GitHubClient, { owner, repo, jobId, signal }: RepoTarget & { jobId: number; signal?: AbortSignal }): Promise<string> {
+  const log = await downloadSigned(client, "GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs",
+    { owner, repo, job_id: jobId }, { what: "log", maxBytes: Infinity, signal });
+  return log.toString("utf8");
+}
+
+/** The first 100 annotations of one check run. */
+export const listCheckRunAnnotations = (client: GitHubClient, { owner, repo, checkRunId }: RepoTarget & { checkRunId: number }) =>
+  get(client, "GET /repos/{owner}/{repo}/check-runs/{check_run_id}/annotations", { owner, repo, check_run_id: checkRunId, per_page: 100 });
+
+export const getReview = (client: GitHubClient, { owner, repo, pr, reviewId }: RepoTarget & { pr: number; reviewId: number }) =>
+  get(client, "GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}", { owner, repo, pull_number: pr, review_id: reviewId });
+
+/** Every comment of one review. An answer that is no list is an error with the code `NOT_A_LIST`. */
+export async function listReviewComments(client: GitHubClient, { owner, repo, pr, reviewId }: RepoTarget & { pr: number; reviewId: number }): Promise<any[]> {
+  const comments: any[] = [];
+  for (let page = 1; ; page += 1) {
+    const batch = await get(client, "GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}/comments", { owner, repo, pull_number: pr, review_id: reviewId, per_page: 100, page });
+    if (!Array.isArray(batch)) throw Object.assign(new Error(`GitHub answered no list of comments for review ${reviewId}.`), { code: "NOT_A_LIST" });
+    comments.push(...batch);
+    if (batch.length < 100) return comments;
+  }
 }

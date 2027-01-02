@@ -200,6 +200,14 @@ test("runCli writes a refusal to stderr as JSON with exit 1 and maps a thrown gh
     const failed = streams();
     assert.equal(await runCli(argv, { stdout: failed.stdout, stderr: failed.stderr, env: CLAUDE, run: makeGhStub([]).run }), 1);
     assert.equal(JSON.parse(failed.err.join("")).reason, "recorder_error");
+
+    const unread = streams();
+    const stub = makeGhStub([{ code: 1, stderr: "HTTP 502" }]);
+    assert.equal(await runCli(argv, { stdout: unread.stdout, stderr: unread.stderr, env: CLAUDE, run: stub.run }), 1);
+    const refusal = JSON.parse(unread.err.join(""));
+    assert.equal(refusal.reason, "recorder_error");
+    assert.match(refusal.detail, /HTTP 502/);
+    assert.equal(stub.calls.length, 1);
   });
 });
 

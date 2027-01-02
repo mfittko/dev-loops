@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { makeGhMock, trustGhEntries, withTempDir } from "../_helpers.mjs";
+import { makeGhMock, trustGhEntries, useGhBridge, withTempDir } from "../_helpers.mjs";
 import { readyForReview } from "../../scripts/github/ready-for-review.mts";
 
 const pass = (extra = {}) => ({ ok: true, outcome: "pass", reasons: [], findings: [], triggers: [], adrFiles: [], waiver: { requested: false, valid: false, reason: null }, ...extra });
@@ -26,6 +26,7 @@ function run(body) {
     { assertArgs: ["api", "graphql"], assertArgContains: ["reviewThreads"], stdout: `${JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } } })}\n` },
     { stdout: "" },
   ]));
+  useGhBridge(runChild);
   return withTempDir((coordinationSnapshotRoot) => readyForReview({ repo: "owner/repo", pr: 17 }, {
     env: { DEVLOOPS_RUN_ID: "" }, repoRoot: process.cwd(), runChild, coordinationSnapshotRoot,
     evaluatePrSizeBudget: () => pass(), evaluateAdrTripwire: () => pass(), evaluateCommentDiscipline: () => pass(),

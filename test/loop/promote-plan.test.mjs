@@ -53,12 +53,19 @@ const READY_PLAN_WITH_OVERSIZE_ESTIMATE = [
   "",
 ].join("\n");
 
-// gh stub entry for `gh pr create`: print a PR URL on stdout (create-pr inherits
-// stdio, so this URL flows back up to the promote CLI's captured child stdout).
+// The writes of one successful `pr create`: the create, whose URL create-pr prints, and the self-assignment.
 const PR_CREATE_ENTRY = {
   assertArgs: ["pr", "create", "--draft"],
   stdout: "https://github.com/owner/repo/pull/321\n",
 };
+const PR_CREATE_ENTRIES = [PR_CREATE_ENTRY, { assertArgs: ["issue", "edit", "321", "--add-assignee", "@me"] }];
+
+// `origin` is a local path here, so GH_REPO names the repository.
+async function promoteStub(dir, entries) {
+  const stub = await writeGhStub(dir, entries, { logCalls: true });
+  stub.env.GH_REPO = "owner/repo";
+  return stub;
+}
 
 async function gitInit(repoDir, env) {
   const sh = async (args) => {
@@ -76,7 +83,7 @@ async function gitInit(repoDir, env) {
   for (const base of ["integration/develop", "explicit-override"]) await sh(["branch", base]);
 }
 
-async function setup(plan = READY_PLAN, ghEntries = [PR_CREATE_ENTRY], { withRemote = true } = {}) {
+async function setup(plan = READY_PLAN, ghEntries = PR_CREATE_ENTRIES, { withRemote = true } = {}) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "promote-plan-"));
   // A real git repo so the promote path's git add/commit/branch run for real.
   const repoDir = path.join(tempDir, "repo");
@@ -84,7 +91,7 @@ async function setup(plan = READY_PLAN, ghEntries = [PR_CREATE_ENTRY], { withRem
   await writeFile(path.join(tempDir, ".keep"), "", "utf8");
   await mkdir(repoDir, { recursive: true });
   await mkdir(stubDir, { recursive: true });
-  const ghStub = await writeGhStub(stubDir, ghEntries, { logCalls: true });
+  const ghStub = await promoteStub(stubDir, ghEntries);
   await gitInit(repoDir, ghStub.env);
   if (withRemote) {
     // A real bare remote so the promote path's `git push -u origin <branch>`
@@ -124,7 +131,7 @@ describe("promote-plan CLI", () => {
 
       // Exactly one gh call, and it was `pr create --draft`.
       const ghLog = (await readFile(ghStub.ghLogPath, "utf8")).trim().split("\n").filter(Boolean);
-      assert.equal(ghLog.length, 1, `expected one gh call, got: ${ghLog.join(" | ")}`);
+      assert.equal(ghLog.length, 2, `expected the create and the assignment, got: ${ghLog.join(" | ")}`);
       const call = JSON.parse(ghLog[0]);
       assert.deepEqual(call.slice(0, 2), ["pr", "create"]);
       assert.ok(call.includes("--draft"), "PR must be a draft");
@@ -224,7 +231,7 @@ describe("promote-plan CLI", () => {
       const written = await readFile(planPath, "utf8");
       assert.match(written, /^---\nprNumber: 321\n---\n/u);
       const ghLog = (await readFile(ghStub.ghLogPath, "utf8")).trim().split("\n").filter(Boolean);
-      assert.equal(ghLog.length, 1, `expected one gh call, got: ${ghLog.join(" | ")}`);
+      assert.equal(ghLog.length, 2, `expected the create and the assignment, got: ${ghLog.join(" | ")}`);
     } finally {
       await rm(tempDir, { recursive: true, force: true });
     }
@@ -233,7 +240,7 @@ describe("promote-plan CLI", () => {
   test("fail closed: a push failure surfaces git_push_failed and opens no PR", async () => {
     // No remote configured, so `git push -u origin <branch>` fails — the
     // pre-PR push must fail-closed before any gh mutation.
-    const { tempDir, repoDir, planPath, ghStub } = await setup(READY_PLAN, [PR_CREATE_ENTRY], { withRemote: false });
+    const { tempDir, repoDir, planPath, ghStub } = await setup(READY_PLAN, PR_CREATE_ENTRIES, { withRemote: false });
     try {
       const result = await runNode(cliPath, ["--plan-file", planPath, "--json"], {
         cwd: repoDir,
@@ -287,7 +294,7 @@ describe("promote-plan CLI", () => {
       // repo (partial state on disk). It must recover to ok and open one PR.
       const stub2Dir = path.join(tempDir, "stub2");
       await mkdir(stub2Dir, { recursive: true });
-      const recoverStub = await writeGhStub(stub2Dir, [PR_CREATE_ENTRY], { logCalls: true });
+      const recoverStub = await promoteStub(stub2Dir, PR_CREATE_ENTRIES);
       const rerun = await runNode(cliPath, ["--plan-file", planPath, "--json"], {
         cwd: repoDir,
         env: recoverStub.env,
@@ -299,7 +306,7 @@ describe("promote-plan CLI", () => {
       assert.equal(reparsed.prNumber, 321);
       // Exactly one PR opened on the recovering run.
       const ghLog = (await readFile(recoverStub.ghLogPath, "utf8")).trim().split("\n").filter(Boolean);
-      assert.equal(ghLog.length, 1, `expected one gh call on recovery, got: ${ghLog.join(" | ")}`);
+      assert.equal(ghLog.length, 2, `expected the create and the assignment on recovery, got: ${ghLog.join(" | ")}`);
       const written = await readFile(planPath, "utf8");
       assert.match(written, /^---\nprNumber: 321\n---\n/u);
     } finally {
@@ -356,6 +363,22 @@ describe("promote-plan CLI", () => {
     }
   });
 
+  test("partial state: a failed assignment after the create keeps the recovery of pr create and names the link step", async () => {
+    const { tempDir, repoDir, planPath, ghStub } = await setup(READY_PLAN, [
+      PR_CREATE_ENTRY,
+      { assertArgs: ["issue", "edit", "321", "--add-assignee", "@me"], exitCode: 1, stderr: "no assign\n" },
+    ]);
+    try {
+      const result = await runNode(cliPath, ["--plan-file", planPath], { cwd: repoDir, env: ghStub.env });
+      assert.equal(result.code, 1);
+      assert.match(result.stdout, /recovery: Do not rerun pr create\..*Then add "prNumber: 321" to the front-matter of .*git push origin promote-plan\/phase-x\./u);
+      assert.match(result.stdout, /pr: #321 \(open/u);
+      assert.doesNotMatch(result.stdout, /no PR (was )?opened/u);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
   test("partial state: link write-back commit failure reports the open PR for recovery, exits 1", async () => {
     const { tempDir, repoDir, planPath, ghStub } = await setup();
     try {
@@ -382,7 +405,7 @@ describe("promote-plan CLI", () => {
 
       // Exactly one PR was opened (no duplicate); the on-disk plan carries the link.
       const ghLog = (await readFile(ghStub.ghLogPath, "utf8")).trim().split("\n").filter(Boolean);
-      assert.equal(ghLog.length, 1, `expected one gh call, got: ${ghLog.join(" | ")}`);
+      assert.equal(ghLog.length, 2, `expected the create and the assignment, got: ${ghLog.join(" | ")}`);
       const written = await readFile(planPath, "utf8");
       assert.match(written, /^---\nprNumber: 321\n---\n/u);
     } finally {
@@ -417,7 +440,9 @@ describe("promote-plan CLI", () => {
 
   test("partial state: pr_number_unparseable recovery is one runnable sequence", async () => {
     const { tempDir, repoDir, planPath, ghStub } = await setup(READY_PLAN, [
-      { assertArgs: ["pr", "create", "--draft"], stdout: "created\n" },
+      // An address without a pull number.
+      { assertArgs: ["pr", "create", "--draft"], stdout: "https://github.com/owner/repo\n" },
+      { assertArgs: ["issue", "edit", "1", "--add-assignee", "@me"] },
     ]);
     try {
       const result = await runNode(cliPath, ["--plan-file", planPath, "--json"], {

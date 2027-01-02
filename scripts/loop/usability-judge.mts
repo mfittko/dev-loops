@@ -8,6 +8,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { keepSameRepoClosingRefs, viewIssue } from "@dev-loops/core/github/issue-ops";
+import { viewPr } from "@dev-loops/core/github/pr-reads";
 import { detectRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { buildRedesignSpike, designSpikeFiles, parseJudgeOutput, parseRunCosts, renderJudgeBrief } from "@dev-loops/core/loop/usability-judge";
 import { parseTesterReport } from "@dev-loops/core/loop/usability-report";
@@ -116,9 +117,9 @@ const noHold = (hold: Hold, reason: string) => ({ issue: null, set: false, note:
 // Keeps one entry per issue in `hold` and records it, so a later failure keeps the held issues on file.
 async function markLinkedIssues({ repo, pr, spikePath, hold, record, env, run }: { repo: string; pr?: number; spikePath: string; hold: Hold; record: () => void; env: NodeJS.ProcessEnv; run: Run }) {
   if (pr === undefined) return hold.push(noHold(hold, "the study has no linked issue"));
-  const view = await run("gh", ["pr", "view", String(pr), "--repo", repo, "--json", "closingIssuesReferences,body"], env);
-  if (view.code !== 0) throw new Error(`cannot read PR #${pr}: ${view.stderr.trim()}. Recovery: run write again`);
-  const issues: number[] = resolveLinkedIssuesFromPr(keepSameRepoClosingRefs(JSON.parse(view.stdout), repo));
+  const view = await viewPr({ repo, pr, fields: "closingIssuesReferences,body" }, { env, signal: AbortSignal.timeout(GH_TIMEOUT_MS) })
+    .catch((error: Error) => { throw new Error(`cannot read PR #${pr}: ${error.message}. Recovery: run write again`, { cause: error }); });
+  const issues: number[] = resolveLinkedIssuesFromPr(keepSameRepoClosingRefs(view.pr, repo));
   if (!issues.length) return hold.push(noHold(hold, "the PR has no closing reference and no Refs slice line"));
   const line = `Design spike: ${spikePath}`;
   for (const issue of issues) {

@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
+import { viewPr } from "@dev-loops/core/github/pr-reads";
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
 import { gateActionsWith } from "@dev-loops/core/loop/gate-actions";
 import { LOGICAL_COLUMN, loadBoardConfig, loadStateColumnMap, syncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
@@ -78,10 +79,9 @@ async function parkOnHold({ target, cwd, env, runChild, budgetMs, stderr }: Park
       // cast: a park target names its repo.
       const repo = target.repo as string;
       if (target.issue == null) {
-        const view = await run("gh", ["pr", "view", String(target.pr), "--repo", repo, "--json", "closingIssuesReferences,body"], env);
-        if (view.code !== 0) throw new Error(view.stderr?.trim() || `gh exit code ${view.code}`);
         // cast: the item was set from this target above, so its PR is a number here.
-        item = (selectPrClosingIssue(keepSameRepoClosingRefs(JSON.parse(view.stdout), repo)) ?? target.pr) as number;
+        const { pr } = await viewPr({ repo, pr: target.pr as number, fields: "closingIssuesReferences,body" }, { env, signal });
+        item = (selectPrClosingIssue(keepSameRepoClosingRefs(pr, repo)) ?? target.pr) as number;
       }
       // expectedColumn: only a card that sits in In Progress is parked.
       // cast: the column was set before the move started.

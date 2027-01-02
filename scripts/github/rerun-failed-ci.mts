@@ -3,7 +3,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { parseCommandArgs, runChild as defaultRunChild, shellQuote } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { rerunWorkflowRun } from "@dev-loops/core/github/pr-writes";
-import { listRunJobs, readRun, type RunJob } from "@dev-loops/core/github/ci-reads";
+import { listCommitRunViews, listRunJobs, readCheckRunAnnotations, readRun, type RunJob } from "@dev-loops/core/github/ci-reads";
 import { observeHeadCiSignals } from "./observe-head-ci.mts";
 import { isGreenRun, withoutLoopDerivedRuns } from "@dev-loops/core/loop/copilot-ci-status";
 import { COMMAND_OPTIONS, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
@@ -96,13 +96,7 @@ export async function waitForHeadCiRun(options: Target, runtime: Runtime = {}) {
   return run;
 }
 
-async function ghJson(args: string[], { env = process.env, ghCommand = "gh", runChild = defaultRunChild }: Runtime, what: string) {
-  const result = await runChild(ghCommand, args, env);
-  if (result.code !== 0) throw new Error(`Failed to read ${what}: ${result.stderr.trim() || `exit code ${result.code}`}`);
-  return JSON.parse(result.stdout || "null");
-}
-
-const RUN_FIELDS = "databaseId,status,conclusion,attempt,headSha,workflowName,workflowDatabaseId";
+const readFailed = (what: string) => (error: Error) => { throw new Error(`Failed to read ${what}: ${error.message}`); };
 
 // --check-state-mismatch requires --run-id, so its recovery is a fresh wait read, not the run-id-less rerun command.
 const noRun = (what: string, options: Target) => options.checkStateMismatch
@@ -124,8 +118,9 @@ export async function findHeadCiRun(options: Target, runtime: Runtime = {}): Pro
     if (run?.headSha !== headSha) throw noRun(`CI run ${runId} belongs to head ${run?.headSha}, not ${headSha}`, options);
     return run;
   }
-  const runs = withoutLoopDerivedRuns<CiRun>(await ghJson(["run", "list", "--repo", repo, "--commit", headSha, "--limit", "100", "--json", RUN_FIELDS], runtime, `CI runs for ${headSha}`) ?? []);
-  // gh lists newest first, so the first run seen per workflow is its newest. A run without workflow fields shares one key.
+  const runs = withoutLoopDerivedRuns<CiRun>(await listCommitRunViews({ repo, commit: headSha, limit: 100 }, { env: runtime.env })
+    .catch(readFailed(`CI runs for ${headSha}`)) as CiRun[]);
+  // GitHub lists newest first, so the first run seen per workflow is its newest. A run without workflow fields shares one key.
   const newest = new Map<number | string | undefined, CiRun>();
   for (const run of runs) { const key = run.workflowDatabaseId ?? run.workflowName; if (!newest.has(key)) newest.set(key, run); }
   const notGreen = [...newest.values()].filter((run) => !isGreenRun(run));
@@ -154,7 +149,8 @@ export async function isSmokeTimeoutOnlyRun({ repo, runId, causes: readCauses }:
   const causes = readCauses ?? await failedCauseJobs({ repo, runId }, runtime);
   if (causes.length === 0 || !causes.every((job) => SMOKE_JOB_NAMES.includes(job.name))) return false;
   for (const job of causes) {
-    const annotations: ({ annotation_level?: string; message?: string } | null)[] = await ghJson(["api", `repos/${repo}/check-runs/${job.databaseId}/annotations?per_page=100`], runtime, `annotations of job ${job.databaseId}`) ?? [];
+    const annotations = await readCheckRunAnnotations({ repo, checkRunId: job.databaseId }, { env: runtime.env })
+      .catch(readFailed(`annotations of job ${job.databaseId}`));
     if (!annotations.some((a) => a?.annotation_level === "failure" && TIMEOUT_ANNOTATION.test(a.message ?? ""))) return false;
   }
   return true;
@@ -188,7 +184,7 @@ Refusals (stderr JSON, exit 1, each with a recovery command): no_run, ambiguous_
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Re-run requested
-  1  Refusal, argument error or gh failure
+  1  Refusal, argument error or GitHub failure
   2  Invalid --jq filter`.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);
 

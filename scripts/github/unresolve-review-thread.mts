@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import process from "node:process";
-import { ghAsync } from "@dev-loops/core/github/gh-call-log";
+import { readReviewThread } from "@dev-loops/core/github/ci-reads";
 import { unresolveThread } from "@dev-loops/core/github/pr-writes";
 import { isDirectCliRun } from "@dev-loops/core/cli/helpers";
 import { parseCommandArgs, parsePositiveInteger } from "@dev-loops/core/cli/primitives";
@@ -21,38 +21,12 @@ thread_author_not_reviewer (the thread's first comment is neither Copilot nor a 
 
 ${JQ_OUTPUT_USAGE}`;
 
-const THREAD_QUERY = `query($id: ID!) { node(id: $id) { ... on PullRequestReviewThread {
-  id isResolved
-  pullRequest { number state repository { nameWithOwner } }
-  comments(first: 1) { nodes { author { login } pullRequestReview { body } } }
-} } }`;
-
 const unresolveRefusal = (reason: string, remedy: string) => Object.assign(new Error(`${reason}: ${remedy}`), { reason });
 
-type Run = (args: string[]) => Promise<string>;
 type WriteRuntime = Parameters<typeof unresolveThread>[1];
 
-async function ghRun(args: string[], env = process.env) {
-  return String((await ghAsync(args, { env })).stdout);
-}
-
-async function gql(run: Run, query: string, id: string) {
-  let out;
-  try {
-    out = await run(["api", "graphql", "--raw-field", `id=${id}`, "--raw-field", `query=${query}`]);
-  } catch (err) {
-    if (err instanceof Error && /Could not resolve to a node/.test(`${"stderr" in err ? err.stderr : ""}${err.message}`)) return { data: { node: null } };
-    throw err;
-  }
-  try {
-    return JSON.parse(out);
-  } catch (err) {
-    throw new Error(`Malformed gh JSON for thread ${id} (${query.trim().split("(")[0]}): ${err instanceof Error ? err.message : String(err)}`);
-  }
-}
-
-export async function unresolveReviewThread({ repo, pr, threadId }: { repo: string; pr: number; threadId: string }, { runtime, run = (args) => ghRun(args, runtime?.env) }: { run?: Run; runtime?: WriteRuntime } = {}) {
-  const thread = (await gql(run, THREAD_QUERY, threadId))?.data?.node;
+export async function unresolveReviewThread({ repo, pr, threadId }: { repo: string; pr: number; threadId: string }, { runtime }: { runtime?: WriteRuntime } = {}) {
+  const thread = await readReviewThread({ threadId }, runtime);
   const onPr = thread?.pullRequest;
   if (!thread?.id || onPr?.number !== pr || onPr?.repository?.nameWithOwner?.toLowerCase() !== repo.toLowerCase()) {
     throw unresolveRefusal("thread_not_on_pr",

@@ -11,7 +11,8 @@ import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, parseIssueNumber, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { unknownArgumentError, type OptionSpec } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { ghJson } from "@dev-loops/core/github/gh";
+import { viewIssue } from "@dev-loops/core/github/issue-reads";
+import { viewPr } from "@dev-loops/core/github/pr-reads";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { commentIssue } from "@dev-loops/core/github/issue-ops";
 import { isClaudeHarness } from "@dev-loops/core/loop/harness-detect";
@@ -111,7 +112,9 @@ export async function recordDecision(o: DecisionRequest, { env = process.env, gh
   const comment = buildDecisionComment({ kind: o.kind, targetType: o.target, number: o.number, head: o.head ?? null, answerBytes, answer, body });
   const allowedRefs = [String(o.number)];
   try { guardCommentBodyNoIssuePrIds(comment, { ref: "operator decision comment", allowedRefs }); } catch (e) { return refuse("comment_guard_refused", messageOf(e)); }
-  const live = await ghJson([isPr ? "pr" : "issue", "view", String(o.number), "--repo", o.repo, "--json", isPr ? "state,headRefOid" : "state,url"], { env, ghCommand, runChild: run });
+  const live = isPr
+    ? (await viewPr({ repo: o.repo, pr: o.number, fields: "state,headRefOid" }, { env })).pr
+    : (await viewIssue({ repo: o.repo, issue: o.number, fields: "state,url" }, { env })).issue;
   if (!isPr && /\/pull\/\d+$/u.test(String(live.url))) return refuse("target_is_pull_request", `#${o.number} is a pull request; use --target pr`);
   if (live.state !== "OPEN") return refuse("target_closed", `the ${o.target} is ${String(live.state).toLowerCase()}`);
   if (isPr && live.headRefOid !== o.head) return refuse("stale_head", `--head is not the live head ${live.headRefOid}`);

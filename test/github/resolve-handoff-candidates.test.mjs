@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { useGhBridge } from "../_helpers.mjs";
 
 import {
   parseCodeowners,
@@ -11,10 +12,10 @@ import {
 
 // A fake injected run() that dispatches on command + args.
 function fakeRun(handlers) {
-  return async (cmd, args) => {
+  return useGhBridge(async (cmd, args) => {
     const handler = handlers(cmd, args);
     return handler ?? { code: 0, stdout: "", stderr: "" };
-  };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -235,4 +236,19 @@ test("derives changed files + author from gh pr view when not supplied", async (
   assert.deepEqual(out.changedFiles, ["src/a.mjs"]);
   // author "me" excluded
   assert.deepEqual(out.candidates.map((c) => c.login), ["other"]);
+});
+
+test("a failed pull request read is named in the warnings", async () => {
+  const out = await resolveHandoffCandidates(
+    { repo: "o/n", pr: 7, prAuthor: null },
+    { config: enabled(["recent-committers"]), run: fakeRun(() => ({ code: 1, stdout: "", stderr: "HTTP 502" })) },
+  );
+  assert.match(out.warnings.join("\n"), /^pr-facts: .*HTTP 502/);
+});
+
+test("a malformed GH_HOST ends the resolve instead of a warning", async () => {
+  await assert.rejects(resolveHandoffCandidates(
+    { repo: "o/n", pr: 7, prAuthor: null },
+    { config: enabled(["recent-committers"]), env: { GH_HOST: "bad host/", GH_TOKEN: "x" } },
+  ), /GH_HOST/);
 });

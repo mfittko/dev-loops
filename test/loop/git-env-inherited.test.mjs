@@ -6,7 +6,6 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
-import { spawnCreatePr } from "../../packages/core/src/github/pr-writes.mts";
 import { resolveScriptPath } from "../../scripts/lib/command-routes.mts";
 
 const scriptPath = (name) => resolveScriptPath(`scripts/loop/${name}.mjs`);
@@ -99,17 +98,6 @@ function writeStub(dir, name) {
   chmodSync(stub, 0o755);
   return stub;
 }
-
-test("spawnCreatePr starts gh without an inherited GIT_DIR", async () => {
-  const tmp = mkdtempSync(path.join(os.tmpdir(), "dev-loops-git-env-"));
-  try {
-    const env = { ...process.env, GIT_DIR: path.join(tmp, "elsewhere"), DEV_LOOPS_GH_STUB: "1" };
-    const result = await spawnCreatePr([], { ghCommand: writeStub(tmp, "gh-stub"), env }, { captureStdout: true });
-    assert.equal(result.stdout.trim(), "gitdir=unset");
-  } finally {
-    rmSync(tmp, { recursive: true, force: true });
-  }
-});
 
 test("repo-wiki starts npx without an inherited GIT_DIR", () => {
   const tmp = mkdtempSync(path.join(os.tmpdir(), "dev-loops-git-env-"));

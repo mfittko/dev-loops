@@ -89,8 +89,14 @@ test("every entry script that reads trust-filtered text loads the trust config",
 // The loop snapshots, the withdrawal and the watch read reviews and use authors, states and heads only; the reviewer
 // snapshot also matches the gate header. The watch prints only trusted Copilot reviews and comments.
 // _gate-angles reads the labels of the PR only.
-const PR_READS_IMPORTERS = ["github/_gate-angles","loop/_copilot-loop-snapshot", "loop/_reviewer-loop-snapshot", "github/withdraw-copilot-review-request", "github/probe-copilot-review","github/view-pr", "github/merge-pr", "github/_merge-post-steps", "github/capture-review-threads", "github/post-gate-findings", "github/detect-checkpoint-evidence", "loop/emit-fixer-work-order","github/_review-threads-read", "github/_round-ledger", "github/_review-writes",
-  "github/_copilot-body-disposition", "github/verify-fixer-disposition", "github/wait-issue-comment", "loop/detect-pr-gate-coordination-state", "loop/outer-loop", "loop/copilot-pr-handoff", "github/request-copilot-review"]
+// ui-review-submit reads one pending review with its comments and shows its body only after the review author
+// is the authenticated --author.
+const PR_READS_IMPORTERS = ["github/_gate-angles", "loop/ui-review-submit","loop/_copilot-loop-snapshot", "loop/_reviewer-loop-snapshot", "github/withdraw-copilot-review-request", "github/probe-copilot-review","github/view-pr", "github/merge-pr", "github/_merge-post-steps", "github/capture-review-threads", "github/post-gate-findings", "github/detect-checkpoint-evidence", "loop/emit-fixer-work-order","github/_review-threads-read", "github/_round-ledger", "github/_review-writes",
+  // close-pr, record-operator-decision and resolve-handoff-candidates read states, logins and paths only.
+  "github/close-pr", "github/record-operator-decision", "github/resolve-handoff-candidates",
+  // These read the PR body and its closing references only.
+  "loop/validate-coordinator-handback", "loop/usability-judge", "loop/info", "loop/validate-pr-body-spec", "github/_ready-checks", "github/_pr-body-write",
+  "github/_copilot-body-disposition","github/verify-fixer-disposition", "github/wait-issue-comment", "loop/detect-pr-gate-coordination-state", "loop/outer-loop", "loop/copilot-pr-handoff", "github/request-copilot-review"]
   .map((name) => `scripts/${name}.mjs`);
 const RAW_THREAD_NAMES = ["fetchGithubReviewThreadsPayload", "REVIEW_THREADS_QUERY", "LIST_REVIEW_THREADS_QUERY", "readReviewThreads"];
 const THREAD_FILTERS = ["parseReviewThreads", "parseUnresolvedThreadBodies", "isTrustedGraphqlComment"];
@@ -105,6 +111,9 @@ const REST_READ_NAMES = new Map([
   ["scripts/loop/_inspect-run.mjs", ["createGitHubClient", "getPullRequestHeadSha", "listPullRequestCommits", "listPullRequestReviewsPage", "listReviewCommentsPage", "listTimelinePage"]],
   ["scripts/loop/_inspect-run-viewer-adapter.mjs", ["createGitHubClient", "searchPullRequests"]],
   ["scripts/loop/_loop-pr-aggregation.mjs", ["createGitHubClient", "listPullRequests"]],
+  // edit-comment reads the marker line of the comment that it edits and shows no text of it.
+  ["scripts/github/edit-comment.mjs", ["createGitHubClient", "getIssueComment"]],
+  ["scripts/loop/info.mjs", ["createGitHubClient", "listBranchRules"]],
   ["scripts/loop/_retrospective-checkpoint.mjs", ["createGitHubClient", "listCommitPullRequests"]],
   ["scripts/loop/detect-tracker-first-loop-state.mjs", ["createGitHubClient", "listPullRequests"]],
   // apiRoot, assertProxyUsable and githubHost read no GitHub data.

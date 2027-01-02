@@ -4,6 +4,7 @@
  * and a second read can decide it, the operation reads it.
  */
 
+import { listProjects } from "./board.ts";
 import type { GitHubClient } from "./client.ts";
 import { getPullRequest } from "./pr-reads.ts";
 import type { RepoTarget } from "./rest-reads.ts";
@@ -73,9 +74,9 @@ async function runSteps(steps: Step[]): Promise<WriteOutcome<{ applied: string[]
       throw error;
     }
     if (outcome.result !== "confirmed") {
+      if (outcome.result === "unknown" || outcome.result === "rejected") applied.push(...((outcome.error as Dropped).landed ?? []));
       if (outcome.result === "rejected") {
         const dropped = outcome.error as Dropped;
-        applied.push(...(dropped.landed ?? []));
         const missing = [...(dropped.missing ?? names), ...steps.slice(index + 1).flatMap((step) => step.names)];
         return applied.length > 0 ? { result: "partial", applied, missing, reason: outcome.reason, error: outcome.error } : outcome;
       }
@@ -100,9 +101,21 @@ async function exists(client: GitHubClient, route: string, params: object): Prom
 const COPILOT = "copilot-swe-agent[bot]";
 // A write names Copilot by its bot login, and an answer names it `Copilot`.
 const sameLogin = (name: string) => (/^(@?copilot|copilot-swe-agent(\[bot\])?)$/iu.test(name) ? COPILOT : name.toLowerCase());
-const assigned = (rows: any[], name: string) => rows.some((row) => sameLogin(row.login) === sameLogin(name));
-const labelled = (rows: any[], name: string) => rows.some((row) => row.name.toLowerCase() === name.toLowerCase());
-const milestoneIs = (issue: any, wanted: number | null) => (issue?.milestone?.number ?? null) === wanted;
+// Validate the full list before using membership or absence as proof of a change.
+function namesIn(rows: unknown, key: "login" | "name"): string[] {
+  if (!Array.isArray(rows) || rows.some((row) => typeof row?.[key] !== "string" || !row[key].trim())) {
+    throw unusable(`The answer holds no usable ${key === "login" ? "assignee" : "label"} list.`);
+  }
+  return rows.map((row) => row[key]);
+}
+const assigned = (rows: unknown, name: string) => namesIn(rows, "login").some((login) => sameLogin(login) === sameLogin(name));
+const labelled = (rows: unknown, name: string) => namesIn(rows, "name").some((label) => label.toLowerCase() === name.toLowerCase());
+function milestoneIs(issue: any, wanted: number | null, landed: string[] = []): boolean {
+  if (issue?.milestone === null) return wanted === null;
+  const number = issue?.milestone?.number;
+  if (!Number.isSafeInteger(number) || number < 1) throw Object.assign(unusable("The answer holds no usable milestone."), { landed });
+  return number === wanted;
+}
 
 // The assignable check of REST does not list Copilot; only this GraphQL read does.
 async function copilotAssignable(client: GitHubClient, { owner, repo }: RepoTarget): Promise<boolean> {
@@ -177,16 +190,18 @@ function listSteps(client: GitHubClient, { owner, repo, number }: RepoTarget & {
   const assignees = "/repos/{owner}/{repo}/issues/{issue_number}/assignees";
   const labels = "/repos/{owner}/{repo}/issues/{issue_number}/labels";
   return [
-    ...(add.length ? [step("add-assignee", `POST ${assignees}`, { assignees: add }, (issue) => add.map((name) => [`add-assignee ${name}`, assigned(issue?.assignees ?? [], name)]))] : []),
-    ...(remove.length ? [step("remove-assignee", `DELETE ${assignees}`, { assignees: remove }, (issue) => remove.map((name) => [`remove-assignee ${name}`, !assigned(issue?.assignees ?? [], name)]))] : []),
-    ...(fields.addLabels?.length ? [step("add-label", `POST ${labels}`, { labels: fields.addLabels }, (issue) => fields.addLabels!.map((name) => [`add-label ${name}`, labelled(issue.labels ?? [], name)]), labelList)] : []),
+    ...(add.length ? [step("add-assignee", `POST ${assignees}`, { assignees: add }, (issue) =>
+      add.map((login, index) => [`add-assignee ${fields.addAssignees![index]}`, assigned(issue?.assignees, login)]))] : []),
+    ...(remove.length ? [step("remove-assignee", `DELETE ${assignees}`, { assignees: remove }, (issue) =>
+      remove.map((login, index) => [`remove-assignee ${fields.removeAssignees![index]}`, !assigned(issue?.assignees, login)]))] : []),
+    ...(fields.addLabels?.length ? [step("add-label", `POST ${labels}`, { labels: fields.addLabels }, (issue) => fields.addLabels!.map((name) => [`add-label ${name}`, labelled(issue?.labels, name)]), labelList)] : []),
     ...(fields.removeLabels ?? []).map((name): Step => ({
       names: [`remove-label ${name}`],
-      check: landed((issue) => [[`remove-label ${name}`, !labelled(issue.labels ?? [], name)]]),
+      check: landed((issue) => [[`remove-label ${name}`, !labelled(issue?.labels, name)]]),
       send: async (request) => {
         try {
           const rows: any = await rest(client, `DELETE ${labels}/{name}`, { ...target, name }, request);
-          refuseDropped([[`remove-label ${name}`, !labelled(rows ?? [], name)]]);
+          refuseDropped([[`remove-label ${name}`, !labelled(rows, name)]]);
         } catch (error: any) {
           // The label exists in the repository, so this 404 says that the issue does not carry it.
           if (error.status !== 404 || !await exists(client, "GET /repos/{owner}/{repo}/issues/{issue_number}", target)) throw error;
@@ -201,6 +216,7 @@ export interface NewIssue extends RepoTarget { title: string; body: string; mile
 export async function createIssue(client: GitHubClient, { owner, repo, title, body, milestone, labels = [], assignees = [] }: NewIssue): Promise<WriteOutcome<{ number: number; url: string }>> {
   const fields = await resolveFields(client, { owner, repo }, { milestone, addLabels: labels, addAssignees: assignees });
   if ("result" in fields) return fields;
+  const applied: string[] = [];
   let missing: string[] = [];
   const outcome = await post(client, "POST /repos/{owner}/{repo}/issues", {
     owner, repo, title, body,
@@ -209,15 +225,17 @@ export async function createIssue(client: GitHubClient, { owner, repo, title, bo
     ...(fields.add.length && { assignees: fields.add }),
   }, (data) => {
     if (!Number.isInteger(data?.number) || !data.html_url) throw unusable("The answer holds no parseable issue URL.");
+    applied.push(`issue ${data.html_url}`);
     missing = [
-      ...labels.filter((name) => !labelled(data.labels ?? [], name)).map((name) => `label ${name}`),
-      ...fields.add.filter((name) => !assigned(data.assignees ?? [], name)).map((name) => `assignee ${name}`),
+      ...labels.filter((name) => !labelled(data.labels, name)).map((name) => `label ${name}`),
+      ...assignees.filter((_, index) => !assigned(data.assignees, fields.add[index]!)).map((name) => `assignee ${name}`),
       ...(typeof fields.milestone === "number" && !milestoneIs(data, fields.milestone) ? ["milestone"] : []),
     ];
     return { number: data.number as number, url: data.html_url as string };
   });
+  if (outcome.result === "unknown" && applied.length) return { ...outcome, applied };
   return outcome.result === "confirmed" && missing.length > 0
-    ? { result: "partial", applied: [`issue ${outcome.data.url}`], missing, reason: "blocked by policy", error: new Error(`GitHub did not apply: ${missing.join(", ")}`) }
+    ? { result: "partial", applied, missing, reason: "blocked by policy", error: new Error(`GitHub did not apply: ${missing.join(", ")}`) }
     : outcome;
 }
 
@@ -232,7 +250,10 @@ export async function editIssue(client: GitHubClient, { owner, repo, number, tit
     send: async (request) => {
       const answer = await rest(client, "PATCH /repos/{owner}/{repo}/issues/{issue_number}", { ...target, ...(title !== undefined && { title }), ...(body !== undefined && { body }), ...(milestone !== undefined && { milestone }) }, request);
       // Only the milestone needs push access; title and body are never dropped.
-      if (milestone !== undefined) refuseDropped(names.map((name) => [name, name !== "milestone" || milestoneIs(answer, milestone)]));
+      if (milestone !== undefined) {
+        const matches = milestoneIs(answer, milestone, names.filter((name) => name !== "milestone"));
+        refuseDropped(names.map((name) => [name, name !== "milestone" || matches]));
+      }
     },
     check: async () => {
       const issue = await rest(client, "GET /repos/{owner}/{repo}/issues/{issue_number}", target);
@@ -343,12 +364,49 @@ export async function markPullRequestReady(client: GitHubClient, { owner, repo, 
 
 // ── pull requests ──────────────────────────────────────────────────────
 
-export function createPullRequest(client: GitHubClient, { owner, repo, title, body, head, base, draft }: RepoTarget & { title: string; body: string; head: string; base: string; draft: boolean }) {
+export interface NewPullRequestNames extends IssueFields { reviewers?: string[]; projects?: string[] }
+
+/**
+ * Resolve every name of a new pull request, so a wrong one is refused before the create. `reviewers` takes
+ * logins, `@copilot` and `org/team` entries, and `projects` takes titles of projects of the repository owner.
+ */
+export async function resolvePullRequestNames(client: GitHubClient, target: RepoTarget, { reviewers = [], projects = [], ...fields }: NewPullRequestNames): Promise<Rejected | { reviewers: string[]; projectIds: string[] }> {
+  const resolved = await resolveFields(client, target, fields);
+  if ("result" in resolved) return resolved;
+  const { owner, repo } = target;
+  const read = await sendRead(async () => {
+    const names: string[] = [];
+    for (const name of reviewers) {
+      if (/^@?copilot$/iu.test(name)) { names.push("copilot-pull-request-reviewer[bot]"); continue; }
+      const [org, slug, ...rest] = name.split("/");
+      const unsafe = rest.length > 0 || [org!, slug].some((part) => part !== undefined && changesPath(part));
+      const found = !unsafe && (slug === undefined
+        ? await exists(client, "GET /repos/{owner}/{repo}/collaborators/{username}", { owner, repo, username: name })
+        : org!.toLowerCase() === owner.toLowerCase() && await exists(client, "GET /orgs/{org}/teams/{team_slug}", { org, team_slug: slug }));
+      if (!found) return rejected("not requestable", `reviewer '${name}' cannot be requested`);
+      names.push(name);
+    }
+    const projectIds: string[] = [];
+    if (projects.length > 0) {
+      const kind = (await rest(client, "GET /repos/{owner}/{repo}", { owner, repo })).owner?.type === "Organization" ? "org" : "user";
+      const rows = await listProjects(client, { login: owner, kind });
+      for (const title of projects) {
+        const found = rows.find((row) => !row?.closed && row?.title?.toLowerCase() === title.toLowerCase());
+        if (!found) return rejected("not found", `project '${title}' not found`);
+        projectIds.push(found.id);
+      }
+    }
+    return { reviewers: names, projectIds };
+  });
+  return read.result === "rejected" ? read : read.data;
+}
+
+export function createPullRequest(client: GitHubClient, { owner, repo, title, body, head, base, draft, maintainerCanModify }: RepoTarget & { title: string; body: string; head: string; base: string; draft: boolean; maintainerCanModify?: boolean }) {
   const map = (data: any) => {
     if (!Number.isInteger(data?.number) || !data.html_url) throw unusable("The answer holds no pull request number and URL.");
-    return { number: data.number as number, url: data.html_url as string };
+    return { number: data.number as number, url: data.html_url as string, ...(data.node_id && { nodeId: data.node_id as string }) };
   };
-  return post(client, "POST /repos/{owner}/{repo}/pulls", { owner, repo, title, body, head, base, draft }, map, async () => {
+  return post(client, "POST /repos/{owner}/{repo}/pulls", { owner, repo, title, body, head, base, draft, ...(maintainerCanModify !== undefined && { maintainer_can_modify: maintainerCanModify }) }, map, async () => {
     // GitHub keeps one open pull request for a head and base; the head filter needs the owner.
     const open = await rest(client, "GET /repos/{owner}/{repo}/pulls", { owner, repo, state: "open", head: head.includes(":") ? head : `${owner}:${head}`, base });
     const found = open.find((pr: any) => sameText(pr.title, title) && sameText(pr.body ?? "", body) && pr.draft === draft);
@@ -425,15 +483,34 @@ const REVIEWERS_ROUTE = "/repos/{owner}/{repo}/pulls/{pull_number}/requested_rev
 // GitHub names no error code for a reviewer who cannot be requested, only these texts.
 const NOT_REQUESTABLE = /not a collaborator|not requestable|copilot review|reviews may only be requested/iu;
 
-/** The refusal of a reviewer who cannot be requested has the reason `not requestable`. */
+/**
+ * The refusal of a reviewer who cannot be requested has the reason `not requestable`.
+ * An `org/team` entry requests a team of the repository owner.
+ */
 export async function requestReviewers(client: GitHubClient, { owner, repo, number, reviewers }: Reviewers): Promise<WriteOutcome<object>> {
-  const outcome = await post(client, `POST ${REVIEWERS_ROUTE}`, { owner, repo, pull_number: number, reviewers }, () => done);
+  const teams = reviewers.filter((name) => name.includes("/")).map((name) => name.split("/"));
+  // The route takes a bare slug, so a team of another organization would name one of the owner.
+  const foreign = teams.find((parts) => parts.length > 2 || parts[0]!.toLowerCase() !== owner.toLowerCase());
+  if (foreign) return rejected("not requestable", `'${foreign.join("/")}' is not a team of ${owner}`);
+  const outcome = await post(client, `POST ${REVIEWERS_ROUTE}`, {
+    owner, repo, pull_number: number, reviewers: reviewers.filter((name) => !name.includes("/")),
+    ...(teams.length > 0 && { team_reviewers: teams.map(([, slug]) => slug) }),
+  }, () => done);
   return outcome.result === "rejected" && NOT_REQUESTABLE.test(outcome.error.message) ? { ...outcome, reason: "not requestable" } : outcome;
 }
 
 /** A lost answer stays `unknown`: the caller reads the request back. */
 export const removeReviewers = (client: GitHubClient, { owner, repo, number, reviewers }: Reviewers) =>
   post(client, `DELETE ${REVIEWERS_ROUTE}`, { owner, repo, pull_number: number, reviewers }, () => done);
+
+// ── branches ───────────────────────────────────────────────────────────
+
+/** A `#` or `?` is legal in a branch name, so each segment is encoded here. */
+export const deleteBranch = (client: GitHubClient, { owner, repo, branch }: RepoTarget & { branch: string }) => {
+  const target = { owner, repo, ref: `heads/${branch.split("/").map(encodeURIComponent).join("/")}` };
+  return post(client, "DELETE /repos/{owner}/{repo}/git/refs/{+ref}", target, () => done,
+    async () => (await exists(client, "GET /repos/{owner}/{repo}/git/ref/{+ref}", target) ? undefined : done));
+};
 
 // ── labels ─────────────────────────────────────────────────────────────
 
@@ -519,3 +596,16 @@ export const reorderSubIssue = (client: GitHubClient, target: SubIssue & ({ afte
       const placed = "afterId" in target ? ids[at - 1] === target.afterId : ids[at + 1] === target.beforeId;
       return at >= 0 && placed ? done : undefined;
     });
+
+// ── gists ──────────────────────────────────────────────────────────────
+
+/** A secret gist with one file. */
+export const createGist = (client: GitHubClient, { description, filename, content }: { description: string; filename: string; content: string }) =>
+  post(client, "POST /gists", { description, public: false, files: { [filename]: { content } } }, (data) => {
+    if (!data?.id || !/^https?:\/\//u.test(data.html_url)) throw unusable("GitHub did not return a gist URL.");
+    return { id: data.id as string, url: data.html_url as string };
+  });
+
+export const deleteGist = (client: GitHubClient, { gistId }: { gistId: string }) =>
+  post(client, "DELETE /gists/{gist_id}", { gist_id: gistId }, () => done,
+    async () => (await exists(client, "GET /gists/{gist_id}", { gist_id: gistId }) ? undefined : done));

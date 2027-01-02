@@ -2551,7 +2551,7 @@ export function resolveHumanHandoffConfig(config: ConfigInput) {
   );
   // Normalize assignees: strip a leading `@`, trim, and drop empties so an empty
   // login (e.g. config value of `"@"` or `""`) can never leak downstream into
-  // `gh pr edit --add-assignee ""`.
+  // the assignee write.
   const assignees = list(hh?.assignees)
     .map((s) => s.replace(/^@/, "").trim())
     .filter((s) => s.length > 0);

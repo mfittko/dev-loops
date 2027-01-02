@@ -64,6 +64,16 @@ export const PR_FIELDS: Record<string, Field> = {
   mergeCommit: { select: "mergeCommit{oid}" },
   potentialMergeCommit: { select: "potentialMergeCommit{oid}" },
   milestone: { select: "milestone{number title description dueOn}", map: (value) => value && withText("description")(value) },
+  reviewRequests: {
+    select: "reviewRequests(first:100){nodes{requestedReviewer{__typename ... on User{login} ... on Bot{login} ... on Mannequin{login} ... on Team{name slug organization{login}}}}}",
+    // As `gh` does: a team has its organization in the slug.
+    map: (value) => connection(value).map((row) => {
+      const reviewer = need(row, "requestedReviewer");
+      return reviewer?.__typename === "Team"
+        ? { __typename: "Team", name: reviewer.name, slug: `${need(reviewer, "organization").login}/${reviewer.slug}` }
+        : { __typename: reviewer?.__typename ?? "User", login: reviewer?.login ?? "" };
+    }),
+  },
 };
 
 // A connection that is read page by page, so a query selects it with `$after`.

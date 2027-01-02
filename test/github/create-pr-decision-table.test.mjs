@@ -29,18 +29,31 @@ const page = (nodes) => ({ pageInfo: { hasNextPage: false, endCursor: null }, no
 if (args[0] === "pr" && args[1] === "create") {
   log(["create", ...args.slice(2)]);
   if (s.create === "fail") fail("boom");
-  if (args.includes("--dry-run")) out("dry run\\n");
-  else if (state.prs.some((pr) => pr.own)) fail('a pull request for branch "feature" into branch "main" already exists: ' + url(1));
+  if (state.prs.some((pr) => pr.own)) fail("A pull request already exists for owner:feature.");
   else {
-    if (s.create !== "lost-unlanded") state.prs.push({ number: 1, own: true, linked: /(Closes|Fixes) #5/.test(line) });
+    const value = (name) => args[args.indexOf(name) + 1];
+    if (s.create !== "lost-unlanded") state.prs.push({ number: 1, own: true, linked: /(Closes|Fixes) #5/.test(line), title: value("--title"), body: value("--body") });
     fs.writeFileSync(process.env.STUB_STATE, JSON.stringify(state));
     if (s.create) fail("GraphQL: Something went wrong while executing your query");
     out(url(1) + "\\n");
   }
 } else if (args[0] === "pr" && args[1] === "list") {
-  log(["list", ...args.slice(2)]);
+  // The read after a lost answer names its head; the read of an existing pull request asks for --json fields.
+  log(args.includes("--json") ? ["open list"] : ["list", ...args.slice(2)]);
   if (s.list === "fail") fail("no list");
-  out(s.list || state.prs.map((pr) => ({ number: pr.number, url: url(pr.number), baseRefName: "main", headRepositoryOwner: { login: "owner" }, isCrossRepository: false })));
+  out(state.prs.map((pr) => ({ number: pr.number, url: url(pr.number), title: pr.title, body: pr.body, isDraft: true, headRepositoryOwner: { login: "owner" } })));
+} else if (args[0] === "issue" && args[1] === "edit") {
+  log(["edit", ...args.slice(2)]);
+  if (s.edit === "fail" || (s.edit === "fail-label" && args.includes("--add-label"))) fail("no edit");
+  if ((s.edit === "lost-assignee" && args.includes("--add-assignee")) || (s.edit === "lost-label" && args.includes("--add-label"))) fail("Something went wrong");
+} else if (line === "api repos/owner/repo/issues/1") {
+  log(["edit read-back"]);
+  fail("no read-back");
+} else if (args[0] === "api" && args[1].endsWith("/requested_reviewers")) {
+  log(["review request"]);
+  if (s.review === "fail") fail("no review");
+  if (s.review === "lost") fail("GraphQL: Something went wrong while executing your query");
+  out({});
 } else if (args[0] === "issue" && args[1] === "view") {
   const fields = args[args.indexOf("--json") + 1];
   log(["issue view", fields]);
@@ -60,7 +73,7 @@ if (args[0] === "pr" && args[1] === "create") {
   }))) } } } });
 } else if (args[0] === "api" && args[1] === "graphql") {
   const has = (text) => line.includes(text);
-  if (has("addProjectV2ItemById")) { log(["board add"]); out({ data: { addProjectV2ItemById: { item: { id: "PVTI_1" } } } }); }
+  if (has("addProjectV2ItemById")) { log(["board add"]); if (s.project === "fail") fail("no project"); out({ data: { addProjectV2ItemById: { item: { id: "PVTI_1" } } } }); }
   else if (has("updateProjectV2ItemFieldValue")) { log(["board status"]); out({ data: { updateProjectV2ItemFieldValue: { projectV2Item: { id: "PVTI_1" } } } }); }
   else if (has("projectItems")) out({ data: { repository: { issueOrPullRequest: { projectItems: page([]) } } } });
   else if (has("projectsV2")) out({ data: { user: { projectsV2: page([{ id: "PVT_1", number: 7, title: "Queue", url: "https://github.com/users/owner/projects/7" }]) } } });

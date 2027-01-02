@@ -60,7 +60,7 @@ export {
   type CommitTarget,
 } from "./ci-reads.ts";
 export { getIssue, listIssues, type IssueFilter } from "./issue-reads.ts";
-export { ISSUE_PARENT_QUERY, getIssueParent, getSpecChangeFacts, listCommitPullRequests, listIssuePullLinks, listIssuePullLinksBatch } from "./graph-reads.ts";
+export { ISSUE_PARENT_QUERY, countBranchPullRequests, getPullRequestCloseFacts, getIssueParent, getReviewThread, getSpecChangeFacts, listCommitPullRequests, listIssuePullLinks, listIssuePullLinksBatch } from "./graph-reads.ts";
 export { getPullRequest, getPullRequestGateFacts } from "./pr-reads.ts";
 export {
   dedupeRepoSlugOptions,
@@ -87,6 +87,11 @@ export {
   createMilestone,
   createPendingReview,
   createPullRequest,
+  resolvePullRequestNames,
+  type NewPullRequestNames,
+  deleteBranch,
+  createGist,
+  deleteGist,
   editIssue,
   editPullRequest,
   markPullRequestReady,
@@ -116,6 +121,7 @@ export {
   getCommitComparison,
   getRequestedReviewers,
   getIssueComment,
+  getRestIssue,
   getReviewComment,
   getPullRequestDiff,
   getRateLimit,
@@ -135,6 +141,7 @@ export {
   listReviewCommentsPage,
   searchPullRequests,
   listRulesetsPage,
+  listBranchRules,
   listRunJobsPage,
   listSubIssues,
   listOpenMilestoneIssues,
@@ -144,6 +151,10 @@ export {
   listWorkflowRuns,
   searchIssues,
   downloadArtifactZip,
+  downloadJobLog,
+  listCheckRunAnnotations,
+  getReview,
+  listReviewComments,
   listRepositoryArtifacts,
   type PageTarget,
   type PullRequestFilter,

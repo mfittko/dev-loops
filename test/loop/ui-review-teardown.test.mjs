@@ -9,7 +9,7 @@ import { teardown, ROW_STATUS, WORKTREE_STATUS, PROCESS_STATUS, GIST_STATUS } fr
 import { driveUiReview } from "@dev-loops/core/loop/ui-review-drive";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { parseUiReviewTeardownCliArgs, killProcess, runCli } from "../../scripts/loop/ui-review-teardown.mts";
-import { runMain } from "../_helpers.mjs";
+import { runMain, useGhBridge } from "../_helpers.mjs";
 
 // A Stage-1 provision result: a booted app (pid), applied migrations, a worktree.
 const PROVISION = {
@@ -449,7 +449,7 @@ test("a throwing deleteGist seam still yields a fully-emitted ledger (DELETE_FAI
   assert.equal(res.ok, false);
 });
 
-test("runCli: prunes the report-result gist via gh gist delete (confirmed), no live API", async () => {
+test("runCli: prunes the report-result gist (confirmed), no live API", async () => {
   const dir = tempDir("teardown-gist-");
   const provisionPath = join(dir, "provision.json");
   const reportPath = join(dir, "report.json");
@@ -457,14 +457,14 @@ test("runCli: prunes the report-result gist via gh gist delete (confirmed), no l
   writeFileSync(reportPath, JSON.stringify(REPORT_WITH_GIST));
 
   const ghCalls = [];
-  const run = async (cmd, args) => { ghCalls.push([cmd, ...args]); return { code: 0, stdout: "", stderr: "" }; };
+  const run = useGhBridge(async (cmd, args) => { ghCalls.push([cmd, ...args]); return { code: 0, stdout: "", stderr: "" }; });
 
   let out = "";
   const sink = { write: (s) => { out += s; return true; } };
   const argv = ["--repo-root", "/r", "--provision-result", provisionPath, "--report-result", reportPath, "--confirm", "--no-stop-app", "--silent"];
   await runCli(argv, { stdout: sink, stderr: sink, run });
 
-  // The gist id from the report result is deleted via gh gist delete (mock, no live API).
+  // The gist id from the report result is deleted; the bridge shows the client call as `gh gist delete`.
   assert.deepEqual(ghCalls[0], ["gh", "gist", "delete", "abc123def456"]);
 });
 

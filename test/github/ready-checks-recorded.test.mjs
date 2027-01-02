@@ -183,7 +183,7 @@ const REFUSALS = {
   title: /title contains merge-blocking marker\(s\): WIP/,
   "ci-blocked": /^PR #7 has blocking CI checks$/,
   "ci-not-green": /^PR #7 CI is not green$/,
-  "ci-read": /^gh pr checks failed$/,
+  "ci-read": /^Could not read the checks of PR #7: /,
   "no-evidence": /^No visible clean draft_gate checkpoint verdict found on PR #7 /,
   stale: /^PR #7 draft_gate evidence exists but does not match current head /,
   "threads-unread": /^PR #7 could not read review-thread state/,

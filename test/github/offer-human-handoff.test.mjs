@@ -12,7 +12,7 @@ import {
   applyHandoff,
   runCli,
 } from "../../scripts/github/offer-human-handoff.mts";
-import { exitCodeOf } from "../_helpers.mjs";
+import { exitCodeOf, useGhBridge } from "../_helpers.mjs";
 
 const main = exitCodeOf(runCli);
 
@@ -43,29 +43,58 @@ test("parseOfferCliArgs: `--assign @` is rejected (never an empty add-assignee)"
   );
 });
 
-test("applyHandoff: invokes `gh pr edit --add-assignee/--add-reviewer`", async () => {
-  let captured;
+test("applyHandoff: adds the assignees, then requests the reviewers", async () => {
+  const calls = [];
   const result = await applyHandoff(
     { repo: "o/n", pr: 9, assign: ["alice"], requestReview: ["bob"] },
-    { run: async (cmd, args) => { captured = { cmd, args }; return { code: 0, stdout: "", stderr: "" }; } },
+    { run: useGhBridge(async (cmd, args) => { calls.push(args); return { code: 0, stdout: "", stderr: "" }; }) },
   );
-  assert.equal(captured.cmd, "gh");
-  assert.deepEqual(captured.args, [
-    "pr", "edit", "9", "--repo", "o/n",
-    "--add-assignee", "alice",
-    "--add-reviewer", "bob",
+  assert.deepEqual(calls, [
+    ["issue", "edit", "9", "--repo", "o/n", "--add-assignee", "alice"],
+    ["api", "repos/o/n/pulls/9/requested_reviewers", "-X", "POST", "-f", "reviewers[]=bob"],
   ]);
   assert.deepEqual(result, { ok: true, mode: "apply", assigned: ["alice"], requestedReview: ["bob"] });
 });
 
-test("applyHandoff: surfaces gh failure", async () => {
+test("applyHandoff: surfaces a failed write and names the landed assignees", async () => {
   await assert.rejects(
     applyHandoff(
       { repo: "o/n", pr: 9, assign: ["alice"], requestReview: [] },
-      { run: async () => ({ code: 1, stdout: "", stderr: "no such user" }) },
+      { run: useGhBridge(async () => ({ code: 1, stdout: "", stderr: "no such user" })) },
     ),
     /no such user/,
   );
+  await assert.rejects(
+    applyHandoff(
+      { repo: "o/n", pr: 9, assign: ["alice"], requestReview: ["bob"] },
+      { run: useGhBridge(async (cmd, args) => ({ code: args[0] === "api" ? 1 : 0, stdout: "", stderr: "not a collaborator" })) },
+    ),
+    /not a collaborator.*already assigned: alice/,
+  );
+});
+
+test("applyHandoff: a reviewer that cannot be requested is refused before the assignee write", async () => {
+  const calls = [];
+  for (const [name, error] of [
+    ["other/team", /reviewer 'other\/team' cannot be requested/],
+    ...["copilot", "@copilot", "Copilot"].map((form) => [form, /cannot be requested here; run request-copilot-review\.mjs --repo o\/n --pr 9/]),
+  ]) {
+    await assert.rejects(
+      applyHandoff(
+        { repo: "o/n", pr: 9, assign: ["alice"], requestReview: [name] },
+        { run: useGhBridge(async (cmd, args) => { calls.push(args); return { code: 0, stdout: "", stderr: "" }; }) },
+      ),
+      error,
+    );
+  }
+  assert.deepEqual(calls, []);
+});
+
+test("main apply mode: without an injected run, the test-mode write guard refuses the write", async () => {
+  let stderr = "";
+  const code = await main(["--repo", "o/n", "--pr", "2", "--assign", "alice"], { env: {}, stderr: { write: (text) => { stderr += text; } } });
+  assert.equal(code, 1);
+  assert.match(stderr, /called in test mode without an injected stub/);
 });
 
 test("main offer mode: prints candidates, assigns no one (disabled => no-op)", async () => {
@@ -90,7 +119,7 @@ test("main offer mode: prints candidates, assigns no one (disabled => no-op)", a
   assert.equal(ghCalled, false);
 });
 
-test("main apply mode: operator confirmation routes via gh pr edit", async () => {
+test("main apply mode: operator confirmation adds the assignee", async () => {
   const chunks = [];
   const origWrite = process.stdout.write;
   process.stdout.write = (s) => { chunks.push(s); return true; };
@@ -98,14 +127,13 @@ test("main apply mode: operator confirmation routes via gh pr edit", async () =>
   let code;
   try {
     code = await main(["--repo", "o/n", "--pr", "2", "--assign", "alice"], {
-      run: async (cmd, args) => { captured = { cmd, args }; return { code: 0, stdout: "", stderr: "" }; },
+      run: useGhBridge(async (cmd, args) => { captured = args; return { code: 0, stdout: "", stderr: "" }; }),
     });
   } finally {
     process.stdout.write = origWrite;
   }
   assert.equal(code, 0);
-  assert.equal(captured.cmd, "gh");
-  assert.deepEqual(captured.args, ["pr", "edit", "2", "--repo", "o/n", "--add-assignee", "alice"]);
+  assert.deepEqual(captured, ["issue", "edit", "2", "--repo", "o/n", "--add-assignee", "alice"]);
   const out = JSON.parse(chunks.join(""));
   assert.equal(out.mode, "apply");
   assert.deepEqual(out.assigned, ["alice"]);

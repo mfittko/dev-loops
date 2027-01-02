@@ -12,6 +12,7 @@ import {
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
 import { waiverLineChangeRefusal } from "../loop/adr-waiver-markers.mts";
 import { editPullRequest } from "@dev-loops/core/github/pr-writes";
+import { viewPr } from "@dev-loops/core/github/pr-reads";
 import { hasSpikePrMarker } from "./_spike-pr-marker.mts";
 
 export type PrEditOptions = {
@@ -66,7 +67,7 @@ export function assertBodyWriteAllowed({ baseline, body, subject, viewCommand, a
   if (waiverRefusal) throw new Error(waiverRefusal);
   const unticked = untickedRows(baseline, body);
   if (unticked.length > 0 && !allowUntick) {
-    const recovery = viewCommand === "gh pr view"
+    const recovery = viewCommand === "the PR read"
       ? "Edit from the current body. Pass --allow-untick only to remove the old tick. Leave new or replacement AC/DoD rows unchecked for verification."
       : "Edit from the current body, or pass --allow-untick for a deliberate change.";
     throw new Error(`CHECKLIST-SCOPE-ONE-MODEL: refusing to untick or remove ${unticked.length} checked row(s) on ${subject} (unticked, deleted, reworded, or moved into or out of its AC/DoD scope): ${unticked.map((l) => JSON.stringify(l)).join("; ")}. ${recovery}`);
@@ -78,21 +79,10 @@ export function assertBodyWriteAllowed({ baseline, body, subject, viewCommand, a
 // current body (the waiver-line baseline). Returns
 // null when the read fails, so the caller can fail closed on ambiguity.
 // Injectable via the editPr `fetchPrContext` option for tests.
-async function defaultFetchPrContext(options: PrEditOptions, { run, ghCommand, env }: ContextRead): Promise<PrContext | null> {
-  let result;
+async function defaultFetchPrContext(options: PrEditOptions, { run, env }: ContextRead): Promise<PrContext | null> {
   try {
-    result = await run(
-      ghCommand,
-      ["pr", "view", String(options.pr), "--repo", options.repo as string, "--json", "headRefName,closingIssuesReferences,body"],
-      env,
-    );
-  } catch {
-    return null;
-  }
-  if (!result || result.code !== 0) return null;
-  try {
-    const parsed = JSON.parse(result.stdout);
-    return { headRefName: parsed.headRefName, closingIssuesReferences: parsed.closingIssuesReferences, body: parsed.body };
+    const { pr } = await viewPr({ repo: options.repo as string, pr: options.pr as number, fields: "headRefName,closingIssuesReferences,body" }, { env, runChild: run });
+    return { headRefName: pr.headRefName, closingIssuesReferences: pr.closingIssuesReferences, body: pr.body };
   } catch {
     return null;
   }
@@ -154,7 +144,7 @@ export async function writePrEdit(
     const baseline = typeof currentBody === "string" ? currentBody : (await readPrContext())?.body;
     // ADR 0293: the spike marker guard applies to every PR body write.
     assertSpikeMarkerUnchanged({ baseline, body: guardBody, subject: `PR #${options.pr}` });
-    assertBodyWriteAllowed({ baseline, body: guardBody, subject: `PR #${options.pr}`, viewCommand: "gh pr view", allowUntick: options.allowUntick });
+    assertBodyWriteAllowed({ baseline, body: guardBody, subject: `PR #${options.pr}`, viewCommand: "the PR read", allowUntick: options.allowUntick });
     if (allowTick !== true) {
       // assertBodyWriteAllowed refused a baseline that is no string.
       const ticked = untickedRows(guardBody, baseline as string, { acDodOnly: true });
@@ -166,7 +156,7 @@ export async function writePrEdit(
       const ctx = await readPrContext();
       if (ctx === null) {
         throw new Error(
-          `CLOSING-REF-BRANCH-MISMATCH: cannot verify the issue PR #${options.pr} is expected to close (gh pr view failed), so the body's closing reference cannot be checked — refusing on ambiguity (fail closed). Pass --allow-cross-issue to record a deliberate cross-issue reference.`,
+          `CLOSING-REF-BRANCH-MISMATCH: cannot verify the issue PR #${options.pr} is expected to close (the PR read failed), so the body's closing reference cannot be checked — refusing on ambiguity (fail closed). Pass --allow-cross-issue to record a deliberate cross-issue reference.`,
         );
       }
       const refusal = resolveClosingRefMismatch({

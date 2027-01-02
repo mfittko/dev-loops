@@ -91,6 +91,19 @@ test("close: a merged or already closed PR is refused with no comment and no clo
   }
 });
 
+test("close and reopen: a failed state read is an error with the default recovery and no write", async () => {
+  for (const mode of [["--reason", "abandoned"], ["--reopen"]]) {
+    const { run: stub, calls } = makeGhStub([{ match: isRead, resp: { code: 1, stderr: "HTTP 502" } }]);
+    const stderr = captureStream();
+    assert.equal(await runCli([...BASE, ...mode], { run: stub, stdout: captureStream(), stderr }), 1);
+    const refusal = JSON.parse(stderr.get());
+    assert.equal(refusal.reason, undefined);
+    assert.match(refusal.error, /HTTP 502/);
+    assert.match(refusal.recovery, /view-pr\.mjs/);
+    assert.equal(writes(calls).length, 0);
+  }
+});
+
 test("close: an operator-owned line in --comment-file is refused before any write", async () => {
   await withTempDir(async (dir) => {
     const file = join(dir, "c.md");
@@ -153,6 +166,22 @@ test("close --delete-branch: a failed ref DELETE after the close reports branch_
   assert.match(refusal.error, /issuecomment-123/);
   assert.match(refusal.recovery, /operator/);
   assert.doesNotMatch(refusal.recovery, /by hand/);
+});
+
+test("close --delete-branch: an unconfirmed delete names the branch read and does not claim the branch stays", async () => {
+  const { run: stub } = makeGhStub([
+    { match: isRead, resp: { stdout: prPayload() } },
+    { match: isOthers, resp: { stdout: othersPayload() } },
+    { match: isComment, resp: { stdout: `${COMMENT_URL}\n` } },
+    { match: isClose, resp: {} },
+    { match: isDelete, resp: { code: 1, stderr: "Something went wrong" } },
+  ]);
+  const stderr = captureStream();
+  assert.equal(await runCli([...BASE, "--reason", "superseded", "--delete-branch"], { run: stub, stdout: captureStream(), stderr }), 1);
+  const refusal = JSON.parse(stderr.get());
+  assert.equal(refusal.reason, "branch_delete_failed");
+  assert.match(refusal.recovery, /Read branch feat\/x of o\/n before a retry/);
+  assert.doesNotMatch(refusal.recovery, /stays/);
 });
 
 test("close --delete-branch: deletes a same-repo non-default head that backs no other open PR", async () => {

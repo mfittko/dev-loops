@@ -14,9 +14,8 @@ import { readFileSync } from "node:fs";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mts";
 import { parseCommandArgs, parsePositiveInteger, runChild as defaultRunChild } from "../_cli-primitives.mts";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { ghJson } from "@dev-loops/core/github/gh";
+import { readPrLiveHead, readPrReview, readPrReviewComments } from "@dev-loops/core/github/pr-reads";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
-import { flattenPaginatedSlurp } from "../github/post-gate-findings.mts";
 import { resolveAuthenticatedLogin } from "../github/_viewer-login.mts";
 import { submitPendingReview } from "../github/_review-writes.mts";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mts";
@@ -151,15 +150,16 @@ async function operate(options: Args, { env, runChild = defaultRunChild }: Comma
   // Every gh child, including the ones the shared helpers spawn, runs under one timeout.
   const run: typeof defaultRunChild = (command, args, childEnv, stdin, opts) => runChild(command, args, childEnv, stdin, { ...opts, timeoutMs: GH_TIMEOUT_MS });
   const gh = { env, ghCommand: "gh", runChild: run, timeoutMs: GH_TIMEOUT_MS };
-  const reviewPath = `repos/${repo}/pulls/${options.pr}/reviews/${options.reviewId}`;
+  const target = { repo, pr: options.pr, reviewId: options.reviewId };
+  const bounded = () => ({ env, signal: AbortSignal.timeout(GH_TIMEOUT_MS) });
   const readReview = async () => {
-    const review = await ghJson(["api", reviewPath], gh);
-    const raw = await ghJson(["api", "--paginate", "--slurp", `${reviewPath}/comments?per_page=100`], gh);
-    if (!Array.isArray(raw)) {
-      throw refuse("comments_unreadable", `The inline comments of review ${options.reviewId} came back as ${typeof raw}, not a list of pages.`,
+    const review = await readPrReview(target, bounded());
+    const comments = await readPrReviewComments(target, bounded()).catch((error: Error & { code?: string }) => {
+      if (error.code !== "NOT_A_LIST") throw error;
+      throw refuse("comments_unreadable", error.message,
         `Open ${review?.html_url ?? `https://github.com/${repo}/pull/${options.pr}`} and check the review, then rerun the same command.`);
-    }
-    return { review, comments: flattenPaginatedSlurp(raw) };
+    });
+    return { review, comments };
   };
 
   // A pending review is visible only to its author, so check the account before any review read: another account would get a 404.
@@ -180,8 +180,7 @@ async function operate(options: Args, { env, runChild = defaultRunChild }: Comma
       `Open ${reviewUrl}. If this is your review, it is already submitted and must not be rerun. Otherwise check --review-id.`,
       { state: review?.state ?? null, reviewAuthor: review?.user?.login ?? null });
   }
-  const livePr = await ghJson(["api", `repos/${repo}/pulls/${options.pr}`], gh);
-  const liveHead = livePr?.head?.sha;
+  const liveHead = await readPrLiveHead(target, bounded()) as string | undefined;
   const restage = `rerun the drive, diagnose and report stages (\`loop ui-review-report\` with its --diagnose-result and --html-output) at the current head, then rerun ui-review-submit with the new reviewId and head`;
   const freshReport = `Open ${reviewUrl} and discard the stale pending review (GitHub allows one pending review per user per PR), ${restage}.`;
   if (liveHead !== options.head) {

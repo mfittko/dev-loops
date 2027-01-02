@@ -80,3 +80,36 @@ export async function listIssuePullLinksBatch(client: GitHubClient, { owner, rep
     return Object.fromEntries(Object.entries(repository).filter(([alias]) => !unanswered.has(alias)));
   }
 }
+
+const REVIEW_THREAD_QUERY = `query ReviewThread($id: ID!) { node(id: $id) { ... on PullRequestReviewThread {
+  id isResolved
+  pullRequest { number state repository { nameWithOwner } }
+  comments(first: 1) { nodes { author { login } pullRequestReview { body } } }
+} } }`;
+
+const CLOSE_FACTS_QUERY = "query CloseFacts($owner:String!,$name:String!,$number:Int!){viewer{login} repository(owner:$owner,name:$name){defaultBranchRef{name} pullRequest(number:$number){state isCrossRepository headRef{name} timelineItems(last:1,itemTypes:[CLOSED_EVENT]){nodes{... on ClosedEvent{actor{login}}}}}}}";
+
+/** The viewer, the default branch and the facts of one pull request that a close or reopen needs. */
+export const getPullRequestCloseFacts = (client: GitHubClient, { owner, repo, number }: RepoTarget & { number: number }): Promise<any> =>
+  client.graphql(CLOSE_FACTS_QUERY, { owner, name: repo, number });
+
+const BRANCH_PULLS_QUERY = "query BranchPulls($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){asHead:pullRequests(states:OPEN,headRefName:$branch,first:1){totalCount} asBase:pullRequests(states:OPEN,baseRefName:$branch,first:1){totalCount} parent{upstream:pullRequests(states:OPEN,headRefName:$branch,first:1){totalCount}}}}";
+
+/** The open pull requests that use a branch as head or base here, or as head in the parent repository. */
+export async function countBranchPullRequests(client: GitHubClient, { owner, repo, branch }: RepoTarget & { branch: string }): Promise<number> {
+  const { repository }: any = await client.graphql(BRANCH_PULLS_QUERY, { owner, name: repo, branch });
+  return repository.asHead.totalCount + repository.asBase.totalCount + (repository.parent?.upstream?.totalCount ?? 0);
+}
+
+/** One review thread by its node id, with its first comment, or null when no such node exists. */
+export async function getReviewThread(client: GitHubClient, { threadId }: { threadId: string }): Promise<any> {
+  try {
+    const data: any = await client.graphql(REVIEW_THREAD_QUERY, { id: threadId });
+    // An answer without the field is not "no such thread".
+    if (data?.node === undefined) throw new Error(`GitHub answered no node field for thread ${threadId}.`);
+    return data.node;
+  } catch (error: any) {
+    if (error.name === "GraphqlResponseError" && error.errors.every((entry: any) => entry.type === "NOT_FOUND")) return null;
+    throw error;
+  }
+}

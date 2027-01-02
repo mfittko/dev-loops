@@ -6,7 +6,7 @@ import {
   getCommitComparison, getPullRequest, getPullRequestCheckRollup, getPullRequestHeadSha, getRequestedReviewers,
   listCommitCheckRuns, listCommitCheckSuites, listCommitStatuses, listCommitWorkflowRuns, listTimelineEvents,
   downloadArtifactZip, getPullRequestChecks, listRepositoryArtifacts, createGitHubClient, listPullRequestFiles, listWorkflowFileRuns, getViewer, queryPullRequest,
-  getRateLimit, getWorkflowRun, listRunJobsPage, listWorkflowRuns,
+  getRateLimit, getWorkflowRun, listRunJobsPage, listWorkflowRuns, downloadJobLog, listCheckRunAnnotations, getReviewThread,
 } from "./ci-issue-transport.mts";
 import { isRateLimitError } from "./gh.mts";
 import { counted, open } from "./issue-reads.mts";
@@ -193,6 +193,26 @@ export async function listRunJobs({ repo, runId }: { repo: string; runId: number
     jobs.push(...batch.map((job) => ({ databaseId: job.id, name: job.name, conclusion: job.conclusion })));
     if (batch.length < 100) return jobs;
   }
+}
+
+/** The first 100 annotations of one check run. */
+export async function readCheckRunAnnotations({ repo, checkRunId }: { repo: string; checkRunId: number }, runtime: Runtime = {}): Promise<({ annotation_level?: string; message?: string } | null)[]> {
+  const { client, target } = await open(repo, runtime);
+  return listCheckRunAnnotations(client, { ...target, checkRunId });
+}
+
+const JOB_LOG_TIMEOUT_MS = 120_000;
+
+/** The plain text log of one job. */
+export async function readJobLog({ repo, jobId }: { repo: string; jobId: number }, runtime: Runtime = {}): Promise<string> {
+  const { client, target } = await open(repo, runtime);
+  // The log host is outside the client, so the download needs its own deadline.
+  return downloadJobLog(client, { ...target, jobId, signal: runtime.signal ?? AbortSignal.timeout(JOB_LOG_TIMEOUT_MS) });
+}
+
+/** One review thread by its node id, with its first comment, or null when no such node exists. */
+export async function readReviewThread({ threadId }: { threadId: string }, { env = process.env, client, signal }: Runtime = {}) {
+  return getReviewThread(client ?? await createGitHubClient({ env, signal }), { threadId });
 }
 
 /** The answer of the rate limit API. */

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mts";
-import { parseCommandArgs, parsePrNumber, runChild } from "../_cli-primitives.mts";
+import { parseCommandArgs, parsePrNumber } from "../_cli-primitives.mts";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { listCommitRunViews, listRunJobs, readPrHeadSha } from "@dev-loops/core/github/ci-reads";
+import { listCommitRunViews, listRunJobs, readJobLog, readPrHeadSha } from "@dev-loops/core/github/ci-reads";
 import { COMMAND_OPTIONS, JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runCommandCli, type CommandIo, type CommandShell, type OutputOptions } from "../lib/jq-output.mts";
 import type { OptionSpec } from "@dev-loops/core/cli/primitives";
 
@@ -11,8 +11,8 @@ const DEFAULT_TAIL_LINES = 200;
 const RUN_LIMIT = 20;
 
 const USAGE = `Usage: fetch-ci-logs.mjs --repo <owner/name> --pr <number> [--failed-only] [--tail <n>]
-Fetch the GitHub Actions CI run log tail for a PR's current head SHA. Thin wrapper
-over \`gh run list\` + Actions API job logs, avoiding the CLI run-log cache.
+Fetch the GitHub Actions CI run log tail for a PR's current head SHA. Reads the
+Actions run list and job logs of the GitHub API.
 Use this sanctioned wrapper for CI diagnosis (#993). Complements
 probe-ci-status.mjs, which reports failed-check NAMES; this returns the LOG tail.
 (Siblings: list-issues.mjs, comment-issue.mjs.)
@@ -34,7 +34,7 @@ Error output (stderr, JSON):
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
-  1  Argument error or gh failure
+  1  Argument error or GitHub failure
   2  Invalid --jq filter, or a --jq path that matches no field`.trim();
 const parseError = (message: string) => buildParseError(USAGE)(message);
 
@@ -77,6 +77,8 @@ export function parseFetchCiLogsCliArgs(argv: readonly string[]): Options {
   return options;
 }
 
+const unavailableLine = (error: unknown) => `<log unavailable: ${error instanceof Error ? error.message : String(error)}>`;
+
 function tailLines(text: string, n: number) {
   const lines = String(text).replace(/\r?\n$/u, "").split(/\r?\n/u);
   return lines.slice(Math.max(0, lines.length - n)).join("\n");
@@ -90,7 +92,7 @@ interface Run {
 
 export async function fetchCiLogs(
   options: Pick<Options, "repo" | "pr" | "failedOnly" | "tail">,
-  { env = process.env, ghCommand = "gh", run = runChild }: { env?: NodeJS.ProcessEnv; ghCommand?: string; run?: typeof runChild } = {},
+  { env = process.env }: { env?: NodeJS.ProcessEnv } = {},
 ) {
   // 1. Resolve the PR's current head SHA — logs must be scoped to the head being
   //    evaluated, not a stale push.
@@ -113,13 +115,11 @@ export async function fetchCiLogs(
     try {
       for (const job of await listRunJobs({ repo: options.repo, runId }, { env })) {
         if (conclusion === "failure" && job.conclusion !== "failure") continue;
-        // gh-wire has no job log read, so this call stays on `gh`.
-        const result = await run(ghCommand, ["api", `repos/${options.repo}/actions/jobs/${job.databaseId}/logs`, "--allow-escape-sequences"], env);
-        if (result.code === 0) logs.push(result.stdout.replace(/\r?\n$/u, ""));
-        else unavailable.push(`<log unavailable: ${result.stderr.trim() || `exit ${result.code}`}>`);
+        await readJobLog({ repo: options.repo, jobId: job.databaseId }, { env })
+          .then((log) => logs.push(log.replace(/\r?\n$/u, "")), (error) => unavailable.push(unavailableLine(error)));
       }
     } catch (error) {
-      unavailable.push(`<log unavailable: ${error instanceof Error ? error.message : String(error)}>`);
+      unavailable.push(unavailableLine(error));
     }
     const logTail = [tailLines(logs.join("\n"), options.tail), ...unavailable].filter(Boolean).join("\n");
     out.push({
@@ -132,13 +132,9 @@ export async function fetchCiLogs(
   return { ok: true, repo: options.repo, pr: options.pr, headSha, runs: out };
 }
 
-interface Seams {
-  run?: typeof runChild;
-}
+const SHELL: CommandShell<Options, Awaited<ReturnType<typeof fetchCiLogs>>> = { parse: parseFetchCiLogsCliArgs, operate: fetchCiLogs, usage: `${USAGE}\n` };
 
-const SHELL: CommandShell<Options, Awaited<ReturnType<typeof fetchCiLogs>>, Seams> = { parse: parseFetchCiLogsCliArgs, operate: fetchCiLogs, usage: `${USAGE}\n` };
-
-async function runCli(argv: string[], io?: CommandIo & Seams) {
+async function runCli(argv: string[], io?: CommandIo) {
   process.exitCode = await runCommandCli(SHELL, argv, io);
 }
 
