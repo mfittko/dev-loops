@@ -353,10 +353,12 @@ export async function verifyExecutionReceipts({ execution, cwd, tmpRoots, receip
       return { ok: false, reason: "materialization_mismatch", recovery: REEMIT_RECOVERY };
     }
   }
+  // The digest check above covers `supervised`, the cap of a supervised coordinator order (ADR 4883).
+  const verified = unit.workOrder?.supervised ? { ...check, supervised: unit.workOrder.supervised } : check;
   if (role === "coordinator" && unit.workOrder.entry === "fresh" && unit.workOrder.startup?.lightweight) {
-    return { ...check, target: unit.workOrder.target, lightweightText: unit.workOrder.startup.lightweightText };
+    return { ...verified, target: unit.workOrder.target, lightweightText: unit.workOrder.startup.lightweightText };
   }
-  return unit.workOrder?.target ? { ...check, target: unit.workOrder.target } : check;
+  return unit.workOrder?.target ? { ...verified, target: unit.workOrder.target } : verified;
 }
 
 /**

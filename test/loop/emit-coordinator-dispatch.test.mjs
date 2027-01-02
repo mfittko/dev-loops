@@ -35,7 +35,8 @@ async function withDirs(fn) {
 // Each execution of a unit has its own order file: the bound template pull line names its identity (ADR 2482).
 const orderFile = ({ planPath, executionIdentity }) => path.join(path.dirname(planPath), `order-${executionIdentity}.md`);
 const emit = async ({ input, tmp, dir }, harness, entry, extra = []) => {
-  const result = await runNode(script, ["--input", input, "--repo", "o/r", "--harness", harness, "--entry", entry, "--tmp-root", tmp, ...extra], { cwd: dir });
+  // No Claude Code marker: an order from another runtime holds no supervision mark (ADR 4883), so a resume keeps its ref.
+  const result = await runNode(script, ["--input", input, "--repo", "o/r", "--harness", harness, "--entry", entry, "--tmp-root", tmp, ...extra], { cwd: dir, env: { ...process.env, CLAUDECODE: "" } });
   return { result, out: JSON.parse(result.stdout) };
 };
 
@@ -326,7 +327,7 @@ test("Codex bootstrap refuses missing, empty, directory and redirected emitting 
     const loop = path.join(toolchain, "scripts/loop");
     await mkdir(loop, { recursive: true });
     await copyFile(script, path.join(loop, path.basename(script)));
-    for (const relative of ["scripts/_core-helpers.mjs", "scripts/lib", "scripts/github", "scripts/loop/_repo-root-resolver.mjs", "scripts/loop/_operator-focus.mjs", "scripts/loop/build-handoff-envelope.mjs", "node_modules"]) {
+    for (const relative of ["scripts/_core-helpers.mjs", "scripts/lib", "scripts/github", "scripts/loop/_repo-root-resolver.mjs", "scripts/loop/_operator-focus.mjs", "scripts/loop/_coordinator-handback.mjs", "scripts/loop/build-handoff-envelope.mjs", "node_modules"]) {
       await symlink(path.resolve(relative), path.join(toolchain, relative));
     }
     const args = ["--input", ctx.input, "--repo", "o/r", "--harness", "codex", "--entry", "direct"];
@@ -352,7 +353,7 @@ test("Codex contract-only changes get a new reference and preserve the original 
     await mkdir(loop, { recursive: true });
     const isolatedScript = path.join(loop, path.basename(script));
     await copyFile(script, isolatedScript);
-    for (const relative of ["scripts/_core-helpers.mjs", "scripts/lib", "scripts/github", "scripts/loop/_repo-root-resolver.mjs", "scripts/loop/_operator-focus.mjs", "scripts/loop/build-handoff-envelope.mjs", "node_modules"]) {
+    for (const relative of ["scripts/_core-helpers.mjs", "scripts/lib", "scripts/github", "scripts/loop/_repo-root-resolver.mjs", "scripts/loop/_operator-focus.mjs", "scripts/loop/_coordinator-handback.mjs", "scripts/loop/build-handoff-envelope.mjs", "node_modules"]) {
       await symlink(path.resolve(relative), path.join(toolchain, relative));
     }
     // The fourth file is the handoff read the context pins from the emitting toolchain.

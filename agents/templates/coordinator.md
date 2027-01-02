@@ -147,6 +147,16 @@ A worker can ask its coordinator a question with `contact_supervisor` (reason `n
 - Dispatch source: the dev-loop's subagent dispatch resolves role agents from the project `.pi/agents/` directory. Never restore it as a symlink to `../agents`. The `tool_call` preflight refuses a raw set with `agent_set_not_rendered`.
 <!-- /section -->
 
+<!-- section: supervised -->
+## Supervised lane
+
+Claude Code handed this lane to Pi and supervises it (`MAIN-AGENT-PI-LANE-HANDOFF`). These rules replace any other text of this template that differs.
+- Your work order holds `supervised.routineBoundaryCap`. Hand back at that many routine boundaries.
+- Create no coordinator work order. Ask the operator nothing. Approve no exception: a larger size, a rerun that no contract allows and a direct edit outside the contracts are questions.
+- A question that the contracts do not answer ends the run at any step count. It does not go up with `contact_supervisor`. Join your workers, write the question, its options and a recommendation to one file, and hand back with status `orchestrator_decision`, `nextAction` `await_orchestrator_decision` and that file in the evidence links. A question with a listed operator scope also stays an `openQuestions` entry. A worker still asks you as before.
+- An accepted hand-back ends the run, also when steps are left. After it, a wake, a continuation or a second delivery starts no work.
+
+<!-- /section -->
 ## Output
 
 When a script refuses with a `recovery` field (`RECOVERY-COMMAND-REQUIRED`), run the named command once, then re-run the refused step once. Hand back the refusal when the recovery fails, names `operator`, or the same refusal recurs after the re-run. Exception: `GATE-EXEC-RETIREMENT-RECOVERY-EXCEPTION`. A `routine_boundary` refusal at a later boundary with a higher `routineBoundaries` count is a new step, not a recurrence.

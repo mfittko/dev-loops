@@ -29,8 +29,8 @@ export const OPERATOR_QUESTION_SCOPES = ["operator_owned_line", "adr_acceptance"
 const OPEN_QUESTIONS_RECOVERY = `Answer the question from the contracts, apply the answer, name the source in the hand-back evidence and continue. Keep in openQuestions only a question with a listed scope (${OPERATOR_QUESTION_SCOPES.join(", ")}), as { question, scope }.`;
 const VERDICT_REFUSAL_RECOVERY = `Hand back verdictRefusal { reason: "ci_red", actListPath: <the round's judge-pass act list> } with nextAction "${CI_ROUTE_NEXT_ACTION}"; the fixer order then takes the act list and the CI failure together: dev-loops-run scripts/loop/emit-fixer-work-order.mjs --repo <owner/name> --pr <n> --head-sha <sha> --harness <claude|pi|codex> --phase full --ci-file <wait-pr-checks JSON> --act-list-file <tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/act-list.json> --gate <gate>.`;
 
-/** Returns {ok:true}, or {ok:false, refusal, message[, missing, recovery]} for a malformed or premature hand-back. */
-export function validateCoordinatorHandback(handback) {
+/** Returns {ok:true}, or {ok:false, refusal, message[, missing, recovery]} for a malformed or premature hand-back. `cap` is the routine-boundary cap of the work order (ADR 4883); `capText` is what a routine_boundary refusal calls it. */
+export function validateCoordinatorHandback(handback, cap = ROUTINE_BOUNDARY_CAP, capText = String(cap)) {
   const status = typeof handback?.status === "string" ? handback.status.trim() : "";
   const prePrStop = status !== "" && !ROUND_BOUNDARY_STATUSES.includes(status) && handback.pr == null && handback.head == null;
   const missing = Object.keys(FIELD_CHECKS).filter((key) => !(prePrStop && (key === "pr" || key === "head")) && !FIELD_CHECKS[key](handback?.[key]));
@@ -63,12 +63,12 @@ export function validateCoordinatorHandback(handback) {
   // A null, empty or non-string status counts as missing, so as a round-boundary packet; any other status is another run-ending case.
   const statusMissing = typeof handback.status !== "string" || handback.status.trim() === "";
   const crossed = Number.isInteger(handback.routineBoundaries) && handback.routineBoundaries > 0 ? handback.routineBoundaries : 0;
-  if ((statusMissing || ROUND_BOUNDARY_STATUSES.includes(handback.status.trim())) && ROUTINE_NEXT_ACTIONS.includes(handback.nextAction) && crossed < ROUTINE_BOUNDARY_CAP) {
+  if ((statusMissing || ROUND_BOUNDARY_STATUSES.includes(handback.status.trim())) && ROUTINE_NEXT_ACTIONS.includes(handback.nextAction) && crossed < cap) {
     return {
       ok: false,
       refusal: "routine_boundary",
-      message: `Hand-back refused: nextAction "${handback.nextAction}" is routine and this run crossed ${crossed} of ${ROUTINE_BOUNDARY_CAP} routine boundaries (required by COORDINATOR-ROUND-BOUNDARY-HANDBACK).`,
-      recovery: `Run \`loop gate-coordination --pr ${handback.pr} --repo <owner/name>\` and run its routine nextAction "${handback.nextAction}" in this run with the runner claim you hold; hand back at the first non-routine nextAction or at ${ROUTINE_BOUNDARY_CAP} routine boundaries, with routineBoundaries set to the count crossed.`,
+      message: `Hand-back refused: nextAction "${handback.nextAction}" is routine and this run crossed ${crossed} of ${capText} routine boundaries (required by COORDINATOR-ROUND-BOUNDARY-HANDBACK).`,
+      recovery: `Run \`loop gate-coordination --pr ${handback.pr} --repo <owner/name>\` and run its routine nextAction "${handback.nextAction}" in this run with the runner claim you hold; hand back at the first non-routine nextAction or at ${capText} routine boundaries, with routineBoundaries set to the count crossed.`,
     };
   }
   return { ok: true };
