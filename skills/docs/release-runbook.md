@@ -388,7 +388,7 @@ manually. Local pre-flight (optional but recommended before pushing the tag):
 4. Tests audit and cleanup.
 5. Memory cleanup. The release issue carries a "Memory cleanup" checklist with one task per local memory entry. Each task names the entry's durable home or files an issue for one. The release does not close until each entry is deleted or reduced to a pointer.
 
-Each of the five steps files its own issue in the next milestone with `issue create --basis recurring`, which no other issue uses. The orchestrator files and drives each issue. This rule is the standing explicit operator instruction for these five issues, so the AGENTS.md explicit-instruction requirement is met. The operator keeps only the tag, publish and approval decisions. When a dedicated audit milestone follows the next milestone, the code-changing steps (prose cleanup, outdated and redundant files, tests) run first in that audit milestone. The contract and codebase audit and the memory cleanup still run first in the next milestone.
+Each of the five steps files its own issue in the next milestone. It uses `issue create --basis recurring`, which no other issue uses. The orchestrator files and drives each issue. This rule is the standing explicit operator instruction for these five issues, so the AGENTS.md explicit-instruction requirement is met. The operator keeps only the tag, publish and approval decisions. When a dedicated audit milestone follows the next milestone, the code-changing steps (prose cleanup, outdated and redundant files, tests) run first in that audit milestone. The contract and codebase audit and the memory cleanup still run first in the next milestone.
 
 ## Milestone ordering
 
