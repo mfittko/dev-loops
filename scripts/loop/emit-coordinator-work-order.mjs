@@ -25,7 +25,7 @@ import { repoSlugFor } from "../github/_gate-artifact-paths.mjs";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { buildHandoffEnvelopeCli } from "./build-handoff-envelope.mjs";
 import { ROUTINE_BOUNDARY_CAP } from "./_coordinator-handback.mjs";
-import { OperatorFocusRefusal,operatorFocusDigestEntry, readOperatorFocusFile } from "./_operator-focus.mjs";
+import { OperatorFocusRefusal, operatorFocusDigestEntry, readOperatorFocusFile } from "./_operator-focus.mjs";
 
 const USAGE = `Usage: emit-coordinator-work-order.mjs --input <startup-output path> [--repo <owner/name>] [--harness <claude|pi|codex> --entry <queue|direct> [--tmp-root <path>] [--operator-focus-file <path>]]
        emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight | --ux-refine] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto] [--tmp-root <path>] [--operator-focus-file <path>]
@@ -145,8 +145,8 @@ export async function materializeCoordinatorWorkOrder({ workOrder, workOrderDige
 }
 
 /**
- * True when the newest order of the unit is supervised (ADR 4883). The unit of a pull request also holds the orders of
- * each issue unit whose `board-handback.json` names that pull request. The copy that wins is the latest emission in any
+ * True when the newest order of the unit is supervised (ADR 4883). A unit is its own folder. A pull request order also
+ * belongs to each issue unit whose `board-handback.json` names that pull request; sibling issues never join each other. The copy that wins is the latest emission in any
  * `current.json` of the unit over all checkouts. Local files only; a missing or unreadable record counts as not supervised.
  */
 async function newestOrderIsSupervised(tmpRoots, workOrder) {
@@ -159,12 +159,13 @@ async function newestOrderIsSupervised(tmpRoots, workOrder) {
   const joins = []; // [issue folder, pull request folder] of each hand-back record
   for (const tmpRoot of tmpRoots) {
     for (const n of await readdir(repoDir(tmpRoot)).catch(() => [])) {
+      if (!/^\d+$/.test(n)) continue; // only issue and pull request folders join
       const pr = (await readJson(path.join(repoDir(tmpRoot), n, "board-handback.json")))?.pr;
       if (pr && String(pr) !== n) joins.push([n, String(pr)]);
     }
   }
-  const prs = new Set([...own, ...joins.filter(([n]) => own.includes(n)).map(([, pr]) => pr)]);
-  const unit = new Set([...prs, ...joins.filter(([, pr]) => prs.has(pr)).map(([n]) => n)]);
+  // One hop only: following a pull request back to its other issues would join siblings.
+  const unit = new Set([...own, ...joins.flatMap(([n, pr]) => (own.includes(n) ? [pr] : own.includes(pr) ? [n] : []))]);
   let newest = null;
   for (const tmpRoot of tmpRoots) {
     for (const n of unit) {
@@ -180,8 +181,8 @@ async function newestOrderIsSupervised(tmpRoots, workOrder) {
 }
 
 /**
- * Record an accepted hand-back beside the `current.json` of its work order, for `loop board` only:
- * no gate, merge or claim reads it. The tmp root that indexes the execution holds the record.
+ * Record an accepted hand-back beside the `current.json` of its work order, for `loop board` and the
+ * unit join of this emitter (ADR 4883): no gate, merge or claim reads it. The tmp root that indexes the execution holds the record.
  */
 export async function recordCoordinatorHandback({ execution, tmpRoots, packet, recordIo }) {
   for (const tmpRoot of tmpRoots) {

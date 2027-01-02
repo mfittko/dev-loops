@@ -14,7 +14,7 @@ A Claude Code orchestrator can hand a lane to a Pi session (`MAIN-AGENT-PI-LANE-
 
 ## Decision
 
-1. An order that the emitter creates inside Claude Code for the harness `pi` is supervised. It holds `supervised.routineBoundaryCap`, and the order digest covers it. The cap is 1 when the newest order of the unit is supervised, else 3. The hand-back check takes the cap from the verified order, and 3 for an order without the field.
+1. An order that the emitter creates inside Claude Code for the harness `pi` is supervised. It holds `supervised.routineBoundaryCap`, and the order digest covers it. The cap is 1 when the newest order of the unit is supervised, else 3. The hand-back check takes the cap from the verified order, and 3 for an order without the field. While no order is verified (no `--execution`, or failed receipts), the cap is unknown: a routine packet with a count of 1 or more refuses as `execution_required` or with the receipt refusal, and only a count of 0 refuses as `routine_boundary`.
 2. Outside Claude Code the emitter refuses every order for a unit whose newest order is supervised (`supervised_lane`), before it writes anything.
 3. The check reads local files only. Besides the loop board, the emitter is the one reader of `board-handback.json`. It reads only the `pr`, and a missing record only removes the join of an issue and its pull request.
 4. `MAIN-AGENT-PI-LANE-HANDOFF` in the [main-agent contract](../../skills/docs/main-agent-contract.md) owns the rules of the Pi session: no own orders, no operator questions, and an accepted hand-back ends the run.

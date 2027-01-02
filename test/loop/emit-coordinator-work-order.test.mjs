@@ -345,6 +345,30 @@ test("4883 AC2: the issue of a supervised pull request order is refused through 
   });
 });
 
+test("4883 AC2: a replacement entry (--input) from Pi refuses a supervised unit before any write", async () => {
+  await withLane(async ({ dir, tmp, envs, order }) => {
+    await order("claude", "pi");
+    const input = path.join(dir, "resolver.json");
+    await writeFile(input, JSON.stringify(resolverOutput));
+    const before = await snapshot(tmp);
+    const refused = await runNodeHelper(EMITTER, ["--input", input, "--repo", "o/r", "--harness", "pi", "--entry", "queue"], { cwd: dir, env: envs.pi });
+    assert.equal(refused.code, 1, refused.stderr);
+    const out = JSON.parse(refused.stdout);
+    assert.deepEqual([out.refusal, out.recovery], ["supervised_lane", RECOVERY]);
+    assert.deepEqual(await snapshot(tmp), before);
+  });
+});
+
+test("4883 AC3: a supervised sibling issue that names the same pull request does not refuse the other issue", async () => {
+  await withLane(async ({ order, handedBack }) => {
+    const first = await order("claude", "claude");
+    await handedBack(first.executionIdentity, 7);
+    const sibling = await order("claude", "pi", ["--issue", "43"]);
+    await handedBack(sibling.executionIdentity, 7);
+    await order("pi", "pi");
+  });
+});
+
 test("4883 AC3: another unit is never refused and the emitter makes no GitHub call", async () => {
   await withLane(async ({ order, ghLog }) => {
     await order("claude", "pi");
@@ -399,5 +423,24 @@ test("4883 AC4 AC6: the pulled order prints the supervised section and its hand-
       const result = await runNodeHelper(HANDBACK, ["--packet", packet, "--execution", unit.executionIdentity], { cwd: dir, env: envs.pi });
       assert.equal(JSON.parse(result.stdout).refusal, refusal, result.stdout);
     }
+  });
+});
+
+test("4883 AC4: without a verified order a routine packet with a count of 1 or 2 refuses by the receipts, never as routine_boundary", async () => {
+  await withLane(async ({ dir, envs, order }) => {
+    const unit = await order("claude", "pi");
+    const packet = path.join(dir, "packet.json");
+    const refusalAt = async (count, ...execution) => {
+      await writeFile(packet, JSON.stringify({ pr: 7, head: "0".repeat(40), nextAction: "run_draft_gate", workerRunning: false, status: "gate_round_end", routineBoundaries: count }));
+      const result = await runNodeHelper(HANDBACK, ["--packet", packet, ...execution], { cwd: dir, env: envs.pi });
+      return JSON.parse(result.stdout).refusal;
+    };
+    for (const count of [1, 2]) {
+      // The order was never pulled, so both receipts are missing.
+      assert.equal(await refusalAt(count, "--execution", unit.executionIdentity), "receipt_missing");
+      assert.equal(await refusalAt(count), "execution_required");
+    }
+    assert.equal(await refusalAt(0, "--execution", unit.executionIdentity), "routine_boundary");
+    assert.equal(await refusalAt(0), "routine_boundary");
   });
 });

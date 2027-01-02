@@ -25,7 +25,7 @@ Optional: openQuestions, an array of {question, scope} where scope is one of ${O
 Stdout: {ok:true}, {ok:false, refusal, message[, missing][, recovery on missing_fields, verdict_refusal_route, question_not_operator_scope, routine_boundary, execution_required, execution_target_mismatch and the receipt refusals]}, or {ok:false, error} for a usage error or unreadable packet.
 Exit codes: 0 valid, 1 refused, unreadable packet or usage error, 2 invalid --jq/--fields filter.
 Every accepted packet writes one stderr line: \`handback: accepted nextAction=<nextAction> packet=<path>\`.
-Every accepted packet is also recorded for \`loop board\` as board-handback.json beside the current.json of its work order, unless that record is of a later emission; no gate, merge or claim reads it, and a failed write changes neither stdout nor the exit code.
+Every accepted packet is also recorded for \`loop board\` and the coordinator emitter (which reads its pr to join an issue and its pull request) as board-handback.json beside the current.json of its work order, unless that record is of a later emission; no gate, merge or claim reads it, and a failed write changes neither stdout nor the exit code.
 Board: with queue.statusColumns.on_hold set in .devloops and a board configured, an accepted packet with nextAction await_final_human_approval or report_blocked, or with a non-empty openQuestions, moves the work-order target item from In Progress to that column (a PR target: its closing issue, else the PR). A card in another column stays. The move has a 20 s budget. A failed move writes one stderr line \`handback: board move of item <n> to "<column>" failed: <reason>\` and never changes stdout or the exit code.
 
 ${JQ_OUTPUT_USAGE}`;
@@ -111,16 +111,16 @@ export async function runCli({ argv = process.argv.slice(2), stdout = process.st
       result = validateCoordinatorHandback(packet);
       // The cap lives in the verified order, so a routine_boundary result is decided again once the receipts match.
       const routine = result.refusal === "routine_boundary";
-      if (result.ok && !values.execution) {
+      // A count of 0 is below every cap, so only then does routine_boundary hold without the order.
+      const capUnknown = routine && validateCoordinatorHandback(packet, 1).ok;
+      if ((result.ok || capUnknown) && !values.execution) {
         result = { ok: false, refusal: "execution_required", message: "the hand-back is accepted only with the coordinator's pull receipts, and no --execution names them", recovery: "if your dispatch names a coordinator work order pull, run that pull if you skipped it, then run `dev-loops-run scripts/loop/validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>` again, with that identity. If no work order pull started this run (your dispatch named none), release your runner claim under RUNNER-HANDOFF-TEARDOWN and hand back the packet with this refusal JSON under COORDINATOR-ROUND-BOUNDARY-HANDBACK; do not emit or pull a work order for this run yourself" };
       } else if ((result.ok || routine) && values.execution) {
         const check = await verifyReceipts(values.execution);
         if (check.ok) result = validateCoordinatorHandback(packet, check.supervised?.routineBoundaryCap);
-        // Without matching receipts the order's cap is unknown: a routine_boundary refusal stands.
-        if (!result.ok) { /* keep the refusal */ }
-        else if (!check.ok) result ={ ok: false, refusal: check.reason, message: `the coordinator execution ${values.execution} has no matching pull receipts (${check.reason})`, recovery: check.recovery };
+        else if (result.ok || capUnknown) result = { ok: false, refusal: check.reason, message: `the coordinator execution ${values.execution} has no matching pull receipts (${check.reason})`, recovery: check.recovery };
         // A work order that targets a pull request accepts only the hand-back of that pull request. An issue target has no pull request to compare: its unit opens one.
-        else if (check.target?.pr != null && packet.pr != null && check.target.pr !== packet.pr) {
+        if (result.ok && check.target?.pr != null && packet.pr != null && check.target.pr !== packet.pr) {
           result = { ok: false, refusal: "execution_target_mismatch", message: `the coordinator execution ${values.execution} targets pull request ${check.target.pr}, but the packet names pull request ${packet.pr}`, recovery: `write the packet of the unit that ran ${values.execution}, or run \`dev-loops-run scripts/loop/validate-coordinator-handback.mjs --packet <path> --execution <executionIdentity>\` with the identity of the coordinator work order that targeted pull request ${packet.pr}` };
         }
         if (result.ok) accepted = { packet, target: check.target };
