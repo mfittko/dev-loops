@@ -183,6 +183,25 @@ test("with two slug directories that differ in case, the newest work order and h
   });
 });
 
+test("reads the ux-<n> unit directory of an issue, and the newer record of <n> and ux-<n> wins", async () => {
+  await withTempDir(async (dir) => {
+    const now = Date.now();
+    const write = async (name, ms, question) => {
+      const executionIdentity = `c${ms}-aaaaaaaa`;
+      await put(path.join(orderDir(dir, name), "current.json"), { workOrderRef: "r", executionIdentity });
+      await put(path.join(orderDir(dir, name), "board-handback.json"), { executionIdentity, at: new Date(ms).toISOString(), pr: null, openQuestions: [{ question, scope: "denial" }] });
+    };
+    await write("ux-5", now, "Only ux?");
+    await write("6", now - 60_000, "Old 6?");
+    await write("ux-6", now, "New ux 6?");
+    await write("7", now, "New 7?");
+    await write("ux-7", now - 60_000, "Old ux 7?");
+    for (const name of ["ux-", "ux-0", "light-0123456789abcdef"]) await write(name, now, "Never?");
+    const out = await board(dir);
+    assert.deepEqual(out.units.map((u) => [u.issue, u.state, u.decision?.text]).sort((a, b) => a[0] - b[0]), [[5, "decision", "Only ux?"], [6, "decision", "New ux 6?"], [7, "decision", "New 7?"]]);
+  });
+});
+
 test("an execution identity outside the date range keeps every change, with no decision", async () => {
   await withTempDir(async (dir) => {
     const now = Date.now();

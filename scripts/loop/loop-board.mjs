@@ -24,6 +24,9 @@ gh calls: the open PR list (at most 1000) and one GraphQL query for the open mil
 merged PRs and the issues without a PR. A failed query keeps the changes and gives release null.
 Gate state, hand-back and work order come from local records under the main checkout's tmp/; no gate
 is evaluated. It writes nothing. Prints JSON.
+Each unit holds state (decision, silent, waits_ci, waits_base, ready_to_merge, running, hands_over or
+unknown), stateText, decision, step, stateReadAt, stateOfOldHead and lastEventAt; the board also holds
+silentAfterMinutes.
 Optional:
   --repo <slug>  Repository slug (auto-detected from git remote when omitted)
   --json         Accepted for symmetry; the output is always JSON
@@ -119,16 +122,19 @@ async function readWorkRecords(tmpRoot, repo) {
   const handbacks = {};
   // The emitter keeps the case of the slug it was given.
   for (const name of (await readdir(root).catch(() => [])).filter((entry) => entry.toLowerCase() === slug)) {
-    for (const n of (await readdir(path.join(root, name)).catch(() => [])).filter((entry) => /^[1-9]\d*$/.test(entry))) {
-      const currentFile = path.join(root, name, n, "current.json");
+    for (const unit of await readdir(path.join(root, name)).catch(() => [])) {
+      // `ux-<n>` is the unit of a --ux-refine start of issue n.
+      const n = /^(?:ux-)?([1-9]\d*)$/.exec(unit)?.[1];
+      if (!n) continue;
+      const currentFile = path.join(root, name, unit, "current.json");
       const fileAt = await stat(currentFile).then((stats) => stats.mtimeMs, () => null);
       if (fileAt === null) continue;
       // A damaged record, or one without an execution identity, keeps only its file time.
       const identity = (await readJson(currentFile))?.executionIdentity;
       const order = { executionIdentity: emittedAt(identity) === null ? null : identity, fileAt };
-      // Two slug directories can hold one number: the newest record wins, not the last one read.
+      // Two slug or unit directories can hold one number: the newest record wins, not the last one read.
       if (!workOrders[n] || orderTime(order) > orderTime(workOrders[n])) workOrders[n] = order;
-      const record = await readJson(path.join(root, name, n, "board-handback.json"));
+      const record = await readJson(path.join(root, name, unit, "board-handback.json"));
       const handbackTime = emittedAt(record?.executionIdentity);
       if (handbackTime !== null && isTime(record.at) && !(emittedAt(handbacks[n]?.executionIdentity) > handbackTime)) {
         const questions = Array.isArray(record.openQuestions) ? record.openQuestions.filter((q) => typeof q?.question === "string") : [];

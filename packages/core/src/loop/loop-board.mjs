@@ -204,7 +204,7 @@ export async function buildLoopBoard({ now = Date.now(), repo, humanMergeOnly, r
     const ready = present?.nextAction === MERGE_ACTION;
     const wait = ciPending ? "waits for CI" : behind ? `waits for an update from ${base}` : ready ? "ready to merge" : null;
     const silentMinutes = here && !freshClaim && lastEventAt !== null ? (now - lastEventAt) / 60_000 : 0;
-    const actionText = ACTION_TEXT[present?.nextAction];
+    const actionText = ACTION_TEXT[decides?.nextAction];
     const [state, stateText] = decision ? ["decision", "Your decision is needed"]
       : silentMinutes > SILENT_AFTER_MINUTES ? ["silent", `Silent for ${Math.floor(silentMinutes)} min${wait ? `, ${wait}` : ""}`]
       : ciPending ? ["waits_ci", "Waits for CI"]

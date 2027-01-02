@@ -137,7 +137,7 @@ const decisionCases = {
   ],
   "a gate decision before a newer work order": [
     { prs: [openPr(1)], claims: { 1: claim() }, workOrders: { 1: order(1) }, gates: { 1: gate(1, "resolve_adr_tripwire", 2) } },
-    { state: "running", stateText: "Waits for your ADR decision", decision: null },
+    { state: "running", stateText: "Work runs", decision: null },
   ],
   "a silent change with a CI wait": [
     { prs: [openPr(1, { statusCheckRollup: [{ status: "IN_PROGRESS" }] })], workOrders: { 1: order(34) } },
