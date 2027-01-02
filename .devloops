@@ -297,8 +297,9 @@ postMerge:
 autonomy:
   humanMergeOnly: false
 
-# Browser test policy. A PR that changes a page below needs one of these CI
-# checks to pass; gate coordination reads both lists from the PR base branch.
+# Browser test policy. A PR that changes a page below needs every present check
+# of `checks` to pass (a skipped one counts) and at least one present; gate
+# coordination reads both lists from the PR base branch.
 # test/contracts/ui-e2e-pages-contract.test.mjs checks that each page has a suite.
 uiE2e:
   pages:

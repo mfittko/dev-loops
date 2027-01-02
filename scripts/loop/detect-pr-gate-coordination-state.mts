@@ -196,6 +196,7 @@ Error output (stderr, JSON):
   { "ok": false, "error": "...", "usage": "..." }
   { "ok": false, "error": "..." }
   An unusable compare answer prints one plain-text line on stderr, before any JSON error, and does not change the exit code.
+  An open PR with changed files whose origin/<base> settings cannot be read or do not load is refused with config_load_failed.
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
@@ -263,7 +264,7 @@ interface EvaluatorArgs {
   designerReviewExempt?: boolean;
   designerReviewEvidence?: Json;
   uiE2ePolicy?: UiE2ePolicy | null;
-  earlySurface?:{ adrTripwire?: Json; sizeBudget?: Json } | null;
+  earlySurface?: { adrTripwire?: Json; sizeBudget?: Json } | null;
   conflictFiles?: string[] | typeof NOT_READ;
   draftRoundRefused?: boolean | typeof NOT_READ | null;
   preApprovalRefusal?: Json;

@@ -181,7 +181,7 @@ function record() {
     for (const r of [result, guarded, stale]) {
       lists.add(r.forbiddenActions.join(" "));
       actions.add(r.nextAction);
-      digest.update(JSON.stringify([r.lifecycleState, r.loopDisposition, r.gateBoundary, r.nextAction, r.reason, r.agentRemedy,r.blockedOn, r.recovery, r.allowedNextActions, r.forbiddenActions]));
+      digest.update(JSON.stringify([r.lifecycleState, r.loopDisposition, r.gateBoundary, r.nextAction, r.reason, r.agentRemedy, r.blockedOn, r.recovery, r.allowedNextActions, r.forbiddenActions]));
     }
     if (result.agentRemedy) remedies.add(result.agentRemedy.summary);
     for (const [kind, start] of Object.entries(REMEDY_KINDS)) {

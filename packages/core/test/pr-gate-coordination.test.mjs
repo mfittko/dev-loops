@@ -16,10 +16,7 @@ import {
 import { renderCliText } from "../src/loop/cli-command.mts";
 import { DISPOSITION, interpretLoopState, STATE } from "../src/loop/copilot-loop-state.mts";
 
-// The UI-scoping registry is a frozen module constant (no repo file is read), and
-// the evaluator takes no registry parameter, so the tests take their artifact
-// paths from the exported registry instead of hard-coding a real deck name.
-const REGISTERED_DECK = "docs/presentations/introducing-dev-loops.html";
+const DECK = "docs/presentations/introducing-dev-loops.html";
 const UI_E2E_POLICY = { pages: ["docs/articles/*.html", "docs/presentations/*.html"], checks: ["article-smoke"] };
 
 function gate({ visible = false, headSha = null, verdict = null, contractComplete = false } = {}) {
@@ -2840,10 +2837,11 @@ test("UI e2e: rendered-artifact change with passing coverage + designer evidence
     prDraft: true,
     lifecycleState: STATE.PR_DRAFT,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    changedFiles: [REGISTERED_DECK],
+    changedFiles: [DECK],
     uiE2ePassed: true,
+    uiE2ePolicy: UI_E2E_POLICY,
     designerReviewEvidence: [
-      { artifact: REGISTERED_DECK, outcome: "ui_review_satisfied" },
+      { artifact: DECK, outcome: "ui_review_satisfied" },
     ],
     mergeable: "MERGEABLE",
     draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
@@ -2861,6 +2859,7 @@ test("UI e2e: non-UI change is not subject to the precondition", () => {
     lifecycleState: STATE.PR_DRAFT,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
     changedFiles: ["packages/core/src/loop/x.mjs", "README.md"],
+    uiE2ePolicy: UI_E2E_POLICY,
     mergeable: "MERGEABLE",
     draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
     draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
@@ -2893,7 +2892,7 @@ test("UI e2e: without a policy a changed page passes the browser test stage and 
     prDraft: true,
     lifecycleState: STATE.PR_DRAFT,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    changedFiles: [REGISTERED_DECK],
+    changedFiles: [DECK],
     mergeable: "MERGEABLE",
   });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RECORD_DESIGNER_REVIEW);
@@ -2908,8 +2907,9 @@ test("designer review: rendered-artifact change w/ e2e passing but NO recorded e
     prDraft: true,
     lifecycleState: STATE.PR_DRAFT,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    changedFiles: [REGISTERED_DECK],
+    changedFiles: [DECK],
     uiE2ePassed: true,
+    uiE2ePolicy: UI_E2E_POLICY,
     mergeable: "MERGEABLE",
     draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
     draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
@@ -2927,10 +2927,11 @@ test("designer review: recorded evidence present but unsatisfied outcome blocks"
     prDraft: true,
     lifecycleState: STATE.PR_DRAFT,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    changedFiles: [REGISTERED_DECK],
+    changedFiles: [DECK],
     uiE2ePassed: true,
+    uiE2ePolicy: UI_E2E_POLICY,
     designerReviewEvidence: [
-      { artifact: REGISTERED_DECK, outcome: "continue_ui_fix_loop" },
+      { artifact: DECK, outcome: "continue_ui_fix_loop" },
     ],
     mergeable: "MERGEABLE",
   });
@@ -2945,8 +2946,9 @@ test("designer review: light/spike relaxed-gate carve-out exempts the requiremen
     prDraft: true,
     lifecycleState: STATE.PR_DRAFT,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    changedFiles: [REGISTERED_DECK],
+    changedFiles: [DECK],
     uiE2ePassed: true,
+    uiE2ePolicy: UI_E2E_POLICY,
     designerReviewExempt: true,
     ciStatus: "success",
     mergeable: "MERGEABLE",

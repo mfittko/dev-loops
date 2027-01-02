@@ -10,7 +10,7 @@ test("ui validation contract names the registry, suite and check identifiers of 
 
   for (const token of [
     'DECK_REGISTRY["intro-deck"]', "defineDeckSuite", "uiE2e.pages", "ui_e2e_scoping",
-    "deck-smoke", "uiE2e.checks","ui-e2e-scoping-step.md", "deck-fit-harness.mjs",
+    "deck-smoke", "uiE2e.checks", "ui-e2e-scoping-step.md", "deck-fit-harness.mjs",
   ]) {
     assert.ok(contract.includes(token), `contract names ${token}`);
   }

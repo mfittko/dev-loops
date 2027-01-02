@@ -50,7 +50,9 @@ test("each page of uiE2e.pages has a suite in a job of uiE2e.checks that its cha
 
 test("a page without a rule, a suite outside the jobs and a page that turns no job on are named", () => {
   const planted = (match, suite) => [{ match, commands: [`bun run test:playwright:${suite}`] }, ...rules];
-  assert.deepEqual(problems(["docs/articles/planted.html"], { validationRules: [] }), ["docs/articles/planted.html: no validation.paths rule names a browser suite"]);
+  assert.deepEqual(problems(["docs/articles/planted.html"]), ["docs/articles/planted.html: no validation.paths rule names a browser suite"]);
+  assert.deepEqual(problems(["docs/articles/introducing-dev-loops.html"], { checks: ["viewer-smoke"] }),
+    ["docs/articles/introducing-dev-loops.html: no job of uiE2e.checks runs test:playwright:intro-article"]);
   assert.deepEqual(problems(["docs/articles/planted.html"], { validationRules: planted("docs/articles/planted.html", "planted") }),
     ["docs/articles/planted.html: no job of uiE2e.checks runs test:playwright:planted"]);
   assert.deepEqual(problems(["docs/elsewhere/planted.html"], { validationRules: planted("docs/elsewhere/planted.html", "intro-article") }),
