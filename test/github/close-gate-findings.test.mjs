@@ -1106,8 +1106,7 @@ test("a gate act thread the coordinator resolved with a rejected reply counts as
 // the reply POST itself fails (a transient gh/API error, not a guard
 // refusal), the candidate is recorded in dispositionFailures with severity
 // "question" and the thread stays unresolved — not deadlocking the rest of
-// the batch, and merged (combinedDispositionFailures) alongside any
-// defer-pass failures from the same round.
+// the batch, and joined to any defer-pass failures from the same round.
 test("a reject-close reply POST failure is recorded in dispositionFailures (severity question) and the thread stays open", async () => {
   const finding = { severity: "question", angle: "scope", summary: "why this approach?", judgeDisposition: "reject", judgeRationale: "Already decided elsewhere." };
   const fp = fingerprintFinding(finding);
