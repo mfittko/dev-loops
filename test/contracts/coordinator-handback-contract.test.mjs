@@ -290,6 +290,17 @@ test("issue 3097 ac:2 a stop action, the cap and another run-ending status are a
   assert.equal(validateCoordinatorHandback({ ...base, nextAction: "run_draft_gate", verdictRefusal: { reason: "ci_red" } }).refusal, "verdict_refusal_route");
 });
 
+test("4883 AC4: the caps 1 and 3 with the counts 0 to 4", () => {
+  const packet = { pr: 7, head: HEAD, workerRunning: false, status: "gate_round_end", nextAction: "run_draft_gate" };
+  for (const [cap, refused] of [[1, [0]], [3, [0, 1, 2]], [undefined, [0, 1, 2]]]) {
+    for (let count = 0; count <= 4; count += 1) {
+      const result = validateCoordinatorHandback({ ...packet, routineBoundaries: count }, cap);
+      assert.equal(result.refusal, refused.includes(count) ? "routine_boundary" : undefined, `cap ${cap} count ${count}`);
+      if (result.refusal) assert.match(result.message, new RegExp(`crossed ${count} of ${cap ?? 3} routine boundaries`));
+    }
+  }
+});
+
 test("issue 4033: the coordinator runs the base refresh and hands back only on a fail-closed resolver", async () => {
   const text = await rule();
   assert.doesNotMatch(text.match(/for example ([^)]*)\)/)[1], /resolve_merge_conflicts/);

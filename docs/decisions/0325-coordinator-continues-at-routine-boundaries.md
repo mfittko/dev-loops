@@ -6,6 +6,8 @@ Accepted — 2026-11-26 ([issue 3097](https://github.com/mfittko/dev-loops/issue
 
 Supersedes in part [0274](0274-coordinator-round-boundary-handback.md): the decision that a coordinator hands back at every gate-round end and fix-pass end. Accepted records remain unchanged.
 
+Amended by [4883](4883-supervised-pi-lanes.md): the source of the cap. A supervised work order names its own cap.
+
 ## Context
 
 ADR 0274 ended every run at a gate-round end and a fix-pass end, to bound the context a long run carries. The v1.0.12 retro counted 387 coordinator dispatches and resumes for 122 gate rounds, about 3.2 per round. Most boundaries were routine: the next action was the next gate round, the fix pass, the ready flip or the `pre_approval_gate` round. Each fresh coordinator re-ran `loop startup`, the `loop gate-coordination` pre-flight and the runner claim.

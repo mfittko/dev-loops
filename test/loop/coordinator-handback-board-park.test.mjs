@@ -56,6 +56,19 @@ for (const [name, packet] of [
   });
 }
 
+for (const [name, packet] of [
+  ["with pr and head", { pr: PACKET.pr, head: PACKET.head }],
+  ["before a pull request exists", {}],
+]) {
+  test(`a supervised question stop ${name} is accepted at 0 boundaries and writes nothing to the board (#4883)`, async () => {
+    const r = await handback({ packet: { ...packet, status: "orchestrator_decision", nextAction: "await_orchestrator_decision", workerRunning: false, routineBoundaries: 0 } });
+    assert.equal(r.code, 0);
+    assert.deepEqual(JSON.parse(r.stdout), { ok: true });
+    assert.equal(r.calls.length, 0);
+    assert.equal(r.board.get(41), "In Progress");
+  });
+}
+
 test("a card in Next Up stays there", async () => {
   const r = await handback({ column: "Next Up" });
   assert.equal(r.board.get(41), "Next Up");
