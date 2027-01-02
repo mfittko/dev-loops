@@ -2,16 +2,20 @@
 /**
  * `issue triage --record` (ARTIFACT-TRIAGE-START-ORDER): post the verdict of a triage-mode judge work order as one comment on
  * its issue and add the label of the level when the issue has no priority label. A rerun posts no second comment.
+ * `issue triage --confirm` posts the operator's start confirmation of one issue.
  */
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { rethrowParseArgsError, shellQuote } from "@dev-loops/core/cli/primitives";
 import { labelToLevel, resolvePriorities } from "@dev-loops/core/config";
+import { ASK_APPROVAL_KEY_RECOVERY, buildStartQuestion, OPERATOR_YES_OPTIONS, parseOperatorQuestion, readOperatorYes } from "@dev-loops/core/github/ask-merge-approval";
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { viewIssue } from "@dev-loops/core/github/issue-ops";
-import { buildTriageMarker, findTriageVerdict, readTriageComments, TRIAGE_DECISIONS } from "@dev-loops/core/loop/issue-triage";
+import { parseAnswerFile } from "@dev-loops/core/github/operator-decision-record";
+import { buildStartConfirmationMarker, buildTriageMarker, findTriageVerdict, hasStartConfirmation, readTriageComments, startConfirmationRecovery, TRIAGE_DECISIONS } from "@dev-loops/core/loop/issue-triage";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
+import { resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { runChild } from "../_cli-primitives.mjs";
@@ -24,14 +28,19 @@ import { commentIssue } from "./comment-issue.mjs";
 import { editIssue } from "./edit-issue.mjs";
 import { escapeProse } from "./post-gate-findings.mjs";
 
-const USAGE = `Usage: triage-issue.mjs --record --plan <planPath>
-Posts the verdict of a triage-mode judge work order (emit-judge-work-order.mjs --triage-issue) as one comment on the issue.
+const USAGE = `Usage: triage-issue.mjs --record --plan <planPath> | --confirm --repo <owner/name> --issue <n> [--operator-answer-file <path>]
+--record posts the verdict of a triage-mode judge work order (emit-judge-work-order.mjs --triage-issue) as one comment on the issue.
 It needs the pull receipt of that work order, an unchanged title and body, and an issue without a verdict of a trusted author.
 A rerun of a recorded order posts no second comment. When the issue has no priority label, the label of the level is added.
 A failed label write keeps the verdict: the output holds label.ok false and label.recovery.
 Output: { ok, repo, issue, decision, level, posted, commentUrl?, label: { ok, added?, skipped?, error?, recovery? } }
-A refusal writes nothing and prints { ok: false, refusal, error, recovery }.
-Exit codes: 0 recorded, 1 refused or a failed GitHub read or write, 2 usage error, 3 refused comment-trust config load.`;
+--confirm posts the operator's start confirmation as one comment, for the question \`Approve start of <owner/name> issue #<n>?\`.
+Claude Code reads the signed record of the ask hook and ignores the answer file. Pi and Codex read the answer file
+{ question, option, answer } whose question equals the filled question and whose option is Yes.
+A rerun finds the comment and posts no second one.
+Output: { ok, repo, issue, posted, commentUrl? }
+A refusal writes nothing and prints { ok: false, refusal, error, recovery }, and for --confirm also { question, options }.
+Exit codes: 0 recorded or confirmed, 1 refused or a failed GitHub read or write, 2 usage error, 3 refused comment-trust config load.`;
 
 class Refusal extends Error {
   constructor(refusal, message, recovery) { super(message); this.refusal = refusal; this.recovery = recovery; }
@@ -116,7 +125,53 @@ export async function recordTriageVerdict({ planPath, cwd = process.cwd(), env =
   return { ok: true, repo, issue, decision, level, posted: !recorded, ...(commentUrl ? { commentUrl } : {}), label };
 }
 
-const CLI_OPTIONS = { record: { type: "boolean" }, plan: { type: "string" }, help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS };
+/**
+ * `issue triage --confirm`: post the operator's start confirmation as one comment. Claude Code reads the signed record of
+ * the ask hook, Pi and Codex the operator answer file. A rerun finds the comment and posts no second one.
+ */
+export async function confirmStart({ repo, issue, answerFile, cwd = process.cwd(), env = process.env, run = runChild }) {
+  if (hasStartConfirmation(await readTriageComments({ repo, issue }, { env, run }), issue)) return { ok: true, repo, issue, posted: false };
+  const question = buildStartQuestion({ repo, issue });
+  const harness = resolveRuntimeHarness(env);
+  const command = renderCliText(`node <dev-loops-package-root>/cli/index.mjs issue triage --confirm --repo ${repo} --issue ${issue}`, { env });
+  const refuse = (refusal, message, recovery) => {
+    throw Object.assign(new Refusal(refusal, message, recovery), { extra: { question, options: OPERATOR_YES_OPTIONS } });
+  };
+  const recovery = startConfirmationRecovery({ harness, repo, issue, command });
+  if (harness === "claude") {
+    const { granted, keyProblem } = readOperatorYes(question, env);
+    if (keyProblem) refuse("approval_key_unusable", `the signed record of \`${question}\` cannot be checked: ${keyProblem}`, `${ASK_APPROVAL_KEY_RECOVERY} For this question, do not ask the merge approval question. ${recovery}`);
+    if (!granted) refuse("confirmation_missing", `no signed record of a \`Yes\` to \`${question}\` exists`, recovery);
+  } else {
+    let answer = null;
+    let problem = "no --operator-answer-file was given";
+    if (answerFile) {
+      try {
+        answer = parseAnswerFile(await readFile(path.resolve(cwd, answerFile), "utf8"));
+        problem = "its question or option differs";
+      } catch (error) {
+        problem = error.message;
+      }
+    }
+    if (answer?.question !== question || answer.option !== "Yes") refuse("confirmation_missing", `no answer file records a \`Yes\` to \`${question}\`: ${problem}`, recovery);
+  }
+  const body = `${buildStartConfirmationMarker(issue)}\nOperator confirmation to start this issue.`;
+  const { commentUrl } = await commentIssue({ repo, issue, body }, { env, run });
+  return { ok: true, repo, issue, posted: true, commentUrl };
+}
+
+const CLI_OPTIONS = {
+  record: { type: "boolean" }, plan: { type: "string" },
+  confirm: { type: "boolean" }, repo: { type: "string" }, issue: { type: "string" }, "operator-answer-file": { type: "string" },
+  help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS,
+};
+
+// One mode per call, with its own flags only. The repo and number must form a start question the hook can read.
+function usageProblem({ record, plan, confirm, repo, issue, "operator-answer-file": answerFile }) {
+  if (record && confirm) return "triage takes --record or --confirm, not both";
+  if (confirm) return plan === undefined && parseOperatorQuestion(buildStartQuestion({ repo, issue }))?.kind === "start" ? null : "triage --confirm needs --repo <owner/name> and --issue <n>, and takes no --plan";
+  return record && plan && repo === undefined && issue === undefined && answerFile === undefined ? null : "triage needs --record and --plan <planPath>, and takes no --repo, --issue or --operator-answer-file";
+}
 
 export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), env = process.env, run, receiptTmpRoot } = {}) {
   let values;
@@ -134,18 +189,21 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
     process.stdout.write(`${USAGE}\n\n${JQ_OUTPUT_USAGE}\n`);
     return 0;
   }
-  if (!values.record || !values.plan) {
-    process.stderr.write(`triage needs --record and --plan <planPath>\n${USAGE}\n`);
+  const problem = usageProblem(values);
+  if (problem) {
+    process.stderr.write(`${problem}\n${USAGE}\n`);
     return 2;
   }
   const jqSyntaxError = preflightJqFilter(values.jq);
   if (jqSyntaxError !== undefined) return jqSyntaxError;
   const emit = (payload) => emitResult(payload, { jq: values.jq, silent: values.silent, fields: values.fields });
   try {
-    return emit(await recordTriageVerdict({ planPath: values.plan, cwd, env, run, receiptTmpRoot }));
+    return emit(values.confirm
+      ? await confirmStart({ repo: values.repo, issue: Number(values.issue), answerFile: values["operator-answer-file"], cwd, env, run })
+      : await recordTriageVerdict({ planPath: values.plan, cwd, env, run, receiptTmpRoot }));
   } catch (error) {
     if (!(error instanceof Refusal) && !(error instanceof WorkOrderRefusal)) throw error;
-    return emit({ ok: false, refusal: error.refusal, error: error.message, recovery: error.recovery });
+    return emit({ ok: false, refusal: error.refusal, error: error.message, recovery: error.recovery, ...error.extra });
   }
 }
 

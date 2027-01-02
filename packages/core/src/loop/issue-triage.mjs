@@ -1,5 +1,6 @@
-// ARTIFACT-TRIAGE-START-ORDER: the verdict comment of an issue and the one answer whether it may start automatically.
+// ARTIFACT-TRIAGE-START-ORDER: the verdict and start-confirmation comments of an issue and the one answer whether it may start automatically.
 import { PRIORITY_LEVELS, labelToLevel } from "../config/config.mjs";
+import { buildStartQuestion, OPERATOR_YES_OPTIONS_TEXT } from "../github/ask-merge-approval.mjs";
 import { isTrustedGraphqlComment } from "../github/comment-trust.mjs";
 import { assertGhSuccess, runChild } from "../cli/primitives.mjs";
 import { parseRepoSlug } from "../github/repo-slug.mjs";
@@ -56,16 +57,34 @@ export function findTriageVerdict(comments, issue) {
   return found[0]?.verdict ?? null;
 }
 
+// The marker is the first line of the comment, as in the verdict comment.
+export const buildStartConfirmationMarker = (issue) => `<!-- dev-loops:operator-confirmation target=issue-${issue} action=start -->`;
+
+/** True when a comment of a trusted author (GATE-REVIEW-COMMENT-TRUST) records the operator's start confirmation of `issue`. */
+export function hasStartConfirmation(comments, issue) {
+  const marker = buildStartConfirmationMarker(issue);
+  return (comments ?? []).some((comment) => isTrustedGraphqlComment(comment) && String(comment.body ?? "").split(/\r?\n/, 1)[0] === marker);
+}
+
+/** The recovery of a start that needs the operator yes. `command` is the rendered `issue triage --confirm` call of this issue. */
+export function startConfirmationRecovery({ harness, repo, issue, command }) {
+  const ask = `Ask the operator \`${buildStartQuestion({ repo, issue })}\` with ${OPERATOR_YES_OPTIONS_TEXT}, as the only question of its call.`;
+  return harness === "claude"
+    ? `${ask} Ask it in an interactive session, then run \`${command}\`. When the operator already answered \`Yes\` and the hook reported nothing, update the main checkout or the plugin before you ask once more.`
+    : `${ask} Then write the answer file ({"question", "option": "Yes", "answer"}) and run \`${command} --operator-answer-file <path>\`.`;
+}
+
 /**
- * `answer` is `priority_p3`, `triage_needed`, `triage_refused` or `eligible`; the first matching row wins.
- * `labels` are label names, `priorities` the resolved level-to-label map. `labelLevel` is P3 when any label says P3,
- * else the highest level a label names, else null.
+ * `answer` is `priority_p3`, `triage_needed`, `triage_refused` or `eligible`; the first matching row wins, and a
+ * start confirmation (`confirmed`) is the first row. `labels` are label names, `priorities` the resolved level-to-label
+ * map. `labelLevel` is P3 when any label says P3, else the highest level a label names, else null.
  */
-export function decideTriageEligibility({ labels = [], verdict = null, priorities }) {
+export function decideTriageEligibility({ labels = [], verdict = null, priorities, confirmed = false }) {
   const levels = labels.map((label) => labelToLevel(label, priorities)).filter(Boolean);
   const labelLevel = levels.includes("P3") ? "P3" : PRIORITY_LEVELS.find((level) => levels.includes(level)) ?? null;
-  const answer = labelLevel === "P3" || verdict?.level === "P3" ? "priority_p3"
-    : !verdict ? "triage_needed"
-      : verdict.decision !== "accept" ? "triage_refused" : "eligible";
+  const answer = confirmed ? "eligible"
+    : labelLevel === "P3" || verdict?.level === "P3" ? "priority_p3"
+      : !verdict ? "triage_needed"
+        : verdict.decision !== "accept" ? "triage_refused" : "eligible";
   return { answer, labelLevel };
 }

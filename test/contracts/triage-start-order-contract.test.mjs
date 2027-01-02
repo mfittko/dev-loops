@@ -17,6 +17,15 @@ test("one section owns the triage and start order, and the priority, lane and re
   }
 });
 
+test("the order states one question for each call, no early second question and no marker by hand", async () => {
+  const section = (await readRepo(OWNER)).split(`<!-- rule: ${RULE} -->`)[1].split(/<!-- rule: |^## /m)[0];
+  for (const sentence of [
+    "Ask one question in each call of the ask tool.",
+    "Do not ask a question a second time before the ask hook is current.",
+    "Never write a confirmation marker by hand.",
+  ]) assert.ok(section.includes(sentence), sentence);
+});
+
 test("the coordinator template names the triage dispatch", async () => {
   assert.ok((await readRepo("agents/templates/coordinator.md")).includes(RULE));
 });

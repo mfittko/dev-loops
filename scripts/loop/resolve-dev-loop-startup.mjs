@@ -60,7 +60,7 @@ import {
 } from "@dev-loops/core/loop/plan-file-intake-contract";
 import { evaluateSpikeIntakeState } from "@dev-loops/core/loop/spike-intake-contract";
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { buildTriageCommentsGhArgs, decideTriageEligibility, findTriageVerdict, parseTriageComments } from "@dev-loops/core/loop/issue-triage";
+import { buildTriageCommentsGhArgs, decideTriageEligibility, findTriageVerdict, hasStartConfirmation, parseTriageComments, startConfirmationRecovery } from "@dev-loops/core/loop/issue-triage";
 import { readDevloopsSettings } from "@dev-loops/core/projects/resolve-project";
 import { loadCommentTrustConfig } from "../github/_comment-trust-config.mjs";
 import {
@@ -104,7 +104,7 @@ Required (exactly one):
   --issue <n>    Target an issue by number (auto-resolves all state;
                  without an open PR it needs a clean grill: a results comment, a valid AC / DoD matrix (or linked refinement doc), Non-goals, a "## Simplest design" section and a "simplicity-review:" line, else it stops and prints the grill command)
                  A \`Design spike:\` line in the issue body refuses the start (open_design_spike), except with --ux-refine.
-                 Without an open closing PR and without --ux-refine, the start needs a triage verdict: it refuses with priority_p3, triage_needed, triage_refused or triage_read_failed, each with a recovery, before any write (ARTIFACT-TRIAGE-START-ORDER). The offline phase-docs start warns on a failed read.
+                 Without an open closing PR and without --ux-refine, the start needs an accepting triage verdict or a start confirmation of the operator: without one it refuses with priority_p3, triage_needed, triage_refused or triage_read_failed, each with a recovery, before any write (ARTIFACT-TRIAGE-START-ORDER). The offline phase-docs start warns on a failed read.
                  On Codex, a routed issue with committed work ahead of origin/<base> reports laneCommits and resumes at pre-PR review.
   --pr <n>       Target a PR by number (auto-resolves all state)
   --input <path>  Path to a JSON file with canonical-state payload
@@ -548,6 +548,7 @@ function triageStartRefusal({ repo, issue, repoRoot, env }) {
     ({ answer, labelLevel } = decideTriageEligibility({
       labels: facts.labels.map((label) => label.name),
       verdict,
+      confirmed: hasStartConfirmation(comments, issue),
       priorities: resolvePriorities(settings.priorities),
     }));
   } catch (error) {
@@ -555,10 +556,13 @@ function triageStartRefusal({ repo, issue, repoRoot, env }) {
       `the triage facts of issue #${issue} could not be read (${error?.message ?? error}), so ARTIFACT-TRIAGE-START-ORDER cannot be checked. ${retry}`, { issue }, retry);
   }
   if (answer === "eligible") return null;
-  const wait = `No operator confirmation for the question \`Approve start of ${repo} issue #${issue}?\` exists yet: it comes with the confirm slice. The issue waits in \`Backlog\`.`;
+  const confirm = startConfirmationRecovery({
+    harness: resolveRuntimeHarness(env), repo, issue,
+    command: `${cliLauncher(shellWord(repoRoot), env)} issue triage --confirm --repo ${repo} --issue ${issue}`,
+  });
   let detail;
   let message;
-  let recovery = wait;
+  let recovery = `${confirm} Then rerun startup. Without a \`Yes\` the issue waits in \`Backlog\`.`;
   if (answer === "triage_needed") {
     // The emitter has no CLI route, so the recovery names the script itself.
     const emit = resolveRuntimeHarness(env) === "claude"
