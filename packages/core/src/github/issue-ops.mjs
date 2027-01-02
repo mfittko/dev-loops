@@ -7,7 +7,8 @@ import { guardCommentBodyNoIssuePrIds } from "./comment-id-guard.mjs";
 import { extractLoneRefsIssue } from "./closing-ref-guard.mjs";
 import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mjs";
 import { classifyOwnership, ownershipNeedsViewerLogin, OWNERSHIP_STATE } from "./ownership-helpers.mjs";
-import { renderCliText } from "../loop/cli-command.mjs";
+// Not loop/cli-command.mjs: release scripts load this file before any install, and it reaches yaml and zod.
+import { isClaudeHarness } from "../loop/run-context.mjs";
 
 /**
  * Core `gh issue` operations, extracted from the thin CLI wrappers under
@@ -142,7 +143,8 @@ export const FILING_BASES = Object.freeze(["finding", "operator", "epic", "recur
 
 export async function createIssue(options, { env = process.env, ghCommand = "gh", run = defaultRunChild } = {}) {
   if (!FILING_BASES.includes(options.basis)) {
-    const command = renderCliText("node <dev-loops-package-root>/cli/index.mjs issue create --repo <owner/name> --draft <path>", { env });
+    const launcher = isClaudeHarness(env) ? "dev-loops-run --repo-root <checkout> " : "node <dev-loops-package-root>/";
+    const command = `${launcher}cli/index.mjs issue create --repo <owner/name> --draft <path>`;
     throw Object.assign(new Error(`an issue is filed only through the filing command (ARTIFACT-TRIAGE-START-ORDER): \`${command}\``), { recovery: `save the draft as JSON {title, body, milestone?}, then run \`${command}\`` });
   }
   assertGithubWriteStubbedInTestMode(run, "issue create", { env });

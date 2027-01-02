@@ -38,6 +38,13 @@ test("createIssue: a call without a filing basis is refused before any gh call, 
   }
 });
 
+test("createIssue: the refusal names the filing command in the launcher form of the harness", async () => {
+  const { run } = coreStub();
+  for (const [env, form] of [[{ CLAUDECODE: "1" }, "`dev-loops-run --repo-root <checkout> cli/index.mjs issue create "], [{}, "`node <dev-loops-package-root>/cli/index.mjs issue create "]]) {
+    await assert.rejects(core({ body: "b", basis: undefined }, { run, env }), (error) => error.recovery.includes(form));
+  }
+});
+
 test("tracker adapter: createIssue passes no basis, so it is refused with zero gh calls", async () => {
   const { run, calls } = coreStub();
   const adapter = createGithubTrackerAdapter({ run });
