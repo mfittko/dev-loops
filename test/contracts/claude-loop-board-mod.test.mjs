@@ -66,7 +66,7 @@ function stubSession(result, { agents, fill = async () => ({ isFilled: true }) }
       toast: record("ui.toast"),
     },
     clock: {
-      now: record("clock.now", undefined),
+      now: async () => (calls.push(["clock.now"]), clock.now),
       every: (ms, fn) => {
         calls.push(["clock.every", ms]);
         const timer = { ms, fn, cancelled: false, cancel: () => (calls.push(["timer.cancel"]), (timer.cancelled = true)) };
@@ -75,7 +75,6 @@ function stubSession(result, { agents, fill = async () => ({ isFilled: true }) }
       },
     },
   };
-  $.clock.now = async () => (calls.push(["clock.now"]), clock.now);
   if (agents) $.agent = { list: async () => (calls.push(["agent.list"]), agents()) };
   return { $, calls, timers, clock };
 }
@@ -169,7 +168,9 @@ for (const [state, board, agents, expected, colored = [], options = {}] of [
   ["nothing runs", boardOf([unit(1, { state: "hands_over", stateText: "Changes hands: a new coordinator starts" })]), undefined,
     ["0 of 1 changes are running", "Nothing waits for you", "Changes hands: a new coordinator starts"]],
   ["all run", boardOf([unit(1)]), undefined, ["1 of 1 changes are running", "Nothing waits for you", "Work runs"]],
-  ["a silent change", boardOf([silent(1, 34), unit(2)]), undefined, ["Change 1 is silent for 34 min", "[c: Ask Claude to check]".replace(/^/, "Silent for 34 min | ")]],
+  ["a silent change", boardOf([silent(1, 34), unit(2)]), undefined, ["Change 1 is silent for 34 min", "Silent for 34 min | [c: Ask Claude to check]"]],
+  ["ages in days and hours", boardOf([decided(1, "a", "Q", ago(3 * 1440)), unit(2, { stateReadAt: ago(90) })]), undefined,
+    ["Change 1: Q | 3 d", "Review state is 1 h old"], ["Change 1: Q", "Waits for you: Q"]],
   ["two silent changes", boardOf([silent(1, 40), silent(2, 25)]), undefined,
     ["Change 1 is silent for 40 min and 1 more", "Silent for 40 min | [c: Ask Claude to check]", "Silent for 25 min | [Ask Claude to check]"]],
   ["a stopped agent", boardOf([silent(1, 34)]), () => [coordinator("c", "PR 1", { status: "completed" })],
@@ -213,11 +214,14 @@ test("agents join the change of their nearest named ancestor", async () => {
     coordinator("c", "PR 1", { status: "completed" }),
     agentInfo("r", "gate-coordinator", { parentId: "c" }),
     agentInfo("j", "judge", { parentId: "r", startTime: 5 }),
-    agentInfo("f", "fixer", { parentId: "r", startTime: 4 }),
+    agentInfo("v1", "review", { parentId: "r" }),
+    agentInfo("v2", "review", { parentId: "r" }),
     coordinator("second", "PR 1"),
     coordinator("two-prs", "issue 7"),
     coordinator("bare", "issue 8"),
     coordinator("only", "issue 9"),
+    agentInfo("f", "fixer", { parentId: "only", startTime: 4 }),
+    agentInfo("j4", "judge", { parentId: "only", startTime: 5 }),
     agentInfo("stray", "developer", { parentId: "gone" }),
     agentInfo("off-board", "developer", { description: "coordinator PR 99" }),
     agentInfo("loop", "developer", { parentId: "loop" }),
@@ -225,11 +229,11 @@ test("agents join the change of their nearest named ancestor", async () => {
   ];
   const { mod } = await open(board, { agents: () => agents });
   assert.deepEqual(changeLines(mod), [
-    "Change 1 | final review | Judge works",
+    "Change 1 | final review | 2 reviewers work",
     "Change 2 | final review | Work runs",
     "Change 3 | final review | Work runs",
     "Issue 8 | final review | Coordinator waits",
-    "Change 4 | final review | Coordinator waits",
+    "Change 4 | final review | Judge works",
   ]);
   assert.ok(mod.pane().includes("Other agents: 4"));
 });
@@ -246,7 +250,12 @@ test("156 agents give one line for each change and no list", async () => {
 
 test("the activity age appears after the first observed change of tokenCount", async () => {
   let tokenCount = 100;
-  const { session, mod } = await open(boardOf([unit(1)]), { agents: () => [coordinator("c", "PR 1"), agentInfo("d", "developer", { parentId: "c", tokenCount })] });
+  let failing = false;
+  const agents = () => {
+    if (failing) throw new Error("no list");
+    return [coordinator("c", "PR 1"), agentInfo("d", "developer", { parentId: "c", tokenCount })];
+  };
+  const { session, mod } = await open(boardOf([unit(1)]), { agents });
   const [poll] = session.timers.filter((timer) => timer.ms === 5000);
   const tick = async (ms) => {
     session.clock.now += ms;
@@ -258,6 +267,11 @@ test("the activity age appears after the first observed change of tokenCount", a
   tokenCount = 200;
   assert.equal(await tick(5000), "Change 1 | final review | Developer works, 0 s ago");
   assert.equal(await tick(6000), "Change 1 | final review | Developer works, 6 s ago");
+  failing = true;
+  assert.equal(await tick(5000), "Change 1 | final review | Work runs");
+  failing = false;
+  assert.equal(await tick(5000), "Change 1 | final review | Developer works, 16 s ago");
+  assert.equal(await tick(34 * 60_000), "Change 1 | final review | Developer works, 34 min ago");
   await mod.run("off");
   assert.deepEqual(session.timers.map((timer) => timer.cancelled), [true, true]);
 });
@@ -297,6 +311,19 @@ test("a toast appears once for each new decision id", async () => {
   assert.equal(boards.length, 0);
   assert.deepEqual(toastsOf(session), ["T: Q one", "T: Q two"]);
   assert.deepEqual(newToasts(new Set(), boardOf([unit(8)])), []);
+});
+
+test("a failed toast and a missing clock drop no later toast and still draw the board", async () => {
+  const session = stubSession(async () => ran(boardOf([decided(1, "a", "Q one"), decided(2, "b", "Q two")])));
+  delete session.$.clock.now;
+  const attempted = [];
+  session.$.ui.toast = async (text) => {
+    if (attempted.push(text) === 1) throw new Error("no toast");
+  };
+  const mod = await load(session);
+  await mod.run();
+  assert.deepEqual(attempted, ["Change 1: Q one", "Change 2: Q two"]);
+  assert.equal(mod.pane()[0], "2 decisions wait for you");
 });
 
 test("external text stays one line without control or format characters, and agent text is not shown", async () => {

@@ -112,7 +112,9 @@ function activity(live, seen, now) {
   const role = Object.hasOwn(ROLES, roleOf(agent)) ? ROLES[roleOf(agent)] : "Agent";
   if (agent.status === "waiting") return `${role} waits`;
   const changedAt = seen.get(agent.id)?.at;
-  return changedAt == null ? `${role} works` : `${role} works, ${Math.max(0, Math.floor((now - changedAt) / 1000))} s ago`;
+  if (changedAt == null) return `${role} works`;
+  const seconds = Math.max(0, Math.floor((now - changedAt) / 1000));
+  return `${role} works, ${seconds < 60 ? `${seconds} s` : age(new Date(changedAt).toISOString(), now)} ago`;
 }
 
 function releaseLine(release) {
@@ -159,7 +161,7 @@ function boardModel({ board, agents, seen, now }) {
     decision = {
       text: `${clean(oldest.title)}: ${clean(oldest.decision.text)}`,
       age: age(oldest.decision.since, now),
-      sentence: `Ask me the open decision of ${oldest.pr != null ? `PR ${clean(oldest.pr)}` : `issue ${clean(oldest.issue)}`}.`,
+      sentence: `Ask me the open decision of ${changes.find((change) => change.decision).id}.`,
     };
   } else if (silent.length) {
     const more = silent.length > 1 ? ` and ${silent.length - 1} more` : "";
@@ -285,11 +287,14 @@ async function readAgents($, state) {
   if (own !== state.timer) return false;
   state.now = now;
   state.agents = agents;
-  state.seen = new Map((agents ?? []).map(({ id, tokenCount }) => {
-    const prev = state.seen.get(id);
-    const at = !prev ? null : prev.count === tokenCount ? prev.at : now;
-    return [id, { count: tokenCount, at }];
-  }));
+  // A failed read keeps the observations of the last good one.
+  if (agents) {
+    state.seen = new Map(agents.map(({ id, tokenCount }) => {
+      const prev = state.seen.get(id);
+      const at = !prev ? null : prev.count === tokenCount ? prev.at : now;
+      return [id, { count: tokenCount, at }];
+    }));
+  }
   $.ui.invalidate("ui.render"); // render results are cached
   return agents !== null;
 }
