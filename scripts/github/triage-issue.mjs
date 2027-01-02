@@ -28,8 +28,7 @@ import { commentIssue } from "./comment-issue.mjs";
 import { editIssue } from "./edit-issue.mjs";
 import { escapeProse } from "./post-gate-findings.mjs";
 
-const USAGE = `Usage: triage-issue.mjs --record --plan <planPath>
-       triage-issue.mjs --confirm --repo <owner/name> --issue <n> [--operator-answer-file <path>]
+const USAGE = `Usage: triage-issue.mjs --record --plan <planPath> | --confirm --repo <owner/name> --issue <n> [--operator-answer-file <path>]
 --record posts the verdict of a triage-mode judge work order (emit-judge-work-order.mjs --triage-issue) as one comment on the issue.
 It needs the pull receipt of that work order, an unchanged title and body, and an issue without a verdict of a trusted author.
 A rerun of a recorded order posts no second comment. When the issue has no priority label, the label of the level is added.

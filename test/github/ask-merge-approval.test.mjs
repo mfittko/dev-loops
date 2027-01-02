@@ -1648,8 +1648,17 @@ test("filing: a changed or missing drafts file records nothing", () => {
     const out = hookText(runHook(POST_HOOK, operatorPayload(filingQuestion()), f.env));
     assert.match(out, /nothing recorded/);
     assert.match(out, reason);
+    assert.match(out, /Write the drafts file again, named by the sha256 of its bytes, and ask with the new name\./);
     assert.deepEqual(recordFiles(f), []);
   }
+});
+
+test("a question about an unrelated start or filing gets no hook output", () => {
+  const f = draftsFixture();
+  const r = runHook(POST_HOOK, operatorPayload("Approve start of the database migration?"), f.env);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, "");
+  assert.deepEqual(recordFiles(f), []);
 });
 
 test("a signed record counts for its own question only, and every other reader refuses it", () => {

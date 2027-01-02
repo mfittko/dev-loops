@@ -270,8 +270,8 @@ export function parseOperatorQuestion(text) {
 /** True when the payload carries a start or filing question, whatever the answer. */
 export const hasOperatorQuestion = (payload) => Array.isArray(payload?.tool_input?.questions) && payload.tool_input.questions.some((q) => parseOperatorQuestion(q?.question) !== null);
 
-// A question that opens like one of the two in any wording; it only triggers feedback, never a record.
-const namesOperatorQuestion = (text) => typeof text === "string" && /^Approve (?:the )?(?:start|filing)\b/iu.test(text);
+// A question that opens like one of the two and names an issue; it only triggers feedback, never a record.
+const namesOperatorQuestion = (text) => typeof text === "string" && /^Approve (?:the )?(?:start|filing)\b/iu.test(text) && /\bissue/iu.test(text);
 export const classifyOperatorOutcome = (payload) => classifyKind(payload, parseOperatorQuestion, namesOperatorQuestion, OPERATOR_DESCRIPTIONS);
 
 /** The comment the hook posts on the PR: the visible line, then the `operator` marker the resolver reads. */

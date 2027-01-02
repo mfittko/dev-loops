@@ -117,12 +117,17 @@ if (hookDiff) {
   }
 } else if (operator) {
   // ARTIFACT-TRIAGE-START-ORDER: the signed record is the only record. No comment is posted and no record id is printed.
+  let fileRecovery = "";
   try {
-    if (operator.kind === "filing") assertNamedFile(issueDraftsPath(operator.digest), operator.digest);
+    if (operator.kind === "filing") {
+      fileRecovery = "Write the drafts file again, named by the sha256 of its bytes, and ask with the new name. ";
+      assertNamedFile(issueDraftsPath(operator.digest), operator.digest);
+      fileRecovery = "";
+    }
     writeApprovalRecord({ approval: operator, session: input?.session_id ?? null }, process.env);
     tell(`ARTIFACT-TRIAGE-START-ORDER: recorded the yes answer to \`${operator.question}\`. ${operator.kind === "start" ? `Run \`issue triage --confirm --repo ${operator.repo} --issue ${operator.pr}\`.` : "The filing command reads it."}`);
   } catch (error) {
-    tell(`ARTIFACT-TRIAGE-START-ORDER: nothing recorded (${error?.message ?? error}). ${error?.keyProblem ? `${ASK_APPROVAL_KEY_RECOVERY} For this question, do not ask the merge approval question. ` : ""}${OPERATOR_ASK_AGAIN}`);
+    tell(`ARTIFACT-TRIAGE-START-ORDER: nothing recorded (${error?.message ?? error}). ${error?.keyProblem ? `${ASK_APPROVAL_KEY_RECOVERY} For this question, do not ask the merge approval question. ` : fileRecovery}${OPERATOR_ASK_AGAIN}`);
   }
 } else if (operatorOutcome !== null) {
   const reasons = {
