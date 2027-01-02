@@ -1106,8 +1106,7 @@ test("a gate act thread the coordinator resolved with a rejected reply counts as
 // the reply POST itself fails (a transient gh/API error, not a guard
 // refusal), the candidate is recorded in dispositionFailures with severity
 // "question" and the thread stays unresolved — not deadlocking the rest of
-// the batch, and merged (combinedDispositionFailures) alongside any
-// defer-pass failures from the same round.
+// the batch, and joined to any defer-pass failures from the same round.
 test("a reject-close reply POST failure is recorded in dispositionFailures (severity question) and the thread stays open", async () => {
   const finding = { severity: "question", angle: "scope", summary: "why this approach?", judgeDisposition: "reject", judgeRationale: "Already decided elsewhere." };
   const fp = fingerprintFinding(finding);
@@ -4040,4 +4039,199 @@ test("converged close: an unaccepted, above-low or PR-body marker, and an unconv
     assert.equal(result.convergedActClosed, undefined, label);
     assert.equal(result.unresolvedGateThreadCount, 1, label);
   }
+});
+
+// The tables of the close kinds: a gh fake that records every write in order and keeps resolved threads resolved across runs.
+function recordingGh({ threads, comments, liveBody, failures = [] }) {
+  const writes = [];
+  const resolved = new Set();
+  const pending = new Set(failures);
+  const ok = (value) => ({ code: 0, stdout: `${JSON.stringify(value)}\n`, stderr: "" });
+  const write = (entry) => {
+    const failed = pending.delete(`${entry[0]} ${entry[1]}`);
+    writes.push(failed ? [...entry, "FAILED"] : entry);
+    return failed ? { code: 1, stdout: "", stderr: "HTTP 500" } : null;
+  };
+  const runChild = async (_command, args, _env, stdin) => {
+    const joined = args.join(" ");
+    if (joined.includes("resolveReviewThread")) {
+      const id = args.find((arg) => arg.startsWith("threadId=")).slice("threadId=".length);
+      const failure = write(["resolve", id]);
+      if (failure) return failure;
+      resolved.add(id);
+      return ok({ data: { resolveReviewThread: { thread: { id, isResolved: true } } } });
+    }
+    if (joined.includes("reviewThreads")) return { code: 0, stdout: threadsGraphqlResponse(threads.map((t) => ({ ...t, isResolved: resolved.has(t.id) }))), stderr: "" };
+    if (joined === "api user") return ok({ login: AUTHENTICATED_LOGIN });
+    if (joined.includes(`/pulls/${PR}/reviews`)) return ok([]);
+    if (joined.includes(`/issues/${PR}/comments`)) return ok(comments.map((c) => ({ author_association: "MEMBER", user: { login: "maintainer", type: "User" }, ...c })));
+    const reply = joined.match(/comments\/(\d+)\/replies/u);
+    if (reply) return write(["reply", reply[1], JSON.parse(stdin).body]) ?? ok({ id: 7001, html_url: `https://github.com/${REPO}/pull/${PR}#discussion_r7001` });
+    const root = joined.match(/pulls\/comments\/(\d+)/u);
+    if (root) {
+      const thread = threads.find((t) => t.comments.nodes[0].databaseId === Number(root[1]));
+      if (!args.includes("PATCH")) return ok({ id: Number(root[1]), body: thread.comments.nodes[0].body });
+      return write(["patch", root[1], args.at(-1)]) ?? ok({ id: Number(root[1]) });
+    }
+    if (joined.includes("closingIssuesReferences")) return ok({ body: "", closingIssuesReferences: [] });
+    if (joined.startsWith("pr view")) return ok({ body: liveBody });
+    if (joined.includes("compare")) return ok({ status: "ahead" });
+    throw new Error(`recordingGh: unexpected gh call: ${joined}`);
+  };
+  return { writes, gh: { env: runIdFreeEnv(), ghCommand: "gh", runChild: useGhBridge(runChild) } };
+}
+
+const kindThread = (id, commentId, finding) => threadNode({ id, commentId, body: `${buildFindingMarker({ fp: fingerprintFinding(finding), severity: finding.severity, angle: finding.angle, round: 1 })}\n**${finding.severity}** (\`${finding.angle}\`): ${finding.summary}` });
+const kindFinding = (severity, summary, judgeDisposition, extra = {}) => ({ severity, angle: "perf", summary, judgeDisposition, judgeRationale: `${summary} rationale`, ...extra });
+const convergedComment = (head) => ({ id: 8100, body: renderGateReviewCommentBody({ gate: "draft_gate", headSha: head, verdict: "clean", findingsSummary: "low", nextAction: "proceed", converged: { fixerCommit: convergedF, deltaDigest: `sha256:${"c".repeat(64)}` } }) });
+const findingsDirOf = (repoRoot) => path.join(repoRoot, "tmp", "gate-findings", REPO.replace("/", "-"), `pr-${PR}`);
+const writePriorAct = async (repoRoot, head, finding) => {
+  await mkdir(findingsDirOf(repoRoot), { recursive: true });
+  await writeFile(path.join(findingsDirOf(repoRoot), `draft_gate-${head}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, verdict: "findings_present", loggedAt: "2026-09-10T00:00:00.000Z", findings: [finding] }), "utf8");
+};
+const writeRetainedBody = async (repoRoot, headSha, body) => {
+  const keyed = path.join(repoRoot, buildGateArtifactPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha, tmpRoot: "tmp", suffix: prBodyReadSuffix(prBodySha256(body)) }));
+  await mkdir(path.dirname(keyed), { recursive: true });
+  await writeFile(keyed, `${body}\n`, "utf8");
+};
+const closeInRepo = async (ledger, setup) => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "close-kinds-"));
+  try {
+    const ledgerPath = path.join(repoRoot, "ledger.json");
+    const run = await setup(repoRoot);
+    await writeFile(ledgerPath, JSON.stringify(typeof ledger === "function" ? ledger(run) : ledger), "utf8");
+    return await run.close({ ledgerPath, repoRoot });
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+};
+
+test("one draft_gate run over a thread of each of the six close kinds keeps the order of the writes, failures and result", async () => {
+  const deferOne = kindFinding("medium", "defer one", "defer");
+  const deferTwo = kindFinding("medium", "defer two", "defer");
+  const rejectOne = kindFinding("low", "reject one", "reject");
+  const rejectTwo = kindFinding("low", "reject two", "reject");
+  const evidence = kindFinding("low", "evidence", "act", { remedyKind: "evidence_only" });
+  const bodyEdit = kindFinding("medium", "body edit", "act", { remedyKind: "pr_body" });
+  const fixed = kindFinding("medium", "fixed earlier", "act");
+  const converged = kindFinding("low", "converged", "act", { files: ["src/cache.mjs"], line: 3 });
+  const findings = [deferOne, deferTwo, rejectOne, rejectTwo, evidence, bodyEdit, converged];
+  const threads = [deferOne, deferTwo, rejectOne, rejectTwo, evidence, bodyEdit, fixed, converged].map((finding, i) => kindThread(`T${i + 1}`, 6001 + i, finding));
+  let heads;
+  await closeInRepo(
+    ({ head }) => makeLedger({ gate: "draft_gate", headSha: head, provenance: { perAngle: [{ angle: "perf", reviewer: "review-a" }] }, prBodySha256: prBodySha256(BODY_OLD), findings }),
+    async (repoRoot) => {
+      initGitFixture(repoRoot);
+      const prior = runGitFixture(repoRoot, ["rev-parse", "HEAD"]);
+      runGitFixture(repoRoot, ["commit", "-q", "--allow-empty", "-m", "fix"]);
+      const head = runGitFixture(repoRoot, ["rev-parse", "HEAD"]);
+      heads = { prior, head };
+      await writePriorAct(repoRoot, prior, fixed);
+      await writeRetainedBody(repoRoot, head, BODY_OLD);
+      await writeFixerDelivery(repoRoot, { repo: REPO, pr: PR, reviewed: head, fixed: convergedF, actList: [converged] });
+      return {
+        head,
+        close: async ({ ledgerPath }) => {
+          const { writes, gh } = recordingGh({ threads, comments: [convergedComment(head)], liveBody: BODY_NEW, failures: ["reply 6002", "reply 6004"] });
+          const result = await closeGateFindings({ ledgerPath }, { ...gh, repoRoot });
+          const stable = (value) => JSON.stringify(value).replaceAll(heads.head, "HEAD").replaceAll(heads.prior, "PRIOR");
+          assert.deepEqual(JSON.parse(stable(writes)), [
+            ["patch", "6001", "body=<!-- dev-loops:finding 0e01c6f1af9f4d1f severity=medium angle=perf round=1 disposition=deferred issue=42 -->\n**medium** (`perf`): defer one"],
+            ["reply", "6001", "Deferred at gate close (round 1, fingerprint 0e01c6f1af9f4d1f, severity medium, angle perf): Examined on merits: \"defer one\" was reviewed against current scope and acceptance criteria; defer one rationale. the judge deferred this finding as outside this PR's scope; recorded in this thread's marker (issue=42)."],
+            ["resolve", "T1"],
+            ["patch", "6002", "body=<!-- dev-loops:finding e13e709b134fb26f severity=medium angle=perf round=1 disposition=deferred issue=42 -->\n**medium** (`perf`): defer two"],
+            ["reply", "6002", "Deferred at gate close (round 1, fingerprint e13e709b134fb26f, severity medium, angle perf): Examined on merits: \"defer two\" was reviewed against current scope and acceptance criteria; defer two rationale. the judge deferred this finding as outside this PR's scope; recorded in this thread's marker (issue=42).", "FAILED"],
+            ["reply", "6003", "Closed at gate close (round 1, fingerprint 5bfff61e1fdf3521, severity low, angle perf): Examined on merits: \"reject one\" was reviewed against current scope and acceptance criteria; the judge rejected the finding — reject one rationale."],
+            ["resolve", "T3"],
+            ["reply", "6004", "Closed at gate close (round 1, fingerprint 1d313de8ffaab776, severity low, angle perf): Examined on merits: \"reject two\" was reviewed against current scope and acceptance criteria; the judge rejected the finding — reject two rationale.", "FAILED"],
+            ["reply", "6005", "Closed at gate close (round 1, fingerprint 7f69aa747e2e13a5, severity low, angle perf): Examined on merits: \"evidence\" was accepted by the judge with an evidence-only remedy, so no file change applies — evidence rationale."],
+            ["resolve", "T5"],
+            ["reply", "6006", "Closed at gate close (round 1, fingerprint af796fe202b04a27, severity medium, angle perf): Examined on merits: \"body edit\" was accepted by the judge with a PR-body remedy, and the PR body changed after the verdict (digest 93b413e877c1 to 5ac83f0dce8c), so no file change applies."],
+            ["resolve", "T6"],
+            ["reply", "6007", "Closed at gate close (round 1, fingerprint a42b5302fa65face, severity medium, angle perf): Examined on merits: \"fixed earlier\" was accepted by the judge in an earlier round, the head moved, and the round at head HEAD did not raise it again."],
+            ["resolve", "T7"],
+            ["reply", "6008", `Closed at gate close (round 1, fingerprint 5360d0ad78a53932, severity low, angle perf): Examined on merits: "converged" was accepted by the judge as a low or nit finding, and the fixer delivered a fix at head ${convergedF}. No reviewer checked this fix yet; pre_approval_gate reviews the fixed head.`],
+            ["resolve", "T8"],
+          ]);
+          assert.equal(stable(result), JSON.stringify({
+            ok: true, repo: REPO, pr: PR, gate: "draft_gate", headSha: "HEAD", round: 1, deferredResolved: 1, rejectClosed: 1, evidenceOnlyClosed: 1, prBodyActClosed: 1, fixedActClosed: 1, unresolvedGateThreadCount: 2, foldedFiled: 0, convergedActClosed: 1, followUpIssueNumber: 42,
+            dispositionFailures: [
+              { commentId: 6002, threadId: "T2", severity: "medium", angle: "perf", error: "gh command failed: HTTP 500" },
+              { commentId: 6004, threadId: "T4", severity: "low", angle: "perf", error: "gh command failed: HTTP 500" },
+            ],
+          }));
+        },
+      };
+    },
+  );
+});
+
+test("converged close: a pr_body act of operator-focus is closed by the PR-body pass and again by the converged pass", async () => {
+  const finding = kindFinding("low", "focus body edit", "act", { angle: "operator-focus", remedyKind: "pr_body", files: ["src/cache.mjs"], line: 3 });
+  await closeInRepo(
+    makeLedger({ gate: "draft_gate", prBodySha256: prBodySha256(BODY_OLD), findings: [finding] }),
+    async (repoRoot) => {
+      await writeRetainedBody(repoRoot, HEAD_SHA, BODY_OLD);
+      await writeFixerDelivery(repoRoot, { repo: REPO, pr: PR, reviewed: HEAD_SHA, fixed: convergedF, actList: [finding] });
+      return {
+        close: async ({ ledgerPath }) => {
+          const { writes, gh } = recordingGh({ threads: [kindThread("T1", 6001, finding)], comments: [convergedComment(HEAD_SHA)], liveBody: BODY_NEW });
+          const result = await closeGateFindings({ ledgerPath }, { ...gh, repoRoot });
+          assert.deepEqual(writes, [
+            ["reply", "6001", "Closed at gate close (round 1, fingerprint d80f3298eb931f76, severity low, angle operator-focus): Examined on merits: \"focus body edit\" was accepted by the judge with a PR-body remedy, and the PR body changed after the verdict (digest 93b413e877c1 to 5ac83f0dce8c), so no file change applies."],
+            ["resolve", "T1"],
+            ["reply", "6001", `Closed at gate close (round 1, fingerprint d80f3298eb931f76, severity low, angle operator-focus): Examined on merits: "focus body edit" was accepted by the judge as a low or nit finding, and the fixer delivered a fix at head ${convergedF}. No reviewer checked this fix yet; pre_approval_gate reviews the fixed head.`],
+            ["resolve", "T1"],
+          ]);
+          // The count goes below 0 because both passes count the one thread.
+          assert.equal(JSON.stringify(result), JSON.stringify({ ok: true, repo: REPO, pr: PR, gate: "draft_gate", headSha: HEAD_SHA, round: 1, deferredResolved: 0, rejectClosed: 0, evidenceOnlyClosed: 0, prBodyActClosed: 1, fixedActClosed: 0, unresolvedGateThreadCount: -1, foldedFiled: 0, convergedActClosed: 1 }));
+        },
+      };
+    },
+  );
+});
+
+test("converged close: a thread the inline fixed pass recorded as not fixed is closed by the converged pass", async () => {
+  const finding = kindFinding("low", "inline low", "act", { files: ["src/cache.mjs"], line: 3 });
+  await closeInRepo(
+    makeLedger({ gate: "draft_gate", verdict: "clean", executionMode: "inline_single_agent", findings: [finding] }),
+    async (repoRoot) => {
+      await writePriorAct(repoRoot, nthHeadSha(1), finding);
+      await writeFixerDelivery(repoRoot, { repo: REPO, pr: PR, reviewed: HEAD_SHA, fixed: convergedF, actList: [finding] });
+      return {
+        close: async ({ ledgerPath }) => {
+          const { writes, gh } = recordingGh({ threads: [kindThread("T1", 6001, finding)], comments: [convergedComment(HEAD_SHA)] });
+          const result = await closeGateFindings({ ledgerPath }, { ...gh, repoRoot });
+          assert.deepEqual(writes, [
+            ["reply", "6001", `Closed at gate close (round 1, fingerprint 2a7f4c0bf824320c, severity low, angle perf): Examined on merits: "inline low" was accepted by the judge as a low or nit finding, and the fixer delivered a fix at head ${convergedF}. No reviewer checked this fix yet; pre_approval_gate reviews the fixed head.`],
+            ["resolve", "T1"],
+          ]);
+          assert.equal(JSON.stringify(result), JSON.stringify({
+            ok: true, repo: REPO, pr: PR, gate: "draft_gate", headSha: HEAD_SHA, round: 1, deferredResolved: 0, rejectClosed: 0, evidenceOnlyClosed: 0, prBodyActClosed: 0, fixedActClosed: 0, unresolvedGateThreadCount: 0, foldedFiled: 0, convergedActClosed: 1,
+            dispositionFailures: [{ commentId: 6001, threadId: "T1", severity: "low", angle: "perf", error: `act thread T1 is not fixed at head ${HEAD_SHA}. Recovery: emit a full-phase fixer order with \`scripts/loop/emit-fixer-work-order.mjs --phase full --harness <claude|pi|codex> --repo ${REPO} --pr ${PR} --head-sha ${HEAD_SHA} --threads-file <capture>\` for this thread (capture it with \`scripts/github/capture-review-threads.mjs --repo ${REPO} --pr ${PR} --unresolved --bodies\`), push, and run the next gate round.` }],
+          }));
+        },
+      };
+    },
+  );
+});
+
+test("a second run at the same head completes a close that failed between two threads and replies to the closed thread only once", async () => {
+  const findings = [kindFinding("low", "first", "reject"), kindFinding("low", "second", "reject")];
+  const threads = findings.map((finding, i) => kindThread(`T${i + 1}`, 6001 + i, finding));
+  await closeInRepo(makeLedger({ gate: "draft_gate", findings }), async (repoRoot) => ({
+    close: async ({ ledgerPath }) => {
+      const { writes, gh } = recordingGh({ threads, comments: [], failures: ["resolve T2"] });
+      const first = await closeGateFindings({ ledgerPath }, { ...gh, repoRoot });
+      const firstWrites = writes.splice(0);
+      const second = await closeGateFindings({ ledgerPath }, { ...gh, repoRoot });
+      const reply = (commentId, fp, summary) => ["reply", commentId, `Closed at gate close (round 1, fingerprint ${fp}, severity low, angle perf): Examined on merits: "${summary}" was reviewed against current scope and acceptance criteria; the judge rejected the finding — ${summary} rationale.`];
+      const secondReply = reply("6002", "e1196e6559fdfe4c", "second");
+      assert.deepEqual(firstWrites, [reply("6001", "995db77a45b8d013", "first"), ["resolve", "T1"], secondReply, ["resolve", "T2", "FAILED"]]);
+      assert.deepEqual(writes, [secondReply, ["resolve", "T2"]]);
+      const result = (unresolvedGateThreadCount) => ({ ok: true, repo: REPO, pr: PR, gate: "draft_gate", headSha: HEAD_SHA, round: 1, deferredResolved: 0, rejectClosed: 1, evidenceOnlyClosed: 0, prBodyActClosed: 0, fixedActClosed: 0, unresolvedGateThreadCount, foldedFiled: 0 });
+      assert.equal(JSON.stringify(first), JSON.stringify({ ...result(1), dispositionFailures: [{ commentId: 6002, threadId: "T2", severity: "low", angle: "perf", error: "gh command failed: HTTP 500" }] }));
+      assert.equal(JSON.stringify(second), JSON.stringify(result(0)));
+    },
+  }));
 });
