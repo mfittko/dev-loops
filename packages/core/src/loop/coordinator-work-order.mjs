@@ -48,6 +48,8 @@ const FRESH_FORMS = "exactly one of --issue <n> [--lightweight | --ux-refine], -
  * (the target then names the repository only). Throws CoordinatorWorkOrderRefusal, with a recovery, for a start that `loop startup`
  * rejects: two identities, `review` and `uiReview` without `pr` or together, `uxRefine` without `issue` or with `lightweight`, `lightweight` with anything but `issue` or the
  * issue-less start, and for a missing or blank text of an issue-less start or a text anywhere else.
+ *
+ * @param {{ repo?: string, issue?: number, pr?: number, startup?: Record<string, any> }} [input]
  */
 export function buildFreshCoordinatorWorkOrder({ repo, issue, pr, startup = {} } = {}) {
   const positive = (n) => Number.isInteger(n) && n > 0;

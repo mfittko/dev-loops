@@ -25,7 +25,6 @@
   "packages/core/src/loop/cache-telemetry-evidence.mjs": 5,
   "packages/core/src/loop/codex-execution-evidence.mjs": 7,
   "packages/core/src/loop/conductor-routing.mjs": 5,
-  "packages/core/src/loop/coordinator-work-order.mjs": 20,
   "packages/core/src/loop/copilot-ci-status.mjs": 3,
   "packages/core/src/loop/copilot-loop-iterations.mjs": 5,
   "packages/core/src/loop/copilot-loop-state.mjs": 2,
