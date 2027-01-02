@@ -25,7 +25,7 @@ import { runCli as emitWorker } from "../../scripts/loop/emit-worker-work-order.
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mts";
 import { FIXER_CONTRACTS, emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mts";
 import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mts";
-import { ensureTrustConfigCheckout, exitCodeOf, initGitFixture, runForCode, runInProcess } from "../_helpers.mjs";
+import { ensureTrustConfigCheckout, exitCodeOf, initGitFixture, runForCode, runInProcess, useGhBridge } from "../_helpers.mjs";
 import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
 import { resolveBunTestTimeoutMs } from "../../scripts/run-bun-test.mts";
 
@@ -102,6 +102,8 @@ const emitters = {
   },
   async "gate-coordinator"(root, variant = 0) {
     initGitFixture(root, { branch: "issue-1" });
+    // The draft_gate emitter reads the PR labels.
+    useGhBridge(async () => ({ code: 0, stdout: JSON.stringify({ labels: [] }), stderr: "" }));
     const emitted = await run(path.join(REPO_ROOT, "scripts/loop/emit-gate-coordinator-work-order.mts"), [
       "--repo", "o/r", "--pr", String(7 + variant), "--gate", "draft_gate", "--head-sha", String(variant + 5).repeat(40).slice(0, 40), "--harness", "claude",
     ], root);
