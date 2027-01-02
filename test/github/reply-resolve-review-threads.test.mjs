@@ -1165,6 +1165,43 @@ function initHeadFixture(tempDir) {
   return { repoDir, headSha: runGitFixture(repoDir, ["rev-parse", "HEAD"]) };
 }
 
+test("reply-resolve-review-threads --message-map marks only the rejected reply", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-threads-marker-"));
+  try {
+    const { repoDir, headSha } = initHeadFixture(tempDir);
+    const entries = {
+      THREAD_1: { message: `Fixed the null check in ${headSha}.`, disposition: "fixed" },
+      THREAD_2: { message: "Deferred: tracked as a separate follow-up change.", disposition: "deferred" },
+      THREAD_3: { message: "Not changed: the finding does not reproduce here.", disposition: "rejected" },
+    };
+    const posted = (id, body) => ({
+      assertArgs: [`repos/owner/repo/pulls/17/comments/${id}/replies`],
+      assertStdinIncludes: [JSON.stringify({ body }).slice(1, -1)],
+      stdout: `{"id":${2000 + id},"html_url":"https://github.com/owner/repo/pull/17#discussion_r${2000 + id}"}\n`,
+    });
+    const gh = await writeGhStub(tempDir, [
+      {
+        stdout: createReviewThreadsPayload([101, 202, 303].map((databaseId, i) => (
+          { id: `THREAD_${i + 1}`, isResolved: false, comments: { nodes: [{ id: `PRRC_node_${databaseId}`, databaseId, body: "note", authorAssociation: "OWNER", author: { login: "reviewer", __typename: "User" } }] } }
+        ))),
+      },
+      { stdout: `${JSON.stringify({ headRefOid: headSha })}\n` },
+      posted(101, entries.THREAD_1.message),
+      posted(202, entries.THREAD_2.message),
+      posted(303, `<!-- dev-loops:declined -->\n${entries.THREAD_3.message}`),
+    ]);
+    const mapPath = path.join(tempDir, "message-map.json");
+    await writeJsonHelper(mapPath, entries);
+
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--message-map", mapPath], { env: gh.env, cwd: repoDir });
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).repliedThreadCount, 3);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("reply-resolve-review-threads refuses the whole call before any post when one mapped fixed reply lacks a full SHA", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-threads-fixed-sha-"));
   try {

@@ -4,6 +4,7 @@ import { readPrHeadSha } from "@dev-loops/core/github/ci-reads";
 import { isCopilotLogin, parseReviewThreads, sanitizeCopilotSummonTokens } from "../_core-helpers.mts";
 import { fetchGithubReviewThreadsPayload } from "./_review-threads-read.mts";
 import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mts";
+import { DECLINE_MARKER } from "./_finding-markers.mts";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 interface PrTarget {
   repo: string;
@@ -52,6 +53,10 @@ export function assertReplyDisposition(value: unknown, label = "--disposition") 
     throw new Error(`${label} is required and must be one of ${REPLY_DISPOSITIONS.join("|")}; got ${value === undefined ? "nothing" : JSON.stringify(value)}`);
   }
   return value;
+}
+// Call it after the message checks, so the marker does not count toward the minimum length.
+export function markDeclinedReply(body: string, disposition: string | undefined) {
+  return disposition === "rejected" ? `${DECLINE_MARKER}\n${body}` : body;
 }
 // The caller passes only the bodies of replies with disposition fixed. Each
 // must carry a full 40-character SHA that the PR head contains, so the

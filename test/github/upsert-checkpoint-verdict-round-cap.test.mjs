@@ -829,7 +829,7 @@ test("pre_approval_gate past the cap: a decline-closed medium act item posts cle
       id: "PRRT_1", isResolved: true, isOutdated: false, path: "src/db.mjs", line: 1,
       comments: { nodes: [
         { id: "C1", databaseId: 1, body: buildFindingMarker({ fp: fingerprintFinding(act), severity: "medium", angle: "correctness", round: 1 }), author: { login: "gate-bot", __typename: "User" } },
-        { id: "C2", databaseId: 2, body: "Not changed: does not reproduce.", createdAt: "2026-09-24T00:00:00.000Z", author: { login: "gate-bot", __typename: "User" } },
+        { id: "C2", databaseId: 2, body: "<!-- dev-loops:declined -->\nNot changed: does not reproduce.", createdAt: "2026-09-24T00:00:00.000Z", author: { login: "gate-bot", __typename: "User" } },
       ] },
     };
     const out = await postPreApprovalRound(tempDir, [act], 2, { threads: [thread], liveLog: true });

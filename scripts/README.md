@@ -187,6 +187,7 @@ Contract:
 - reads the reply body from a file so shell quoting does not become part of the workflow logic
 - validates the live PR thread snapshot before mutating GitHub so `--comment-id` and `--thread-id` must refer to the same thread on the target PR
 - posts the reply to `repos/<owner>/<name>/pulls/<pr>/comments/<comment-id>/replies`
+- posts a `rejected` reply with `<!-- dev-loops:declined -->` as its first line, and only a reply with that marker counts as a decline; `fixed` and `deferred` replies are posted unchanged
 - resolves the thread with the GraphQL `resolveReviewThread` mutation
 - fails if the thread does not report resolved after the mutation
 
@@ -206,6 +207,7 @@ Contract:
 - chooses the newest matching author-authored comment in each matched thread as the REST reply target
 - with `--message-map`, validates full coverage of every matched thread before sending any reply/resolve mutation, and fails closed listing the unmapped thread ids otherwise
 - runs the fixed-reply SHA check (full 40-char SHA contained in the PR head) on every `fixed` entry and refuses the whole call before any post
+- posts a `rejected` reply with `<!-- dev-loops:declined -->` as its first line, and only a reply with that marker counts as a decline; `fixed` and `deferred` replies are posted unchanged
 - processes matched threads sequentially in deterministic snapshot order
 - reuses the shared single-thread reply/resolve primitives instead of duplicating GitHub mutation logic
 - with `--resolve`, re-captures the review-thread snapshot at the end and fails closed if any newly-targeted thread remains unresolved

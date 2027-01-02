@@ -109,7 +109,7 @@ const gateThread = ({ declined }, finding = ACT) => ({
   id: "PRRT_1", isResolved: Boolean(declined), isOutdated: false, path: "src/db.mjs", line: 1,
   comments: { nodes: [
     { id: "C1", databaseId: 1, body: `${buildFindingMarker({ fp: fingerprintFinding(finding), severity: finding.severity, angle: "correctness", round: 1 })}\n**${finding.severity}** (\`correctness\`): ${finding.summary}`, authorAssociation: "OWNER", author: bot },
-    ...(declined ? [{ id: "C2", databaseId: 2, body: "Not changed: does not reproduce.", createdAt: REPLIED_AT, authorAssociation: "OWNER", author: bot }] : []),
+    ...(declined ? [{ id: "C2", databaseId: 2, body: "<!-- dev-loops:declined -->\nNot changed: does not reproduce.", createdAt: REPLIED_AT, authorAssociation: "OWNER", author: bot }] : []),
   ] },
 });
 const threadPage = (nodes) => json({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } } } } });

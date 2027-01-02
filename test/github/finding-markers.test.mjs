@@ -53,9 +53,22 @@ test("a fingerprint of an unreadable marker is never decline-closed", () => {
   const body = `${finding(A, "severity=high angle=dry round=1")}\n${finding(B, "severity=high angle=dry")}`;
   const node = { isResolved: true, comments: { nodes: [
     { author: { login: "gate" }, body },
-    { author: { login: "gate" }, body: "declined", createdAt: "2026-01-02T00:00:00Z" },
+    { author: { login: "gate" }, body: "<!-- dev-loops:declined -->\ndeclined", createdAt: "2026-01-02T00:00:00Z" },
   ] } };
   assert.deepEqual([...declineClosedFingerprints(resolvedGateThreadsOf([node], "gate"), 0, new Set([A, B]))], [A]);
+});
+
+test.each([
+  ["the marker at the start", "gate", "<!-- dev-loops:declined -->\nNot changed.", [A]],
+  ["no marker", "gate", "Fixed in 93cd7f8.", []],
+  ["the marker at another place", "gate", "Not changed.\n<!-- dev-loops:declined -->", []],
+  ["another login", "someone-else", "<!-- dev-loops:declined -->\nNot changed.", []],
+])("a reply with %s and the fingerprints it declines", (_row, login, body, expected) => {
+  const node = { isResolved: true, comments: { nodes: [
+    { author: { login: "gate" }, body: finding(A, "severity=high angle=dry round=1") },
+    { author: { login }, body, createdAt: "2026-01-02T00:00:00Z" },
+  ] } };
+  assert.deepEqual([...declineClosedFingerprints(resolvedGateThreadsOf([node], "gate"), 0, new Set([A]))], expected);
 });
 
 test("a second run after a deferral post that then failed posts no second comment", async () => {
